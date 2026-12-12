@@ -144,6 +144,8 @@ appf export General -o ./general-backup
   output sent to a file or a pipe by `doc get` keep the text as it is.
 - A document whose values are nested deeper than 128 levels, that is larger than 64 MB, or that
   holds more than 250 000 shared types, is refused.
+- A document in which a list holds text content with characters outside ASCII is refused, because
+  reading such a list would never end. Text in the document's own text blocks is not affected.
 - A write command refuses a document in which a value it must delete or overwrite holds a nested
   shared type where a plain value belongs. Nothing is written then.
 - `file download` has no limit on the size of the file it saves.

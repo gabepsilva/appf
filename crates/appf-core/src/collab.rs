@@ -6,10 +6,11 @@ use yrs::block::ClientID;
 use yrs::branch::{Branch, BranchPtr};
 use yrs::encoding::read::{Cursor, Error as ReadError, Read};
 use yrs::types::text::YChange;
-use yrs::types::Attrs;
+use yrs::types::{Attrs, TypeRef};
 use yrs::updates::decoder::{Decode, Decoder, DecoderV1};
 use yrs::{
-    Any, Array, ArrayRef, Doc, Map, MapRef, Number, Out, ReadTxn, Text, Transact, Update, ID,
+    Any, Array, ArrayRef, Doc, GetString, Map, MapRef, Number, Out, ReadTxn, Text, TextRef,
+    Transact, Update, ID,
 };
 
 use crate::delta::DeltaOp;
@@ -206,11 +207,67 @@ fn decode_update(doc_state: &[u8], whose: &str) -> Result<(Update, usize)> {
     Ok((update, decoder.shared_types))
 }
 
+fn branch_within(out: &Out) -> Option<BranchPtr> {
+    match out {
+        Out::YText(text) => Some(branch_of(text)),
+        Out::YArray(array) => Some(branch_of(array)),
+        Out::YMap(map) => Some(branch_of(map)),
+        Out::YXmlElement(element) => Some(branch_of(element)),
+        Out::YXmlFragment(fragment) => Some(branch_of(fragment)),
+        Out::YXmlText(text) => Some(branch_of(text)),
+        Out::UndefinedRef(branch) => Some(*branch),
+        _ => None,
+    }
+}
+
+fn reads_its_list_as_text(branch: BranchPtr) -> bool {
+    matches!(
+        branch.type_ref(),
+        TypeRef::Text | TypeRef::XmlText | TypeRef::Undefined
+    )
+}
+
+fn refuse_text_content_no_list_can_iterate(doc: &Doc, whose: &str) -> Result<()> {
+    let txn = doc.transact();
+    let mut open: Vec<BranchPtr> = txn
+        .root_refs()
+        .filter_map(|(_, root)| branch_within(&root))
+        .collect();
+    while let Some(branch) = open.pop() {
+        if reads_its_list_as_text(branch) {
+            let pieces = TextRef::from(branch).diff(&txn, YChange::identity);
+            open.extend(
+                pieces
+                    .iter()
+                    .filter_map(|piece| branch_within(&piece.insert)),
+            );
+        } else {
+            if !TextRef::from(branch).get_string(&txn).is_ascii() {
+                return Err(Error::Other(format!(
+                    "the collab{whose} holds text content where list values belong, with characters outside ASCII, and appf refuses it because reading such a list would never end."
+                )));
+            }
+            open.extend(
+                ArrayRef::from(branch)
+                    .iter(&txn)
+                    .filter_map(|listed| branch_within(&listed)),
+            );
+        }
+        open.extend(
+            MapRef::from(branch)
+                .iter(&txn)
+                .filter_map(|(_, value)| branch_within(&value)),
+        );
+    }
+    Ok(())
+}
+
 fn apply_to_new_doc(update: Update, whose: &str) -> Result<Doc> {
     let doc = Doc::new();
     doc.transact_mut()
         .apply_update(update)
         .map_err(|e| Error::Other(format!("failed to apply yjs update{whose}: {e}")))?;
+    refuse_text_content_no_list_can_iterate(&doc, whose)?;
     Ok(doc)
 }
 
