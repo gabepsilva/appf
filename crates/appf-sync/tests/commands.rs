@@ -360,3 +360,38 @@ async fn import_file_with_no_assets_and_a_title() {
     assert_eq!(summary.created_page_count, 1);
     assert_eq!(summary.uploaded_asset_count, 0);
 }
+
+#[tokio::test]
+async fn import_keeps_the_link_of_an_image_that_is_not_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("one.md");
+    write(&file, "Before\n\n![gone](missing.png)\n\nAfter\n");
+
+    let server = MockServer::start_async().await;
+    let page = server
+        .mock_async(|when, then| {
+            when.method(POST)
+                .path("/api/workspace/ws/page-view")
+                .body_includes("Before")
+                .body_includes("missing.png")
+                .body_includes("After");
+            then.status(200).json_body(ok(json!({"view_id": "x"})));
+        })
+        .await;
+    let upload = server
+        .mock_async(|when, then| {
+            when.method(PUT).path_includes("/api/file_storage/");
+            then.status(200).json_body(ok(json!({"file_id": "f"})));
+        })
+        .await;
+    let ctx = ctx(&server).await;
+    let summary = cmd_import(&ctx, "ws", PARENT, file.to_str().unwrap(), false, None)
+        .await
+        .unwrap();
+    page.assert_async().await;
+    assert_eq!(upload.calls_async().await, 0);
+    assert_eq!(summary.created_page_count, 1, "{:?}", summary.errors);
+    assert_eq!(summary.uploaded_asset_count, 0);
+    assert_eq!(summary.warning_count, 1);
+    assert!(summary.warnings[0].contains("missing.png"));
+}

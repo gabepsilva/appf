@@ -576,23 +576,26 @@ impl MarkdownImporter {
         page_view_id: &str,
         upload_assets: bool,
     ) -> Vec<Block> {
-        let url_map = if upload_assets {
-            match self
-                .upload_page_assets(content, markdown_dir, page_view_id)
-                .await
-            {
-                Ok(url_map) => url_map,
-                Err(e) => {
-                    self.errors.push(ImportError {
-                        path: markdown_dir.display().to_string(),
-                        error: e.to_string(),
-                    });
-                    HashMap::new()
-                }
+        let (blocks, references) = parse_with_image_references(content);
+        if !upload_assets {
+            return blocks;
+        }
+        let url_map = match self
+            .upload_page_assets(references, markdown_dir, page_view_id)
+            .await
+        {
+            Ok(url_map) => url_map,
+            Err(e) => {
+                self.errors.push(ImportError {
+                    path: markdown_dir.display().to_string(),
+                    error: e.to_string(),
+                });
+                return blocks;
             }
-        } else {
-            HashMap::new()
         };
+        if url_map.is_empty() {
+            return blocks;
+        }
         let mut resolver = |url: &str, _caption: &str| -> String {
             url_map.get(url).cloned().unwrap_or_else(|| url.to_string())
         };
@@ -601,12 +604,10 @@ impl MarkdownImporter {
 
     async fn upload_page_assets(
         &mut self,
-        content: &str,
+        references: Vec<(String, String)>,
         markdown_dir: &Path,
         page_view_id: &str,
     ) -> Result<HashMap<String, String>> {
-        let references = scan_image_references(content);
-
         let mut seen_local = HashSet::new();
         let mut local_urls: Vec<String> = Vec::new();
         for (url, _) in &references {
@@ -1125,14 +1126,14 @@ fn plan_order_correction(actual: &[String], desired: &[String]) -> Vec<SiblingMo
     moves
 }
 
-fn scan_image_references(content: &str) -> Vec<(String, String)> {
+fn parse_with_image_references(content: &str) -> (Vec<Block>, Vec<(String, String)>) {
     let mut refs = Vec::new();
     let mut resolver = |url: &str, caption: &str| -> String {
         refs.push((url.to_string(), caption.to_string()));
         url.to_string()
     };
-    let _ = parse_markdown_to_blocks(content, Some(&mut resolver));
-    refs
+    let blocks = parse_markdown_to_blocks(content, Some(&mut resolver));
+    (blocks, refs)
 }
 
 #[cfg(test)]
@@ -1355,7 +1356,7 @@ mod tests {
     }
 
     fn urls(content: &str) -> Vec<String> {
-        scan_image_references(content)
+        parse_with_image_references(content).1
             .into_iter()
             .map(|(url, _)| url)
             .collect()
@@ -1599,7 +1600,7 @@ mod tests {
     }
 
     fn scanned_urls(content: &str) -> Vec<String> {
-        scan_image_references(content)
+        parse_with_image_references(content).1
             .into_iter()
             .map(|(url, _)| url)
             .collect()
