@@ -114,7 +114,8 @@ async fn read_body(mut response: Response, limit: usize) -> Result<Vec<u8>> {
     {
         return Err(response_too_large(limit));
     }
-    let mut body = Vec::new();
+    let declared = response.content_length().unwrap_or(0) as usize;
+    let mut body = Vec::with_capacity(declared);
     while let Some(chunk) = response.chunk().await? {
         if body.len() + chunk.len() > limit {
             return Err(response_too_large(limit));
@@ -1004,7 +1005,7 @@ impl AppFlowyClient {
     async fn handle_response(response: Response) -> Result<Value> {
         let status = response.status().as_u16();
         let bytes = read_body(response, JSON_RESPONSE_LIMIT_BYTES).await?;
-        let text = String::from_utf8_lossy(&bytes).into_owned();
+        let text = String::from_utf8_lossy(&bytes);
         let body: Value = match serde_json::from_str(&text) {
             Ok(body) => body,
             Err(_) => {
@@ -1025,7 +1026,7 @@ impl AppFlowyClient {
             let message = if text.is_empty() {
                 format!("HTTP {status}")
             } else {
-                text
+                text.into_owned()
             };
             return Err(Error::api(message, Some(status), None));
         }
@@ -1134,6 +1135,26 @@ mod tests {
             );
             mock.delete_async().await;
         }
+    }
+
+    #[tokio::test]
+    async fn answer_with_bytes_that_are_not_utf8_is_still_read() {
+        use httpmock::prelude::*;
+        let server = MockServer::start_async().await;
+        server
+            .mock_async(|when, then| {
+                when.method(GET).path("/x");
+                then.status(200)
+                    .body(b"{\"code\": 0, \"data\": {\"name\": \"a\xffb\"}}");
+            })
+            .await;
+        let client = AppFlowyClient::new(None, None, server.base_url());
+
+        let data = client
+            .request(reqwest::Method::GET, "/x", None, None)
+            .await
+            .expect("the answer is read");
+        assert_eq!(data, serde_json::json!({"name": "a\u{FFFD}b"}));
     }
 
     #[tokio::test]
