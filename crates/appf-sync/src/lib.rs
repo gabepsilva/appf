@@ -151,7 +151,7 @@ pub async fn cmd_export(
     let is_root = path.unwrap_or("").trim_matches('/').is_empty();
     let workspace_tree = ctx.folder(workspace_id, FOLDER_DEPTH).await?;
     let names = view_names(&workspace_tree);
-    let node = resolve_in_tree(workspace_tree, path)?;
+    let node = resolve_in_tree(&workspace_tree, path)?;
     let has_children = node
         .get("children")
         .and_then(Value::as_array)

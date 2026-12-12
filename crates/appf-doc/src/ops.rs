@@ -7,7 +7,7 @@ use appf_core::collab_doc::COLLAB_TYPE_DOCUMENT;
 use appf_core::collab_edit::{
     decode_doc_state, fetch_collab_doc, push_web_update, COLLAB_TYPE_DATABASE_ROW,
 };
-use appf_core::ctx::{is_uuid, view_names};
+use appf_core::ctx::{is_uuid, resolve_in_tree, view_names, FOLDER_DEPTH};
 use appf_core::markdown::{parse_content_to_blocks, Block};
 use appf_core::output::str_field;
 use appf_core::render::{document_to_markdown_with_names, names_other_views};
@@ -42,15 +42,32 @@ pub fn row_document_id(row_id: &str) -> Result<String> {
     Ok(uuid::Uuid::new_v5(&row, b"document_id").to_string())
 }
 
+struct FoundDoc {
+    id: String,
+    name: Option<String>,
+    tree: Option<Value>,
+}
+
+impl FoundDoc {
+    fn by_id(id: String) -> Self {
+        Self { id, name: None, tree: None }
+    }
+}
+
 pub async fn resolve_doc(ctx: &Ctx, ws: &str, path: &str) -> Result<(String, Option<String>)> {
+    find_doc(ctx, ws, path).await.map(|found| (found.id, found.name))
+}
+
+async fn find_doc(ctx: &Ctx, ws: &str, path: &str) -> Result<FoundDoc> {
     if let Some(row) = row_id_of(path)? {
-        return Ok((row_document_id(row)?, None));
+        return Ok(FoundDoc::by_id(row_document_id(row)?));
     }
     let trimmed = path.trim_matches('/');
     if is_uuid(trimmed) {
-        return Ok((trimmed.to_string(), None));
+        return Ok(FoundDoc::by_id(trimmed.to_string()));
     }
-    let node = ctx.resolve_path(ws, Some(path)).await?;
+    let tree = ctx.folder(ws, FOLDER_DEPTH).await?;
+    let node = resolve_in_tree(&tree, Some(path))?;
     let id = str_field(&node, "view_id", "");
     if id.is_empty() {
         return Err(Error::Other(format!("'{path}' has no view id.")));
@@ -61,7 +78,7 @@ pub async fn resolve_doc(ctx: &Ctx, ws: &str, path: &str) -> Result<(String, Opt
         )));
     }
     let name = Some(str_field(&node, "name", "").to_string()).filter(|n| !n.is_empty());
-    Ok((id.to_string(), name))
+    Ok(FoundDoc { id: id.to_string(), name, tree: Some(tree) })
 }
 
 pub async fn resolve_doc_for_write(ctx: &Ctx, ws: &str, path: &str) -> Result<(String, Option<String>)> {
@@ -189,12 +206,12 @@ fn not_a_doc(id: &str, e: Error) -> Error {
 
 pub async fn get_markdown(ctx: &Ctx, path: &str) -> Result<Value> {
     let ws = ctx.workspace_id().await?;
-    let (id, name) = resolve_doc(ctx, &ws, path).await?;
+    let FoundDoc { id, name, tree } = find_doc(ctx, &ws, path).await?;
     let document = fetch_document(ctx, &ws, &id).await?;
-    let names = if names_other_views(&document) {
-        ctx.folder(&ws, 10).await.map(|tree| view_names(&tree)).unwrap_or_default()
-    } else {
-        HashMap::new()
+    let names = match tree {
+        _ if !names_other_views(&document) => HashMap::new(),
+        Some(tree) => view_names(&tree),
+        None => ctx.folder(&ws, FOLDER_DEPTH).await.map(|tree| view_names(&tree)).unwrap_or_default(),
     };
     let markdown = document_to_markdown_with_names(&document, name.as_deref(), &names);
     Ok(json!({"view_id": id, "name": name, "markdown": markdown}))

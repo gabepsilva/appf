@@ -180,7 +180,7 @@ async fn a_path_shows_the_title_and_the_names() {
     let ctx = ctx_for(&server).await;
     let out = ops::get_markdown(&ctx, "General/Notes").await.expect("markdown");
     assert_eq!(out["markdown"], format!("# Notes\n\n{NAMED}"));
-    folder.assert_calls_async(2).await;
+    folder.assert_calls_async(1).await;
 }
 
 #[tokio::test]

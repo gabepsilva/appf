@@ -268,7 +268,7 @@ impl Ctx {
 
     pub async fn resolve_path(&self, workspace_id: &str, path: Option<&str>) -> Result<Value> {
         let root = self.folder(workspace_id, FOLDER_DEPTH).await?;
-        resolve_in_tree(root, path)
+        resolve_in_tree(&root, path)
     }
 
     pub async fn resolve_view_id(&self, workspace_id: &str, path_or_id: &str) -> Result<String> {
@@ -287,7 +287,7 @@ impl Ctx {
     }
 }
 
-pub fn resolve_in_tree(root: Value, path: Option<&str>) -> Result<Value> {
+pub fn resolve_in_tree(root: &Value, path: Option<&str>) -> Result<Value> {
     let segments: Vec<&str> = path
         .unwrap_or("")
         .split('/')
@@ -295,7 +295,7 @@ pub fn resolve_in_tree(root: Value, path: Option<&str>) -> Result<Value> {
         .collect();
     if let [only] = segments.as_slice() {
         if is_uuid(only) {
-            if let Some(found) = find_view(&root, only) {
+            if let Some(found) = find_view(root, only) {
                 return Ok(found.clone());
             }
         }
@@ -305,7 +305,7 @@ pub fn resolve_in_tree(root: Value, path: Option<&str>) -> Result<Value> {
         let children = node
             .get("children")
             .and_then(Value::as_array)
-            .cloned()
+            .map(Vec::as_slice)
             .unwrap_or_default();
         let mut matches: Vec<&Value> = children
             .iter()
@@ -319,10 +319,10 @@ pub fn resolve_in_tree(root: Value, path: Option<&str>) -> Result<Value> {
                 .collect();
         }
         if matches.len() == 1 {
-            node = matches[0].clone();
+            node = matches[0];
             continue;
         }
-        let place = match str_field(&node, "name", "") {
+        let place = match str_field(node, "name", "") {
             "" => "workspace root",
             name => name,
         };
@@ -346,7 +346,7 @@ pub fn resolve_in_tree(root: Value, path: Option<&str>) -> Result<Value> {
             "No '{segment}' under {place}. Children: {available}"
         )));
     }
-    Ok(node)
+    Ok(node.clone())
 }
 
 pub fn find_view<'a>(node: &'a Value, view_id: &str) -> Option<&'a Value> {
