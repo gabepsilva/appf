@@ -617,6 +617,10 @@ fn plan_views<'a>(
                 natural
             };
             occupancy.insert(dir.clone());
+            if let Some(link) = linked_folder_below(base, &dir) {
+                warn_once(warnings, linked_folder_failure(&link));
+                continue;
+            }
             subdir = Some(dir);
         }
 
@@ -706,10 +710,57 @@ fn collect_planned_fetches(plans: &[PagePlan<'_>]) -> Vec<(String, String)> {
     docs
 }
 
+fn is_symbolic_link(path: &Path) -> bool {
+    path.symlink_metadata()
+        .is_ok_and(|metadata| metadata.file_type().is_symlink())
+}
+
+fn linked_folder_below(base: &Path, folder: &Path) -> Option<PathBuf> {
+    folder
+        .ancestors()
+        .take_while(|ancestor| *ancestor != base)
+        .filter(|ancestor| is_symbolic_link(ancestor))
+        .last()
+        .map(Path::to_path_buf)
+}
+
+fn linked_folder_failure(link: &Path) -> String {
+    format!(
+        "failed to create folder '{}': a symbolic link stands there, and export does not write \
+         through it. The pages that belong below it were not exported. Remove or rename the \
+         link, or export into a new folder.",
+        link.display()
+    )
+}
+
+fn warn_once(warnings: &mut Vec<String>, warning: String) {
+    if !warnings.contains(&warning) {
+        warnings.push(warning);
+    }
+}
+
+fn planned_folder<'p>(plan: &'p PagePlan<'_>) -> Option<&'p Path> {
+    plan.subdir
+        .as_deref()
+        .or_else(|| plan.file.as_deref().and_then(Path::parent))
+}
+
+fn write_page_file(base: &Path, file: &Path, text: &str) -> std::result::Result<(), String> {
+    if let Some(link) = file
+        .parent()
+        .and_then(|folder| linked_folder_below(base, folder))
+    {
+        return Err(linked_folder_failure(&link));
+    }
+    write_in_place_of(file, text)
+        .map_err(|e| format!("failed to write '{}': {e}", file.display()))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn execute_page_plans<'a>(
     client: &'a AppFlowyClient,
     workspace_id: &'a str,
+    base: &'a Path,
     plans: &'a [PagePlan<'a>],
     names: &'a ViewNames,
     exported: &'a mut Vec<String>,
@@ -723,6 +774,12 @@ fn execute_page_plans<'a>(
         for plan in plans {
             let view = plan.view;
             let name = view.get("name").and_then(Value::as_str).unwrap_or_default();
+            if let Some(link) =
+                planned_folder(plan).and_then(|folder| linked_folder_below(base, folder))
+            {
+                warn_once(warnings, linked_folder_failure(&link));
+                continue;
+            }
             if let Some(dir) = &plan.subdir {
                 if !dir.exists() {
                     if let Err(e) = std::fs::create_dir(dir) {
@@ -772,7 +829,7 @@ fn execute_page_plans<'a>(
                             if let (Some(Rendered { markdown: md, losses: lost }), Some(file)) =
                                 (markdown, &plan.file)
                             {
-                                match write_in_place_of(file, &md) {
+                                match write_page_file(base, file, &md) {
                                     Ok(()) => {
                                         exported.push(file.display().to_string());
                                         losses.extend(FileLosses::of(file, lost));
@@ -780,12 +837,7 @@ fn execute_page_plans<'a>(
                                             pages.insert(view_id.to_string(), record.clone());
                                         }
                                     }
-                                    Err(e) => {
-                                        warnings.push(format!(
-                                            "failed to write '{}': {e}",
-                                            file.display()
-                                        ));
-                                    }
+                                    Err(failure) => warn_once(warnings, failure),
                                 }
                             }
                         }
@@ -797,6 +849,7 @@ fn execute_page_plans<'a>(
             execute_page_plans(
                 client,
                 workspace_id,
+                base,
                 &plan.children,
                 names,
                 exported,
@@ -888,6 +941,7 @@ pub async fn export_views_to_directory_with_losses(
     execute_page_plans(
         client,
         workspace_id,
+        directory,
         &plans,
         names,
         exported,

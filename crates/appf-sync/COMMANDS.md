@@ -16,8 +16,10 @@ Writes pages as Markdown files.
   overwritten: a ` (2)` name is used instead. The file is always a new file: appf does not write
   through a symbolic link that waits at that name, and it stops with an error instead.
 - In a folder export, a page file or `.appflowy-export-manifest.json` that is a symbolic link is
-  replaced by a plain file. The file the link pointed to is left as it was. A linked folder inside
-  DEST is still followed, so export into a folder that only you can write to.
+  replaced by a plain file when it is written. The file the link pointed to is left as it was. A
+  symbolic link inside DEST that stands where a page folder belongs is not followed: that page and
+  the pages below it are not written, the link is reported as a failure, and the rest of the export
+  goes on. Remove or rename the link, or export into a new folder. DEST itself may be a link.
 
 Inline formatting (bold, italic, code, links), tables, nested lists, to-dos and math come through.
 Grids, boards, calendars and chats are skipped and reported. A page that cannot be fetched is
