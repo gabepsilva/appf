@@ -132,6 +132,7 @@ fn refused_without_a_write(doc: &Doc, field: CellField) {
     let message = err.to_string();
     assert!(matches!(err, Error::Validation(_)), "{message}");
     assert!(message.contains(NESTED), "{message}");
+    assert!(message.contains("Make this change in the AppFlowy app."), "{message}");
     assert!(message.contains(UNCHANGED), "{message}");
     assert_eq!(state_vector(doc), before);
 }
@@ -382,6 +383,8 @@ fn refused_for_its_shared_types(state: &[u8]) {
     let message = err.to_string();
     assert!(message.contains("shared types"), "{message}");
     assert!(message.contains(&MAX_SHARED_TYPES.to_string()), "{message}");
+    assert!(message.contains("split into smaller pages there"), "{message}");
+    assert!(message.contains("in the AppFlowy app"), "{message}");
 }
 
 #[test]

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use appf_core::client::path_segment;
-use appf_core::collab::{decode_document, refuse_nested_value, Document};
+use appf_core::collab::{decode_document, refuse_nested_value, Document, IN_THE_APP};
 use appf_core::collab_doc::COLLAB_TYPE_DOCUMENT;
 use appf_core::collab_edit::{
     decode_doc_state, fetch_collab_doc, push_web_update, COLLAB_TYPE_DATABASE_ROW,
@@ -23,6 +23,8 @@ pub const MULTIPART_THRESHOLD: usize = 5 * 1024 * 1024;
 pub const ROW_PREFIX: &str = "row:";
 
 const ORIGINAL_RESTORE_ID: &str = "00000000-0000-0000-0000-000000000000";
+
+const ANSWER_TOO_LARGE: &str = "The server sent more than";
 
 pub fn row_id_of(path: &str) -> Result<Option<&str>> {
     let Some(row) = path.trim().strip_prefix(ROW_PREFIX) else {
@@ -191,9 +193,30 @@ pub async fn fetch_document(ctx: &Ctx, ws: &str, id: &str) -> Result<Document> {
             &[("collab_type", COLLAB_TYPE_DOCUMENT.to_string())],
         )
         .await
-        .map_err(|e| not_a_doc(id, e))?;
+        .map_err(|e| read_as_json_instead(id, not_a_doc(id, e)))?;
     let bytes = decode_doc_state(&data)?;
-    decode_document(&bytes)
+    decode_document(&bytes).map_err(|e| read_as_json_instead(id, e))
+}
+
+fn read_as_json_instead(id: &str, e: Error) -> Error {
+    let message = e.to_string();
+    if !(message.contains(IN_THE_APP) || message.starts_with(ANSWER_TOO_LARGE)) {
+        return e;
+    }
+    let advice = format!("To read it, try `appf doc get {id} --format json`, which the server decodes.");
+    match e {
+        Error::Validation(refusal) => Error::Validation(format!("{refusal} {advice}")),
+        _ => Error::Other(format!("{message} {advice}")),
+    }
+}
+
+pub(crate) fn split_if_too_large(e: Error) -> Error {
+    let message = e.to_string();
+    if message.starts_with(ANSWER_TOO_LARGE) {
+        Error::Other(format!("{message} Split the page into smaller pages {IN_THE_APP}."))
+    } else {
+        e
+    }
 }
 
 fn not_a_doc(id: &str, e: Error) -> Error {
@@ -201,7 +224,7 @@ fn not_a_doc(id: &str, e: Error) -> Error {
         Some(404) => Error::Other(format!(
             "No document with id {id}. Check the path with `appf ls`, or that it is a page and not a database. ({e})"
         )),
-        _ => e,
+        _ => split_if_too_large(e),
     }
 }
 

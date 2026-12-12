@@ -4,6 +4,7 @@ use appf_core::collab::{decode_document, Document};
 use appf_core::delta::DeltaOp;
 use appf_core::{AppFlowyClient, Ctx};
 use appf_doc::modify::{self, set_block_text};
+use appf_doc::ops;
 use httpmock::prelude::*;
 use serde_json::{json, Map as JsonMap, Value};
 use yrs::types::text::TextPrelim;
@@ -240,8 +241,51 @@ fn a_block_without_text_is_refused_and_the_message_says_so() {
     let doc = sample_doc();
     let message = refused(&doc, "pic", Some("caption"), None);
     assert!(message.contains("image block; it has no text to change"), "{message}");
+    assert!(message.contains("`appf doc rm-block <PATH> pic`, then `appf doc add <PATH> <KIND>`"), "{message}");
     let message = refused(&doc, "page", Some("title"), None);
     assert!(message.contains("page block; it has no text to change"), "{message}");
+    assert!(message.contains("`appf page rename <PATH> <NEW_NAME>`"), "{message}");
+    assert!(message.contains("`appf db row set`"), "{message}");
+}
+
+#[test]
+fn the_next_step_for_a_block_without_text_depends_on_its_type() {
+    let doc = sample_doc();
+    for (ty, want) in [
+        ("simple_table", "take the id of one from `appf doc blocks <PATH> --all`"),
+        ("simple_table_cell", "take the id of one from `appf doc blocks <PATH> --all`"),
+        ("simple_columns", "take the id of one from `appf doc blocks <PATH> --all`"),
+        ("sub_page", "To rename the page it shows, use `appf page rename <PATH> <NEW_NAME>`"),
+        ("grid", "To rename the database it shows, do it in the AppFlowy app."),
+        ("divider", "`appf doc rm-block <PATH> pic`"),
+    ] {
+        let block = block_ref(&doc, "pic");
+        block.insert(&mut doc.transact_mut(), "ty", ty);
+        let message = refused(&doc, "pic", Some("x"), None);
+        assert!(message.contains(want), "{ty}: {message}");
+        assert!(message.ends_with("Nothing was changed."), "{ty}: {message}");
+    }
+}
+
+#[test]
+fn a_block_id_that_starts_with_a_hyphen_is_suggested_after_two_hyphens() {
+    let doc = sample_doc();
+    {
+        let root = doc.get_or_insert_map("data");
+        let mut txn = doc.transact_mut();
+        let Some(Out::YMap(document)) = root.get(&txn, "document") else { panic!("document") };
+        let Some(Out::YMap(blocks)) = document.get(&txn, "blocks") else { panic!("blocks") };
+        blocks.insert(&mut txn, "-pic", block("-pic", "image", "page", "{}", None));
+    }
+    let message = set_block_text(&doc, "-pic", Some("x"), None).unwrap_err().to_string();
+    assert!(message.contains("`appf doc rm-block <PATH> -- -pic`"), "{message}");
+}
+
+#[test]
+fn br_makes_a_line_break_inside_one_block() {
+    let doc = sample_doc();
+    set_block_text(&doc, "para", Some("one<br>two"), None).unwrap();
+    assert_eq!(decoded(&doc).text_map["t-para"], vec![DeltaOp::plain("one\ntwo")]);
 }
 
 #[test]
@@ -257,6 +301,8 @@ fn several_lines_are_refused_outside_a_code_block() {
     let doc = sample_doc();
     let message = refused(&doc, "para", Some("one\ntwo"), None);
     assert!(message.contains("more than one line"), "{message}");
+    assert!(message.contains("Write <br> for a line break"), "{message}");
+    assert!(message.contains("`appf doc append <PATH>`"), "{message}");
 }
 
 #[test]
@@ -393,4 +439,52 @@ async fn a_refused_set_text_sends_no_update() {
     let err = modify::set_text(&ctx, DOC, "pic", Some("x"), None).await.unwrap_err();
     assert!(err.to_string().contains("it has no text to change"), "{err}");
     assert!(bodies.lock().unwrap().is_empty());
+}
+
+const READ_AS_JSON: &str = "To read it, try `appf doc get 22222222-2222-2222-2222-222222222222 --format json`";
+const SPLIT: &str = "Split the page into smaller pages in the AppFlowy app.";
+
+#[tokio::test]
+async fn a_document_appf_will_not_decode_can_still_be_read_as_json() {
+    let server = MockServer::start_async().await;
+    let doc = sample_doc();
+    let mut value = Any::Null;
+    for _ in 0..200 {
+        value = Any::Array(Arc::from(vec![value]));
+    }
+    let root = doc.get_or_insert_map("data");
+    root.insert(&mut doc.transact_mut(), "deep", value);
+    mock_collab_get(&server, &doc).await;
+    let ctx = ctx_for(&server).await;
+    let message = ops::blocks(&ctx, DOC).await.unwrap_err().to_string();
+    assert!(message.contains("Open and edit it in the AppFlowy app."), "{message}");
+    assert!(message.contains(READ_AS_JSON), "{message}");
+}
+
+#[tokio::test]
+async fn an_answer_too_large_to_read_says_to_split_the_page() {
+    let server = MockServer::start_async().await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path(format!("/api/workspace/v1/{WS}/collab/{DOC}"));
+            then.status(200).body(vec![b' '; 64 * 1024 * 1024 + 1]);
+        })
+        .await;
+    let ctx = ctx_for(&server).await;
+    let message = ops::blocks(&ctx, DOC).await.unwrap_err().to_string();
+    assert!(message.contains("more than 64 MB in one answer"), "{message}");
+    assert!(message.contains(SPLIT), "{message}");
+    assert!(message.contains(READ_AS_JSON), "{message}");
+    let message = modify::set_text(&ctx, DOC, "para", Some("x"), None).await.unwrap_err().to_string();
+    assert!(message.contains(SPLIT), "{message}");
+    assert!(!message.contains("--format json"), "{message}");
+}
+
+#[tokio::test]
+async fn a_collab_that_is_no_document_gets_no_advice_to_read_it_as_json() {
+    let server = MockServer::start_async().await;
+    mock_collab_get(&server, &Doc::new()).await;
+    let ctx = ctx_for(&server).await;
+    let message = ops::blocks(&ctx, DOC).await.unwrap_err().to_string();
+    assert!(!message.contains("--format json"), "{message}");
 }

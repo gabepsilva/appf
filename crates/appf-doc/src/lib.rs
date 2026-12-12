@@ -60,7 +60,10 @@ pub enum DocCmd {
         #[arg(long, help = "Name shown for the video. Default: the file name")]
         name: Option<String>,
     },
-    #[command(about = "Put an image block into a document, from a link or an uploaded file")]
+    #[command(
+        about = "Put an image block into a document, from a link or an uploaded file",
+        after_help = "appf does not download the file behind --url, so such an image fills the text width. To show it at its own width, use --file with a PNG, JPEG, GIF or WebP file, or resize it in the app."
+    )]
     Image {
         #[arg(help = "Space/Page path or document id")]
         path: String,

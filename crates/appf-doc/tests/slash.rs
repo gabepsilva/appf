@@ -495,6 +495,9 @@ fn wrong_arguments_are_refused_with_what_to_do() {
     let mut a = args(Kind::Table);
     a.rows = Some(0);
     cases.push((a, "--rows 1 to 100"));
+    let mut a = args(Kind::Table);
+    a.cols = Some(51);
+    cases.push((a, "add it with `appf doc append <PATH>`"));
     cases.push((args(Kind::PageLink), "needs --page PATH"));
     cases.push((args(Kind::InlineMath), "needs --formula"));
     let mut a = args(Kind::Date);

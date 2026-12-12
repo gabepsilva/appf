@@ -426,7 +426,7 @@ pub fn table_from_markdown(markdown: &str) -> Result<BlockSpec> {
     let cols = table.children.first().map_or(0, |row| row.children.len());
     if table.children.len() > TABLE_MAX_ROWS || cols > TABLE_MAX_COLS {
         return Err(Error::Validation(format!(
-            "The table has {} rows and {cols} columns. `table` takes up to {TABLE_MAX_ROWS} rows and {TABLE_MAX_COLS} columns.",
+            "The table has {} rows and {cols} columns. `table` takes up to {TABLE_MAX_ROWS} rows and {TABLE_MAX_COLS} columns. Split it into smaller tables, or add it with `appf doc append <PATH>`, which has no such limit.",
             table.children.len()
         )));
     }
@@ -842,7 +842,7 @@ fn not_a_doc(id: &str, e: Error) -> Error {
         Some(404) => Error::Other(format!(
             "No document with id {id}. Check the path with `appf ls`, or that it is a page and not a database. ({e})"
         )),
-        _ => e,
+        _ => ops::split_if_too_large(e),
     }
 }
 
@@ -971,9 +971,14 @@ impl AddArgs {
             Kind::Columns => {
                 let count = self.column_count();
                 if !(2..=4).contains(&count) {
-                    return Err(Error::Validation(
-                        "`columns` takes --count 2, 3 or 4 (the same as --cols 2, 3 or 4), as the apps' menu does.".into(),
-                    ));
+                    let instead = if count > 4 {
+                        "For more side by side, use `appf doc add <PATH> table --rows 1 --cols N`."
+                    } else {
+                        "For a single column, use `appf doc add <PATH> text`."
+                    };
+                    return Err(Error::Validation(format!(
+                        "`columns` takes --count 2, 3 or 4 (the same as --cols 2, 3 or 4), as the apps' menu does. {instead}"
+                    )));
                 }
                 if self.column_text.len() > count as usize {
                     return Err(Error::Validation(format!(
@@ -996,9 +1001,14 @@ impl AddArgs {
                 }
                 let (rows, cols) = (self.rows.unwrap_or(2), self.cols.unwrap_or(2));
                 if !(1..=100).contains(&rows) || !(1..=50).contains(&cols) {
-                    return Err(Error::Validation(
-                        "`table` takes --rows 1 to 100 and --cols 1 to 50.".into(),
-                    ));
+                    let instead = if rows > 100 || cols > 50 {
+                        " For a larger table, make several, or write it as a Markdown table and add it with `appf doc append <PATH>`."
+                    } else {
+                        ""
+                    };
+                    return Err(Error::Validation(format!(
+                        "`table` takes --rows 1 to 100 and --cols 1 to 50.{instead}"
+                    )));
                 }
             }
             Kind::PageLink => {

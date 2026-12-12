@@ -328,6 +328,7 @@ fn the_page_block_is_refused() {
     let doc = sample_doc();
     let message = refused(&doc, "page", Place::Bottom);
     assert!(message.contains("is the page itself; it cannot be moved"), "{message}");
+    assert!(message.contains("`appf page move <PATH> <NEW_PARENT_PATH>`"), "{message}");
 }
 
 #[test]
@@ -342,6 +343,7 @@ fn a_move_into_itself_or_into_a_block_inside_it_is_refused() {
     ] {
         let message = refused(&doc, "fruit", place);
         assert!(message.contains("cannot move into itself or into a block inside it"), "{message}");
+        assert!(message.contains("`appf doc blocks <PATH> --all`"), "{message}");
     }
 }
 
@@ -370,10 +372,12 @@ fn a_target_that_holds_no_blocks_is_refused() {
     let doc = sample_doc();
     let message = refused(&doc, "p1", Place::Into("head".into()));
     assert!(message.contains("is a heading block; blocks do not go inside it"), "{message}");
+    assert!(message.contains("Use `--before head` or `--after head` instead."), "{message}");
     let message = refused(&doc, "p1", Place::Into("pic".into()));
     assert!(message.contains("is a image block; blocks do not go inside it"), "{message}");
     let message = refused(&doc, "p1", Place::Before("col".into()));
     assert!(message.contains("sits inside a simple_columns block"), "{message}");
+    assert!(message.contains("Use `--before cols` or `--after cols` instead."), "{message}");
 }
 
 #[test]
@@ -381,8 +385,10 @@ fn fixed_parts_and_the_only_block_of_a_column_are_refused() {
     let doc = sample_doc();
     let message = refused(&doc, "col", Place::Top);
     assert!(message.contains("a fixed part of a table or of columns"), "{message}");
+    assert!(message.contains("`appf doc move-block <PATH> cols`"), "{message}");
     let message = refused(&doc, "only", Place::Top);
     assert!(message.contains("the only block of its column"), "{message}");
+    assert!(message.contains("`appf doc move-block <PATH> <OTHER_ID> --into col`"), "{message}");
     let moved = move_block(&doc, "p1", &Place::Into("col".into())).unwrap();
     assert_eq!((moved.parent.as_str(), moved.index), ("col", 1));
     move_block(&doc, "only", &Place::Top).unwrap();
