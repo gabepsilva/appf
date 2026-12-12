@@ -3,8 +3,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use appf_core::collab::refuse_nested_value;
-use appf_core::collab_doc::COLLAB_TYPE_DOCUMENT;
-use appf_core::collab_edit::{fetch_collab_doc, push_web_update};
 use appf_core::delta::DeltaOp;
 use appf_core::markdown::{parse_content_to_blocks, parse_rich_text, Block};
 use appf_core::ctx::is_uuid;
@@ -16,11 +14,11 @@ use serde_json::{json, Map as JsonMap, Value};
 use yrs::types::text::TextPrelim;
 use yrs::types::{Attrs, Delta};
 use yrs::{
-    Any, Array, ArrayPrelim, ArrayRef, Doc, In, Map, MapPrelim, MapRef, Out, ReadTxn, Text,
-    Transact, TransactionMut,
+    Any, Array, ArrayPrelim, Doc, In, Map, MapPrelim, MapRef, Out, ReadTxn, Text, Transact,
+    TransactionMut,
 };
 
-use crate::edit;
+use crate::edit::{self, map_str, parts, Parts};
 use crate::ops::{self, Source};
 
 pub const INLINE_CHAR: &str = "$";
@@ -554,64 +552,6 @@ pub fn date_value(input: Option<&str>, today: (i64, i64, i64)) -> Result<(String
     Ok((format!("{date}T{hour}:{minute}:{second}.000{zone}"), true))
 }
 
-struct Parts {
-    page_id: String,
-    blocks: MapRef,
-    meta: MapRef,
-    children_map: MapRef,
-    text_map: Option<MapRef>,
-    root: ArrayRef,
-}
-
-fn ymap(out: Option<Out>, what: &str) -> Result<MapRef> {
-    match out {
-        Some(Out::YMap(map)) => Ok(map),
-        _ => Err(Error::Other(format!(
-            "The document has no {what} map. Is this a document page?"
-        ))),
-    }
-}
-
-fn map_str(map: &MapRef, txn: &impl ReadTxn, key: &str) -> Option<String> {
-    match map.get(txn, key) {
-        Some(Out::Any(Any::String(s))) => Some(s.to_string()),
-        _ => None,
-    }
-}
-
-fn parts(doc: &Doc) -> Result<Parts> {
-    let data = doc.get_or_insert_map("data");
-    let txn = doc.transact();
-    let document = ymap(data.get(&txn, "document"), "data/document")?;
-    let page_id = map_str(&document, &txn, "page_id")
-        .ok_or_else(|| Error::Other("The document has no page_id.".into()))?;
-    let blocks = ymap(document.get(&txn, "blocks"), "blocks")?;
-    let meta = ymap(document.get(&txn, "meta"), "meta")?;
-    let children_map = ymap(meta.get(&txn, "children_map"), "meta/children_map")?;
-    let text_map = match meta.get(&txn, "text_map") {
-        Some(Out::YMap(map)) => Some(map),
-        _ => None,
-    };
-    let page = ymap(blocks.get(&txn, &page_id), "page block")?;
-    let root_key = map_str(&page, &txn, "children").unwrap_or_else(|| page_id.clone());
-    let root = match children_map.get(&txn, &root_key) {
-        Some(Out::YArray(array)) => array,
-        _ => {
-            return Err(Error::Other(format!(
-                "The page block's child list {root_key} is missing."
-            )))
-        }
-    };
-    Ok(Parts {
-        page_id,
-        blocks,
-        meta,
-        children_map,
-        text_map,
-        root,
-    })
-}
-
 fn json_to_any(value: &Value) -> Result<Any> {
     Ok(match value {
         Value::Null => Any::Null,
@@ -822,15 +762,19 @@ pub fn drop_blank_start(doc: &Doc, blank: Option<&str>, at: u32) -> Result<u32> 
     }
 }
 
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
+pub(crate) fn insert_in_place_of_blank_start(
+    doc: &Doc,
+    spec: &BlockSpec,
+    index: Option<u32>,
+) -> Result<(String, u32, Option<String>)> {
+    let blank = blank_start(doc)?;
+    let (block_id, at) = insert_tree(doc, spec, index)?;
+    let at = drop_blank_start(doc, blank.as_deref(), at)?;
+    Ok((block_id, at, blank))
 }
 
 fn local_today() -> (i64, i64, i64) {
-    let secs = now_ms() / 1000;
+    let secs = ops::now_ms() / 1000;
     #[cfg(unix)]
     {
         let time = secs as libc::time_t;
@@ -849,16 +793,7 @@ fn local_today() -> (i64, i64, i64) {
     utc_date(secs)
 }
 
-fn not_a_doc(id: &str, e: Error) -> Error {
-    match e.status() {
-        Some(404) => Error::Other(format!(
-            "No document with id {id}. Check the path with `appf ls`, or that it is a page and not a database. ({e})"
-        )),
-        _ => ops::split_if_too_large(e),
-    }
-}
-
-fn check_link(url: &str) -> Result<()> {
+pub(crate) fn check_link(url: &str) -> Result<()> {
     if url.starts_with("http://") || url.starts_with("https://") {
         Ok(())
     } else {
@@ -868,23 +803,12 @@ fn check_link(url: &str) -> Result<()> {
     }
 }
 
-fn check_file(file: &Path) -> Result<()> {
+pub(crate) fn check_file(file: &Path) -> Result<()> {
     if file.is_file() {
         Ok(())
     } else {
         Err(Error::Validation(format!("No file at {}.", file.display())))
     }
-}
-
-fn last_part(text: &str) -> String {
-    text.split(['?', '#'])
-        .next()
-        .unwrap_or_default()
-        .trim_end_matches('/')
-        .rsplit('/')
-        .next()
-        .unwrap_or_default()
-        .to_string()
 }
 
 impl AddArgs {
@@ -1136,16 +1060,12 @@ async fn build(ctx: &Ctx, ws: &str, doc_id: &str, args: &AddArgs) -> Result<(Blo
         Kind::Math => math_spec(args.formula.as_deref().unwrap_or(text)),
         Kind::File => {
             let source = args.one_source()?;
-            let (url, uploaded, fallback) = match source {
-                Source::Url(url) => (url.to_string(), false, last_part(url)),
-                Source::File(file) => {
-                    let (url, _) = ops::upload(ctx, ws, doc_id, file).await?;
-                    let name = file.file_name().map(|n| n.to_string_lossy().into_owned());
-                    (url, true, name.unwrap_or_default())
-                }
+            let (url, uploaded) = match source {
+                Source::Url(url) => (url.to_string(), false),
+                Source::File(file) => (ops::upload(ctx, ws, doc_id, file).await?.0, true),
             };
-            let name = args.name.clone().unwrap_or(fallback);
-            file_spec(&url, &name, uploaded, now_ms())
+            let name = args.name.clone().unwrap_or_else(|| ops::file_name(&source));
+            file_spec(&url, &name, uploaded, ops::now_ms())
         }
         Kind::Bookmark | Kind::Embed => {
             let url = args.url.first().map(String::as_str).unwrap_or_default();
@@ -1273,29 +1193,20 @@ pub async fn add(ctx: &Ctx, args: &AddArgs) -> Result<Value> {
             args.kind.name()
         )));
     }
-    let ws = ctx.workspace_id().await?;
-    let (id, _) = ops::resolve_doc_for_write(ctx, &ws, &args.path).await?;
-    let doc = fetch_collab_doc(&ctx.client, &ws, &id, COLLAB_TYPE_DOCUMENT)
-        .await
-        .map_err(|e| not_a_doc(&id, e))?;
-    let (spec, made) = build(ctx, &ws, &id, args).await?;
-    let before = doc.transact().state_vector();
-    let blank = blank_start(&doc)?;
-    let (block_id, at) = insert_tree(&doc, &spec, args.index)?;
-    let at = drop_blank_start(&doc, blank.as_deref(), at)?;
-    let bytes = push_web_update(&ctx.client, &ws, &id, COLLAB_TYPE_DOCUMENT, &doc, &before)
-        .await
-        .map_err(|e| match &made.view_id {
-            Some(view) => Error::Other(format!(
-                "The {} {view} was created, but its block was not added to the document: {e}. {}, then run this again.",
-                if args.kind.database().is_some() { "view" } else { "page" },
-                how_to_remove(args.kind, view)
-            )),
-            None => e,
-        })?;
-    ops::mark_row_body_filled(ctx, &ws, &args.path).await?;
+    let open = ops::OpenDoc::for_new_blocks(ctx, &args.path).await?;
+    let (spec, made) = build(ctx, &open.ws, &open.id, args).await?;
+    let (block_id, at, blank) = insert_in_place_of_blank_start(&open.doc, &spec, args.index)?;
+    let bytes = open.push(ctx).await.map_err(|e| match &made.view_id {
+        Some(view) => Error::Other(format!(
+            "The {} {view} was created, but its block was not added to the document: {e}. {}, then run this again.",
+            if args.kind.database().is_some() { "view" } else { "page" },
+            how_to_remove(args.kind, view)
+        )),
+        None => e,
+    })?;
+    ops::mark_row_body_filled(ctx, &open.ws, &args.path).await?;
     let mut out = json!({
-        "view_id": id, "block_id": block_id, "type": spec.ty, "kind": args.kind.name(),
+        "view_id": open.id, "block_id": block_id, "type": spec.ty, "kind": args.kind.name(),
         "index": at, "data": spec.data, "update_bytes": bytes,
     });
     if let Some(map) = out.as_object_mut() {

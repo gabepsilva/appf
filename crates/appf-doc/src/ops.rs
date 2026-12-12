@@ -14,10 +14,10 @@ use appf_core::output::str_field;
 use appf_core::render::{document_to_markdown_with_names, names_other_views};
 use appf_core::{Ctx, Error, Method, Result};
 use serde_json::{json, Value};
-use yrs::{Any, In, Map, MapPrelim, MapRef, Out, ReadTxn, Transact};
+use yrs::{Any, Doc, In, Map, MapPrelim, MapRef, Out, ReadTxn, StateVector, Transact};
 
 use crate::edit;
-use crate::slash::BlankState;
+use crate::slash::{check_file, check_link, insert_in_place_of_blank_start, BlankState, BlockSpec};
 
 pub const MULTIPART_THRESHOLD: usize = 5 * 1024 * 1024;
 
@@ -239,6 +239,40 @@ fn not_a_doc(id: &str, e: Error) -> Error {
             "No document with id {id}. Check the path with `appf ls`, or that it is a page and not a database. ({e})"
         )),
         _ => split_if_too_large(e),
+    }
+}
+
+pub(crate) struct OpenDoc {
+    pub(crate) ws: String,
+    pub(crate) id: String,
+    pub(crate) doc: Doc,
+    before: StateVector,
+}
+
+impl OpenDoc {
+    pub(crate) async fn existing(ctx: &Ctx, path: &str) -> Result<Self> {
+        let ws = ctx.workspace_id().await?;
+        let (id, _) = resolve_doc(ctx, &ws, path).await?;
+        Self::fetch(ctx, ws, id).await
+    }
+
+    pub(crate) async fn for_new_blocks(ctx: &Ctx, path: &str) -> Result<Self> {
+        let ws = ctx.workspace_id().await?;
+        let (id, _) = resolve_doc_for_write(ctx, &ws, path).await?;
+        Self::fetch(ctx, ws, id).await
+    }
+
+    async fn fetch(ctx: &Ctx, ws: String, id: String) -> Result<Self> {
+        let doc = fetch_collab_doc(&ctx.client, &ws, &id, COLLAB_TYPE_DOCUMENT)
+            .await
+            .map_err(|e| not_a_doc(&id, e))?;
+        let before = doc.transact().state_vector();
+        Ok(Self { ws, id, doc, before })
+    }
+
+    pub(crate) async fn push(&self, ctx: &Ctx) -> Result<usize> {
+        let (ws, id) = (&self.ws, &self.id);
+        push_web_update(&ctx.client, ws, id, COLLAB_TYPE_DOCUMENT, &self.doc, &self.before).await
     }
 }
 
@@ -502,7 +536,7 @@ pub async fn upload(ctx: &Ctx, ws: &str, doc_id: &str, file: &Path) -> Result<(S
     ))
 }
 
-fn file_name(source: &Source<'_>) -> String {
+pub(crate) fn file_name(source: &Source<'_>) -> String {
     match source {
         Source::File(p) => p
             .file_name()
@@ -520,7 +554,7 @@ fn file_name(source: &Source<'_>) -> String {
     }
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
@@ -638,45 +672,31 @@ pub async fn insert_media(
     name: Option<&str>,
     index: Option<u32>,
 ) -> Result<Value> {
-    if let Source::Url(u) = source {
-        if !(u.starts_with("http://") || u.starts_with("https://")) {
-            return Err(Error::Validation(format!(
-                "'{u}' is not an http(s) link. Use --file for a local file."
-            )));
-        }
+    match source {
+        Source::Url(url) => check_link(url)?,
+        Source::File(file) => check_file(file)?,
     }
-    if let Source::File(f) = source {
-        if !f.is_file() {
-            return Err(Error::Validation(format!("No file at {}.", f.display())));
-        }
-    }
-    let ws = ctx.workspace_id().await?;
-    let (id, _) = resolve_doc_for_write(ctx, &ws, path).await?;
-    let doc = fetch_collab_doc(&ctx.client, &ws, &id, COLLAB_TYPE_DOCUMENT)
-        .await
-        .map_err(|e| not_a_doc(&id, e))?;
-    let (url, size) = match source {
-        Source::Url(u) => (u.to_string(), None),
-        Source::File(f) => {
-            let (url, size) = upload(ctx, &ws, &id, f).await?;
-            (url, Some(size))
-        }
-    };
+    let open = OpenDoc::for_new_blocks(ctx, path).await?;
     let name = name.map(str::to_string).unwrap_or_else(|| file_name(&source));
-    let data = match (ty, source) {
-        ("video", _) => video_data(&url, &name, size),
-        (_, Source::File(file)) => uploaded_image_data(&url, file),
-        (_, Source::Url(_)) => image_data(&url, false),
+    let data = match source {
+        Source::Url(url) if ty == "video" => video_data(url, &name, None),
+        Source::Url(url) => image_data(url, false),
+        Source::File(file) => {
+            let (url, size) = upload(ctx, &open.ws, &open.id, file).await?;
+            if ty == "video" {
+                video_data(&url, &name, Some(size))
+            } else {
+                uploaded_image_data(&url, file)
+            }
+        }
     };
-    let before = doc.transact().state_vector();
-    let blank = crate::slash::blank_start(&doc)?;
-    let (block_id, at) = edit::insert_media_block(&doc, ty, &data, index)?;
-    let at = crate::slash::drop_blank_start(&doc, blank.as_deref(), at)?;
-    let bytes = push_web_update(&ctx.client, &ws, &id, COLLAB_TYPE_DOCUMENT, &doc, &before).await?;
-    mark_row_body_filled(ctx, &ws, path).await?;
+    let spec = BlockSpec::bare(ty, data);
+    let (block_id, at, blank) = insert_in_place_of_blank_start(&open.doc, &spec, index)?;
+    let bytes = open.push(ctx).await?;
+    mark_row_body_filled(ctx, &open.ws, path).await?;
     let mut out = json!({
-        "view_id": id, "block_id": block_id, "type": ty, "index": at,
-        "data": data, "update_bytes": bytes,
+        "view_id": open.id, "block_id": block_id, "type": ty, "index": at,
+        "data": spec.data, "update_bytes": bytes,
     });
     if let (Some(blank), Some(map)) = (blank, out.as_object_mut()) {
         map.insert("replaced_empty_paragraph".into(), json!(blank));
@@ -685,13 +705,8 @@ pub async fn insert_media(
 }
 
 pub async fn remove(ctx: &Ctx, path: &str, ids: &[String]) -> Result<Value> {
-    let ws = ctx.workspace_id().await?;
-    let (id, _) = resolve_doc(ctx, &ws, path).await?;
-    let doc = fetch_collab_doc(&ctx.client, &ws, &id, COLLAB_TYPE_DOCUMENT)
-        .await
-        .map_err(|e| not_a_doc(&id, e))?;
-    let before = doc.transact().state_vector();
-    let removed = edit::remove_blocks(&doc, ids)?;
-    let bytes = push_web_update(&ctx.client, &ws, &id, COLLAB_TYPE_DOCUMENT, &doc, &before).await?;
-    Ok(json!({"view_id": id, "removed": removed, "update_bytes": bytes}))
+    let open = OpenDoc::existing(ctx, path).await?;
+    let removed = edit::remove_blocks(&open.doc, ids)?;
+    let bytes = open.push(ctx).await?;
+    Ok(json!({"view_id": open.id, "removed": removed, "update_bytes": bytes}))
 }

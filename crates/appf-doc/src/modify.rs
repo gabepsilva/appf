@@ -2,8 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::IsTerminal as _;
 
 use appf_core::collab::refuse_nested_value;
-use appf_core::collab_doc::{replace_block_text, COLLAB_TYPE_DOCUMENT};
-use appf_core::collab_edit::{fetch_collab_doc, push_web_update};
+use appf_core::collab_doc::replace_block_text;
 use appf_core::delta::DeltaOp;
 use appf_core::markdown::parse_rich_text;
 use appf_core::output::{print_json, print_table, term_safe_line};
@@ -655,15 +654,6 @@ pub fn move_block(doc: &Doc, id: &str, place: &Place) -> Result<Moved> {
     })
 }
 
-fn not_a_doc(id: &str, e: Error) -> Error {
-    match e.status() {
-        Some(404) => Error::Other(format!(
-            "No document with id {id}. Check the path with `appf ls`, or that it is a page and not a database. ({e})"
-        )),
-        _ => ops::split_if_too_large(e),
-    }
-}
-
 pub async fn set_text(
     ctx: &Ctx,
     path: &str,
@@ -672,46 +662,32 @@ pub async fn set_text(
     checked: Option<bool>,
     replace_all: bool,
 ) -> Result<Value> {
-    let ws = ctx.workspace_id().await?;
-    let (id, _) = ops::resolve_doc(ctx, &ws, path).await?;
-    let doc = fetch_collab_doc(&ctx.client, &ws, &id, COLLAB_TYPE_DOCUMENT)
-        .await
-        .map_err(|e| not_a_doc(&id, e))?;
-    let before = doc.transact().state_vector();
+    let open = ops::OpenDoc::existing(ctx, path).await?;
     if text.is_some() && !replace_all {
-        refuse_to_drop_inline_objects(&doc, block_id)?;
+        refuse_to_drop_inline_objects(&open.doc, block_id)?;
     }
-    let change = set_block_text(&doc, block_id, text, checked)?;
-    let bytes = push_web_update(&ctx.client, &ws, &id, COLLAB_TYPE_DOCUMENT, &doc, &before).await?;
+    let change = set_block_text(&open.doc, block_id, text, checked)?;
+    let bytes = open.push(ctx).await?;
     if text.is_some_and(|t| !t.is_empty()) {
-        ops::mark_row_body_filled(ctx, &ws, path).await?;
+        ops::mark_row_body_filled(ctx, &open.ws, path).await?;
     }
     Ok(json!({
-        "view_id": id, "block_id": block_id, "type": change.ty,
+        "view_id": open.id, "block_id": block_id, "type": change.ty,
         "text_changed": text.is_some(), "checked": change.checked, "update_bytes": bytes,
     }))
 }
 
 pub async fn move_to(ctx: &Ctx, path: &str, block_id: &str, place: &Place) -> Result<Value> {
-    let ws = ctx.workspace_id().await?;
-    let (id, _) = ops::resolve_doc(ctx, &ws, path).await?;
-    let doc = fetch_collab_doc(&ctx.client, &ws, &id, COLLAB_TYPE_DOCUMENT)
-        .await
-        .map_err(|e| not_a_doc(&id, e))?;
-    let before = doc.transact().state_vector();
-    let moved = move_block(&doc, block_id, place)?;
-    let bytes = if moved.changed {
-        push_web_update(&ctx.client, &ws, &id, COLLAB_TYPE_DOCUMENT, &doc, &before).await?
-    } else {
-        0
-    };
+    let open = ops::OpenDoc::existing(ctx, path).await?;
+    let moved = move_block(&open.doc, block_id, place)?;
+    let bytes = if moved.changed { open.push(ctx).await? } else { 0 };
     let ids: serde_json::Map<String, Value> = moved
         .ids
         .into_iter()
         .map(|(old, new)| (old, Value::String(new)))
         .collect();
     Ok(json!({
-        "view_id": id, "moved": moved.changed, "old_block_id": block_id,
+        "view_id": open.id, "moved": moved.changed, "old_block_id": block_id,
         "block_id": moved.block_id, "parent": moved.parent, "index": moved.index,
         "ids": ids, "update_bytes": bytes,
     }))
