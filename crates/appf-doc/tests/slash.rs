@@ -863,8 +863,8 @@ async fn a_view_whose_block_is_refused_is_named_with_the_way_to_remove_it() {
     }
 }
 
-async fn mock_folder_with_database(server: &MockServer) {
-    server
+async fn mock_folder_with_database(server: &MockServer) -> httpmock::Mock<'_> {
+    let folder = server
         .mock_async(|when, then| {
             when.method(GET).path(format!("/api/workspace/{WS}/folder"));
             then.status(200).json_body(ok(json!({
@@ -886,6 +886,91 @@ async fn mock_folder_with_database(server: &MockServer) {
             ])));
         })
         .await;
+    folder
+}
+
+#[tokio::test]
+async fn a_link_to_a_page_by_path_in_a_document_by_path_reads_the_folder_once() {
+    let server = MockServer::start_async().await;
+    let folder = mock_folder_with_database(&server).await;
+    let original = sample_doc(true);
+    mock_collab_get(&server, &original).await;
+    let bodies = mock_web_update(&server).await;
+    let ctx = ctx_for(&server).await;
+    let mut a = AddArgs::new("General/Notes", Kind::PageLink);
+    a.page = Some("General/Tasks".into());
+    let out = slash::add(&ctx, &a).await.expect("doc add");
+    folder.assert_calls_async(1).await;
+    let bodies = bodies.lock().unwrap().clone();
+    assert_eq!(bodies.len(), 1);
+    let after = decoded(&apply_pushed(&original, &bodies[0]));
+    assert_eq!(
+        after.text_map[out["block_id"].as_str().expect("block_id")],
+        vec![DeltaOp::with_attributes("$", attrs(json!({"mention": {"type": "page", "page_id": OTHER}})))]
+    );
+}
+
+#[tokio::test]
+async fn a_linked_database_by_path_in_a_document_by_path_reads_the_folder_once() {
+    let server = MockServer::start_async().await;
+    let folder = mock_folder_with_database(&server).await;
+    let create = server
+        .mock_async(|when, then| {
+            when.method(POST)
+                .path(format!("/api/workspace/{WS}/page-view/{DOC}/database-view"))
+                .json_body(json!({
+                    "parent_view_id": DOC, "database_id": DATABASE, "layout": 1,
+                    "name": "View of Tasks", "embedded": true,
+                }));
+            then.status(200).json_body(ok(json!({"view_id": NEW_VIEW})));
+        })
+        .await;
+    mock_collab_get(&server, &sample_doc(true)).await;
+    let bodies = mock_web_update(&server).await;
+    let ctx = ctx_for(&server).await;
+    let mut a = AddArgs::new("General/Notes", Kind::LinkedGrid);
+    a.db = Some("General/Tasks".into());
+    let out = slash::add(&ctx, &a).await.expect("doc add");
+    folder.assert_calls_async(1).await;
+    create.assert_async().await;
+    assert_eq!(out["database_id"], DATABASE);
+    assert_eq!(bodies.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn security_a_link_to_a_page_whose_view_id_would_leave_its_path_segment_is_refused_and_nothing_is_pushed() {
+    for (hostile, refusal) in [
+        ("../../admin", "cannot go into a request path"),
+        ("a/b", "cannot go into a request path"),
+        ("a?x=1", "cannot go into a request path"),
+        ("%2e%2e", "cannot go into a request path"),
+        ("", "'General/Elsewhere' has no view id"),
+    ] {
+        let server = MockServer::start_async().await;
+        server
+            .mock_async(|when, then| {
+                when.method(GET).path(format!("/api/workspace/{WS}/folder"));
+                then.status(200).json_body(ok(json!({
+                    "view_id": WS, "name": "Workspace", "children": [{
+                        "view_id": "66666666-6666-6666-6666-666666666666", "name": "General", "children": [
+                            {"view_id": DOC, "name": "Notes", "layout": 0, "children": []},
+                            {"view_id": hostile, "name": "Elsewhere", "layout": 0, "children": []},
+                        ],
+                    }],
+                })));
+            })
+            .await;
+        mock_collab_get(&server, &sample_doc(true)).await;
+        let bodies = mock_web_update(&server).await;
+        let ctx = ctx_for(&server).await;
+        for path in ["General/Notes", DOC] {
+            let mut a = AddArgs::new(path, Kind::PageLink);
+            a.page = Some("General/Elsewhere".into());
+            let text = slash::add(&ctx, &a).await.expect_err("refused").to_string();
+            assert!(text.contains(refusal), "{hostile:?} in {path}: {text}");
+        }
+        assert!(bodies.lock().unwrap().is_empty(), "{hostile:?}");
+    }
 }
 
 #[tokio::test]

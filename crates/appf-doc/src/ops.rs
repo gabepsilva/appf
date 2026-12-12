@@ -70,25 +70,35 @@ async fn find_doc(ctx: &Ctx, ws: &str, path: &str) -> Result<FoundDoc> {
     }
     let tree = ctx.folder(ws, FOLDER_DEPTH).await?;
     let node = resolve_in_tree(&tree, Some(path))?;
-    let id = str_field(&node, "view_id", "");
+    let id = usable_view_id(&node, path)?
+        .ok_or_else(|| Error::Other(format!("'{path}' has no view id.")))?;
+    let name = Some(str_field(&node, "name", "").to_string()).filter(|n| !n.is_empty());
+    Ok(FoundDoc { id, name, tree: Some(tree) })
+}
+
+pub(crate) fn usable_view_id(node: &Value, path: &str) -> Result<Option<String>> {
+    let id = str_field(node, "view_id", "");
     if id.is_empty() {
-        return Err(Error::Other(format!("'{path}' has no view id.")));
+        return Ok(None);
     }
     if !path_segment(id).is_ok_and(|encoded| encoded == id) {
         return Err(Error::Other(format!(
             "The server sent a view id for '{path}' that cannot go into a request path; appf does not use it."
         )));
     }
-    let name = Some(str_field(&node, "name", "").to_string()).filter(|n| !n.is_empty());
-    Ok(FoundDoc { id: id.to_string(), name, tree: Some(tree) })
+    Ok(Some(id.to_string()))
 }
 
 pub async fn resolve_doc_for_write(ctx: &Ctx, ws: &str, path: &str) -> Result<(String, Option<String>)> {
-    let resolved = resolve_doc(ctx, ws, path).await?;
+    find_doc_for_write(ctx, ws, path).await.map(|found| (found.id, found.name))
+}
+
+async fn find_doc_for_write(ctx: &Ctx, ws: &str, path: &str) -> Result<FoundDoc> {
+    let found = find_doc(ctx, ws, path).await?;
     if let Some(row) = row_id_of(path)? {
-        ensure_row_document(ctx, ws, row, &resolved.0).await?;
+        ensure_row_document(ctx, ws, row, &found.id).await?;
     }
-    Ok(resolved)
+    Ok(found)
 }
 
 async fn ensure_row_document(ctx: &Ctx, ws: &str, row_id: &str, doc_id: &str) -> Result<()> {
@@ -256,9 +266,13 @@ impl OpenDoc {
     }
 
     pub(crate) async fn for_new_blocks(ctx: &Ctx, path: &str) -> Result<Self> {
+        Self::for_new_blocks_with_tree(ctx, path).await.map(|(open, _)| open)
+    }
+
+    pub(crate) async fn for_new_blocks_with_tree(ctx: &Ctx, path: &str) -> Result<(Self, Option<Value>)> {
         let ws = ctx.workspace_id().await?;
-        let (id, _) = resolve_doc_for_write(ctx, &ws, path).await?;
-        Self::fetch(ctx, ws, id).await
+        let found = find_doc_for_write(ctx, &ws, path).await?;
+        Ok((Self::fetch(ctx, ws, found.id).await?, found.tree))
     }
 
     async fn fetch(ctx: &Ctx, ws: String, id: String) -> Result<Self> {
