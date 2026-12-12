@@ -1,0 +1,18 @@
+[package]
+name = "appf-folder"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "appf commands for the folder tree: ls, tree, search, page, space, trash"
+
+[dependencies]
+appf-core.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+httpmock.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["full"] }

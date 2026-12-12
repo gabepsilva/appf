@@ -1,0 +1,16 @@
+appf: a command-line client for AppFlowy Cloud.
+
+This project is a rewrite based on two open-source projects:
+
+1. weironz/appflowy_mcp (Apache License 2.0), commit 4a76756.
+   These files in crates/appf-core/src started as copies of files with the
+   same name in that project's src/ directory: client.rs, error.rs, b64.rs,
+   delta.rs, collab.rs, collab_doc.rs, collab_edit.rs, markdown.rs, render.rs.
+   Other crates port parts of its command-line and tool code. Files that were
+   changed say so at the top.
+
+2. Cosmin-DB/appflowy-mcp-toolkit (MIT License), commit fe09ecf.
+   Command names, request shapes and safety ideas were taken from its Python
+   source. Its licence text is in LICENSE-MIT-toolkit.
+
+The Apache License 2.0 text is in LICENSE.

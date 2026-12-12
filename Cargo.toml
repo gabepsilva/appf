@@ -1,0 +1,38 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+appf-core = { path = "crates/appf-core" }
+appf-folder = { path = "crates/appf-folder" }
+appf-doc = { path = "crates/appf-doc" }
+appf-db = { path = "crates/appf-db" }
+appf-file = { path = "crates/appf-file" }
+appf-sync = { path = "crates/appf-sync" }
+anyhow = "1"
+clap = { version = "4", features = ["derive", "env"] }
+futures = "0.3"
+mime_guess = "2"
+percent-encoding = "2"
+regex = "1"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "webpki-roots"] }
+rpassword = "5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "fs", "sync", "time", "io-util", "io-std"] }
+url = "2"
+uuid = { version = "1", features = ["v4", "v5"] }
+yrs = "0.28"
+httpmock = "0.8"
+tempfile = "3"
+
+[profile.release]
+lto = "thin"
+strip = true

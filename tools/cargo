@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Run cargo with a job cap and one shared target directory, so parallel work
+# on this machine cannot use all the memory. Builds queue on cargo's own lock.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-6}"
+# The system temp directory is small; C dependencies need more room.
+mkdir -p target/tmp
+export TMPDIR="$PWD/target/tmp"
+exec cargo "$@"

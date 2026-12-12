@@ -1,0 +1,23 @@
+[package]
+name = "appf-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared client, session and document code for the appf AppFlowy CLI"
+
+[dependencies]
+percent-encoding.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+yrs.workspace = true
+futures.workspace = true
+
+[dev-dependencies]
+httpmock.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["full"] }

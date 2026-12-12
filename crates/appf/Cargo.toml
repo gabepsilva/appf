@@ -1,0 +1,27 @@
+[package]
+name = "appf"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Command-line client for AppFlowy Cloud"
+
+[[bin]]
+name = "appf"
+path = "src/main.rs"
+
+[dependencies]
+appf-core.workspace = true
+appf-folder.workspace = true
+appf-doc.workspace = true
+appf-db.workspace = true
+appf-file.workspace = true
+appf-sync.workspace = true
+clap.workspace = true
+rpassword.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+httpmock.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["full"] }
