@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 
@@ -34,6 +35,14 @@ pub struct Ctx {
     loaded: Option<Credentials>,
     saved_elsewhere: Option<Credentials>,
     allow_http: bool,
+    folder_snapshot: Mutex<Option<FolderSnapshot>>,
+}
+
+#[derive(Clone)]
+struct FolderSnapshot {
+    workspace_id: String,
+    write_marks: u64,
+    root: Arc<Value>,
 }
 
 fn saved_base_url(saved: &Credentials) -> String {
@@ -115,6 +124,7 @@ impl Ctx {
             loaded,
             saved_elsewhere,
             allow_http: opts.allow_http,
+            folder_snapshot: Mutex::new(None),
         })
     }
 
@@ -141,6 +151,7 @@ impl Ctx {
             loaded: None,
             saved_elsewhere: None,
             allow_http: false,
+            folder_snapshot: Mutex::new(None),
         }
     }
 
@@ -266,8 +277,30 @@ impl Ctx {
         .await
     }
 
+    async fn folder_for_resolving(&self, workspace_id: &str) -> Result<Arc<Value>> {
+        let write_marks = self.client.write_marks();
+        let kept = self.folder_snapshot.lock().ok().and_then(|kept| kept.clone());
+        if let Some(kept) = kept
+            .filter(|kept| kept.write_marks == write_marks && kept.workspace_id == workspace_id)
+        {
+            return Ok(kept.root);
+        }
+        let root = Arc::new(self.folder(workspace_id, FOLDER_DEPTH).await?);
+        if let Ok(mut kept) = self.folder_snapshot.lock() {
+            *kept = Some(FolderSnapshot {
+                workspace_id: workspace_id.to_string(),
+                write_marks,
+                root: Arc::clone(&root),
+            });
+        }
+        Ok(root)
+    }
+
     pub async fn resolve_path(&self, workspace_id: &str, path: Option<&str>) -> Result<Value> {
-        let root = self.folder(workspace_id, FOLDER_DEPTH).await?;
+        if path.is_none_or(|path| path.split('/').all(str::is_empty)) {
+            return self.folder(workspace_id, FOLDER_DEPTH).await;
+        }
+        let root = self.folder_for_resolving(workspace_id).await?;
         resolve_in_tree(&root, path)
     }
 
@@ -276,8 +309,9 @@ impl Ctx {
         if is_uuid(trimmed) {
             return Ok(trimmed.to_string());
         }
-        let node = self.resolve_path(workspace_id, Some(path_or_id)).await?;
-        match str_field(&node, "view_id", "") {
+        let root = self.folder_for_resolving(workspace_id).await?;
+        let node = locate_in_tree(&root, Some(path_or_id))?;
+        match str_field(node, "view_id", "") {
             "" => Err(Error::Other(format!("'{path_or_id}' has no view id"))),
             id if path_segment(id).is_ok_and(|encoded| encoded == id) => Ok(id.to_string()),
             _ => Err(Error::Other(format!(
@@ -288,6 +322,10 @@ impl Ctx {
 }
 
 pub fn resolve_in_tree(root: &Value, path: Option<&str>) -> Result<Value> {
+    locate_in_tree(root, path).cloned()
+}
+
+fn locate_in_tree<'a>(root: &'a Value, path: Option<&str>) -> Result<&'a Value> {
     let segments: Vec<&str> = path
         .unwrap_or("")
         .split('/')
@@ -296,7 +334,7 @@ pub fn resolve_in_tree(root: &Value, path: Option<&str>) -> Result<Value> {
     if let [only] = segments.as_slice() {
         if is_uuid(only) {
             if let Some(found) = find_view(root, only) {
-                return Ok(found.clone());
+                return Ok(found);
             }
         }
     }
@@ -346,7 +384,7 @@ pub fn resolve_in_tree(root: &Value, path: Option<&str>) -> Result<Value> {
             "No '{segment}' under {place}. Children: {available}"
         )));
     }
-    Ok(node.clone())
+    Ok(node)
 }
 
 pub fn find_view<'a>(node: &'a Value, view_id: &str) -> Option<&'a Value> {
@@ -381,6 +419,87 @@ mod tests {
         assert!(is_uuid("a0000001-0000-4000-8000-000000000001"));
         assert!(!is_uuid("a0000001000040008000000000000001"));
         assert!(!is_uuid("notes"));
+    }
+
+    async fn folder_mock(server: &httpmock::MockServer) -> httpmock::Mock<'_> {
+        use httpmock::prelude::*;
+        server
+            .mock_async(|when, then| {
+                when.method(GET).path("/api/workspace/ws/folder");
+                then.status(200).json_body(json!({"code": 0, "data": {
+                    "view_id": "ws", "name": "Workspace", "children": [
+                        {"view_id": "space", "name": "Space", "children": [
+                            {"view_id": "one", "name": "One", "children": []},
+                            {"view_id": "two", "name": "Two", "children": []}
+                        ]}
+                    ]
+                }}));
+            })
+            .await
+    }
+
+    fn ctx_at(server: &httpmock::MockServer) -> Ctx {
+        Ctx::for_test(AppFlowyClient::new(None, None, server.base_url()), false, None)
+    }
+
+    #[tokio::test]
+    async fn paths_resolved_one_after_another_ask_for_the_folder_once() {
+        let server = httpmock::MockServer::start_async().await;
+        let folder = folder_mock(&server).await;
+        let ctx = ctx_at(&server);
+
+        assert_eq!(ctx.resolve_view_id("ws", "Space/One").await.unwrap(), "one");
+        assert_eq!(ctx.resolve_view_id("ws", "/space/two/").await.unwrap(), "two");
+        let node = ctx.resolve_path("ws", Some("Space")).await.unwrap();
+        assert_eq!(str_field(&node, "view_id", ""), "space");
+        assert_eq!(node["children"].as_array().map(Vec::len), Some(2));
+        let err = ctx.resolve_view_id("ws", "Space/Three").await.unwrap_err();
+        assert_eq!(err.to_string(), "No 'Three' under Space. Children: One, Two");
+        folder.assert_calls_async(1).await;
+    }
+
+    #[tokio::test]
+    async fn a_write_makes_the_next_path_ask_for_the_folder_again() {
+        use httpmock::prelude::*;
+        let server = httpmock::MockServer::start_async().await;
+        let folder = folder_mock(&server).await;
+        server
+            .mock_async(|when, then| {
+                when.method(POST).path("/api/workspace/ws/page-view");
+                then.status(200).json_body(json!({"code": 0, "data": {}}));
+            })
+            .await;
+        let ctx = ctx_at(&server);
+
+        ctx.resolve_view_id("ws", "Space/One").await.unwrap();
+        ctx.send(crate::Method::POST, "/api/workspace/ws/page-view", Some(json!({})))
+            .await
+            .unwrap();
+        ctx.resolve_view_id("ws", "Space/One").await.unwrap();
+        folder.assert_calls_async(2).await;
+    }
+
+    #[tokio::test]
+    async fn another_workspace_and_the_whole_tree_ask_for_the_folder_themselves() {
+        use httpmock::prelude::*;
+        let server = httpmock::MockServer::start_async().await;
+        let folder = folder_mock(&server).await;
+        let other = server
+            .mock_async(|when, then| {
+                when.method(GET).path("/api/workspace/other/folder");
+                then.status(200).json_body(json!({"code": 0, "data": {
+                    "view_id": "other", "children": [{"view_id": "o1", "name": "One", "children": []}]
+                }}));
+            })
+            .await;
+        let ctx = ctx_at(&server);
+
+        assert_eq!(ctx.resolve_view_id("ws", "Space/One").await.unwrap(), "one");
+        assert_eq!(ctx.resolve_view_id("other", "One").await.unwrap(), "o1");
+        other.assert_calls_async(1).await;
+        let root = ctx.resolve_path("ws", None).await.unwrap();
+        assert_eq!(str_field(&root, "view_id", ""), "ws");
+        folder.assert_calls_async(2).await;
     }
 
     #[test]

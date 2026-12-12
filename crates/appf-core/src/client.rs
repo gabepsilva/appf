@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -182,6 +183,22 @@ struct ClientInner {
     max_retries: u32,
     backoff_base: f64,
     reauth_lock: Mutex<()>,
+    write_marks: AtomicU64,
+}
+
+struct WriteInFlight<'a>(&'a AtomicU64);
+
+impl<'a> WriteInFlight<'a> {
+    fn begin(marks: &'a AtomicU64) -> Self {
+        marks.fetch_add(1, Ordering::Relaxed);
+        Self(marks)
+    }
+}
+
+impl Drop for WriteInFlight<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 #[derive(Clone)]
@@ -227,8 +244,13 @@ impl AppFlowyClient {
                 max_retries: 3,
                 backoff_base: 0.5,
                 reauth_lock: Mutex::new(()),
+                write_marks: AtomicU64::new(0),
             }),
         }
+    }
+
+    pub fn write_marks(&self) -> u64 {
+        self.inner.write_marks.load(Ordering::Relaxed)
     }
 
     pub async fn email(&self) -> Option<String> {
@@ -917,6 +939,9 @@ impl AppFlowyClient {
             *method,
             Method::GET | Method::HEAD | Method::PUT | Method::DELETE | Method::OPTIONS
         );
+        let reads_only = matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS);
+        let _write_in_flight = (!reads_only && !is_token_grant(path))
+            .then(|| WriteInFlight::begin(&self.inner.write_marks));
         let mut attempt = 0u32;
         let mut reauthed = false;
         loop {
@@ -1238,6 +1263,30 @@ mod tests {
             .await
             .expect("the answer is read");
         assert_eq!(data, serde_json::json!({"name": "a\u{FFFD}b"}));
+    }
+
+    #[tokio::test]
+    async fn only_writes_move_the_write_marks() {
+        use httpmock::prelude::*;
+        let server = MockServer::start_async().await;
+        server
+            .mock_async(|when, then| {
+                when.path_includes("/");
+                then.status(200).json_body(serde_json::json!({
+                    "code": 0, "access_token": "a", "refresh_token": "r"
+                }));
+            })
+            .await;
+        let client = AppFlowyClient::new(None, None, server.base_url());
+        client.set_refresh_token(Some("r".into())).await;
+        let before = client.write_marks();
+
+        client.request(reqwest::Method::GET, "/x", None, None).await.unwrap();
+        client.refresh_token().await.unwrap();
+        assert_eq!(client.write_marks(), before);
+
+        client.request(reqwest::Method::POST, "/x", None, None).await.unwrap();
+        assert_ne!(client.write_marks(), before);
     }
 
     #[tokio::test]
