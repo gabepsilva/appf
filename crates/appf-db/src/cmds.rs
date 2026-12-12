@@ -615,6 +615,21 @@ fn primary_name(raw_fields: &Value) -> Option<&str> {
         .and_then(Value::as_str)
 }
 
+const OTHER_CELLS_SHOWN: usize = 3;
+
+fn other_filled_cells(raw_fields: &Value, cells: &Value, primary: Option<&str>) -> String {
+    let shown: Vec<String> = items(raw_fields)
+        .iter()
+        .filter_map(|field| field.get("name").and_then(Value::as_str))
+        .filter(|name| Some(*name) != primary)
+        .filter_map(|name| Some((name, short(&display_cell(cells.get(name)?), CELL_WIDTH))))
+        .filter(|(_, text)| !text.trim().is_empty())
+        .take(OTHER_CELLS_SHOWN)
+        .map(|(name, text)| format!("{name}: {text}"))
+        .collect();
+    shown.join("; ")
+}
+
 async fn row_rm(ctx: &Ctx, ws: &str, db: &str, row_ids: &[String], yes: bool) -> Result<()> {
     let found = details(ctx, ws, db, row_ids, false).await?;
     for id in row_ids {
@@ -628,25 +643,29 @@ async fn row_rm(ctx: &Ctx, ws: &str, db: &str, row_ids: &[String], yes: bool) ->
         let table: Vec<Vec<String>> = row_ids
             .iter()
             .map(|id| {
-                let title = found
+                let cells = found
                     .iter()
                     .find(|r| str_field(r, "id", "") == id)
                     .and_then(|r| r.get("cells"))
-                    .and_then(|cells| primary.and_then(|name| cells.get(name)))
+                    .unwrap_or(&Value::Null);
+                let title = primary
+                    .and_then(|name| cells.get(name))
                     .map(|cell| short(&display_cell(cell), CELL_WIDTH))
                     .unwrap_or_default();
-                vec![id.clone(), title]
+                vec![id.clone(), title, other_filled_cells(&raw_fields, cells, primary)]
             })
             .collect();
         if ctx.json {
             let rows: Vec<Value> = table
                 .iter()
-                .map(|line| json!({"row_id": line.first(), "primary_cell": line.get(1)}))
+                .map(|line| {
+                    json!({"row_id": line.first(), "primary_cell": line.get(1), "other_cells": line.get(2)})
+                })
                 .collect();
             print_json(&json!({"would_delete": rows, "database_id": db}));
         } else {
             println!("Would delete {} row(s) of database {db}:", row_ids.len());
-            print_table(&["ROW", primary.unwrap_or("PRIMARY CELL")], &table);
+            print_table(&["ROW", primary.unwrap_or("PRIMARY CELL"), "OTHER CELLS"], &table);
         }
         return Err(Error::Validation(
             "Nothing was deleted. Run it again with --yes to delete these rows.".into(),

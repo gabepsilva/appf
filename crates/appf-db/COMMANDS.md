@@ -66,13 +66,15 @@ When the row was deleted before, the upsert shows it again in every view.
 Changes cells of an existing row. Written through the collab, like the web app does.
 Nothing is written when one value is wrong. Select cells need an existing option name.
 The values are those of `db row add`. An empty value clears the cell, a date too (`Due=`).
+A checklist list replaces the whole checklist: a task not marked as done is unticked.
 A date replaces the start, the end and the shown time of the cell; a reminder stays.
 
     appf db row set QA/Bugs a0000007-0000-4000-8000-000000000007 --cell 'Done=true'
 
 ## appf db row rm
 Deletes rows the way the web app does: hidden in every view.
-Needs `--yes`. Without it, appf lists the rows it would delete and ends with an error.
+Needs `--yes`. Without it, appf lists the rows it would delete and ends with an error. The list shows
+the id, the primary cell and up to three other filled cells of each row.
 
     appf db row rm QA/Bugs a0000007-0000-4000-8000-000000000007 --yes
 
