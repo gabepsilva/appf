@@ -780,3 +780,73 @@ fn a_very_long_run_of_marked_pieces_renders_in_linear_time() {
     assert!(started.elapsed() < Duration::from_secs(2));
     assert_eq!(markdown.matches('x').count(), 160_000);
 }
+
+#[test]
+fn characters_that_start_markup_are_escaped_and_the_text_around_them_is_kept() {
+    assert_eq!(
+        inline(json!([{ "insert": "a\\b`c*d[e]f~g é*ü" }])),
+        "a\\\\b\\`c\\*d\\[e\\]f\\~g é\\*ü"
+    );
+    assert_eq!(
+        inline(json!([{ "insert": "x <u>a</u> <br> <b> 1 < 2 <" }])),
+        "x \\<u>a\\</u> \\<br> <b> 1 < 2 <"
+    );
+    assert_eq!(inline(json!([{ "insert": "one\r\ntwo\rthree" }])), "one<br>twothree");
+}
+
+#[test]
+fn a_number_with_a_dot_and_a_block_marker_are_escaped_only_at_the_start_of_the_text() {
+    let shown = |text: &str| inline(json!([{ "insert": text }]));
+    assert_eq!(shown("12. twelve"), "12\\. twelve");
+    assert_eq!(shown("12 twelve"), "12 twelve");
+    assert_eq!(shown("12"), "12");
+    assert_eq!(shown("> quote"), "\\> quote");
+    assert_eq!(shown("$$"), "\\$$");
+    assert_eq!(shown("-"), "\\-");
+    assert_eq!(shown("--"), "\\--");
+    assert_eq!(shown("-x"), "-x");
+    assert_eq!(shown("* star"), "\\* star");
+    assert_eq!(shown("x # 1. - > $"), "x # 1. - > $");
+    assert_eq!(
+        inline(json!([{ "insert": "x", "attributes": { "bold": true } }, { "insert": "# 1. -" }])),
+        "**x**# 1. -"
+    );
+}
+
+#[test]
+fn text_held_in_the_block_itself_is_shown_only_when_every_piece_is_well_formed() {
+    let held = |delta: Value| block("paragraph", json!({ "delta": delta }), vec![]);
+    assert_eq!(
+        render(vec![
+            held(json!([{ "insert": "kept", "attributes": { "bold": true }, "extra": 1 }])),
+            held(json!([{ "insert": "plain", "attributes": null }])),
+            held(json!([{ "insert": "good" }, { "insert": 5 }])),
+            held(json!([{ "attributes": { "bold": true } }])),
+            held(json!("text")),
+            held(json!({ "insert": "text" })),
+            text("paragraph", "end"),
+        ]),
+        "**kept**\n\nplain\n\nend\n"
+    );
+}
+
+#[test]
+fn nested_blocks_keep_the_prefix_of_every_level_and_top_level_text_has_none() {
+    assert_eq!(
+        render(vec![
+            text("paragraph", "top"),
+            rich(
+                "quote",
+                json!({}),
+                json!([{ "insert": "outer" }]),
+                vec![rich(
+                    "bulleted_list",
+                    json!({}),
+                    json!([{ "insert": "item" }]),
+                    vec![text("paragraph", "inner"), text("paragraph", "")],
+                )],
+            ),
+        ]),
+        "top\n\n> outer\n>\n> - item\n>   inner\n"
+    );
+}

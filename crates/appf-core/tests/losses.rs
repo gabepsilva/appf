@@ -630,3 +630,11 @@ fn counting_takes_linear_time_on_a_large_hostile_document() {
         assert!(started.elapsed() < limit, "took {:?}", started.elapsed());
     }
 }
+
+#[test]
+fn plain_text_with_tabs_and_carriage_returns_comes_back_with_its_style() {
+    let delta = json!([{ "insert": "a\tb\rc " }, { "insert": "\u{a0}d\u{3000}é" }]);
+    let shown = render_with_losses(&document(vec![paragraph(delta)]), None, &HashMap::new());
+    assert_eq!(shown.markdown, "a\tbc \u{a0}d\u{3000}é\n");
+    assert_eq!(shown.losses.to_string(), "");
+}
