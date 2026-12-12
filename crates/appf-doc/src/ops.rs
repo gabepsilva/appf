@@ -209,6 +209,7 @@ pub async fn fetch_document(ctx: &Ctx, ws: &str, id: &str) -> Result<Document> {
         .await
         .map_err(|e| read_as_json_instead(id, not_a_doc(id, e)))?;
     let bytes = decode_doc_state(&data)?;
+    drop(data);
     decode_document(&bytes).map_err(|e| read_as_json_instead(id, e))
 }
 
