@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use crate::collab::{BlockEntry, Document};
 use crate::delta::DeltaOp;
+use crate::losses::Losses;
 
 fn escape_inline(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -515,6 +516,49 @@ pub fn document_to_markdown_with_names(
     names: &HashMap<String, String>,
 ) -> String {
     render_document(document, title, Some(names))
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rendered {
+    pub markdown: String,
+    pub losses: Losses,
+}
+
+pub fn render_with_losses(
+    document: &Document,
+    title: Option<&str>,
+    names: &HashMap<String, String>,
+) -> Rendered {
+    let mut losses = Losses::default();
+    for block in document.blocks.values() {
+        if block.ty == "callout" {
+            losses.record("callout");
+        }
+    }
+    Rendered {
+        markdown: render_document(document, title, Some(names)),
+        losses,
+    }
+}
+
+pub fn names_other_views(document: &Document) -> bool {
+    let is_view_block = |ty: &str| {
+        matches!(ty, "sub_page" | "linked_page") || database_label(ty).is_some()
+    };
+    let mentions_a_page = |op: &DeltaOp| {
+        op.attributes
+            .as_ref()
+            .and_then(|attributes| attributes.get("mention"))
+            .is_some_and(|mention| matches!(mention_str(mention, "type"), "page" | "childPage"))
+    };
+    document.blocks.values().any(|block| {
+        is_view_block(&block.ty)
+            || block
+                .data
+                .get("delta")
+                .and_then(|delta| serde_json::from_value::<Vec<DeltaOp>>(delta.clone()).ok())
+                .is_some_and(|delta| delta.iter().any(mentions_a_page))
+    }) || document.text_map.values().flatten().any(mentions_a_page)
 }
 
 fn render_document(document: &Document, title: Option<&str>, names: Option<&Names>) -> String {

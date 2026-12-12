@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use serde_json::{json, Value};
 
 use crate::client::{check_base_url, path_segment, same_server, AppFlowyClient, DEFAULT_BASE_URL};
@@ -351,6 +353,19 @@ pub fn find_view<'a>(node: &'a Value, view_id: &str) -> Option<&'a Value> {
         .find_map(|child| find_view(child, view_id))
 }
 
+pub fn view_names(node: &Value) -> HashMap<String, String> {
+    let mut names = HashMap::new();
+    let mut open = vec![node];
+    while let Some(view) = open.pop() {
+        let (id, name) = (str_field(view, "view_id", ""), str_field(view, "name", ""));
+        if !id.is_empty() && !name.trim().is_empty() {
+            names.insert(id.to_string(), name.to_string());
+        }
+        open.extend(view.get("children").and_then(Value::as_array).into_iter().flatten());
+    }
+    names
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -369,5 +384,17 @@ mod tests {
         ]});
         assert_eq!(str_field(find_view(&tree, "b").unwrap(), "name", ""), "deep");
         assert!(find_view(&tree, "zz").is_none());
+    }
+
+    #[test]
+    fn names_every_view_of_the_tree_that_has_a_name() {
+        let tree = json!({"view_id": "r", "name": "", "children": [
+            {"view_id": "a", "name": "Notes", "children": [{"view_id": "b", "name": "Deep"}]}
+        ]});
+        let expected = HashMap::from([
+            ("a".to_string(), "Notes".to_string()),
+            ("b".to_string(), "Deep".to_string()),
+        ]);
+        assert_eq!(view_names(&tree), expected);
     }
 }
