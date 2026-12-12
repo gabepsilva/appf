@@ -26,6 +26,7 @@ fn download(args: &[&str]) -> (String, Option<String>, PathBuf, bool) {
             file_id,
             output,
             force,
+            ..
         }) => (path, file_id, output, force),
         other => panic!("{args:?} gave {other:?}"),
     }
@@ -79,7 +80,9 @@ fn rm_takes_a_file_id_that_starts_with_a_hyphen_and_still_reads_yes_as_the_optio
         &["rm", "PAGE", "--yes", "-ignH=."],
     ] {
         match parse(args) {
-            Ok(FileCmd::Rm { path, file_id, yes }) => {
+            Ok(FileCmd::Rm {
+                path, file_id, yes, ..
+            }) => {
                 assert_eq!(path, "PAGE");
                 assert_eq!(file_id, "-ignH=.");
                 assert!(yes, "{args:?}");

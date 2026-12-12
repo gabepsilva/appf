@@ -18,8 +18,27 @@ pub enum Cmd {
 }
 
 const FILE_ID_HELP: &str = "The file id may be given without its ending: `abc=` finds `abc=.pdf` \
-when the page holds one such file. `appf file ls` shows the full ids. A file id may start with \
-`-`; when appf takes it for an option, put `--` before it.";
+when the page holds one such file. `appf file ls` shows the full ids. A file id that starts with \
+`-` is given as it is. Before the file id, write -o and -w with a space: `-o out.pdf`.";
+
+const OPTION_IN_PLACE_OF_FILE_ID: &str = "This is an option joined to its value, standing where \
+the file id belongs. Put it after the file id, or write it with a space: -o out.pdf, -w NAME.";
+
+fn file_id_argument(given: &str) -> std::result::Result<String, String> {
+    if is_an_option_joined_to_its_value(given) {
+        return Err(OPTION_IN_PLACE_OF_FILE_ID.into());
+    }
+    Ok(given.to_string())
+}
+
+fn no_second_file_id(_: &str) -> std::result::Result<String, String> {
+    Err("These commands take one file id.".into())
+}
+
+fn is_an_option_joined_to_its_value(given: &str) -> bool {
+    let before_the_ending = given.split_once('.').map_or(given, |(before, _)| before);
+    (given.starts_with("-o") || given.starts_with("-w")) && !before_the_ending.ends_with('=')
+}
 
 #[derive(Debug, clap::Subcommand)]
 pub enum FileCmd {
@@ -44,8 +63,14 @@ pub enum FileCmd {
     Url {
         #[arg(help = "Page the file belongs to (PATH or view id)")]
         path: String,
-        #[arg(allow_hyphen_values = true, help = "File id, as printed by `file upload` or `file ls`")]
+        #[arg(
+            allow_hyphen_values = true,
+            value_parser = file_id_argument,
+            help = "File id, as printed by `file upload` or `file ls`"
+        )]
         file_id: String,
+        #[arg(hide = true, value_name = "SECOND_FILE_ID", value_parser = no_second_file_id)]
+        second_file_id: Option<String>,
     },
     #[command(
         about = "Download a stored file to disk",
@@ -54,8 +79,14 @@ pub enum FileCmd {
     Download {
         #[arg(help = "Page the file belongs to (PATH or view id), or one full file URL")]
         path: String,
-        #[arg(allow_hyphen_values = true, help = "File id (leave out when the first argument is a full file URL)")]
+        #[arg(
+            allow_hyphen_values = true,
+            value_parser = file_id_argument,
+            help = "File id (leave out when the first argument is a full file URL)"
+        )]
         file_id: Option<String>,
+        #[arg(hide = true, value_name = "SECOND_FILE_ID", value_parser = no_second_file_id)]
+        second_file_id: Option<String>,
         #[arg(short, long, help = "Local file to write")]
         output: PathBuf,
         #[arg(long, help = "Overwrite the local file when it exists")]
@@ -68,8 +99,10 @@ pub enum FileCmd {
     Info {
         #[arg(help = "Page the file belongs to (PATH or view id)")]
         path: String,
-        #[arg(allow_hyphen_values = true, help = "File id")]
+        #[arg(allow_hyphen_values = true, value_parser = file_id_argument, help = "File id")]
         file_id: String,
+        #[arg(hide = true, value_name = "SECOND_FILE_ID", value_parser = no_second_file_id)]
+        second_file_id: Option<String>,
     },
     #[command(
         about = "Delete a stored file for good",
@@ -78,8 +111,10 @@ pub enum FileCmd {
     Rm {
         #[arg(help = "Page the file belongs to (PATH or view id)")]
         path: String,
-        #[arg(allow_hyphen_values = true, help = "File id")]
+        #[arg(allow_hyphen_values = true, value_parser = file_id_argument, help = "File id")]
         file_id: String,
+        #[arg(hide = true, value_name = "SECOND_FILE_ID", value_parser = no_second_file_id)]
+        second_file_id: Option<String>,
         #[arg(long, help = "Confirm the deletion")]
         yes: bool,
     },
@@ -96,15 +131,18 @@ pub async fn run(ctx: &Ctx, cmd: Cmd) -> Result<()> {
             content_type,
         } => upload(ctx, &local_file, &to, content_type.as_deref()).await,
         FileCmd::Ls { path } => ls(ctx, &path).await,
-        FileCmd::Url { path, file_id } => url(ctx, &path, &file_id).await,
+        FileCmd::Url { path, file_id, .. } => url(ctx, &path, &file_id).await,
         FileCmd::Download {
             path,
             file_id,
             output,
             force,
+            ..
         } => download(ctx, &path, file_id.as_deref(), &output, force).await,
-        FileCmd::Info { path, file_id } => info(ctx, &path, &file_id).await,
-        FileCmd::Rm { path, file_id, yes } => rm(ctx, &path, &file_id, yes).await,
+        FileCmd::Info { path, file_id, .. } => info(ctx, &path, &file_id).await,
+        FileCmd::Rm {
+            path, file_id, yes, ..
+        } => rm(ctx, &path, &file_id, yes).await,
         FileCmd::Usage => usage(ctx).await,
     }
 }
@@ -181,9 +219,10 @@ pub fn match_file_id<'a>(files: &'a [StoredFile], given: &str) -> Result<Option<
         [] => Ok(None),
         [one] => Ok(Some(one)),
         several => Err(Error::Validation(format!(
-            "{} stored files of this page match '{given}': {}. Give the full file id.",
+            "{} stored files of this page match '{given}': {}. Run the command again with one of \
+             these full file ids.",
             several.len(),
-            several.join(", ")
+            several.iter().map(|file_id| term_safe_line(file_id)).collect::<Vec<_>>().join(", ")
         ))),
     }
 }
