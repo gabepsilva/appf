@@ -1007,6 +1007,33 @@ async fn a_page_that_is_not_a_database_is_refused_and_nothing_is_pushed() {
 }
 
 #[tokio::test]
+async fn a_database_list_that_fails_is_reported_before_a_path_that_names_no_page() {
+    let server = MockServer::start_async().await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path(format!("/api/workspace/{WS}/folder"));
+            then.status(200)
+                .json_body(ok(json!({"view_id": WS, "name": "Workspace", "children": []})));
+        })
+        .await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path(format!("/api/workspace/{WS}/database"));
+            then.status(403).json_body(json!({"code": 1013, "message": "not allowed"}));
+        })
+        .await;
+    let original = sample_doc(true);
+    mock_collab_get(&server, &original).await;
+    let bodies = mock_web_update(&server).await;
+    let ctx = ctx_for(&server).await;
+    let mut a = args(Kind::LinkedGrid);
+    a.db = Some("General/Tasks".into());
+    let err = slash::add(&ctx, &a).await.expect_err("the database list fails");
+    assert_eq!(err.status(), Some(403), "{err}");
+    assert!(bodies.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn a_wrong_command_sends_no_request() {
     let server = MockServer::start_async().await;
     let any = server

@@ -98,22 +98,21 @@ async fn ensure_row_document(ctx: &Ctx, ws: &str, row_id: &str, doc_id: &str) ->
     if exists.get("exists").and_then(Value::as_bool) == Some(true) {
         return Ok(());
     }
-    let row = ctx
-        .get(
-            &format!("/api/workspace/v1/{ws}/collab/{row_id}/json"),
-            &[("collab_type", COLLAB_TYPE_DATABASE_ROW.to_string())],
-        )
-        .await
-        .map_err(|e| {
-            Error::Other(format!(
-                "Could not read row {row_id}. `appf db rows <DATABASE>` lists the row ids. ({e})"
-            ))
-        })?;
+    let row_path = format!("/api/workspace/v1/{ws}/collab/{row_id}/json");
+    let row_type = [("collab_type", COLLAB_TYPE_DATABASE_ROW.to_string())];
+    let databases_path = format!("/api/workspace/{ws}/database");
+    let (row, databases) =
+        tokio::join!(ctx.get(&row_path, &row_type), ctx.get(&databases_path, &[]));
+    let row = row.map_err(|e| {
+        Error::Other(format!(
+            "Could not read row {row_id}. `appf db rows <DATABASE>` lists the row ids. ({e})"
+        ))
+    })?;
     let database_id = row
         .pointer("/collab/data/database_id")
         .and_then(Value::as_str)
         .ok_or_else(|| Error::Other(format!("Row {row_id} does not name its database.")))?;
-    let databases = ctx.get(&format!("/api/workspace/{ws}/database"), &[]).await?;
+    let databases = databases?;
     let view_id = databases
         .as_array()
         .into_iter()

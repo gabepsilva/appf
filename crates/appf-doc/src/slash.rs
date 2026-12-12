@@ -1005,7 +1005,9 @@ fn view_id_of(answer: &Value, what: &str) -> Result<String> {
 }
 
 async fn resolve_database(ctx: &Ctx, ws: &str, arg: &str) -> Result<(String, String)> {
-    let list = ctx.get(&format!("/api/workspace/{ws}/database"), &[]).await?;
+    let list_path = format!("/api/workspace/{ws}/database");
+    let (list, node) = tokio::join!(ctx.get(&list_path, &[]), ctx.resolve_path(ws, Some(arg)));
+    let list = list?;
     let find = |token: &str| -> Option<(String, String)> {
         for db in list.as_array().into_iter().flatten() {
             let Some(id) = db.get("id").and_then(Value::as_str) else {
@@ -1027,7 +1029,7 @@ async fn resolve_database(ctx: &Ctx, ws: &str, arg: &str) -> Result<(String, Str
         None
     };
     let trimmed = arg.trim_matches('/');
-    let node = match ctx.resolve_path(ws, Some(arg)).await {
+    let node = match node {
         Ok(node) => node,
         Err(e) if is_uuid(trimmed) => return find(trimmed).ok_or(e),
         Err(e) => return Err(e),

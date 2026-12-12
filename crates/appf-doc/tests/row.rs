@@ -123,6 +123,84 @@ async fn writing_to_a_row_without_a_body_creates_it_first() {
     create.assert_async().await;
 }
 
+#[tokio::test]
+async fn a_row_that_cannot_be_read_is_named_before_a_database_list_that_fails() {
+    let server = MockServer::start_async().await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/collab/{ROW_DOC}/collab-exists"));
+            then.status(200).json_body(ok(json!({"exists": false})));
+        })
+        .await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/v1/{WS}/collab/{ROW}/json"));
+            then.status(404).json_body(json!({"code": 1012, "message": "not found"}));
+        })
+        .await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path(format!("/api/workspace/{WS}/database"));
+            then.status(403).json_body(json!({"code": 1013, "message": "not allowed"}));
+        })
+        .await;
+    let create = server
+        .mock_async(|when, then| {
+            when.method(POST)
+                .path(format!("/api/workspace/{WS}/v2/page-view/row-document"));
+            then.status(200).json_body(ok(json!({})));
+        })
+        .await;
+    let ctx = ctx_for(&server).await;
+    let err = ops::resolve_doc_for_write(&ctx, WS, &format!("row:{ROW}"))
+        .await
+        .expect_err("the row cannot be read")
+        .to_string();
+    assert!(err.contains(&format!("Could not read row {ROW}")), "{err}");
+    create.assert_calls_async(0).await;
+}
+
+#[tokio::test]
+async fn a_database_list_that_fails_stops_the_row_body_from_being_created() {
+    let server = MockServer::start_async().await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/collab/{ROW_DOC}/collab-exists"));
+            then.status(200).json_body(ok(json!({"exists": false})));
+        })
+        .await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/v1/{WS}/collab/{ROW}/json"));
+            then.status(200)
+                .json_body(ok(json!({"collab": {"data": {"id": ROW, "database_id": DB}, "meta": {}}})));
+        })
+        .await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path(format!("/api/workspace/{WS}/database"));
+            then.status(403).json_body(json!({"code": 1013, "message": "not allowed"}));
+        })
+        .await;
+    let create = server
+        .mock_async(|when, then| {
+            when.method(POST)
+                .path(format!("/api/workspace/{WS}/v2/page-view/row-document"));
+            then.status(200).json_body(ok(json!({})));
+        })
+        .await;
+    let ctx = ctx_for(&server).await;
+    let err = ops::resolve_doc_for_write(&ctx, WS, &format!("row:{ROW}"))
+        .await
+        .expect_err("the database list fails");
+    assert_eq!(err.status(), Some(403), "{err}");
+    create.assert_calls_async(0).await;
+}
+
 fn row_collab() -> Doc {
     let doc = Doc::new();
     let root = doc.get_or_insert_map("data");
