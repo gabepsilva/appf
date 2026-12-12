@@ -28,6 +28,9 @@ Shows one row with all cells and its document text.
 Creates a row. Give cells as `--cell 'Field name=value'` (a field id works too).
 Values: multi select `a,b`; checkbox `true` or `false`; date `2026-12-24` or
 `2026-12-24T10:00:00Z`; checklist `a,b`. `--doc TEXT` or `--doc-file F` sets the row's document (Markdown).
+A number is digits such as `42`, `-3.5` or `1.5e3`, at most 28 digits long. Text, a currency sign, a percent sign
+or a thousands separator is refused and nothing is written. appf stores the number as plain digits (`1.5e3` as `1500`).
+An empty value (`Count=`) means no number.
 A select value must be an option the field has. If not, nothing is written; add it with `db field option add`.
 
     appf db row add QA/Bugs --cell 'Title=Crash on start' --cell 'Done=false' --doc-file notes.md
