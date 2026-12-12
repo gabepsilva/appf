@@ -26,10 +26,29 @@ Grids, boards, calendars and chats are skipped and reported. A page that cannot 
 reported, and the rest of the export goes on. Up to 8 pages are fetched at once.
 
 The DEST folder must be new or empty. The one exception: a folder that holds an earlier
-export of the same workspace (its `.appflowy-export-manifest.json`). Then only pages that
+export of the same workspace (its `.appflowy-export-manifest.json`). Then only pages whose text
 changed since are written again, each over its own earlier file. You can export different pages into
 the same folder one after the other. Two pages whose names differ only in capital letters get
-different file names, so the folder can be copied to any disk.
+different file names, so the folder can be copied to any disk. For the same reason a name that
+Windows reserves gets an underscore: a page `CON` goes to `CON_.md`. A file that an earlier export
+wrote keeps its name.
+
+Every page is fetched in every run, also when AppFlowy shows no new edited time: the server does
+not raise that time for each change. `unchanged` means that the page has the same text as at the
+last export, and its file is not touched. A page that cannot be fetched is a failure, never
+`unchanged`; its earlier file stays.
+
+When you change an exported file by hand:
+
+- while the page in AppFlowy keeps its text, your file stays as it is, and the page counts as
+  `unchanged`. Delete the file to get the text of the page back;
+- when the page changed too, the page is written to the file, and your text is kept beside it as
+  `Page.md.local-copy` (then `Page.md.local-copy-2`, and so on). A warning names both files.
+
+The manifest keeps a digest of each text for this. A manifest of an earlier version has none. The
+first run with such a manifest writes each page whose file differs from AppFlowy, and keeps a
+`.local-copy` only of a file that was changed after that manifest was saved. If you changed files by
+hand and exported again with the earlier version since, copy them first.
 
 The summary says how many pages were written, skipped and failed. When a page failed, the command
 ends with an error, also when other pages were written. Run it again when the cause is gone.
@@ -51,11 +70,10 @@ an export followed by an import does not bring back
 When a page written in this run lost something, one `note:` line on standard error says what and
 in how many pages. With `--json` the same is under `losses`: `total` has the counts by kind, and
 `files` lists each file that lost something, as `path` and `counts`. Both are empty when nothing
-was lost. Pages that did not change are not fetched again, so their losses are not counted; export
-into a new folder to count them all.
+was lost. Pages that did not change are not counted; export into a new folder to count them all.
 
-A mention of a page is a link with the page's name and its view id. A page that did not change is
-not written again, so its links may show the old name of a page that was renamed since.
+A mention of a page is a link with the page's name and its view id. When that page gets another
+name, the page with the mention is written again.
 
 Example:
 

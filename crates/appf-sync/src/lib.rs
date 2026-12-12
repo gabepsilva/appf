@@ -12,8 +12,8 @@ use appf_core::{Ctx, Error, Result};
 use serde_json::{json, Value};
 
 use crate::export::{
-    count_pages,
-    expand_tilde, export_views_to_directory_with_losses, fetch_page_rendered,
+    allowed_on_windows, count_pages, expand_tilde,
+    export_views_to_directory_with_losses, fetch_page_rendered,
     planned_path_inside_base, prepare_destination_directory, unique_path, FileLosses,
     DEFAULT_PAGE_BACKOFF_SECS, DEFAULT_PAGE_RETRIES,
 };
@@ -119,7 +119,7 @@ impl ExportSummary {
              back: {total}{place}. Keep the originals in AppFlowy if you need them as they are."
         );
         if self.unchanged > 0 {
-            note.push_str(&format!(" Unchanged pages were not checked ({}).", self.unchanged));
+            note.push_str(&format!(" Unchanged pages are not counted ({}).", self.unchanged));
         }
         Some(note)
     }
@@ -288,7 +288,7 @@ pub fn leaf_file_path(mut path: PathBuf, name: &str) -> Result<PathBuf> {
         let fallback = "page";
         let file_name = format!(
             "{}.md",
-            appf_core::render::sanitize_filename(name, fallback)
+            allowed_on_windows(&appf_core::render::sanitize_filename(name, fallback))
         );
         return file_inside_directory(&path, &file_name);
     }

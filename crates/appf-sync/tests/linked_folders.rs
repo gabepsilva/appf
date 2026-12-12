@@ -386,7 +386,7 @@ async fn an_unchanged_page_in_a_folder_swapped_for_a_link_during_the_run_is_not_
 
     let run = export_while(&sandbox.export, "t1", swap).await;
 
-    assert_eq!(run.page_fetches, 1);
+    assert_eq!(run.page_fetches, ALL_FILES.len());
     assert_link_is_the_one_failure(&run, &link);
     assert_eq!(run.summary.unchanged, 0);
     assert_eq!(up_to_date_pages_in_manifest(&sandbox.export), names(&[NOTE]));

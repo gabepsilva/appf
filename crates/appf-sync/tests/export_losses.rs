@@ -80,6 +80,14 @@ fn page_view(content: &[Block]) -> Value {
 }
 
 async fn serve_folder(server: &MockServer, ideas_edited_at: i64) -> Mock<'_> {
+    serve_folder_with(server, ideas_edited_at, "Page elsewhere").await
+}
+
+async fn serve_folder_with<'a>(
+    server: &'a MockServer,
+    ideas_edited_at: i64,
+    elsewhere: &str,
+) -> Mock<'a> {
     let page = |id: &str, name: &str, edited_at: i64| {
         json!({"view_id": id, "name": name, "layout": 0, "children": [],
                "last_edited_time": edited_at.to_string()})
@@ -90,7 +98,7 @@ async fn serve_folder(server: &MockServer, ideas_edited_at: i64) -> Mock<'_> {
             page(IDEAS, "Ideas", ideas_edited_at),
         ]},
         {"view_id": "s2", "name": "Other", "is_space": true, "layout": 0, "children": [
-            page(ELSEWHERE, "Page elsewhere", 1),
+            page(ELSEWHERE, elsewhere, 1),
         ]},
     ]}));
     server
@@ -189,11 +197,13 @@ async fn a_second_export_counts_only_the_pages_it_wrote() {
     let server = MockServer::start_async().await;
     let first_folder = serve_folder(&server, 1).await;
     serve_page(&server, PLAN, &[Callout("one"), Callout("two")]).await;
-    serve_page(&server, IDEAS, &[Callout("three")]).await;
+    let first_ideas = serve_page(&server, IDEAS, &[Callout("three")]).await;
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("out");
     export(&server, "Work", &out).await;
     first_folder.delete_async().await;
+    first_ideas.delete_async().await;
+    serve_page(&server, IDEAS, &[Callout("four")]).await;
     serve_folder(&server, 2).await;
 
     let summary = export(&server, "Work", &out).await;
@@ -203,7 +213,7 @@ async fn a_second_export_counts_only_the_pages_it_wrote() {
     assert_eq!(callouts(&summary), [(ideas.as_str(), 1)]);
     let note = summary.loss_note().unwrap();
     assert!(note.contains("(in 1 of 1 page written)"), "{note}");
-    assert!(note.ends_with(" Unchanged pages were not checked (1)."), "{note}");
+    assert!(note.ends_with(" Unchanged pages are not counted (1)."), "{note}");
 }
 
 #[cfg(unix)]
@@ -213,7 +223,7 @@ async fn a_page_that_could_not_be_written_does_not_count() {
     let server = MockServer::start_async().await;
     let first_folder = serve_folder(&server, 1).await;
     serve_page(&server, PLAN, &[Paragraph("plain")]).await;
-    serve_page(&server, IDEAS, &[Callout("three")]).await;
+    let first_ideas = serve_page(&server, IDEAS, &[Callout("three")]).await;
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("out");
     export(&server, "Work", &out).await;
@@ -221,6 +231,8 @@ async fn a_page_that_could_not_be_written_does_not_count() {
     let allow = |mode| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode));
     allow(0o555).unwrap();
     first_folder.delete_async().await;
+    first_ideas.delete_async().await;
+    serve_page(&server, IDEAS, &[Callout("four")]).await;
     serve_folder(&server, 2).await;
 
     let summary = export(&server, "Work", &out).await;
@@ -252,6 +264,25 @@ async fn a_mention_shows_the_name_of_a_page_outside_the_exported_part() {
     }
     let ideas = std::fs::read_to_string(dir.path().join("out/Work/Ideas.md")).unwrap();
     assert!(ideas.contains(&format!("[Plan]({PLAN})")), "{ideas}");
+}
+
+#[tokio::test]
+async fn a_page_that_mentions_a_renamed_page_is_written_again() {
+    let server = MockServer::start_async().await;
+    let folder = serve_folder(&server, 1).await;
+    serve_page(&server, PLAN, &[PageMention(ELSEWHERE)]).await;
+    serve_page(&server, IDEAS, &[Paragraph("plain")]).await;
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out");
+    export(&server, "Work", &out).await;
+    folder.delete_async().await;
+    serve_folder_with(&server, 1, "New name").await;
+
+    let summary = export(&server, "Work", &out).await;
+
+    assert_eq!((summary.written.len(), summary.unchanged), (1, 1), "{summary:?}");
+    let plan = std::fs::read_to_string(out.join("Work/Plan.md")).unwrap();
+    assert!(plan.contains(&format!("[New name]({ELSEWHERE})")), "{plan}");
 }
 
 #[test]

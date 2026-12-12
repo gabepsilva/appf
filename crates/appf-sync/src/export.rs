@@ -5,12 +5,14 @@ use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use appf_core::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
+use uuid::Uuid;
 
 use appf_core::b64::base64_decode;
 use appf_core::client::path_segment;
@@ -57,6 +59,8 @@ pub struct ManifestPage {
     pub last_edited_time: String,
     pub path: String,
     pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_digest: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +87,14 @@ impl ExportManifest {
             && self.manifest_version == MANIFEST_VERSION
             && self.workspace_id == workspace_id
     }
+}
+
+fn digest_of(text: &[u8]) -> String {
+    Uuid::new_v5(&Uuid::NAMESPACE_OID, text).to_string()
+}
+
+fn modified_at(path: &Path) -> Option<SystemTime> {
+    path.metadata().and_then(|metadata| metadata.modified()).ok()
 }
 
 fn load_manifest(
@@ -499,11 +511,85 @@ async fn prefetch_docs(
     cache
 }
 
+struct EarlierFile {
+    text_digest: Option<String>,
+    manifest_saved_at: Option<SystemTime>,
+}
+
+impl EarlierFile {
+    fn held_other_text_than(&self, file: &Path, text_on_disk: &[u8]) -> bool {
+        match &self.text_digest {
+            Some(digest) => *digest != digest_of(text_on_disk),
+            None => modified_at(file) > self.manifest_saved_at,
+        }
+    }
+}
+
+enum FileState {
+    HoldsThePage,
+    ToBeWritten,
+    ChangedByHand(Vec<u8>),
+}
+
+fn compare_with_disk(
+    file: &Path,
+    page_text: &str,
+    earlier: Option<&EarlierFile>,
+) -> std::io::Result<FileState> {
+    let Some(earlier) = earlier.filter(|_| file.is_file()) else {
+        return Ok(FileState::ToBeWritten);
+    };
+    if earlier.text_digest.as_ref() == Some(&digest_of(page_text.as_bytes())) {
+        return Ok(FileState::HoldsThePage);
+    }
+    let text_on_disk = std::fs::read(file)?;
+    if text_on_disk == page_text.as_bytes() {
+        return Ok(FileState::HoldsThePage);
+    }
+    let is_changed_by_hand =
+        !is_symbolic_link(file) && earlier.held_other_text_than(file, &text_on_disk);
+    Ok(if is_changed_by_hand {
+        FileState::ChangedByHand(text_on_disk)
+    } else {
+        FileState::ToBeWritten
+    })
+}
+
+fn discard(file: &Path) {
+    let _ = std::fs::remove_file(file);
+}
+
+fn keep_local_copy(file: &Path, text: &[u8]) -> std::io::Result<PathBuf> {
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let mut counter = 1u32;
+    loop {
+        let ending = match counter {
+            1 => String::new(),
+            _ => format!("-{counter}"),
+        };
+        let copy = file.with_file_name(format!("{name}.local-copy{ending}"));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&copy)
+        {
+            Ok(mut created) => {
+                return created
+                    .write_all(text)
+                    .map(|()| copy.clone())
+                    .inspect_err(|_| discard(&copy));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => counter += 1,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
 struct PagePlan<'a> {
     view: &'a Value,
     subdir: Option<PathBuf>,
     file: Option<PathBuf>,
-    skip: bool,
+    earlier: Option<EarlierFile>,
     record: Option<ManifestPage>,
     children: Vec<PagePlan<'a>>,
 }
@@ -596,6 +682,24 @@ pub(crate) fn planned_path_inside_base(
     (is_one_plain_name && is_below_base).then_some(path)
 }
 
+fn is_reserved_on_windows(stem: &str) -> bool {
+    let stem = stem.trim_end().to_ascii_uppercase();
+    let is_numbered_port = ["COM", "LPT"]
+        .iter()
+        .filter_map(|port| stem.strip_prefix(port))
+        .any(|number| matches!(number.as_bytes(), [b'1'..=b'9']));
+    is_numbered_port || matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+}
+
+pub(crate) fn allowed_on_windows(file_name: &str) -> String {
+    let stem = file_name.split('.').next().unwrap_or_default();
+    if is_reserved_on_windows(stem) {
+        format!("{stem}_{}", &file_name[stem.len()..])
+    } else {
+        file_name.to_string()
+    }
+}
+
 fn children_of(view: &Value) -> &[Value] {
     view.get("children")
         .and_then(Value::as_array)
@@ -623,6 +727,7 @@ pub fn count_pages(views: &[Value]) -> usize {
 struct EarlierExport<'m> {
     base: &'m Path,
     pages: &'m BTreeMap<String, ManifestPage>,
+    saved_at: Option<SystemTime>,
 }
 
 impl EarlierExport<'_> {
@@ -676,6 +781,7 @@ fn plan_export<'a>(
     let earlier = EarlierExport {
         base,
         pages: &manifest.pages,
+        saved_at: modified_at(&base.join(MANIFEST_FILE_NAME)),
     };
     let mut earlier_folders = TakenPaths::default();
     earlier.folders(views, &mut earlier_folders);
@@ -696,7 +802,8 @@ fn plan_views<'a>(
     for view in views {
         let name = view.get("name").and_then(Value::as_str).unwrap_or_default();
         let children = children_of(view);
-        let filename = sanitize_filename(name, &fallback_file_name(view));
+        let plain_filename = sanitize_filename(name, &fallback_file_name(view));
+        let filename = allowed_on_windows(&plain_filename);
 
         if !is_document(view) {
             let layout_display = view
@@ -725,15 +832,23 @@ fn plan_views<'a>(
             continue;
         };
 
-        let reusable = |natural: &Path, earlier: Option<PathBuf>, taken: &TakenPaths| {
+        let unmarked_folder = directory.join(&plain_filename);
+        let unmarked_file = directory.join(format!("{plain_filename}.md"));
+        let reusable = |natural: &Path,
+                        unmarked: &Path,
+                        earlier: Option<PathBuf>,
+                        taken: &TakenPaths| {
             earlier
-                .filter(|path| is_this_path_or_a_numbered_variant(natural, path))
+                .filter(|path| {
+                    is_this_path_or_a_numbered_variant(natural, path)
+                        || is_this_path_or_a_numbered_variant(unmarked, path)
+                })
                 .filter(|path| !taken.contains(path))
         };
 
         let mut subdir = None;
         if !children.is_empty() {
-            let dir = reusable(&natural, earlier.folder(view), taken)
+            let dir = reusable(&natural, &unmarked_folder, earlier.folder(view), taken)
                 .filter(|path| !path.is_file())
                 .unwrap_or_else(|| {
                     let is_free = !taken.contains(&natural)
@@ -754,16 +869,14 @@ fn plan_views<'a>(
         }
 
         let mut file = None;
-        let mut skip = false;
+        let mut earlier_file = None;
         let mut record = None;
         if !is_space(view) {
-            let timestamp = view_last_edited_time(view);
-            let old = earlier.record(view);
             let natural_file = match &subdir {
                 Some(dir) => dir.join("README.md"),
                 None => natural_leaf_file,
             };
-            let target = reusable(&natural_file, earlier.file(view), taken)
+            let target = reusable(&natural_file, &unmarked_file, earlier.file(view), taken)
                 .filter(|path| !path.is_dir())
                 .unwrap_or_else(|| {
                     if taken.contains(&natural_file) || natural_file.exists() {
@@ -773,21 +886,23 @@ fn plan_views<'a>(
                     }
                 });
             taken.take(&target);
-            skip = old.is_some_and(|old| {
-                !old.last_edited_time.is_empty()
-                    && timestamp.as_deref() == Some(old.last_edited_time.as_str())
-                    && base.join(&old.path) == target
-                    && target.is_file()
-            });
+            earlier_file = earlier
+                .record(view)
+                .filter(|old| base.join(&old.path) == target)
+                .map(|old| EarlierFile {
+                    text_digest: old.text_digest.clone(),
+                    manifest_saved_at: earlier.saved_at,
+                });
             if view.get("view_id").is_some_and(Value::is_string) {
                 record = Some(ManifestPage {
-                    last_edited_time: timestamp.unwrap_or_default(),
+                    last_edited_time: view_last_edited_time(view).unwrap_or_default(),
                     path: target
                         .strip_prefix(base)
                         .unwrap_or(&target)
                         .to_string_lossy()
                         .into_owned(),
                     title: name.to_string(),
+                    text_digest: None,
                 });
             }
             file = Some(target);
@@ -801,7 +916,7 @@ fn plan_views<'a>(
             view,
             subdir,
             file,
-            skip,
+            earlier: earlier_file,
             record,
             children: child_plans,
         });
@@ -841,7 +956,7 @@ fn keep_earlier_records(
 fn collect_planned_fetches(plans: &[PagePlan<'_>]) -> Vec<(String, String)> {
     fn walk(plans: &[PagePlan<'_>], out: &mut Vec<(String, String)>) {
         for plan in plans {
-            if !is_space(plan.view) && !plan.skip {
+            if !is_space(plan.view) {
                 if let Some(view_id) = plan
                     .view
                     .get("view_id")
@@ -899,15 +1014,45 @@ fn planned_folder<'p>(plan: &'p PagePlan<'_>) -> Option<&'p Path> {
         .or_else(|| plan.file.as_deref().and_then(Path::parent))
 }
 
-fn write_page_file(base: &Path, file: &Path, text: &str) -> std::result::Result<(), String> {
+#[derive(Debug, PartialEq)]
+enum PageOutcome {
+    Unchanged,
+    Written,
+}
+
+fn update_page_file(
+    base: &Path,
+    file: &Path,
+    text: &str,
+    earlier: Option<&EarlierFile>,
+    warnings: &mut Vec<String>,
+) -> std::result::Result<PageOutcome, String> {
     if let Some(link) = file
         .parent()
         .and_then(|folder| linked_folder_below(base, folder))
     {
         return Err(linked_folder_failure(&link));
     }
-    write_in_place_of(file, text)
-        .map_err(|e| format!("failed to write '{}': {e}", file.display()))
+    let failure = |e| format!("failed to write '{}': {e}", file.display());
+    let copy = match compare_with_disk(file, text, earlier).map_err(failure)? {
+        FileState::HoldsThePage => return Ok(PageOutcome::Unchanged),
+        FileState::ToBeWritten => None,
+        FileState::ChangedByHand(local) => Some(keep_local_copy(file, &local).map_err(failure)?),
+    };
+    if let Err(e) = write_in_place_of(file, text) {
+        copy.iter().for_each(|copy| discard(copy));
+        return Err(failure(e));
+    }
+    if let Some(copy) = copy {
+        warnings.push(format!(
+            "'{}' was changed on disk after the last export, and its text is not the text of the \
+             page in AppFlowy. The page was written to that file; the changed text was kept in \
+             '{}'.",
+            file.display(),
+            copy.display()
+        ));
+    }
+    Ok(PageOutcome::Written)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -920,7 +1065,7 @@ fn execute_page_plans<'a>(
     exported: &'a mut Vec<String>,
     losses: &'a mut Vec<FileLosses>,
     warnings: &'a mut Vec<String>,
-    skipped: &'a mut usize,
+    unchanged: &'a mut usize,
     cache: &'a PrefetchCache,
     pages: &'a mut BTreeMap<String, ManifestPage>,
 ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
@@ -946,49 +1091,45 @@ fn execute_page_plans<'a>(
             if !is_space(view) {
                 match view.get("view_id").and_then(Value::as_str) {
                     Some(view_id) => {
-                        if plan.skip {
-                            *skipped += 1;
-                            if let Some(record) = &plan.record {
-                                pages.insert(view_id.to_string(), record.clone());
-                            }
-                        } else {
-                            let markdown = match cache.get(view_id) {
-                                Some(Err(e)) => {
-                                    warnings.push(format!("failed to export '{name}': {e}"));
-                                    None
-                                }
-                                Some(Ok(md)) => Some(md.clone()),
-                                None => match fetch_page_rendered(
-                                    client,
-                                    workspace_id,
-                                    view_id,
-                                    Some(name),
-                                    names,
-                                    DEFAULT_PAGE_RETRIES,
-                                    DEFAULT_PAGE_BACKOFF_SECS,
-                                )
-                                .await
-                                {
-                                    Ok(md) => Some(md),
-                                    Err(e) => {
-                                        warnings.push(format!("failed to export '{name}': {e}"));
-                                        None
-                                    }
-                                },
-                            };
-                            if let (Some(Rendered { markdown: md, losses: lost }), Some(file)) =
-                                (markdown, &plan.file)
-                            {
-                                match write_page_file(base, file, &md) {
-                                    Ok(()) => {
-                                        exported.push(file.display().to_string());
-                                        losses.extend(FileLosses::of(file, lost));
+                        let page = match cache.get(view_id) {
+                            Some(cached) => cached.clone(),
+                            None => fetch_page_rendered(
+                                client,
+                                workspace_id,
+                                view_id,
+                                Some(name),
+                                names,
+                                DEFAULT_PAGE_RETRIES,
+                                DEFAULT_PAGE_BACKOFF_SECS,
+                            )
+                            .await
+                            .map_err(|e| e.to_string()),
+                        };
+                        match (page, &plan.file) {
+                            (Ok(Rendered { markdown, losses: lost }), Some(file)) => {
+                                let earlier = plan.earlier.as_ref();
+                                match update_page_file(base, file, &markdown, earlier, warnings) {
+                                    Ok(outcome) => {
+                                        if outcome == PageOutcome::Written {
+                                            exported.push(file.display().to_string());
+                                            losses.extend(FileLosses::of(file, lost));
+                                        } else {
+                                            *unchanged += 1;
+                                        }
                                         if let Some(record) = &plan.record {
-                                            pages.insert(view_id.to_string(), record.clone());
+                                            let record = ManifestPage {
+                                                text_digest: Some(digest_of(markdown.as_bytes())),
+                                                ..record.clone()
+                                            };
+                                            pages.insert(view_id.to_string(), record);
                                         }
                                     }
                                     Err(failure) => warn_once(warnings, failure),
                                 }
+                            }
+                            (Ok(_), None) => {}
+                            (Err(e), _) => {
+                                warnings.push(format!("failed to export '{name}': {e}"));
                             }
                         }
                     }
@@ -1005,7 +1146,7 @@ fn execute_page_plans<'a>(
                 exported,
                 losses,
                 warnings,
-                skipped,
+                unchanged,
                 cache,
                 pages,
             )
@@ -1282,6 +1423,7 @@ mod tests {
         let earlier = EarlierExport {
             base,
             pages: &BTreeMap::new(),
+            saved_at: None,
         };
         let mut taken = TakenPaths::default();
         let mut warnings = Vec::new();
@@ -1592,6 +1734,7 @@ mod tests {
                     last_edited_time: "1".to_string(),
                     path: "P.md".to_string(),
                     title: "P".to_string(),
+                    text_digest: Some(digest_of(b"# P")),
                 },
             )]),
         };
@@ -1634,7 +1777,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn incremental_export_skips_unchanged_pages_on_second_run() {
+    async fn a_second_run_fetches_every_page_and_writes_none_that_is_unchanged() {
         let server = httpmock::MockServer::start_async().await;
         let pages = [("00000000-0000-4000-8000-0000000000a1", "body-p1"), ("00000000-0000-4000-8000-0000000000f1", "body-f1"), ("00000000-0000-4000-8000-0000000000a2", "body-p2")];
         let mocks = mock_page_views(&server, &pages).await;
@@ -1716,7 +1859,7 @@ mod tests {
         assert!(exported.is_empty(), "second run must not write files");
         assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
         for mock in mocks.values() {
-            mock.assert_calls_async(1).await;
+            mock.assert_calls_async(2).await;
         }
         assert!(std::fs::read_to_string(dir.join("Space").join("Page1.md"))
             .unwrap()
@@ -1739,7 +1882,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn incremental_export_refetches_edited_or_renamed_pages() {
+    async fn an_edited_and_a_renamed_page_are_written_and_the_other_stays() {
         let server = httpmock::MockServer::start_async().await;
         let pages = [
             ("00000000-0000-4000-8000-0000000000c1", "body-keep"),
@@ -1778,6 +1921,10 @@ mod tests {
         assert_eq!(skipped, 0);
         assert_eq!(exported.len(), 3);
 
+        mocks["00000000-0000-4000-8000-0000000000c2"].delete_async().await;
+        let edited = [("00000000-0000-4000-8000-0000000000c2", "body-edit-again")];
+        mock_page_views(&server, &edited).await;
+
         let second_tree = space(json!([
             {"view_id": "00000000-0000-4000-8000-0000000000c1", "name": "Keep", "layout": 0, "last_edited_time": "1", "children": []},
             {"view_id": "00000000-0000-4000-8000-0000000000c2", "name": "Edit", "layout": 0, "last_edited_time": "11", "children": []},
@@ -1800,25 +1947,9 @@ mod tests {
         assert_eq!(skipped, 1, "only 'keep' is unchanged");
         assert_eq!(exported.len(), 2, "edited and renamed pages re-written");
         assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
-        assert_eq!(
-            mocks["00000000-0000-4000-8000-0000000000c1"].calls_async().await,
-            1,
-            "keep was never refetched"
-        );
-        assert_eq!(
-            mocks["00000000-0000-4000-8000-0000000000c2"].calls_async().await,
-            2,
-            "edited page refetched"
-        );
-        assert_eq!(
-            mocks["00000000-0000-4000-8000-0000000000c3"].calls_async().await,
-            2,
-            "renamed page refetched"
-        );
-
         assert!(std::fs::read_to_string(dir.join("Space").join("Edit.md"))
             .unwrap()
-            .contains("body-edit"));
+            .contains("body-edit-again"));
         assert!(dir.join("Space").join("New.md").is_file());
         assert!(
             dir.join("Space").join("Old.md").is_file(),
@@ -1836,5 +1967,24 @@ mod tests {
             Path::new("Space").join("New.md")
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_name_windows_reserves_gets_an_underscore() {
+        for (name, expected) in [
+            ("CON", "CON_"),
+            ("nul", "nul_"),
+            ("Com1", "Com1_"),
+            ("LPT9.notes", "LPT9_.notes"),
+            ("aux .txt", "aux _.txt"),
+            ("COM0", "COM0"),
+            ("COM10", "COM10"),
+            ("CONTACTS", "CONTACTS"),
+            ("my CON", "my CON"),
+            ("CON (2)", "CON (2)"),
+            ("", ""),
+        ] {
+            assert_eq!(allowed_on_windows(name), expected, "{name}");
+        }
     }
 }
