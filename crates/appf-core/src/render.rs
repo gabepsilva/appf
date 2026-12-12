@@ -757,7 +757,7 @@ fn render_document(document: &Document, title: Option<&str>, names: Option<&Name
         comments: HashSet::new(),
     };
     if let Some(title) = title.filter(|t| !t.is_empty()) {
-        renderer.line("", &format!("# {title}"));
+        renderer.line("", format!("# {title}"));
         renderer.blank("");
     }
 
@@ -772,8 +772,15 @@ fn render_document(document: &Document, title: Option<&str>, names: Option<&Name
     while matches!(renderer.lines.last(), Some(line) if line.is_empty()) {
         renderer.lines.pop();
     }
-    let mut markdown = renderer.lines.join("\n");
-    markdown.push('\n');
+    let length: usize = renderer.lines.iter().map(|line| line.len() + 1).sum();
+    let mut markdown = String::with_capacity(length.max(1));
+    for line in renderer.lines {
+        markdown.push_str(&line);
+        markdown.push('\n');
+    }
+    if markdown.is_empty() {
+        markdown.push('\n');
+    }
     Rendered {
         markdown,
         losses: renderer.losses,
@@ -1119,9 +1126,11 @@ impl<'a> Renderer<'a> {
         self.last_blank = true;
     }
 
-    fn line(&mut self, prefix: &str, text: &str) {
+    fn line(&mut self, prefix: &str, text: String) {
         if text.is_empty() {
             self.lines.push(prefix.trim_end().to_string());
+        } else if prefix.is_empty() {
+            self.lines.push(text);
         } else {
             self.lines.push(format!("{prefix}{text}"));
         }
@@ -1433,7 +1442,7 @@ impl<'a> Renderer<'a> {
                 self.losses.record("part nested too deep");
             }
             self.blank(prefix);
-            self.line(prefix, "<!-- nesting too deep -->");
+            self.line(prefix, "<!-- nesting too deep -->".to_string());
             return;
         }
         let mut number = 0u64;
@@ -1482,7 +1491,7 @@ impl<'a> Renderer<'a> {
                 if !tight {
                     self.blank(prefix);
                 }
-                for text in &shown.lines {
+                for text in shown.lines {
                     self.line(prefix, text);
                 }
             }
@@ -1506,7 +1515,7 @@ impl<'a> Renderer<'a> {
             }
             if ty == "simple_columns" && self.lines.len() == lines_before {
                 self.blank(prefix);
-                self.line(prefix, &comment(ty, "empty"));
+                self.line(prefix, comment(ty, "empty"));
             }
         }
     }
