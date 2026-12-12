@@ -4,7 +4,7 @@ use appf_doc::edit::remove_blocks;
 use appf_doc::ops::mark_row_body_filled;
 use appf_doc::slash::{insert_tree, BlockSpec};
 use httpmock::prelude::*;
-use serde_json::{json, Value};
+use serde_json::json;
 use yrs::branch::BranchPtr;
 use yrs::types::text::TextPrelim;
 use yrs::{
@@ -12,7 +12,9 @@ use yrs::{
     StateVector, Text, Transact, TransactionMut,
 };
 
-const WS: &str = "11111111-1111-1111-1111-111111111111";
+mod common;
+use common::*;
+
 const ROW: &str = "a0000009-0000-4000-8000-000000000009";
 const DEPTH: usize = 50_000;
 const NESTED: &str = "holds a nested value where a plain one belongs";
@@ -23,11 +25,6 @@ struct Parts {
     meta: MapRef,
     children_map: MapRef,
     text_map: MapRef,
-}
-
-fn full_state(doc: &Doc) -> Vec<u8> {
-    doc.transact()
-        .encode_state_as_update_v1(&StateVector::default())
 }
 
 fn state_vector(doc: &Doc) -> StateVector {
@@ -463,10 +460,6 @@ fn normal_document_without_a_text_map_gets_one_on_insert_as_before() {
     assert_eq!(at, 0);
     assert_eq!(text(&doc, &id), "fresh");
     assert_eq!(children(&doc, "c_page"), [id]);
-}
-
-fn ok(data: Value) -> Value {
-    json!({"code": 0, "message": "ok", "data": data})
 }
 
 fn row_flag_key() -> String {

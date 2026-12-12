@@ -2,7 +2,6 @@ use std::sync::{Arc, Mutex};
 
 use appf_core::collab::{decode_document, Document};
 use appf_core::delta::DeltaOp;
-use appf_core::{AppFlowyClient, Ctx};
 use appf_doc::edit::dangling_ids;
 use appf_doc::ops;
 use appf_doc::slash::{self, BlankState};
@@ -11,10 +10,11 @@ use httpmock::{HttpMockRequest, HttpMockResponse};
 use serde_json::{json, Value};
 use yrs::types::text::TextPrelim;
 use yrs::updates::decoder::Decode;
-use yrs::{ArrayPrelim, Doc, In, Map, MapPrelim, Out, ReadTxn, StateVector, Transact, Update};
+use yrs::{ArrayPrelim, Doc, In, Map, MapPrelim, Out, Transact, Update};
 
-const WS: &str = "11111111-1111-1111-1111-111111111111";
-const DOC: &str = "22222222-2222-2222-2222-222222222222";
+mod common;
+use common::*;
+
 const ROW: &str = "a0000009-0000-4000-8000-000000000009";
 const ROW_DOC: &str = "4ea24bab-0bdd-5d29-a40a-9232816861de";
 
@@ -22,10 +22,6 @@ type Paragraph = (&'static str, &'static str);
 
 const BLANK: Paragraph = ("first", "");
 const ADDED: Paragraph = ("added", "New text");
-
-fn empty_map() -> MapPrelim {
-    MapPrelim::from_iter(Vec::<(&str, In)>::new())
-}
 
 fn page_of(paragraphs: &[Paragraph]) -> Doc {
     let doc = Doc::new();
@@ -58,14 +54,6 @@ fn page_of(paragraphs: &[Paragraph]) -> Doc {
     children.insert(&mut txn, "page", ArrayPrelim::from(ids));
     drop(txn);
     doc
-}
-
-fn full_state(doc: &Doc) -> Vec<u8> {
-    doc.transact().encode_state_as_update_v1(&StateVector::default())
-}
-
-fn ok(data: Value) -> Value {
-    json!({"code": 0, "message": "ok", "data": data})
 }
 
 fn answer(status: u16, body: &Value) -> HttpMockResponse {
@@ -158,12 +146,6 @@ async fn serve(server: &MockServer, doc_id: &str, answers: Answers) -> Calls {
         })
         .await;
     calls
-}
-
-async fn ctx_for(server: &MockServer) -> Ctx {
-    let client = AppFlowyClient::new(None, None, server.base_url());
-    client.set_access_token(Some("t".into())).await;
-    Ctx::for_test(client, true, Some(WS.into()))
 }
 
 fn bytes_in(data: &Value) -> Vec<u8> {

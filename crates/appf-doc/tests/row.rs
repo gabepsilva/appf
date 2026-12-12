@@ -1,27 +1,18 @@
 use std::sync::{Arc, Mutex};
 
-use appf_core::{AppFlowyClient, Ctx};
 use appf_doc::ops;
 use httpmock::prelude::*;
 use serde_json::{json, Value};
 use yrs::updates::decoder::Decode;
-use yrs::{Any, Doc, In, Map, MapPrelim, Out, ReadTxn, StateVector, Transact, Update};
+use yrs::{Any, Doc, In, Map, MapPrelim, Out, Transact, Update};
 
-const WS: &str = "11111111-1111-1111-1111-111111111111";
+mod common;
+use common::*;
+
 const ROW: &str = "a0000009-0000-4000-8000-000000000009";
 const ROW_DOC: &str = "4ea24bab-0bdd-5d29-a40a-9232816861de";
 const DB: &str = "33333333-3333-3333-3333-333333333333";
 const VIEW: &str = "44444444-4444-4444-4444-444444444444";
-
-async fn ctx_for(server: &MockServer) -> Ctx {
-    let client = AppFlowyClient::new(None, None, server.base_url());
-    client.set_access_token(Some("t".into())).await;
-    Ctx::for_test(client, true, Some(WS.into()))
-}
-
-fn ok(data: serde_json::Value) -> serde_json::Value {
-    json!({"code": 0, "data": data, "message": "ok"})
-}
 
 #[test]
 fn the_row_document_id_matches_the_apps() {
@@ -212,10 +203,6 @@ fn row_collab() -> Doc {
     );
     drop(txn);
     doc
-}
-
-fn full_state(doc: &Doc) -> Vec<u8> {
-    doc.transact().encode_state_as_update_v1(&StateVector::default())
 }
 
 #[tokio::test]

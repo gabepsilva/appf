@@ -1,4 +1,3 @@
-use appf_core::{AppFlowyClient, Ctx};
 use appf_doc::ops;
 use httpmock::prelude::*;
 use httpmock::Mock;
@@ -7,8 +6,9 @@ use yrs::types::text::TextPrelim;
 use yrs::types::Attrs;
 use yrs::{Any, ArrayPrelim, Doc, In, Map, MapPrelim, ReadTxn, StateVector, Text, Transact};
 
-const WS: &str = "11111111-1111-1111-1111-111111111111";
-const DOC: &str = "22222222-2222-2222-2222-222222222222";
+mod common;
+use common::*;
+
 const ROW: &str = "a0000009-0000-4000-8000-000000000009";
 const ROW_DOC: &str = "4ea24bab-0bdd-5d29-a40a-9232816861de";
 const MENTIONED: &str = "33333333-3333-3333-3333-333333333333";
@@ -23,20 +23,6 @@ const NAMED: &str = "[Roadmap](33333333-3333-3333-3333-333333333333)\n\n\
 const GENERIC: &str = "[Page](33333333-3333-3333-3333-333333333333)\n\n\
 [Sub-page](44444444-4444-4444-4444-444444444444)\n\n\
 [Grid database](55555555-5555-5555-5555-555555555555)\n";
-
-async fn ctx_for(server: &MockServer) -> Ctx {
-    let client = AppFlowyClient::new(None, None, server.base_url());
-    client.set_access_token(Some("t".into())).await;
-    Ctx::for_test(client, true, Some(WS.into()))
-}
-
-fn ok(data: Value) -> Value {
-    json!({"code": 0, "data": data, "message": "ok"})
-}
-
-fn empty_map() -> MapPrelim {
-    MapPrelim::from_iter(Vec::<(&str, In)>::new())
-}
 
 fn any_map(entries: &[(&str, Any)]) -> Any {
     Any::from(

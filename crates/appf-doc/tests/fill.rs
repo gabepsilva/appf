@@ -1,23 +1,17 @@
 use std::sync::{Arc, Mutex};
 
-use appf_core::collab::{decode_document, Document};
+use appf_core::collab::Document;
 use appf_core::delta::DeltaOp;
-use appf_core::{AppFlowyClient, Ctx};
 use appf_doc::edit::dangling_ids;
 use appf_doc::ops::{self, Source};
 use appf_doc::slash::{self, AddArgs, Kind};
 use httpmock::prelude::*;
 use serde_json::{json, Value};
 use yrs::types::text::TextPrelim;
-use yrs::updates::decoder::Decode;
-use yrs::{Any, ArrayPrelim, Doc, In, Map, MapPrelim, ReadTxn, StateVector, Transact, Update};
+use yrs::{Any, ArrayPrelim, Doc, In, Map, MapPrelim, Transact};
 
-const WS: &str = "11111111-1111-1111-1111-111111111111";
-const DOC: &str = "22222222-2222-2222-2222-222222222222";
-
-fn empty_map() -> MapPrelim {
-    MapPrelim::from_iter(Vec::<(&str, In)>::new())
-}
+mod common;
+use common::*;
 
 struct Start<'a> {
     id: &'a str,
@@ -70,14 +64,6 @@ fn doc_with(top: &[Start<'_>]) -> Doc {
     doc
 }
 
-fn full_state(doc: &Doc) -> Vec<u8> {
-    doc.transact().encode_state_as_update_v1(&StateVector::default())
-}
-
-fn decoded(doc: &Doc) -> Document {
-    decode_document(&full_state(doc)).expect("decode")
-}
-
 #[test]
 fn only_a_lone_empty_first_paragraph_counts_as_a_blank_start() {
     assert_eq!(slash::blank_start(&doc_with(&[blank()])).unwrap().as_deref(), Some("first"));
@@ -114,59 +100,15 @@ fn the_new_block_takes_the_place_of_the_blank_start() {
     assert_eq!(slash::drop_blank_start(&doc, None, 3).unwrap(), 3);
 }
 
-fn ok(data: Value) -> Value {
-    json!({"code": 0, "message": "ok", "data": data})
-}
-
-async fn ctx_for(server: &MockServer) -> Ctx {
-    let client = AppFlowyClient::new(None, None, server.base_url());
-    client.set_access_token(Some("t".into())).await;
-    Ctx::for_test(client, true, Some(WS.into()))
-}
-
 async fn mock_doc(server: &MockServer, original: &Doc) -> Arc<Mutex<Vec<Value>>> {
-    let bytes = full_state(original);
-    server
-        .mock_async(|when, then| {
-            when.method(GET)
-                .path(format!("/api/workspace/v1/{WS}/collab/{DOC}"))
-                .query_param("collab_type", "0");
-            then.status(200).json_body(ok(json!({"doc_state": bytes, "state_vector": []})));
-        })
-        .await;
-    let bodies = Arc::new(Mutex::new(Vec::<Value>::new()));
-    let keep = bodies.clone();
-    server
-        .mock_async(move |when, then| {
-            when.method(POST)
-                .path(format!("/api/workspace/v1/{WS}/collab/{DOC}/web-update"))
-                .is_true(move |req| {
-                    if let Ok(v) = serde_json::from_slice::<Value>(req.body().as_ref()) {
-                        keep.lock().unwrap().push(v);
-                    }
-                    true
-                });
-            then.status(200).json_body(ok(Value::Null));
-        })
-        .await;
-    bodies
+    mock_collab_get(server, original).await;
+    mock_web_update(server).await
 }
 
 fn after_push(original: &Doc, bodies: &Arc<Mutex<Vec<Value>>>) -> Document {
     let bodies = bodies.lock().unwrap().clone();
     assert_eq!(bodies.len(), 1, "one web-update");
-    let pushed: Vec<u8> = bodies[0]["doc_state"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|b| b.as_u64().unwrap() as u8)
-        .collect();
-    let after = Doc::new();
-    let mut txn = after.transact_mut();
-    txn.apply_update(Update::decode_v1(&full_state(original)).unwrap()).unwrap();
-    txn.apply_update(Update::decode_v1(&pushed).unwrap()).unwrap();
-    drop(txn);
-    decoded(&after)
+    decoded(&apply_pushed(original, &bodies[0]))
 }
 
 #[tokio::test]
