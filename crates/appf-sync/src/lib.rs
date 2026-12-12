@@ -26,7 +26,7 @@ Markdown cannot hold everything AppFlowy can. An export followed by an import do
   - the kind of videos, files, link previews, photo galleries, sub-pages and embedded databases:
     they become links or images;
   - mentions and inline formulas: they become links or text;
-  - colours, fonts, text sizes, alignment, and comments on text;
+  - colours, fonts, text sizes, alignment, right-to-left direction, and comments on text;
   - the size, alignment and link of an image, and the captions of other blocks;
   - a table without a header row: its first row becomes the header;
   - a table's header column, column widths, and bold rows and columns;
@@ -385,8 +385,16 @@ pub async fn cmd_import(
                 .into(),
         ));
     }
-    let parent_view_id = ctx.resolve_view_id(workspace_id, path).await?;
     let local = expand_tilde(local);
+    if title.is_some() && local.is_dir() {
+        return Err(Error::Validation(
+            "--title is for a single Markdown file; the page of a folder gets the folder's name. \
+             Leave --title out, and change the name afterwards with `appf page rename`. Nothing \
+             was imported."
+                .into(),
+        ));
+    }
+    let parent_view_id = ctx.resolve_view_id(workspace_id, path).await?;
     if !local.exists() {
         return Err(Error::Validation(format!(
             "{} does not exist. Give a Markdown file or a directory.",

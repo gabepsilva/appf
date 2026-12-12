@@ -41,7 +41,7 @@ an export followed by an import does not bring back
 - the kind of videos, files, link previews, photo galleries, sub-pages and embedded databases (they
   become links or images);
 - mentions and inline formulas (they become links or text);
-- colours, fonts, text sizes, alignment, and comments on text;
+- colours, fonts, text sizes, alignment, right-to-left direction, and comments on text;
 - the size, alignment and link of an image, and the captions of other blocks;
 - a table without a header row (its first row becomes the header);
 - a table's header column, column widths, and bold rows and columns;
@@ -86,7 +86,7 @@ Makes pages under PATH from local Markdown.
 - LOCAL is a folder: the folder becomes a page, each `.md` file a page under it, each sub-folder
   a page with its own pages. The text of `README.md` or `index.md` goes into the folder's page.
   Folders without Markdown (an `img` folder, for example) make no page.
-- LOCAL is one file: one page. `--title` names it; by default the file name is used.
+- LOCAL is one file: one page. `--title` names it; by default the file name is used. With a folder, `--title` is refused.
 
 Local images are uploaded to file storage and their links point to the uploaded files.
 Web images keep their links. A missing image is a warning. `--no-assets` uploads nothing and
