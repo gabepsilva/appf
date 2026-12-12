@@ -105,7 +105,6 @@ version = "0.1.0"
 dependencies = [
  "appf-core",
  "clap",
- "futures",
  "httpmock",
  "serde",
  "serde_json",

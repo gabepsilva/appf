@@ -209,22 +209,14 @@ async fn fields(ctx: &Ctx, ws: &str, db: &str) -> Result<()> {
     Ok(())
 }
 
-const ROWS_PER_DETAIL_READ: usize = 100;
-const DETAIL_READS_AT_ONCE: usize = 4;
-
 async fn details(ctx: &Ctx, ws: &str, db: &str, ids: &[String], with_doc: bool) -> Result<Vec<Value>> {
-    use futures::{StreamExt, TryStreamExt};
-    let batches: Vec<Vec<Value>> = futures::stream::iter(ids.chunks(ROWS_PER_DETAIL_READ))
-        .map(|batch| async move {
-            match ctx.client.get_database_row_details(ws, db, batch, Some(with_doc)).await? {
-                Value::Array(rows) => Ok::<_, Error>(rows),
-                _ => Ok(Vec::new()),
-            }
-        })
-        .buffered(DETAIL_READS_AT_ONCE)
-        .try_collect()
-        .await?;
-    Ok(batches.into_iter().flatten().collect())
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    match ctx.client.get_database_row_details(ws, db, ids, Some(with_doc)).await? {
+        Value::Array(rows) => Ok(rows),
+        _ => Ok(Vec::new()),
+    }
 }
 
 async fn rows(ctx: &Ctx, ws: &str, db: &str, a: &RowsArgs) -> Result<()> {
@@ -1066,42 +1058,5 @@ mod tests {
         assert_eq!(field_type_id("7").unwrap(), 7);
         assert!(field_type_id("8").is_err());
         assert!(field_type_id("blob").is_err());
-    }
-
-    #[tokio::test]
-    async fn details_of_many_rows_are_read_a_hundred_at_a_time_and_stay_in_the_order_asked() {
-        use httpmock::prelude::*;
-
-        let (ws, db) = ("a0000001-0000-4000-8000-000000000001", "a0000002-0000-4000-8000-000000000002");
-        let ids: Vec<String> = (0..250).map(|n| format!("r{n}")).collect();
-        let server = MockServer::start_async().await;
-        let mut reads = Vec::new();
-        for (batch, wait_ms) in ids.chunks(ROWS_PER_DETAIL_READ).zip([120, 60, 0]) {
-            let rows: Vec<Value> = batch.iter().map(|id| json!({"id": id})).collect();
-            let read = server
-                .mock_async(|when, then| {
-                    when.method(GET)
-                        .path(format!("/api/workspace/{ws}/database/{db}/row/detail"))
-                        .query_param("ids", batch.join(","))
-                        .query_param("with_doc", "false");
-                    then.status(200)
-                        .delay(std::time::Duration::from_millis(wait_ms))
-                        .json_body(json!({"code": 0, "data": rows}));
-                })
-                .await;
-            reads.push(read);
-        }
-        let client = appf_core::AppFlowyClient::new(None, None, server.base_url());
-        client.set_access_token(Some("t".into())).await;
-        let ctx = Ctx::for_test(client, true, Some(ws.into()));
-        let found = details(&ctx, ws, db, &ids, false).await.unwrap();
-        let found: Vec<&str> = found.iter().map(|row| str_field(row, "id", "")).collect();
-        assert_eq!(found, ids);
-        for read in &reads {
-            assert_eq!(read.calls(), 1);
-        }
-        assert!(details(&ctx, ws, db, &[], false).await.unwrap().is_empty());
-        let missing = details(&ctx, ws, db, &["gone".to_string()], false).await;
-        assert!(missing.is_err());
     }
 }

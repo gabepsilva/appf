@@ -111,19 +111,13 @@ pub async fn page_move(
     after: Option<&str>,
 ) -> Result<()> {
     let ws = ctx.workspace_id().await?;
-    let (id, parent_id, prev) = tokio::join!(
-        ctx.resolve_view_id(&ws, path),
-        ctx.resolve_view_id(&ws, new_parent),
-        async {
-            match after {
-                Some(a) => ctx.resolve_view_id(&ws, a).await.map(Some),
-                None => Ok(None),
-            }
-        },
-    );
-    let (id, parent_id) = (id?, parent_id?);
+    let id = ctx.resolve_view_id(&ws, path).await?;
+    let parent_id = ctx.resolve_view_id(&ws, new_parent).await?;
     not_workspace(&ws, &parent_id, "The new parent")?;
-    let prev = prev?;
+    let prev = match after {
+        Some(a) => Some(ctx.resolve_view_id(&ws, a).await?),
+        None => None,
+    };
     let data = ctx
         .send(
             Method::POST,
