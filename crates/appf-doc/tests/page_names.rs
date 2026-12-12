@@ -212,6 +212,24 @@ async fn a_refused_folder_request_leaves_the_generic_labels() {
 }
 
 #[tokio::test]
+async fn a_slow_folder_request_does_not_hold_up_the_document() {
+    let server = MockServer::start_async().await;
+    mock_document(&server, DOC, &three_references()).await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path(format!("/api/workspace/{WS}/folder"));
+            then.status(200).json_body(ok(tree())).delay(std::time::Duration::from_secs(5));
+        })
+        .await;
+    let ctx = ctx_for(&server).await;
+    let limit = std::time::Duration::from_millis(200);
+    let asked = std::time::Instant::now();
+    let out = ops::get_markdown_with_limit(&ctx, DOC, limit).await.expect("markdown");
+    assert_eq!(out["markdown"], GENERIC);
+    assert!(asked.elapsed() < std::time::Duration::from_secs(4), "{:?}", asked.elapsed());
+}
+
+#[tokio::test]
 async fn an_id_that_the_tree_does_not_list_keeps_the_generic_label() {
     let server = MockServer::start_async().await;
     let doc = document(&[Piece::Mention(UNKNOWN), Piece::Mention(MENTIONED)]);

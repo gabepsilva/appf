@@ -11,7 +11,7 @@ use httpmock::{HttpMockRequest, HttpMockResponse};
 use serde_json::{json, Value};
 use yrs::types::text::TextPrelim;
 use yrs::updates::decoder::Decode;
-use yrs::{ArrayPrelim, Doc, In, Map, MapPrelim, ReadTxn, StateVector, Transact, Update};
+use yrs::{ArrayPrelim, Doc, In, Map, MapPrelim, Out, ReadTxn, StateVector, Transact, Update};
 
 const WS: &str = "11111111-1111-1111-1111-111111111111";
 const DOC: &str = "22222222-2222-2222-2222-222222222222";
@@ -86,6 +86,7 @@ fn refused() -> (u16, Value) {
 
 #[derive(Clone)]
 struct Answers {
+    appends_taken: usize,
     read_before_append: (u16, Value),
     read_after_append: (u16, Value),
     append: (u16, Value),
@@ -94,6 +95,7 @@ struct Answers {
 
 fn page_changes(before: &[Paragraph], after: &[Paragraph]) -> Answers {
     Answers {
+        appends_taken: usize::MAX,
         read_before_append: (200, shows(before)),
         read_after_append: (200, shows(after)),
         append: (200, ok(Value::Null)),
@@ -131,13 +133,16 @@ async fn serve(server: &MockServer, doc_id: &str, answers: Answers) -> Calls {
         })
         .await;
     let (note_append, append) = (record("append"), answers.append);
+    let (earlier, appends_taken) = (calls.clone(), answers.appends_taken);
     server
         .mock_async(|when, then| {
             when.method(POST)
                 .path(format!("/api/workspace/{WS}/page-view/{doc_id}/append-block"));
             then.respond_with(move |req| {
+                let taken = names(&earlier).iter().filter(|name| **name == "append").count();
                 note_append(req);
-                answer(append.0, &append.1)
+                let (status, body) = if taken < appends_taken { append.clone() } else { refused() };
+                answer(status, &body)
             });
         })
         .await;
@@ -297,7 +302,58 @@ async fn a_failed_append_is_an_error_and_keeps_the_empty_paragraph() {
     let ctx = ctx_for(&server).await;
     let error = ops::append(&ctx, DOC, "New text").await.expect_err("the append fails");
     assert!(error.to_string().contains("Append stopped after 0 of 1 block(s)"), "{error}");
+    assert!(!error.to_string().contains("a second time"), "{error}");
     assert_eq!(names(&calls), ["read", "append"]);
+}
+
+#[tokio::test]
+async fn an_append_that_stops_on_the_way_still_removes_the_blank_and_says_not_to_repeat_it() {
+    let server = MockServer::start_async().await;
+    let answers = Answers { appends_taken: 1, ..page_changes(&[BLANK], &[BLANK, ADDED]) };
+    let calls = serve(&server, DOC, answers.clone()).await;
+    let ctx = ctx_for(&server).await;
+    let error = ops::append(&ctx, DOC, "New text\n\nMore\n\nLast\n")
+        .await
+        .expect_err("the second block is refused")
+        .to_string();
+    assert!(error.contains("Append stopped after 1 of 3 block(s)"), "{error}");
+    assert!(error.contains("the same command would add it a second time"), "{error}");
+    assert!(error.contains("append only the rest"), "{error}");
+    assert_eq!(names(&calls), ["read", "append", "append", "read", "push"]);
+    assert_blank_is_gone(&after_push(&answers, &calls));
+}
+
+#[test]
+fn an_empty_paragraph_with_a_style_of_its_own_is_not_blank() {
+    let first_holds = |data: &str| {
+        let doc = page_of(&[BLANK]);
+        let root = doc.get_or_insert_map("data");
+        let mut txn = doc.transact_mut();
+        let Some(Out::YMap(document)) = root.get(&txn, "document") else { panic!("document") };
+        let Some(Out::YMap(blocks)) = document.get(&txn, "blocks") else { panic!("blocks") };
+        let Some(Out::YMap(block)) = blocks.get(&txn, "first") else { panic!("block") };
+        block.insert(&mut txn, "data", data);
+        drop(txn);
+        slash::blank_start(&doc).unwrap().is_some()
+    };
+    for plain in [
+        "",
+        "{}",
+        r#"{"delta":[]}"#,
+        r#"{"delta":[],"align":"left","textDirection":null,"indent":0,"bgColor":""}"#,
+    ] {
+        assert!(first_holds(plain), "{plain}");
+    }
+    for styled in [
+        r#"{"align":"center"}"#,
+        r#"{"bgColor":"0xffff0000"}"#,
+        r#"{"textDirection":"rtl"}"#,
+        r#"{"indent":2}"#,
+        r#"{"delta":[{"insert":"x"}]}"#,
+        "not json",
+    ] {
+        assert!(!first_holds(styled), "{styled}");
+    }
 }
 
 #[tokio::test]

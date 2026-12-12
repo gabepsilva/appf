@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::Path;
+use std::time::Duration;
 
 use appf_core::client::{path_segment, ANSWER_TOO_LARGE};
 use appf_core::collab::{decode_document, holds_shared_type, Document, IN_THE_APP};
@@ -241,14 +242,23 @@ fn not_a_doc(id: &str, e: Error) -> Error {
     }
 }
 
+const NAME_LOOKUP_LIMIT: Duration = Duration::from_secs(5);
+
 pub async fn get_markdown(ctx: &Ctx, path: &str) -> Result<Value> {
+    get_markdown_with_limit(ctx, path, NAME_LOOKUP_LIMIT).await
+}
+
+pub async fn get_markdown_with_limit(ctx: &Ctx, path: &str, name_lookup: Duration) -> Result<Value> {
     let ws = ctx.workspace_id().await?;
     let FoundDoc { id, name, tree } = find_doc(ctx, &ws, path).await?;
     let document = fetch_document(ctx, &ws, &id).await?;
     let names = match tree {
         _ if !names_other_views(&document) => HashMap::new(),
         Some(tree) => view_names(&tree),
-        None => ctx.folder(&ws, FOLDER_DEPTH).await.map(|tree| view_names(&tree)).unwrap_or_default(),
+        None => match tokio::time::timeout(name_lookup, ctx.folder(&ws, FOLDER_DEPTH)).await {
+            Ok(Ok(tree)) => view_names(&tree),
+            Ok(Err(_)) | Err(_) => HashMap::new(),
+        },
     };
     let markdown = document_to_markdown_with_names(&document, name.as_deref(), &names);
     Ok(json!({"view_id": id, "name": name, "markdown": markdown}))
@@ -281,21 +291,40 @@ pub async fn blocks(ctx: &Ctx, path: &str) -> Result<Value> {
     }))
 }
 
-pub async fn append_blocks(ctx: &Ctx, ws: &str, page_id: &str, blocks: Vec<Block>) -> Result<usize> {
+struct Stopped {
+    written: usize,
+    total: usize,
+    cause: Error,
+}
+
+impl Stopped {
+    fn into_error(self) -> Error {
+        let Stopped { written, total, cause } = self;
+        let stopped = format!("Append stopped after {written} of {total} block(s): {cause}");
+        if written == 0 {
+            return Error::Other(stopped);
+        }
+        Error::Other(format!(
+            "{stopped}. What was sent before that is in the document, and the same command would add it a second time. See what is there with `appf doc get <PATH>`, then append only the rest."
+        ))
+    }
+}
+
+async fn append_blocks(
+    ctx: &Ctx,
+    ws: &str,
+    page_id: &str,
+    blocks: Vec<Value>,
+) -> std::result::Result<usize, Stopped> {
     let total = blocks.len();
-    for (index, block) in blocks.into_iter().enumerate() {
-        let block = server_order(serde_json::to_value(block)?);
+    for (written, block) in blocks.into_iter().enumerate() {
         ctx.send(
             Method::POST,
             &format!("/api/workspace/{ws}/page-view/{page_id}/append-block"),
             Some(json!({ "blocks": [block] })),
         )
         .await
-        .map_err(|e| {
-            Error::Other(format!(
-                "Append stopped after {index} of {total} block(s): {e}"
-            ))
-        })?;
+        .map_err(|cause| Stopped { written, total, cause })?;
     }
     Ok(total)
 }
@@ -333,8 +362,20 @@ pub async fn append(ctx: &Ctx, path: &str, content: &str) -> Result<Value> {
     let blocks = parse_markdown(content)?;
     let ws = ctx.workspace_id().await?;
     let (id, _) = resolve_doc_for_write(ctx, &ws, path).await?;
+    let blocks = blocks
+        .into_iter()
+        .map(|block| serde_json::to_value(block).map(server_order))
+        .collect::<std::result::Result<Vec<Value>, _>>()?;
     let first_read = lone_blank_paragraph(ctx, &ws, &id).await;
-    let count = append_blocks(ctx, &ws, &id, blocks).await?;
+    let count = match append_blocks(ctx, &ws, &id, blocks).await {
+        Ok(count) => count,
+        Err(stopped) => {
+            if stopped.written > 0 {
+                finish_a_part(ctx, &ws, path, &id, first_read).await;
+            }
+            return Err(stopped.into_error());
+        }
+    };
     mark_row_body_filled(ctx, &ws, path).await?;
     let mut out = json!({"view_id": id, "block_count": count});
     if count == 0 {
@@ -357,6 +398,13 @@ pub async fn append(ctx: &Ctx, path: &str, content: &str) -> Result<Value> {
         map.insert(key.into(), json!(value));
     }
     Ok(out)
+}
+
+async fn finish_a_part(ctx: &Ctx, ws: &str, path: &str, id: &str, first_read: Result<Option<String>>) {
+    let _ = mark_row_body_filled(ctx, ws, path).await;
+    if let Ok(Some(blank)) = first_read {
+        let _ = remove_blank_above_content(ctx, ws, id, &blank).await;
+    }
 }
 
 async fn lone_blank_paragraph(ctx: &Ctx, ws: &str, id: &str) -> Result<Option<String>> {

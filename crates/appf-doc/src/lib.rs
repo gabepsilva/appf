@@ -7,6 +7,7 @@ use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
 
 use appf_core::output::{print_json, print_table, term_safe, term_safe_line};
+use appf_core::text_input::{read_text_file, read_text_from};
 use appf_core::{Ctx, Error, Result};
 use clap::{Args, Subcommand, ValueEnum};
 use serde_json::Value;
@@ -102,8 +103,7 @@ pub struct Input {
 impl Input {
     fn read(&self) -> Result<String> {
         if let Some(file) = &self.file {
-            return std::fs::read_to_string(file)
-                .map_err(|e| Error::Other(format!("Cannot read {}: {e}", file.display())));
+            return read_text_file(file);
         }
         if let Some(content) = &self.content {
             return Ok(content.clone());
@@ -113,7 +113,7 @@ impl Input {
                 "No content. Give --content TEXT, --file F, or pipe Markdown in.".into(),
             ));
         }
-        Ok(std::io::read_to_string(std::io::stdin())?)
+        read_text_from(std::io::stdin())
     }
 }
 

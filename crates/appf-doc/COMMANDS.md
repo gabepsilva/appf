@@ -8,9 +8,9 @@ works too. Add `--json` before the command name for JSON output.
 
 Print a document. Markdown by default; `--format json` prints the server's
 JSON form of the document (blocks, children map, text map).
-Every block is shown: one with no Markdown form is an HTML comment that names it, for example
+Every block with content is shown: one with no Markdown form is an HTML comment that names it, for example
 `<!-- outline: table of contents of this page -->`. A line break inside a block is written as `<br>`.
-In Markdown, a page mention, sub-page or database block shows the name from the folder tree, which is fetched only when the document names other views; an id the tree does not list, or a failed folder request, leaves the stored or generic label.
+In Markdown, a page mention, sub-page or database block shows the name from the folder tree, which is fetched only when the document names other views; an id the tree does not list, or a folder request that fails or takes longer than 5 seconds, leaves the stored or generic label.
 
     appf doc get <PATH> [--format markdown|json]
 
@@ -51,6 +51,12 @@ Add Markdown at the end of a document. The text comes from `--file`,
   same and the command succeeds. A note on standard error says that the empty paragraph may still be
   there; `--json` also has it as `note`. Do not run the command again: that adds the text twice.
   Use `doc rm-block` for the paragraph.
+- A paragraph with a style of its own (an alignment, a colour, an indent) is not taken as empty.
+- Text that somebody types into the empty paragraph at the very moment it is removed is lost.
+- The blocks are sent one by one. When one is refused, the command fails and says how many are in
+  the document. Do not run the same command again: append only the rest.
+- A byte order mark at the start of a file or of standard input is dropped. This holds for `save`,
+  `doc add` and `doc set-text` too.
 
 ## save
 
@@ -99,7 +105,7 @@ marks such as `**bold**`, `*italic*`, `` `code` `` and `[a link](https://...)` w
 its id, its kind, its data (the level of a heading, the tick of a to-do) and the blocks inside it.
 Leave TEXT out, or give `-`, to read it from standard input.
 
-    appf doc set-text <PATH> <BLOCK_ID> [TEXT] [--checked true|false]
+    appf doc set-text <PATH> <BLOCK_ID> [TEXT] [--checked true|false] [--replace-all]
 
     appf doc set-text "General/Notes/Meeting" 7eecf53097 "The **new** plan, see [the site](https://example.com)"
     appf doc set-text "General/Notes/Meeting" MjMt60s-4r "Send the minutes" --checked true
@@ -109,6 +115,9 @@ Leave TEXT out, or give `-`, to read it from standard input.
 - `--checked true|false` ticks or clears a to-do block. With `--checked` and no TEXT, only the tick
   changes, and standard input is not read.
 - A code block takes text of several lines and keeps it as it is, without Markdown.
+- A text that holds a mention (a date, a page, a person) or a formula is refused, because set-text
+  cannot write those and the new text would drop them. `--replace-all` drops them. `--checked`
+  alone changes only the tick, so it is never refused for this.
 - A block that has no text (an image, a divider, a table, the page itself) is refused, and so is
   text of several lines for a block that is not a code block. Nothing is changed then.
 

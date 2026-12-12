@@ -9,6 +9,7 @@ use appf_core::delta::DeltaOp;
 use appf_core::markdown::{parse_content_to_blocks, parse_rich_text, Block};
 use appf_core::ctx::is_uuid;
 use appf_core::output::{print_json, str_field, term_safe_line};
+use appf_core::text_input::{read_text_file, read_text_from};
 use appf_core::{Ctx, Error, Method, Result};
 use clap::{Args, ValueEnum};
 use serde_json::{json, Map as JsonMap, Value};
@@ -768,6 +769,19 @@ pub fn blank_state(doc: &Doc, blank: &str) -> Result<BlankState> {
     })
 }
 
+fn is_default_data(key: &str, value: &Value) -> bool {
+    match value {
+        Value::Null | Value::Bool(false) => true,
+        Value::Bool(true) => false,
+        Value::Number(number) => number.as_f64() == Some(0.0),
+        Value::String(text) => {
+            text.is_empty() || matches!((key, text.as_str()), ("align", "left") | ("textDirection", "ltr"))
+        }
+        Value::Array(items) => items.is_empty(),
+        Value::Object(entries) => entries.is_empty(),
+    }
+}
+
 fn is_empty_paragraph(p: &Parts, txn: &impl ReadTxn, id: &str) -> bool {
     let Some(Out::YMap(block)) = p.blocks.get(txn, id) else {
         return false;
@@ -776,10 +790,8 @@ fn is_empty_paragraph(p: &Parts, txn: &impl ReadTxn, id: &str) -> bool {
         return false;
     }
     let data = map_str(&block, txn, "data").unwrap_or_default();
-    let holds_delta = match serde_json::from_str::<Value>(&data) {
-        Ok(Value::Object(map)) => map
-            .get("delta")
-            .is_some_and(|delta| delta.as_array().is_none_or(|ops| !ops.is_empty())),
+    let holds_data = match serde_json::from_str::<Value>(&data) {
+        Ok(Value::Object(map)) => map.iter().any(|(key, value)| !is_default_data(key, value)),
         Ok(_) | Err(_) => !data.is_empty(),
     };
     let child_list = map_str(&block, txn, "children").and_then(|key| p.children_map.get(txn, &key));
@@ -797,7 +809,7 @@ fn is_empty_paragraph(p: &Parts, txn: &impl ReadTxn, id: &str) -> bool {
         Some(_) => true,
         None => false,
     };
-    !holds_delta && !holds_children && !holds_text
+    !holds_data && !holds_children && !holds_text
 }
 
 pub fn drop_blank_start(doc: &Doc, blank: Option<&str>, at: u32) -> Result<u32> {
@@ -900,12 +912,10 @@ impl AddArgs {
                         "Nothing on standard input. Pipe the {what} in, or give TEXT or --file F."
                     )));
                 }
-                Ok(Some(std::io::read_to_string(std::io::stdin())?))
+                read_text_from(std::io::stdin()).map(Some)
             }
             ([], Some(text)) => Ok(Some(text.to_string())),
-            ([file], None) => std::fs::read_to_string(file)
-                .map(Some)
-                .map_err(|e| Error::Other(format!("Cannot read {}: {e}", file.display()))),
+            ([file], None) => read_text_file(file).map(Some),
             _ => Err(Error::Validation(format!(
                 "Give the {what} once: as TEXT, or with one --file F."
             ))),

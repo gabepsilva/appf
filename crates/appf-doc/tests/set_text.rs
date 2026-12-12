@@ -256,7 +256,10 @@ fn the_next_step_for_a_block_without_text_depends_on_its_type() {
         ("simple_table_cell", "take the id of one from `appf doc blocks <PATH> --all`"),
         ("simple_columns", "take the id of one from `appf doc blocks <PATH> --all`"),
         ("sub_page", "To rename the page it shows, use `appf page rename <PATH> <NEW_NAME>`"),
+        ("linked_page", "To rename the page it shows, use `appf page rename <PATH> <NEW_NAME>`"),
         ("grid", "To rename the database it shows, do it in the AppFlowy app."),
+        ("gallery", "To rename the database it shows, do it in the AppFlowy app."),
+        ("timeline", "To rename the database it shows, do it in the AppFlowy app."),
         ("divider", "`appf doc rm-block <PATH> pic`"),
     ] {
         let block = block_ref(&doc, "pic");
@@ -264,6 +267,18 @@ fn the_next_step_for_a_block_without_text_depends_on_its_type() {
         let message = refused(&doc, "pic", Some("x"), None);
         assert!(message.contains(want), "{ty}: {message}");
         assert!(message.ends_with("Nothing was changed."), "{ty}: {message}");
+    }
+}
+
+#[test]
+fn a_block_appf_cannot_make_is_not_suggested_for_removal() {
+    let doc = sample_doc();
+    for ty in ["pdf", "google_drive", "a_later_kind"] {
+        let block = block_ref(&doc, "pic");
+        block.insert(&mut doc.transact_mut(), "ty", ty);
+        let message = refused(&doc, "pic", Some("x"), None);
+        assert!(message.contains("Change it in the AppFlowy app."), "{ty}: {message}");
+        assert!(!message.contains("rm-block"), "{ty}: {message}");
     }
 }
 
@@ -408,7 +423,7 @@ async fn set_text_pushes_one_update_that_changes_only_that_block() {
     mock_collab_get(&server, &original).await;
     let bodies = mock_web_update(&server).await;
     let ctx = ctx_for(&server).await;
-    let out = modify::set_text(&ctx, DOC, "todo", Some("Ship **it**"), Some(true)).await.unwrap();
+    let out = modify::set_text(&ctx, DOC, "todo", Some("Ship **it**"), Some(true), false).await.unwrap();
     assert_eq!(out["view_id"], DOC);
     assert_eq!(out["block_id"], "todo");
     assert_eq!(out["type"], "todo_list");
@@ -436,7 +451,7 @@ async fn a_refused_set_text_sends_no_update() {
     mock_collab_get(&server, &original).await;
     let bodies = mock_web_update(&server).await;
     let ctx = ctx_for(&server).await;
-    let err = modify::set_text(&ctx, DOC, "pic", Some("x"), None).await.unwrap_err();
+    let err = modify::set_text(&ctx, DOC, "pic", Some("x"), None, false).await.unwrap_err();
     assert!(err.to_string().contains("it has no text to change"), "{err}");
     assert!(bodies.lock().unwrap().is_empty());
 }
@@ -475,7 +490,7 @@ async fn an_answer_too_large_to_read_says_to_split_the_page() {
     assert!(message.contains("more than 64 MB in one answer"), "{message}");
     assert!(message.contains(SPLIT), "{message}");
     assert!(message.contains(READ_AS_JSON), "{message}");
-    let message = modify::set_text(&ctx, DOC, "para", Some("x"), None).await.unwrap_err().to_string();
+    let message = modify::set_text(&ctx, DOC, "para", Some("x"), None, false).await.unwrap_err().to_string();
     assert!(message.contains(SPLIT), "{message}");
     assert!(!message.contains("--format json"), "{message}");
 }
@@ -487,4 +502,49 @@ async fn a_collab_that_is_no_document_gets_no_advice_to_read_it_as_json() {
     let ctx = ctx_for(&server).await;
     let message = ops::blocks(&ctx, DOC).await.unwrap_err().to_string();
     assert!(!message.contains("--format json"), "{message}");
+}
+
+fn with_inline_object(attributes: Attrs) -> Doc {
+    let doc = sample_doc();
+    let root = doc.get_or_insert_map("data");
+    let mut txn = doc.transact_mut();
+    let Some(Out::YMap(document)) = root.get(&txn, "document") else { panic!("document") };
+    let Some(Out::YMap(meta)) = document.get(&txn, "meta") else { panic!("meta") };
+    let Some(Out::YMap(texts)) = meta.get(&txn, "text_map") else { panic!("texts") };
+    let Some(Out::YText(text)) = texts.get(&txn, "t-para") else { panic!("text") };
+    text.insert_with_attributes(&mut txn, 0, "$", attributes);
+    drop(txn);
+    doc
+}
+
+fn date_mention() -> Attrs {
+    let mention = std::collections::HashMap::from([
+        ("type".to_string(), Any::from("date")),
+        ("date".to_string(), Any::from("2026-01-02T00:00:00Z")),
+    ]);
+    Attrs::from([("mention".into(), Any::from(mention))])
+}
+
+#[tokio::test]
+async fn text_with_a_mention_or_a_formula_is_replaced_only_when_asked() {
+    for (attributes, held) in [
+        (date_mention(), "1 date mention"),
+        (Attrs::from([("formula".into(), Any::from("x^2"))]), "1 formula in text"),
+    ] {
+        let doc = with_inline_object(attributes);
+        let server = MockServer::start_async().await;
+        mock_collab_get(&server, &doc).await;
+        let pushes = mock_web_update(&server).await;
+        let ctx = ctx_for(&server).await;
+        let message =
+            modify::set_text(&ctx, DOC, "para", Some("New"), None, false).await.unwrap_err().to_string();
+        assert!(message.contains(&format!("holds {held}, which set-text cannot write")), "{message}");
+        assert!(message.contains("--replace-all"), "{message}");
+        assert!(message.ends_with("Nothing was changed."), "{message}");
+        assert!(pushes.lock().unwrap().is_empty());
+
+        modify::set_text(&ctx, DOC, "para", Some("New"), None, true).await.unwrap();
+        let pushed = pushes.lock().unwrap()[0].clone();
+        assert_eq!(decoded(&apply_pushed(&doc, &pushed)).text_map["t-para"], vec![DeltaOp::plain("New")]);
+    }
 }
