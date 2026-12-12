@@ -229,13 +229,7 @@ impl AppFlowyClient {
                     .timeout(Duration::from_secs(60))
                     .redirect(reqwest::redirect::Policy::none())
                     .build()
-                    .unwrap_or_else(|_| {
-                        reqwest::Client::builder()
-                            .timeout(Duration::from_secs(60))
-                            .redirect(reqwest::redirect::Policy::none())
-                            .build()
-                            .expect("reqwest client builds with no custom config")
-                    }),
+                    .expect("reqwest client builds with no custom config"),
                 email: RwLock::new(email),
                 password: RwLock::new(password),
                 base_url: RwLock::new(base_url.trim_end_matches('/').to_string()),
@@ -764,12 +758,7 @@ impl AppFlowyClient {
         json_body: Option<Value>,
         extra_headers: &[(&str, &str)],
     ) -> Result<RawResponse> {
-        let json_payload = json_body.map(|body| match body {
-            Value::Object(map) => {
-                Value::Object(map.into_iter().filter(|(_, v)| !v.is_null()).collect())
-            }
-            other => other,
-        });
+        let json_payload = json_body.map(without_null_fields);
         let response = self
             .send(
                 &method,
@@ -865,12 +854,7 @@ impl AppFlowyClient {
         allow_reauth: bool,
         extra_headers: &[(&str, &str)],
     ) -> Result<Value> {
-        let json_payload = json_body.map(|body| match body {
-            Value::Object(map) => {
-                Value::Object(map.into_iter().filter(|(_, v)| !v.is_null()).collect())
-            }
-            other => other,
-        });
+        let json_payload = json_body.map(without_null_fields);
         let response = self
             .send(
                 &method,
@@ -1087,6 +1071,15 @@ impl AppFlowyClient {
             },
             other => Ok(other),
         }
+    }
+}
+
+fn without_null_fields(body: Value) -> Value {
+    match body {
+        Value::Object(map) => {
+            Value::Object(map.into_iter().filter(|(_, v)| !v.is_null()).collect())
+        }
+        other => other,
     }
 }
 
