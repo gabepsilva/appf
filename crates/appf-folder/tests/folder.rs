@@ -133,6 +133,56 @@ async fn rename_move_trash_restore_duplicate_shapes() {
 }
 
 #[tokio::test]
+async fn move_by_paths_reports_the_first_wrong_argument_and_writes_nothing() {
+    let server = MockServer::start_async().await;
+    folder(&server);
+    let mv = server.mock(|when, then| {
+        when.method(POST).path(format!("/api/workspace/{WS}/page-view/{PAGE}/move"));
+        then.status(200).json_body(ok(json!(null)));
+    });
+    let c = ctx(&server).await;
+    let refused = |page: &'static str, parent: &'static str, after: &'static str| {
+        let c = &c;
+        async move { page_move(c, page, parent, Some(after)).await.unwrap_err().to_string() }
+    };
+    let message = refused("General/Nope", "Missing", "Gone").await;
+    assert!(message.starts_with("No 'Nope' under General."), "{message}");
+    let message = refused("General/Notes", "Missing", "Gone").await;
+    assert!(message.starts_with("No 'Missing' under Workspace."), "{message}");
+    let message = refused("General/Notes", WS, "Gone").await;
+    assert!(message.contains("The new parent must be a space or a page"), "{message}");
+    let message = refused("General/Notes", "General", "Gone").await;
+    assert!(message.starts_with("No 'Gone' under Workspace."), "{message}");
+    assert_eq!(mv.calls(), 0);
+}
+
+#[tokio::test]
+async fn move_by_paths_sends_the_ids_the_three_paths_resolve_to() {
+    let server = MockServer::start_async().await;
+    server.mock(|when, then| {
+        when.method(GET).path(format!("/api/workspace/{WS}/folder"));
+        then.status(200).json_body(ok(json!({
+            "view_id": WS, "name": "Workspace", "layout": 0,
+            "children": [
+                {"view_id": SPACE, "name": "General", "is_space": true, "layout": 0, "children": [
+                    {"view_id": PAGE, "name": "Notes", "layout": 0, "children": []},
+                    {"view_id": OTHER, "name": "First", "layout": 0, "children": []}
+                ]}
+            ]
+        })));
+    });
+    let mv = server.mock(|when, then| {
+        when.method(POST)
+            .path(format!("/api/workspace/{WS}/page-view/{PAGE}/move"))
+            .json_body(json!({"new_parent_view_id": SPACE, "prev_view_id": OTHER}));
+        then.status(200).json_body(ok(json!(null)));
+    });
+    let c = ctx(&server).await;
+    page_move(&c, "General/Notes", "General", Some("General/First")).await.unwrap();
+    mv.assert();
+}
+
+#[tokio::test]
 async fn delete_needs_yes_and_a_trashed_page() {
     let server = MockServer::start_async().await;
     let list = server.mock(|when, then| {

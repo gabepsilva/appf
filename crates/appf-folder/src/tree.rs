@@ -22,17 +22,24 @@ pub fn layout_word(view: &Value) -> String {
     }
 }
 
-fn children(view: &Value) -> Vec<Value> {
+fn children(view: &Value) -> &[Value] {
     view.get("children")
         .and_then(Value::as_array)
-        .cloned()
+        .map(Vec::as_slice)
         .unwrap_or_default()
+}
+
+fn take_children(view: &mut Value) -> Vec<Value> {
+    match view.get_mut("children").map(Value::take) {
+        Some(Value::Array(kids)) => kids,
+        _ => Vec::new(),
+    }
 }
 
 pub async fn ls(ctx: &Ctx, path: Option<&str>) -> Result<()> {
     let ws = ctx.workspace_id().await?;
-    let node = ctx.resolve_path(&ws, path).await?;
-    let kids = children(&node);
+    let mut node = ctx.resolve_path(&ws, path).await?;
+    let kids = take_children(&mut node);
     if ctx.json {
         print_json(&Value::Array(kids));
         return Ok(());
@@ -64,7 +71,7 @@ fn tree_lines(view: &Value, indent: usize, max_depth: Option<usize>, out: &mut V
         return;
     }
     for kid in children(view) {
-        tree_lines(&kid, indent + 1, max_depth, out);
+        tree_lines(kid, indent + 1, max_depth, out);
     }
 }
 
@@ -74,30 +81,28 @@ pub fn render_tree(node: &Value, depth: Option<usize>) -> Vec<String> {
     out
 }
 
-fn cut_depth(node: &Value, level: usize, depth: usize) -> Value {
-    let mut copy = node.clone();
-    if let Some(map) = copy.as_object_mut() {
-        if level >= depth {
+fn cut_depth(node: &mut Value, level: usize, depth: usize) {
+    let Some(map) = node.as_object_mut() else {
+        return;
+    };
+    match map.get_mut("children").and_then(Value::as_array_mut) {
+        Some(kids) if level < depth => kids
+            .iter_mut()
+            .for_each(|kid| cut_depth(kid, level + 1, depth)),
+        _ => {
             map.insert("children".into(), Value::Array(vec![]));
-        } else {
-            let kids: Vec<Value> = children(node)
-                .iter()
-                .map(|k| cut_depth(k, level + 1, depth))
-                .collect();
-            map.insert("children".into(), Value::Array(kids));
         }
     }
-    copy
 }
 
 pub async fn tree(ctx: &Ctx, path: Option<&str>, depth: Option<usize>) -> Result<()> {
     let ws = ctx.workspace_id().await?;
-    let node = ctx.resolve_path(&ws, path).await?;
+    let mut node = ctx.resolve_path(&ws, path).await?;
     if ctx.json {
-        match depth {
-            Some(d) => print_json(&cut_depth(&node, 0, d)),
-            None => print_json(&node),
+        if let Some(d) = depth {
+            cut_depth(&mut node, 0, d);
         }
+        print_json(&node);
     } else {
         for line in render_tree(&node, depth) {
             println!("{line}");
@@ -122,19 +127,19 @@ pub async fn search(ctx: &Ctx, query: &str, limit: u32) -> Result<()> {
         print_json(&hits);
         return Ok(());
     }
-    let list = match &hits {
-        Value::Array(a) => a.clone(),
+    let list: &[Value] = match &hits {
+        Value::Array(a) => a,
         other => other
             .get("items")
             .and_then(Value::as_array)
-            .cloned()
+            .map(Vec::as_slice)
             .unwrap_or_default(),
     };
     if list.is_empty() {
         println!("(no results)");
         return Ok(());
     }
-    for hit in &list {
+    for hit in list {
         let text = hit
             .get("preview")
             .and_then(Value::as_str)
@@ -153,8 +158,8 @@ pub async fn search(ctx: &Ctx, query: &str, limit: u32) -> Result<()> {
 
 pub async fn space_list(ctx: &Ctx) -> Result<()> {
     let ws = ctx.workspace_id().await?;
-    let root = ctx.resolve_path(&ws, None).await?;
-    let spaces: Vec<Value> = children(&root)
+    let mut root = ctx.resolve_path(&ws, None).await?;
+    let spaces: Vec<Value> = take_children(&mut root)
         .into_iter()
         .filter(|c| layout_word(c) == "space")
         .map(|mut c| {
@@ -195,7 +200,7 @@ pub async fn space_list(ctx: &Ctx) -> Result<()> {
 mod tests {
     use serde_json::json;
 
-    use super::render_tree;
+    use super::{cut_depth, render_tree, take_children};
 
     #[test]
     fn tree_line_for_a_hostile_name_stays_on_one_line_without_control_characters() {
@@ -210,5 +215,43 @@ mod tests {
         for line in &lines {
             assert!(!line.chars().any(char::is_control), "{line:?}");
         }
+    }
+
+    #[test]
+    fn cut_depth_empties_the_children_below_the_depth_and_keeps_every_other_field() {
+        let mut node = json!({
+            "view_id": "root", "name": "Root",
+            "children": [
+                {"view_id": "a", "extra": {"is_space": true}, "children": [
+                    {"view_id": "a1", "children": [{"view_id": "a1x", "children": []}]},
+                ]},
+                {"view_id": "b"},
+                "not a view",
+            ],
+        });
+        cut_depth(&mut node, 0, 2);
+        assert_eq!(
+            node,
+            json!({
+                "view_id": "root", "name": "Root",
+                "children": [
+                    {"view_id": "a", "extra": {"is_space": true}, "children": [
+                        {"view_id": "a1", "children": []},
+                    ]},
+                    {"view_id": "b", "children": []},
+                    "not a view",
+                ],
+            })
+        );
+        cut_depth(&mut node, 0, 0);
+        assert_eq!(node, json!({"view_id": "root", "name": "Root", "children": []}));
+    }
+
+    #[test]
+    fn take_children_gives_the_child_views_and_nothing_for_a_view_without_a_list() {
+        let mut node = json!({"view_id": "root", "children": [{"view_id": "a"}, {"view_id": "b"}]});
+        assert_eq!(take_children(&mut node), vec![json!({"view_id": "a"}), json!({"view_id": "b"})]);
+        assert!(take_children(&mut json!({"view_id": "leaf"})).is_empty());
+        assert!(take_children(&mut json!({"view_id": "odd", "children": "none"})).is_empty());
     }
 }
