@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Build the release binary and install it as "appf".
+#   tools/install             installs into ~/.local/bin
+#   tools/install /some/dir   installs into that directory
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+dest="${1:-${APPF_INSTALL_DIR:-$HOME/.local/bin}}"
+
+tools/cargo build --release --locked -p appf
+
+mkdir -p "$dest"
+# Install over a running binary safely: write beside it, then rename.
+install -m 755 target/release/appf "$dest/.appf.new"
+mv -f "$dest/.appf.new" "$dest/appf"
+
+echo "installed: $dest/appf ($("$dest/appf" --version))"
+case ":$PATH:" in
+  *":$dest:"*) ;;
+  *) echo "note: $dest is not in PATH" ;;
+esac

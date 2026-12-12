@@ -17,7 +17,9 @@ Run cargo through `tools/cargo`. It caps the number of build jobs and keeps temp
 inside `target/`.
 
 ```bash
-tools/cargo build --release -p appf     # the binary is target/release/appf
+tools/install                           # release build, installed as ~/.local/bin/appf
+tools/install /some/dir                 # ... or into another folder
+tools/cargo build --release -p appf     # only build: the binary is target/release/appf
 tools/cargo test --workspace            # offline tests, no server needed
 tools/cargo clippy --workspace --all-targets
 ```
@@ -96,13 +98,15 @@ A command that fails exits with a code other than 0 and prints `error: ...` on s
 | `ls`, `tree`, `search` | Look at the page tree; full-text search. | [folder](crates/appf-folder/COMMANDS.md) |
 | `page create/info/rename/move/trash/restore/delete/duplicate` | Work on pages. | [folder](crates/appf-folder/COMMANDS.md) |
 | `trash list`, `space list` | Read only. | [folder](crates/appf-folder/COMMANDS.md) |
-| `doc get/blocks/append/rm-block` | Read and change a document. | [doc](crates/appf-doc/COMMANDS.md) |
+| `doc get/blocks/append/rm-block` | Read and change a document. `doc blocks --all` lists nested blocks too. | [doc](crates/appf-doc/COMMANDS.md) |
+| `doc set-text`, `doc move-block` | Change the text of one block (and the tick of a to-do); move a block with the blocks inside it. | [doc](crates/appf-doc/COMMANDS.md) |
 | `doc video`, `doc image` | Add a video or image block, from a link or an uploaded file. | [doc](crates/appf-doc/COMMANDS.md) |
-| `doc add <KIND>` | Add a block of the kind a "/" menu item of the apps makes (36 kinds). | [doc](crates/appf-doc/COMMANDS.md), [kinds](crates/appf-doc/SLASH.md) |
+| `doc add <KIND>` | Add a block of the kind a "/" menu item of the apps makes (36 kinds). A table takes a Markdown table or a size; columns take text per column. | [doc](crates/appf-doc/COMMANDS.md), [kinds](crates/appf-doc/SLASH.md) |
 | `save` | Make a new page from Markdown. | [doc](crates/appf-doc/COMMANDS.md) |
 | `db list/fields/rows` | Read databases. | [db](crates/appf-db/COMMANDS.md) |
-| `db row get/add/upsert/set/rm`, `db field add` | Change rows and fields. | [db](crates/appf-db/COMMANDS.md) |
-| `file upload/url/download/info/rm/usage` | File storage. | [file](crates/appf-file/COMMANDS.md) |
+| `db row get/add/upsert/set/rm` | Change rows. | [db](crates/appf-db/COMMANDS.md) |
+| `db field add/rename/rm`, `db field option add` | Change fields and the options of a select field. | [db](crates/appf-db/COMMANDS.md) |
+| `file upload/ls/url/download/info/rm/usage` | File storage. `file ls <PAGE>` lists the stored files of a page with their ids. | [file](crates/appf-file/COMMANDS.md) |
 | `export`, `import` | Markdown out and in, whole trees. | [sync](crates/appf-sync/COMMANDS.md) |
 
 `appf <command> --help` shows the arguments of each command.
@@ -114,7 +118,14 @@ appf tree General --depth 2
 appf doc get General/Notes/Meeting
 echo "- one more point" | appf doc append General/Notes/Meeting
 appf doc video General/Notes/Meeting --file demo.mp4 --name "Demo"
+appf doc blocks General/Notes/Meeting --all                       # block ids, nested ones too
+appf doc set-text General/Notes/Meeting 469va5cpHK 'The **new** first line'
+appf doc move-block General/Notes/Meeting 469va5cpHK --top
+printf '| Step | Done |\n|---|---|\n| Build | yes |\n' | appf doc add General/Notes/Meeting table -
+appf doc add General/Notes/Meeting columns --text 'Left' --text 'Right'
 appf db row add QA/Bugs --cell 'Title=Crash on start' --cell 'Done=false'
+appf db row upsert QA/Bugs --key crash-on-start --cell 'Title=Crash on start'
+appf db field rename QA/Bugs note Remarks
 appf doc video row:a0000008-0000-4000-8000-000000000008 --file run.mp4   # into the row's body
 appf export General -o ./general-backup
 ```
@@ -123,7 +134,16 @@ appf export General -o ./general-backup
 
 - There is no command that empties the trash, and none that creates or deletes a workspace or a
   space, or changes members or sharing.
-- `page delete` and `file rm` delete for good and need `--yes`. `db row rm` does not ask.
+- `page delete`, `file rm`, `db row rm` and `db field rm` delete for good and need `--yes`.
+  Without it, the `db` commands list what would go and end with an error.
+- `file rm` refuses an id the page does not hold and deletes nothing.
+- `file upload`, `save`, `doc image --file` and `doc video --file` read regular files only.
+- `import` skips a symbolic link, and a Markdown file or image that has more than one hard link
+  (Linux and macOS). Make a plain copy first.
+- `export` never writes through a symbolic link: one page always makes a new file, and a folder
+  export replaces a page file that is a link and leaves the link's target alone.
+- `db row add` and `db row upsert` refuse a select value the field does not have, and write
+  nothing. `db field option add` adds the option.
 - `export` never writes into a folder that holds other files.
 - `export` never writes outside the destination folder, whatever names and ids the server sends.
   A page whose id is not a UUID is not fetched and is reported as failed.
@@ -134,12 +154,34 @@ appf export General -o ./general-backup
 
 ## Known limits
 
-- `db row upsert` makes a row that `db rows` lists, but the server does not add it to the views of
-  the web app. Use `db row add` for rows people should see.
-- Markdown round trip: a nested list gets two extra blank lines after it, and bold text that ends
-  in italic text (`**bold *italic***`) comes back with a stray `\*`.
+- `db row upsert` sends the server a key that may differ from yours by an ending, so that the row
+  gets an id the web app can show. Another program that upserts with the plain key addresses a
+  different row; `--raw-key` sends the key unchanged, and the web app may not show such a row.
+  A key must not be empty or hold the character U+001F.
+- `db field rm` leaves the grouping of a board alone, and the cells of the deleted field stay in
+  the stored rows. `db field rename` refuses a name another field has.
+- A new grid starts with three empty rows. That is the server's default.
+- `doc move-block` gives the moved block, and the blocks inside it, new ids (the web app moves a
+  block the same way) and prints them. It refuses the page itself, a move into itself, a target
+  that cannot hold blocks, table rows and cells, columns, and the only block of a column.
+- `doc set-text` refuses a block that has no text, and text of several lines except for a code
+  block, whose text is kept as it is.
+- `doc get` and `export` show every block. A block with no Markdown form is an HTML comment that
+  names it, for example `<!-- outline: table of contents of this page -->`. A mention of a page is
+  `[Page](view id)`, because a document does not hold page names. A line break inside one block
+  is written as `<br>`.
+- Markdown round trip: headings, lists, to-dos, quotes, code blocks, tables, images, links, bold,
+  italic, strikethrough, underline (`<u>`) and line breaks inside a block (`<br>`) come back as
+  they went in. Not kept: italic around bold (`*a **b** c*`), the kind of a toggle, a callout or
+  columns, mentions and inline formulas (they come back as links or text), and colours.
+- A table without a header row is exported with its first row as the header. A link address with
+  spaces or parentheses is exported percent-encoded.
+- `doc add table` takes at most 100 rows and 50 columns; `doc add columns` makes 2 to 4 columns.
+- An uploaded PNG, JPEG, GIF or WebP image is shown at its own width. An image from a link fills
+  the text width.
+- On a new page or a new row body, `doc add`, `doc image` and `doc video` replace the empty first
+  paragraph. `doc append` leaves it on top.
 - `file url` percent-encodes the file id. The web app writes the id as it is. Both addresses work.
-- `doc add table` and `doc add columns` make empty blocks. Fill them in the app.
 - On a terminal, control characters in text from the server are shown as `�`. `--json` and
   output sent to a file or a pipe by `doc get` keep the text as it is.
 - A document whose values are nested deeper than 128 levels, that is larger than 64 MB, or that
@@ -149,8 +191,14 @@ appf export General -o ./general-backup
 - A write command refuses a document in which a value it must delete or overwrite holds a nested
   shared type where a plain value belongs. Nothing is written then.
 - `file download` has no limit on the size of the file it saves.
+- `file url`, `download`, `info` and `rm` take a file id without its ending. When two files
+  match, appf refuses and asks for the full id. Put `--` before an id that starts with `-` when
+  appf takes it for an option.
+- A linked folder inside a re-used export folder is still followed.
+- On Windows the hard-link check of `import` is not made.
 - The checks on `credentials.json` (mode, symbolic link) run on Unix only.
-- Not tested: Windows and macOS, calendars, very large workspaces.
+- Not tested: Windows and macOS, calendars, very large workspaces. The new document and database
+  commands were checked against the stored data and the web app's source, not seen in a browser.
 
 ## Layout
 
