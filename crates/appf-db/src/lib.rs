@@ -1,5 +1,6 @@
 mod cells;
 mod cmds;
+mod upsert_key;
 
 use appf_core::{Ctx, Result};
 use clap::{Args, Subcommand};
@@ -75,12 +76,18 @@ pub enum RowCmd {
         #[arg(long, help = "The row's document (Markdown) as text")]
         doc: Option<String>,
     },
-    #[command(about = "Create or update a row by its upsert key (the server derives the row id from the key)")]
+    #[command(about = "Create or update a row by its upsert key (the same key always addresses the same row)")]
     Upsert {
         #[arg(help = "Database id, or PATH / view id of a grid, board or calendar view")]
         db: String,
-        #[arg(long, help = "The upsert key (pre_hash); the same key addresses the same row")]
+        #[arg(long, help = "The upsert key; the same key addresses the same row")]
         key: String,
+        #[arg(
+            long,
+            help = "Send the key to the server unchanged, as other API clients do. \
+                    The web app does not show most rows made this way"
+        )]
+        raw_key: bool,
         #[command(flatten)]
         cells: CellArgs,
         #[arg(long, conflicts_with = "doc", help = "Read the row's document (Markdown) from this file")]
@@ -103,6 +110,8 @@ pub enum RowCmd {
         db: String,
         #[arg(required = true, help = "Row ids")]
         row_ids: Vec<String>,
+        #[arg(long, help = "Really delete; without it the command only says what it would delete")]
+        yes: bool,
     },
 }
 
@@ -116,6 +125,39 @@ pub enum FieldCmd {
         name: String,
         #[arg(long = "type", default_value = "text", help = "Field type: text, number, date, select, multiselect, checkbox, url, checklist (or 0 to 7)")]
         field_type: String,
+    },
+    #[command(about = "Delete a field (column) for good, with its settings in every view")]
+    Rm {
+        #[arg(help = "Database id, or PATH / view id of a grid, board or calendar view")]
+        db: String,
+        #[arg(help = "Field name (case does not matter) or field id")]
+        field: String,
+        #[arg(long, help = "Really delete; without it the command only says what it would delete")]
+        yes: bool,
+    },
+    #[command(subcommand, about = "Work on the options of a select or multi select field")]
+    Option(OptionCmd),
+    #[command(about = "Give a field (column) a new name")]
+    Rename {
+        #[arg(help = "Database id, or PATH / view id of a grid, board or calendar view")]
+        db: String,
+        #[arg(help = "Field name (case does not matter) or field id")]
+        field: String,
+        #[arg(help = "The new name")]
+        new_name: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum OptionCmd {
+    #[command(about = "Add options to a select or multi select field")]
+    Add {
+        #[arg(help = "Database id, or PATH / view id of a grid, board or calendar view")]
+        db: String,
+        #[arg(help = "Field name (case does not matter) or field id")]
+        field: String,
+        #[arg(required = true, help = "Names of the new options")]
+        names: Vec<String>,
     },
 }
 

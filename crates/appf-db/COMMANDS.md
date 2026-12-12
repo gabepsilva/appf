@@ -28,12 +28,21 @@ Shows one row with all cells and its document text.
 Creates a row. Give cells as `--cell 'Field name=value'` (a field id works too).
 Values: multi select `a,b`; checkbox `true` or `false`; date `2026-12-24` or
 `2026-12-24T10:00:00Z`; checklist `a,b`. `--doc TEXT` or `--doc-file F` sets the row's document (Markdown).
+A select value must be an option the field has. If not, nothing is written; add it with `db field option add`.
 
     appf db row add QA/Bugs --cell 'Title=Crash on start' --cell 'Done=false' --doc-file notes.md
 
 ## appf db row upsert
-Creates or updates a row by its key. The server derives the row id from the key.
-Such a row is listed by `db rows`, but the server does not add it to the views of the web app.
+Creates or updates a row by its key. The same key twice gives one row, updated.
+The row is in every view, like a row made by `db row add`.
+The server makes the row id from the key. The web app shows a row only when its id has the
+form of a random id. So appf adds a hidden ending to the key when the plain key gives another form.
+The ending starts with the character U+001F, so a key must not hold that character.
+`--json` shows the key that was sent as `pre_hash`.
+`--raw-key` sends the key as it is. Use it for a row another program made with the plain key;
+the web app may not show such a row.
+When an older row exists under the plain key, appf says so and names the command that deletes it.
+When the row was deleted before, the upsert shows it again in every view.
 
     appf db row upsert QA/Bugs --key bug-1 --cell 'Title=Crash on start'
 
@@ -45,10 +54,34 @@ Nothing is written when one value is wrong. Select cells need an existing option
 
 ## appf db row rm
 Deletes rows the way the web app does: hidden in every view.
+Needs `--yes`. Without it, appf lists the rows it would delete and ends with an error.
 
-    appf db row rm QA/Bugs a0000007-0000-4000-8000-000000000007
+    appf db row rm QA/Bugs a0000007-0000-4000-8000-000000000007 --yes
 
 ## appf db field add
 Adds a field. Types: text, number, date, select, multiselect, checkbox, url, checklist (or 0 to 7).
 
     appf db field add QA/Bugs Count --type number
+
+## appf db field rename
+Usage: `appf db field rename <DB> <FIELD> <NEW_NAME>`.
+Gives a field a new name. `<FIELD>` is the field name (case does not matter) or the field id.
+A name that another field has is refused.
+
+    appf db field rename QA/Bugs Count Amount
+
+## appf db field rm
+Usage: `appf db field rm <DB> <FIELD> --yes`.
+Deletes a field for good, with its place, its settings, its filters and its sorts in every view.
+`<FIELD>` is the field name (case does not matter) or the field id.
+Needs `--yes`. Without it, appf says what it would delete and ends with an error.
+The primary field cannot be deleted. A board grouped by the field keeps its grouping, as in the web app.
+
+    appf db field rm QA/Bugs Amount --yes
+
+## appf db field option add
+Usage: `appf db field option add <DB> <FIELD> <NAME>...`.
+Adds options to a select or multi select field. An option the field has already is left as it is.
+A board grouped by the field gets a column for each new option.
+
+    appf db field option add QA/Bugs Status Blocked 'Needs review'

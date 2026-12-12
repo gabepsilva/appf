@@ -9,7 +9,8 @@ use serde_json::{json, Map, Value};
 use yrs::{ReadTxn, Transact};
 
 use crate::cells::{cell_value, display_cell, normalize_fields, parse_cell_arg, short};
-use crate::{CellArgs, DbCmd, FieldCmd, RowCmd, RowsArgs};
+use crate::upsert_key::{self, UpsertKey};
+use crate::{CellArgs, DbCmd, FieldCmd, OptionCmd, RowCmd, RowsArgs};
 
 const CELL_WIDTH: usize = 40;
 
@@ -33,26 +34,40 @@ pub async fn run(ctx: &Ctx, cmd: DbCmd) -> Result<()> {
             RowCmd::Add { db, cells, doc_file, doc } => {
                 let db = resolve_database(ctx, &ws, &db).await?;
                 let doc = read_doc(doc_file, doc)?;
-                row_add(ctx, &ws, &db, None, &cells, doc).await
+                row_add(ctx, &ws, &db, &cells, doc).await
             }
-            RowCmd::Upsert { db, key, cells, doc_file, doc } => {
+            RowCmd::Upsert { db, key, raw_key, cells, doc_file, doc } => {
                 let db = resolve_database(ctx, &ws, &db).await?;
                 let doc = read_doc(doc_file, doc)?;
-                row_add(ctx, &ws, &db, Some(&key), &cells, doc).await
+                row_upsert(ctx, &ws, &db, &key, raw_key, &cells, doc).await
             }
             RowCmd::Set { db, row_id, cells } => {
                 let db = resolve_database(ctx, &ws, &db).await?;
                 row_set(ctx, &ws, &db, &row_id, &cells).await
             }
-            RowCmd::Rm { db, row_ids } => {
+            RowCmd::Rm { db, row_ids, yes } => {
                 let db = resolve_database(ctx, &ws, &db).await?;
-                row_rm(ctx, &ws, &db, &row_ids).await
+                row_rm(ctx, &ws, &db, &row_ids, yes).await
             }
         },
-        DbCmd::Field(FieldCmd::Add { db, name, field_type }) => {
-            let db = resolve_database(ctx, &ws, &db).await?;
-            field_add(ctx, &ws, &db, &name, &field_type).await
-        }
+        DbCmd::Field(field) => match field {
+            FieldCmd::Add { db, name, field_type } => {
+                let db = resolve_database(ctx, &ws, &db).await?;
+                field_add(ctx, &ws, &db, &name, &field_type).await
+            }
+            FieldCmd::Rm { db, field, yes } => {
+                let db = resolve_database(ctx, &ws, &db).await?;
+                field_rm(ctx, &ws, &db, &field, yes).await
+            }
+            FieldCmd::Option(OptionCmd::Add { db, field, names }) => {
+                let db = resolve_database(ctx, &ws, &db).await?;
+                option_add(ctx, &ws, &db, &field, &names).await
+            }
+            FieldCmd::Rename { db, field, new_name } => {
+                let db = resolve_database(ctx, &ws, &db).await?;
+                field_rename(ctx, &ws, &db, &field, &new_name).await
+            }
+        },
     }
 }
 
@@ -261,7 +276,19 @@ fn cells_by_name(fields: &[CellField], args: &CellArgs) -> Result<Map<String, Va
     for arg in &args.cell {
         let (key, raw) = parse_cell_arg(arg)?;
         let field = collab_edit::field_for(fields, &key)?;
-        cells.insert(field.name.clone(), cell_value(field, &raw)?);
+        let value = cell_value(field, &raw)?;
+        let select = matches!(
+            field.field_type,
+            collab_edit::FIELD_TYPE_SINGLE_SELECT | collab_edit::FIELD_TYPE_MULTI_SELECT
+        );
+        if select {
+            collab_edit::encode_cell(field, &value, None).map_err(|e| {
+                Error::Validation(format!(
+                    "{e}. Nothing was written. Add an option with `appf db field option add`."
+                ))
+            })?;
+        }
+        cells.insert(field.name.clone(), value);
     }
     Ok(cells)
 }
@@ -273,31 +300,134 @@ fn id_text(value: &Value) -> String {
     }
 }
 
-async fn row_add(
-    ctx: &Ctx,
-    ws: &str,
-    db: &str,
-    key: Option<&str>,
-    args: &CellArgs,
-    doc: Option<String>,
-) -> Result<()> {
+async fn row_add(ctx: &Ctx, ws: &str, db: &str, args: &CellArgs, doc: Option<String>) -> Result<()> {
     let (_, fields) = fetch_fields(ctx, ws, db).await?;
     let cells = Value::Object(cells_by_name(&fields, args)?);
     let doc = doc.filter(|d| !d.is_empty());
     let initialized = doc.is_some();
-    let answer = match key {
-        None => ctx.client.create_database_row(ws, db, Some(cells), doc).await?,
-        Some(key) => ctx.client.upsert_database_row(ws, db, key, Some(cells), doc).await?,
-    };
+    let answer = ctx.client.create_database_row(ws, db, Some(cells), doc).await?;
     let id = id_text(&answer);
     if ctx.json {
         print_json(&json!({"id": id, "document_initialized": initialized}));
     } else {
-        println!(
-            "{} row {}",
-            if key.is_some() { "Upserted" } else { "Created" },
-            term_safe_line(&id)
-        );
+        println!("Created row {}", term_safe_line(&id));
+    }
+    Ok(())
+}
+
+#[derive(Debug, Default)]
+struct ViewCheck {
+    shown: usize,
+    restored: usize,
+    note: Option<String>,
+}
+
+async fn show_row_in_views(ctx: &Ctx, ws: &str, db: &str, row_id: &str) -> Result<ViewCheck> {
+    let read = async {
+        let doc = collab_edit::fetch_collab_doc(&ctx.client, ws, db, collab_edit::COLLAB_TYPE_DATABASE).await?;
+        let state = collab_edit::row_in_views(&doc, row_id, db)?;
+        Ok::<_, Error>((doc, state))
+    };
+    let (doc, state) = match read.await {
+        Ok(found) => found,
+        Err(e) => {
+            return Ok(ViewCheck {
+                note: Some(format!(
+                    "The row was written, but appf could not check that the views show it: {e}"
+                )),
+                ..ViewCheck::default()
+            })
+        }
+    };
+    if state.hidden == 0 {
+        let note = (state.shown == 0).then(|| {
+            format!("Row {row_id} is in no view of database {db}, so the web app does not show it.")
+        });
+        return Ok(ViewCheck { shown: state.shown, restored: 0, note });
+    }
+    let since = doc.transact().state_vector();
+    let restored = collab_edit::set_collab_row_deleted(&doc, row_id, false, db)?;
+    collab_edit::push_web_update(&ctx.client, ws, db, collab_edit::COLLAB_TYPE_DATABASE, &doc, &since)
+        .await
+        .map_err(|e| {
+            Error::Other(format!(
+                "Row {row_id} was written, but it was deleted earlier and is still hidden in the views: {e}"
+            ))
+        })?;
+    Ok(ViewCheck { shown: state.shown + restored, restored, note: None })
+}
+
+async fn old_style_row_exists(ctx: &Ctx, ws: &str, db: &str, target: &UpsertKey) -> bool {
+    if target.salt == 0 {
+        return false;
+    }
+    let id = target.plain_row_id.to_string();
+    match details(ctx, ws, db, std::slice::from_ref(&id), false).await {
+        Ok(found) => found.iter().any(|row| str_field(row, "id", "") == id),
+        Err(_) => false,
+    }
+}
+
+async fn row_upsert(
+    ctx: &Ctx,
+    ws: &str,
+    db: &str,
+    key: &str,
+    raw: bool,
+    args: &CellArgs,
+    doc: Option<String>,
+) -> Result<()> {
+    let target = if raw {
+        if key.is_empty() {
+            return Err(Error::Validation("The upsert key must not be empty.".into()));
+        }
+        None
+    } else {
+        Some(upsert_key::web_safe_key(ws, db, key)?)
+    };
+    let pre_hash = target.as_ref().map_or(key, |t| t.pre_hash.as_str());
+    let (_, fields) = fetch_fields(ctx, ws, db).await?;
+    let cells = Value::Object(cells_by_name(&fields, args)?);
+    let doc = doc.filter(|d| !d.is_empty());
+    let initialized = doc.is_some();
+    let answer = ctx.client.upsert_database_row(ws, db, pre_hash, Some(cells), doc).await?;
+    let id = id_text(&answer);
+    let mut notes = Vec::new();
+    if let Some(target) = &target {
+        let expected = target.row_id.to_string();
+        if id != expected {
+            notes.push(format!(
+                "The server answered with row id {}, not {expected} as appf worked out; the web app may not show this row.",
+                term_safe_line(&id)
+            ));
+        }
+        if old_style_row_exists(ctx, ws, db, target).await {
+            notes.push(format!(
+                "An older row for this key exists as {old}. The web app does not show it, and this command did not change it. \
+                 To remove it: appf db row rm {db} {old} --yes",
+                old = target.plain_row_id
+            ));
+        }
+    }
+    let check = show_row_in_views(ctx, ws, db, &id).await?;
+    notes.extend(check.note.clone());
+    if ctx.json {
+        print_json(&json!({
+            "id": id,
+            "document_initialized": initialized,
+            "pre_hash": pre_hash,
+            "views_showing": check.shown,
+            "views_restored": check.restored,
+            "notes": notes,
+        }));
+    } else {
+        println!("Upserted row {}", term_safe_line(&id));
+        if check.restored > 0 {
+            println!("The row was deleted earlier; it is shown again in {} view(s).", check.restored);
+        }
+        for note in &notes {
+            eprintln!("note: {note}");
+        }
     }
     Ok(())
 }
@@ -343,12 +473,50 @@ async fn row_set(ctx: &Ctx, ws: &str, db: &str, row_id: &str, args: &CellArgs) -
     Ok(())
 }
 
-async fn row_rm(ctx: &Ctx, ws: &str, db: &str, row_ids: &[String]) -> Result<()> {
+fn primary_name(raw_fields: &Value) -> Option<&str> {
+    items(raw_fields)
+        .iter()
+        .find(|f| f.get("is_primary").and_then(Value::as_bool) == Some(true))
+        .and_then(|f| f.get("name"))
+        .and_then(Value::as_str)
+}
+
+async fn row_rm(ctx: &Ctx, ws: &str, db: &str, row_ids: &[String], yes: bool) -> Result<()> {
     let found = details(ctx, ws, db, row_ids, false).await?;
     for id in row_ids {
         if !found.iter().any(|r| str_field(r, "id", "") == id) {
             return Err(Error::Other(format!("Row {id} was not found in database {db}. Nothing was deleted.")));
         }
+    }
+    if !yes {
+        let (raw_fields, _) = fetch_fields(ctx, ws, db).await?;
+        let primary = primary_name(&raw_fields);
+        let table: Vec<Vec<String>> = row_ids
+            .iter()
+            .map(|id| {
+                let title = found
+                    .iter()
+                    .find(|r| str_field(r, "id", "") == id)
+                    .and_then(|r| r.get("cells"))
+                    .and_then(|cells| primary.and_then(|name| cells.get(name)))
+                    .map(|cell| short(&display_cell(cell), CELL_WIDTH))
+                    .unwrap_or_default();
+                vec![id.clone(), title]
+            })
+            .collect();
+        if ctx.json {
+            let rows: Vec<Value> = table
+                .iter()
+                .map(|line| json!({"row_id": line.first(), "primary_cell": line.get(1)}))
+                .collect();
+            print_json(&json!({"would_delete": rows, "database_id": db}));
+        } else {
+            println!("Would delete {} row(s) of database {db}:", row_ids.len());
+            print_table(&["ROW", primary.unwrap_or("PRIMARY CELL")], &table);
+        }
+        return Err(Error::Validation(
+            "Nothing was deleted. Run it again with --yes to delete these rows.".into(),
+        ));
     }
     let doc = collab_edit::fetch_collab_doc(&ctx.client, ws, db, collab_edit::COLLAB_TYPE_DATABASE).await?;
     let since = doc.transact().state_vector();
@@ -412,6 +580,218 @@ async fn field_add(ctx: &Ctx, ws: &str, db: &str, name: &str, field_type: &str) 
             "Added field {name:?} (type {type_id}) {}",
             term_safe_line(&id_text(&data))
         );
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FieldPick {
+    id: String,
+    name: String,
+    type_name: String,
+    primary: bool,
+}
+
+fn pick_field(raw_fields: &Value, token: &str) -> Result<FieldPick> {
+    let all: Vec<FieldPick> = items(raw_fields)
+        .iter()
+        .filter_map(|f| {
+            Some(FieldPick {
+                id: f.get("id").and_then(Value::as_str)?.to_string(),
+                name: str_field(f, "name", "").to_string(),
+                type_name: type_name(f),
+                primary: f.get("is_primary").and_then(Value::as_bool).unwrap_or(false),
+            })
+        })
+        .collect();
+    if let Some(by_id) = all.iter().find(|f| f.id == token) {
+        return Ok(by_id.clone());
+    }
+    let wanted = token.trim().to_lowercase();
+    let by_name: Vec<&FieldPick> =
+        all.iter().filter(|f| f.name.trim().to_lowercase() == wanted).collect();
+    match by_name.as_slice() {
+        [one] => Ok((*one).clone()),
+        [] => {
+            let names: Vec<String> = all.iter().map(|f| format!("{:?}", f.name)).collect();
+            Err(Error::Validation(format!("No field {token:?} (fields: {}).", names.join(", "))))
+        }
+        many => {
+            let ids: Vec<String> = many.iter().map(|f| format!("{:?}", f.id)).collect();
+            Err(Error::Validation(format!(
+                "{} fields are named {token:?}. Give the field id instead: {}.",
+                many.len(),
+                ids.join(", ")
+            )))
+        }
+    }
+}
+
+async fn field_rm(ctx: &Ctx, ws: &str, db: &str, token: &str, yes: bool) -> Result<()> {
+    let (raw_fields, _) = fetch_fields(ctx, ws, db).await?;
+    let field = pick_field(&raw_fields, token)?;
+    if field.primary {
+        return Err(Error::Validation(format!(
+            "Field {:?} is the primary field of database {db} and cannot be deleted.",
+            field.name
+        )));
+    }
+    let doc = collab_edit::fetch_collab_doc(&ctx.client, ws, db, collab_edit::COLLAB_TYPE_DATABASE).await?;
+    let since = doc.transact().state_vector();
+    let removal = collab_edit::delete_database_field(&doc, db, &field.id)?;
+    let summary = json!({
+        "field_id": field.id,
+        "name": field.name,
+        "field_type": field.type_name,
+        "database_id": db,
+        "views": removal.views,
+        "field_orders": removal.field_orders,
+        "field_settings": removal.field_settings,
+        "filters": removal.filters,
+        "sorts": removal.sorts,
+        "groups_left": removal.groups_left,
+    });
+    let parts = format!(
+        "{} view(s): {} place(s) in the field order, {} field setting(s), {} filter(s), {} sort(s)",
+        removal.views, removal.field_orders, removal.field_settings, removal.filters, removal.sorts
+    );
+    let label = format!(
+        "field {} ({}, {})",
+        term_safe_line(&format!("{:?}", field.name)),
+        term_safe_line(&field.id),
+        term_safe_line(&field.type_name)
+    );
+    if !yes {
+        if ctx.json {
+            print_json(&json!({"would_delete": summary}));
+        } else {
+            println!("Would delete {label} of database {db} for good.");
+            println!("It would go from {parts}.");
+        }
+        return Err(Error::Validation(
+            "Nothing was deleted. Run it again with --yes to delete this field for good.".into(),
+        ));
+    }
+    let bytes = collab_edit::push_web_update(
+        &ctx.client,
+        ws,
+        db,
+        collab_edit::COLLAB_TYPE_DATABASE,
+        &doc,
+        &since,
+    )
+    .await?;
+    if ctx.json {
+        print_json(&json!({"deleted": summary, "update_bytes": bytes}));
+    } else {
+        println!("Deleted {label}");
+        println!("Removed from {parts}.");
+        if removal.groups_left > 0 {
+            eprintln!(
+                "note: {} grouping(s) of a board still name this field; the web app leaves them too.",
+                removal.groups_left
+            );
+        }
+    }
+    Ok(())
+}
+
+async fn field_rename(ctx: &Ctx, ws: &str, db: &str, token: &str, new_name: &str) -> Result<()> {
+    let new_name = new_name.trim();
+    if new_name.is_empty() {
+        return Err(Error::Validation("The new field name must not be empty.".into()));
+    }
+    let (raw_fields, _) = fetch_fields(ctx, ws, db).await?;
+    let field = pick_field(&raw_fields, token)?;
+    let taken = items(&raw_fields).iter().any(|f| {
+        str_field(f, "id", "") != field.id
+            && str_field(f, "name", "").trim().to_lowercase() == new_name.to_lowercase()
+    });
+    if taken {
+        return Err(Error::Validation(format!(
+            "Another field of database {db} is already named {new_name:?}. Nothing was changed."
+        )));
+    }
+    let changed = field.name != new_name;
+    let mut bytes = 0;
+    if changed {
+        let doc = collab_edit::fetch_collab_doc(&ctx.client, ws, db, collab_edit::COLLAB_TYPE_DATABASE).await?;
+        let since = doc.transact().state_vector();
+        collab_edit::rename_database_field(&doc, db, &field.id, new_name)?;
+        bytes = collab_edit::push_web_update(
+            &ctx.client,
+            ws,
+            db,
+            collab_edit::COLLAB_TYPE_DATABASE,
+            &doc,
+            &since,
+        )
+        .await?;
+    }
+    if ctx.json {
+        print_json(&json!({
+            "field_id": field.id,
+            "old_name": field.name,
+            "name": new_name,
+            "changed": changed,
+            "update_bytes": bytes,
+        }));
+    } else if changed {
+        println!(
+            "Renamed field {} to {new_name:?} ({})",
+            term_safe_line(&format!("{:?}", field.name)),
+            term_safe_line(&field.id)
+        );
+    } else {
+        println!("Field {} already has the name {new_name:?}.", term_safe_line(&field.id));
+    }
+    Ok(())
+}
+
+async fn option_add(ctx: &Ctx, ws: &str, db: &str, token: &str, names: &[String]) -> Result<()> {
+    let (raw_fields, _) = fetch_fields(ctx, ws, db).await?;
+    let field = pick_field(&raw_fields, token)?;
+    let doc = collab_edit::fetch_collab_doc(&ctx.client, ws, db, collab_edit::COLLAB_TYPE_DATABASE).await?;
+    let since = doc.transact().state_vector();
+    let outcome = collab_edit::add_select_options(&doc, db, &field.id, names)?;
+    let mut bytes = 0;
+    if !outcome.added.is_empty() {
+        bytes = collab_edit::push_web_update(
+            &ctx.client,
+            ws,
+            db,
+            collab_edit::COLLAB_TYPE_DATABASE,
+            &doc,
+            &since,
+        )
+        .await?;
+    }
+    if ctx.json {
+        let added: Vec<Value> = outcome
+            .added
+            .iter()
+            .map(|opt| json!({"id": opt.id, "name": opt.name, "color": opt.color}))
+            .collect();
+        print_json(&json!({
+            "field_id": field.id,
+            "added": added,
+            "existing": outcome.existing,
+            "board_columns": outcome.board_columns,
+            "update_bytes": bytes,
+        }));
+        return Ok(());
+    }
+    let label = term_safe_line(&format!("{:?}", field.name)).to_string();
+    for opt in &outcome.added {
+        println!(
+            "Added option {} ({}, {}) to field {label}",
+            term_safe_line(&format!("{:?}", opt.name)),
+            opt.id,
+            opt.color
+        );
+    }
+    for name in &outcome.existing {
+        println!("Field {label} already has the option {}.", term_safe_line(&format!("{name:?}")));
     }
     Ok(())
 }

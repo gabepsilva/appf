@@ -805,6 +805,444 @@ pub fn set_collab_row_deleted(
     Ok(touched)
 }
 
+fn database_map(root: &MapRef, txn: &impl ReadTxn, database_id: &str) -> Result<MapRef> {
+    expect_map(
+        root.get(txn, "database").ok_or_else(|| {
+            Error::Other(format!(
+                "Database collab {database_id} has no data/database map."
+            ))
+        })?,
+        "root/database",
+    )
+}
+
+fn view_maps(database: &MapRef, txn: &impl ReadTxn, database_id: &str) -> Result<Vec<MapRef>> {
+    let views = expect_map(
+        database.get(txn, "views").ok_or_else(|| {
+            Error::Other(format!(
+                "Database collab {database_id} has no database/views map."
+            ))
+        })?,
+        "database/views",
+    )?;
+    Ok(views
+        .iter(txn)
+        .filter_map(|(_, out)| match out {
+            Out::YMap(view) => Some(view),
+            _ => None,
+        })
+        .collect())
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct RowInViews {
+    pub views: usize,
+    pub shown: usize,
+    pub hidden: usize,
+}
+
+pub fn row_in_views(doc: &Doc, row_id: &str, database_id: &str) -> Result<RowInViews> {
+    let root = doc.get_or_insert_map("data");
+    let txn = doc.transact();
+    let database = database_map(&root, &txn, database_id)?;
+    let mut state = RowInViews::default();
+    for view in view_maps(&database, &txn, database_id)? {
+        state.views += 1;
+        let Some(Out::YArray(orders)) = view.get(&txn, "row_orders") else {
+            continue;
+        };
+        let mut shown = false;
+        let mut hidden = false;
+        for out in orders.iter(&txn) {
+            let Out::Any(Any::Map(entry)) = out else {
+                continue;
+            };
+            if !matches!(entry.get("id"), Some(Any::String(id)) if id.as_ref() == row_id) {
+                continue;
+            }
+            if matches!(entry.get("is_deleted"), Some(Any::Bool(true))) {
+                hidden = true;
+            } else {
+                shown = true;
+            }
+        }
+        if shown {
+            state.shown += 1;
+        } else if hidden {
+            state.hidden += 1;
+        }
+    }
+    Ok(state)
+}
+
+fn field_of_database(
+    database: &MapRef,
+    txn: &impl ReadTxn,
+    database_id: &str,
+    field_id: &str,
+) -> Result<(MapRef, MapRef)> {
+    let fields = expect_map(
+        database.get(txn, "fields").ok_or_else(|| {
+            Error::Other(format!(
+                "Database collab {database_id} has no database/fields map."
+            ))
+        })?,
+        "database/fields",
+    )?;
+    match fields.get(txn, field_id) {
+        Some(Out::YMap(field)) => Ok((fields, field)),
+        Some(_) => Err(Error::Validation(format!(
+            "Field {field_id} of database {database_id} is not stored as a field (no changes were written)."
+        ))),
+        None => Err(Error::Validation(format!(
+            "Database {database_id} has no field {field_id}."
+        ))),
+    }
+}
+
+fn refuse_deep_field(field: &MapRef, txn: &impl ReadTxn, field_id: &str) -> Result<()> {
+    for (key, value) in field.iter(txn) {
+        match (key, &value) {
+            ("type_option", Out::YMap(options)) => {
+                for (type_key, option) in options.iter(txn) {
+                    let what = format!("The type option {type_key} of field {field_id}");
+                    refuse_nested_value(&option, txn, &what)?;
+                }
+            }
+            _ => {
+                let what = format!("The {key} entry of field {field_id}");
+                refuse_nested_value(&value, txn, &what)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn names_field(out: &Out, txn: &impl ReadTxn, key: &str, field_id: &str) -> bool {
+    match out {
+        Out::Any(Any::Map(entry)) => {
+            matches!(entry.get(key), Some(Any::String(id)) if id.as_ref() == field_id)
+        }
+        Out::YMap(entry) => {
+            matches!(entry.get(txn, key), Some(Out::Any(Any::String(id))) if id.as_ref() == field_id)
+        }
+        _ => false,
+    }
+}
+
+fn entries_of_field(
+    array: &ArrayRef,
+    txn: &impl ReadTxn,
+    key: &str,
+    field_id: &str,
+    what: &str,
+) -> Result<Vec<u32>> {
+    let mut found = Vec::new();
+    for (index, out) in array.iter(txn).enumerate() {
+        if names_field(&out, txn, key, field_id) {
+            refuse_nested_value(&out, txn, what)?;
+            let index = u32::try_from(index).map_err(|_| {
+                Error::Other(format!("{what} sits too far down its list (no changes were written)."))
+            })?;
+            found.push(index);
+        }
+    }
+    Ok(found)
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct FieldRemoval {
+    pub views: usize,
+    pub field_orders: usize,
+    pub field_settings: usize,
+    pub filters: usize,
+    pub sorts: usize,
+    pub groups_left: usize,
+}
+
+pub fn delete_database_field(
+    doc: &Doc,
+    database_id: &str,
+    field_id: &str,
+) -> Result<FieldRemoval> {
+    let root = doc.get_or_insert_map("data");
+    let fields;
+    let mut cuts: Vec<(ArrayRef, Vec<u32>)> = Vec::new();
+    let mut settings_with_field: Vec<MapRef> = Vec::new();
+    let mut removal = FieldRemoval::default();
+    {
+        let txn = doc.transact();
+        let database = database_map(&root, &txn, database_id)?;
+        let (all_fields, field) = field_of_database(&database, &txn, database_id, field_id)?;
+        fields = all_fields;
+        if matches!(
+            field.get(&txn, "is_primary"),
+            Some(Out::Any(Any::Bool(true)))
+        ) {
+            return Err(Error::Validation(format!(
+                "Field {field_id} is the primary field of database {database_id} and cannot be deleted."
+            )));
+        }
+        refuse_deep_field(&field, &txn, field_id)?;
+        for view in view_maps(&database, &txn, database_id)? {
+            removal.views += 1;
+            if let Some(Out::YArray(orders)) = view.get(&txn, "field_orders") {
+                let what = format!("A field order of field {field_id}");
+                let cut = entries_of_field(&orders, &txn, "id", field_id, &what)?;
+                removal.field_orders += cut.len();
+                cuts.push((orders, cut));
+            }
+            if let Some(Out::YArray(filters)) = view.get(&txn, "filters") {
+                let what = format!("A filter on field {field_id}");
+                let cut = entries_of_field(&filters, &txn, "field_id", field_id, &what)?;
+                removal.filters += cut.len();
+                cuts.push((filters, cut));
+            }
+            if let Some(Out::YArray(sorts)) = view.get(&txn, "sorts") {
+                let what = format!("A sort on field {field_id}");
+                let cut = entries_of_field(&sorts, &txn, "field_id", field_id, &what)?;
+                removal.sorts += cut.len();
+                cuts.push((sorts, cut));
+            }
+            if let Some(Out::YArray(groups)) = view.get(&txn, "groups") {
+                removal.groups_left += groups
+                    .iter(&txn)
+                    .filter(|out| names_field(out, &txn, "field_id", field_id))
+                    .count();
+            }
+            if let Some(Out::YMap(settings)) = view.get(&txn, "field_settings") {
+                if let Some(setting) = settings.get(&txn, field_id) {
+                    let what = format!("The view settings of field {field_id}");
+                    refuse_nested_value(&setting, &txn, &what)?;
+                    removal.field_settings += 1;
+                    settings_with_field.push(settings);
+                }
+            }
+        }
+    }
+
+    let mut txn = doc.transact_mut();
+    for (array, cut) in &cuts {
+        for index in cut.iter().rev() {
+            array.remove(&mut txn, *index);
+        }
+    }
+    for settings in &settings_with_field {
+        settings.remove(&mut txn, field_id);
+    }
+    fields.remove(&mut txn, field_id);
+    txn.commit();
+    Ok(removal)
+}
+
+pub fn rename_database_field(
+    doc: &Doc,
+    database_id: &str,
+    field_id: &str,
+    new_name: &str,
+) -> Result<()> {
+    let root = doc.get_or_insert_map("data");
+    let field;
+    let stamp;
+    {
+        let txn = doc.transact();
+        let database = database_map(&root, &txn, database_id)?;
+        field = field_of_database(&database, &txn, database_id, field_id)?.1;
+        for key in ["name", "last_modified"] {
+            if let Some(value) = field.get(&txn, key) {
+                let what = format!("The {key} entry of field {field_id}");
+                refuse_nested_value(&value, &txn, &what)?;
+            }
+        }
+        stamp = match field.get(&txn, "last_modified") {
+            Some(Out::Any(Any::String(_))) => Stamp::Text(now_unix()),
+            _ => Stamp::Number(now_unix()),
+        };
+    }
+    let mut txn = doc.transact_mut();
+    field.insert(&mut txn, "last_modified", In::from(stamp.any()));
+    field.insert(&mut txn, "name", In::from(new_name));
+    txn.commit();
+    Ok(())
+}
+
+const OPTION_COLORS: [&str; 9] = [
+    "Purple", "Pink", "LightPink", "Orange", "Yellow", "Lime", "Green", "Aqua", "Blue",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddedOption {
+    pub id: String,
+    pub name: String,
+    pub color: String,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct OptionsAdded {
+    pub added: Vec<AddedOption>,
+    pub existing: Vec<String>,
+    pub board_columns: usize,
+}
+
+fn least_used_color(options: &[Value]) -> &'static str {
+    let used = |color: &str| {
+        options
+            .iter()
+            .filter(|opt| opt.get("color").and_then(Value::as_str) == Some(color))
+            .count()
+    };
+    OPTION_COLORS
+        .iter()
+        .copied()
+        .min_by_key(|color| used(color))
+        .unwrap_or("Purple")
+}
+
+fn stored_number(out: Option<Out>) -> Option<i64> {
+    match out {
+        Some(Out::Any(any @ Any::Number(_))) => serde_json::to_value(&any).ok()?.as_i64(),
+        Some(Out::Any(Any::String(text))) => text.parse().ok(),
+        _ => None,
+    }
+}
+
+fn not_as_expected(what: &str) -> Error {
+    Error::Validation(format!(
+        "{what} is not stored the way appf expects (no changes were written)."
+    ))
+}
+
+pub fn add_select_options(
+    doc: &Doc,
+    database_id: &str,
+    field_id: &str,
+    names: &[String],
+) -> Result<OptionsAdded> {
+    let root = doc.get_or_insert_map("data");
+    let field;
+    let type_key;
+    let type_options;
+    let option_map;
+    let mut content;
+    let mut options;
+    let mut columns: Vec<ArrayRef> = Vec::new();
+    {
+        let txn = doc.transact();
+        let database = database_map(&root, &txn, database_id)?;
+        field = field_of_database(&database, &txn, database_id, field_id)?.1;
+        let field_type = stored_number(field.get(&txn, "ty"));
+        if !matches!(
+            field_type,
+            Some(FIELD_TYPE_SINGLE_SELECT | FIELD_TYPE_MULTI_SELECT)
+        ) {
+            return Err(Error::Validation(format!(
+                "Field {field_id} is not a select or multi select field, so it has no options."
+            )));
+        }
+        type_key = field_type.unwrap_or(FIELD_TYPE_SINGLE_SELECT).to_string();
+        type_options = match field.get(&txn, "type_option") {
+            Some(Out::YMap(map)) => Some(map),
+            None => None,
+            Some(_) => return Err(not_as_expected(&format!("The type option of field {field_id}"))),
+        };
+        option_map = match type_options.as_ref().and_then(|map| map.get(&txn, &type_key)) {
+            Some(Out::YMap(map)) => Some(map),
+            None => None,
+            Some(_) => return Err(not_as_expected(&format!("The type option of field {field_id}"))),
+        };
+        content = match option_map.as_ref().and_then(|map| map.get(&txn, "content")) {
+            Some(Out::Any(Any::String(raw))) => serde_json::from_str::<Value>(&raw)
+                .ok()
+                .filter(Value::is_object)
+                .ok_or_else(|| not_as_expected(&format!("The option list of field {field_id}")))?,
+            None => json!({"disable_color": false, "options": []}),
+            Some(other) => {
+                let what = format!("The option list of field {field_id}");
+                refuse_nested_value(&other, &txn, &what)?;
+                return Err(not_as_expected(&what));
+            }
+        };
+        options = match content.get("options") {
+            Some(Value::Array(list)) => list.clone(),
+            None => Vec::new(),
+            Some(_) => return Err(not_as_expected(&format!("The option list of field {field_id}"))),
+        };
+        for view in view_maps(&database, &txn, database_id)? {
+            let Some(Out::YArray(groups)) = view.get(&txn, "groups") else {
+                continue;
+            };
+            let grouping = groups.iter(&txn).find_map(|out| match out {
+                Out::YMap(group) if names_field(&Out::YMap(group.clone()), &txn, "field_id", field_id) => {
+                    Some(group)
+                }
+                _ => None,
+            });
+            if let Some(Out::YArray(list)) = grouping.and_then(|group| group.get(&txn, "groups")) {
+                columns.push(list);
+            }
+        }
+    }
+
+    let mut result = OptionsAdded::default();
+    for name in names {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(Error::Validation("An option name must not be empty.".into()));
+        }
+        let known = options
+            .iter()
+            .any(|opt| opt.get("name").and_then(Value::as_str) == Some(name));
+        if known {
+            if !result.existing.iter().any(|seen| seen == name) {
+                result.existing.push(name.to_string());
+            }
+            continue;
+        }
+        let mut id = new_option_id();
+        while options
+            .iter()
+            .any(|opt| opt.get("id").and_then(Value::as_str) == Some(id.as_str()))
+        {
+            id = new_option_id();
+        }
+        let color = least_used_color(&options);
+        options.push(json!({"id": id, "name": name, "color": color}));
+        result.added.push(AddedOption {
+            id,
+            name: name.to_string(),
+            color: color.to_string(),
+        });
+    }
+    if result.added.is_empty() {
+        return Ok(result);
+    }
+    if let Some(object) = content.as_object_mut() {
+        object.insert("options".into(), Value::Array(options));
+    }
+    let raw = content.to_string();
+
+    let mut txn = doc.transact_mut();
+    let type_options = match type_options {
+        Some(map) => map,
+        None => field.insert(&mut txn, "type_option", MapPrelim::default()),
+    };
+    let option_map = match option_map {
+        Some(map) => map,
+        None => type_options.insert(&mut txn, type_key.as_str(), MapPrelim::default()),
+    };
+    option_map.insert(&mut txn, "content", raw);
+    for list in &columns {
+        for option in &result.added {
+            let column = list.push_back(&mut txn, MapPrelim::default());
+            column.insert(&mut txn, "id", option.id.as_str());
+            column.insert(&mut txn, "visible", true);
+            result.board_columns += 1;
+        }
+    }
+    txn.commit();
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use yrs::updates::decoder::Decode;

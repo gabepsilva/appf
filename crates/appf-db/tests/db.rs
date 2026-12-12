@@ -196,7 +196,7 @@ async fn row_upsert_puts_the_key() {
         .mock_async(|when, then| {
             when.method(PUT)
                 .path(format!("/api/workspace/{WS}/database/{DB}/row"))
-                .json_body(json!({"pre_hash": "k1", "cells": {"Name": "x"}}));
+                .json_body(json!({"pre_hash": "k1\u{1f}86", "cells": {"Name": "x"}}));
             then.status(200).json_body(ok(json!("derived-id")));
         })
         .await;
