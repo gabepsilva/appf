@@ -139,6 +139,13 @@ appf export General -o ./general-backup
 - Markdown round trip: a nested list gets two extra blank lines after it, and bold text that ends
   in italic text (`**bold *italic***`) comes back with a stray `\*`.
 - `file url` percent-encodes the file id. The web app writes the id as it is. Both addresses work.
+- `doc add table` and `doc add columns` make empty blocks. Fill them in the app.
+- On a terminal, control characters in text from the server are shown as `�`. `--json` and
+  output sent to a file or a pipe by `doc get` keep the text as it is.
+- A document whose values are nested deeper than 128 levels, or that is larger than 64 MB, is
+  refused.
+- `file download` has no limit on the size of the file it saves.
+- The checks on `credentials.json` (mode, symbolic link) run on Unix only.
 - Not tested: Windows and macOS, calendars, very large workspaces.
 
 ## Layout

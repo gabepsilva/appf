@@ -37,6 +37,10 @@ fn ymap(out: Option<Out>, what: &str) -> Result<MapRef> {
     }
 }
 
+fn is_shared_type(out: &Out) -> bool {
+    !matches!(out, Out::Any(_))
+}
+
 fn document_map(doc: &Doc) -> Result<MapRef> {
     let root = doc.get_or_insert_map("data");
     let txn = doc.transact();
@@ -90,12 +94,23 @@ pub fn update_block_text(doc: &Doc, block_id: &str, text: &str) -> Result<String
                 )))
             }
         };
+        if text_ref
+            .diff(&txn, yrs::types::text::YChange::identity)
+            .iter()
+            .any(|piece| is_shared_type(&piece.insert))
+        {
+            return Err(Error::Validation(format!(
+                "Block {block_id} has a shared type embedded in its text \
+                 (external_id {external_id}), which appf does not rewrite \
+                 (no changes were written)."
+            )));
+        }
         let stamp = match block.get(&txn, "last_modified") {
             Some(Out::Any(Any::String(_))) => Some(Any::String(
                 crate::collab_edit::now_unix().to_string().into(),
             )),
-            Some(_) => Some(Any::from(crate::collab_edit::now_unix())),
-            None => None,
+            Some(Out::Any(_)) => Some(Any::from(crate::collab_edit::now_unix())),
+            _ => None,
         };
         (block, text_ref, external_id, stamp)
     };
@@ -200,7 +215,7 @@ pub fn delete_block_from_parent(doc: &Doc, block_id: &str) -> Result<DeleteOutco
             };
             let index = array
                 .iter(&txn)
-                .position(|out| matches!(out, Out::Any(_)) && plain_string(out) == block_id);
+                .position(|out| !is_shared_type(&out) && plain_string(out) == block_id);
             if let Some(index) = index {
                 found = Some((key.to_string(), array, index as u32));
                 break;
@@ -337,6 +352,12 @@ pub fn rebuild_document_from_blocks(doc: &Doc, new_blocks: &[Block]) -> Result<R
                 )))
             }
         };
+        if root_children.iter(&txn).any(|out| is_shared_type(&out)) {
+            return Err(Error::Validation(format!(
+                "root children list {root_children_key} holds a shared type where a block id \
+                 belongs, which appf does not remove (no changes were written)."
+            )));
+        }
         (blocks, children_map, text_map, root_children)
     };
 
