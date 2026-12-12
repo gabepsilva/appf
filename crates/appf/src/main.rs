@@ -77,13 +77,30 @@ struct LoginArgs {
     token_file: Option<String>,
 }
 
+fn asks_for_json(args: impl Iterator<Item = std::ffi::OsString>) -> bool {
+    args.take_while(|arg| arg != "--").any(|arg| arg == "--json")
+}
+
+fn usage_error(err: &clap::Error) -> String {
+    let text = err.render().to_string();
+    let text = text.trim();
+    text.strip_prefix("error: ").unwrap_or(text).to_string()
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     #[cfg(unix)]
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);
     }
-    let cli = Cli::parse();
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(err) if err.use_stderr() && asks_for_json(std::env::args_os().skip(1)) => {
+            eprintln!("{}", json!({"error": usage_error(&err)}));
+            return ExitCode::from(2);
+        }
+        Err(err) => err.exit(),
+    };
     let json_out = cli.json;
     match run(cli).await {
         Ok(()) => ExitCode::SUCCESS,
@@ -145,7 +162,7 @@ fn prompt_line(prompt: &str) -> Result<String> {
 }
 
 fn parse_token_input(text: &str) -> Result<(String, Option<String>)> {
-    let text = text.trim();
+    let text = text.trim_start_matches('\u{feff}').trim();
     if text.is_empty() {
         return Err(Error::Validation("the token input is empty".into()));
     }
@@ -412,6 +429,21 @@ mod tests {
         assert!(parse_token_input("hello").is_err());
         assert!(parse_token_input("").is_err());
         assert!(parse_token_input(r#"{"refresh_token":"r"}"#).is_err());
+    }
+
+    #[test]
+    fn json_is_asked_for_only_before_two_hyphens() {
+        let asks = |args: &[&str]| asks_for_json(args.iter().map(std::ffi::OsString::from));
+        assert!(asks(&["doc", "get", "--json"]));
+        assert!(!asks(&["doc", "get", "--", "--json"]));
+        assert!(!asks(&["doc", "get"]));
+    }
+
+    #[test]
+    fn a_usage_error_keeps_its_text_without_the_label() {
+        let err = Cli::try_parse_from(["appf", "--json", "doc", "fly"]).unwrap_err();
+        let text = usage_error(&err);
+        assert!(text.starts_with("unrecognized subcommand 'fly'"), "{text}");
     }
 
     #[test]
