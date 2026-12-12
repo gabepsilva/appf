@@ -147,6 +147,28 @@ struct InlineScan<'a> {
     escaped_bracket: OnceCell<Vec<usize>>,
     paren: OnceCell<Vec<usize>>,
     backtick: OnceCell<Vec<usize>>,
+    underline_close: OnceCell<Vec<usize>>,
+    star_counts: OnceCell<Vec<usize>>,
+}
+
+fn star_counts(bytes: &[u8]) -> Vec<usize> {
+    let mut counts = vec![0; bytes.len() + 1];
+    let mut total = 0;
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] == b'\\' && at + 1 < bytes.len() && is_escapable(bytes[at + 1]) {
+            counts[at + 1] = total;
+            counts[at + 2] = total;
+            at += 2;
+            continue;
+        }
+        if bytes[at] == b'*' {
+            total += 1;
+        }
+        counts[at + 1] = total;
+        at += 1;
+    }
+    counts
 }
 
 fn unescaped_table(bytes: &[u8], marker: u8, pair: bool) -> Vec<usize> {
@@ -186,6 +208,8 @@ impl<'a> InlineScan<'a> {
             escaped_bracket: OnceCell::new(),
             paren: OnceCell::new(),
             backtick: OnceCell::new(),
+            underline_close: OnceCell::new(),
+            star_counts: OnceCell::new(),
         }
     }
 
@@ -222,6 +246,21 @@ impl<'a> InlineScan<'a> {
             .backtick
             .get_or_init(|| first_table(bytes.len(), |at| bytes[at] == b'`'));
         before(table[from], end)
+    }
+
+    fn underline_close(&self, from: usize, end: usize) -> Option<usize> {
+        let bytes = self.text.as_bytes();
+        let table = self
+            .underline_close
+            .get_or_init(|| first_table(bytes.len(), |at| bytes[at..].starts_with(b"</u>")));
+        before(table[from], end.saturating_sub(3))
+    }
+
+    fn stars_between(&self, from: usize, to: usize) -> usize {
+        let counts = self
+            .star_counts
+            .get_or_init(|| star_counts(self.text.as_bytes()));
+        counts[to] - counts[from]
     }
 }
 
@@ -342,6 +381,28 @@ fn parse_inline_range(
                     i += 1;
                 }
             },
+            b'<' => {
+                let rest = &bytes[i..];
+                let underline = rest
+                    .starts_with(b"<u>")
+                    .then(|| scan.underline_close(i + 3, end))
+                    .flatten()
+                    .filter(|close| *close > i + 3);
+                if let Some(close) = underline {
+                    flush(&mut events, &mut plain);
+                    let mut attrs = extra.clone();
+                    attrs.insert("underline".to_string(), json!(true));
+                    let nested = parse_inline_range(scan, i + 3, close, &attrs);
+                    events.extend(nested);
+                    i = close + 4;
+                } else if let Some(tag) = line_break_tag(rest) {
+                    plain.push('\n');
+                    i += tag;
+                } else {
+                    plain.push('<');
+                    i += 1;
+                }
+            }
             _ => {
                 let ch = text[i..].chars().next().expect("non-empty tail");
                 plain.push(ch);
@@ -356,8 +417,15 @@ fn parse_inline_range(
 fn is_escapable(b: u8) -> bool {
     matches!(
         b,
-        b'\\' | b'`' | b'*' | b'[' | b']' | b'~' | b'#' | b'-' | b'>' | b'.' | b'$'
+        b'\\' | b'`' | b'*' | b'[' | b']' | b'~' | b'#' | b'-' | b'>' | b'.' | b'$' | b'<'
     )
+}
+
+fn line_break_tag(rest: &[u8]) -> Option<usize> {
+    [&b"<br>"[..], b"<br/>", b"<br />"]
+        .into_iter()
+        .find(|tag| rest.starts_with(tag))
+        .map(<[u8]>::len)
 }
 
 fn try_code(scan: &InlineScan<'_>, start: usize, end: usize) -> Option<usize> {
@@ -401,12 +469,25 @@ fn try_container(
     marker: u8,
     width: usize,
 ) -> Option<usize> {
+    let bytes = &scan.text.as_bytes()[..end];
     let content_start = start + width;
-    match scan.text.as_bytes()[..end].get(content_start) {
-        Some(&b) if b != marker => {}
-        _ => return None,
+    let first = *bytes.get(content_start)?;
+    let bold = marker == b'*' && width == 2;
+    if first == marker && (!bold || bytes.get(content_start + 1) == Some(&marker)) {
+        return None;
     }
-    scan.unescaped(content_start + 1, end, marker, width == 2)
+    let escaped = first == b'\\' && bytes.get(content_start + 1).is_some_and(|b| is_escapable(*b));
+    let search_from = content_start + if escaped { 2 } else { 1 };
+    let close = scan.unescaped(search_from, end, marker, width == 2)?;
+    if !bold {
+        return Some(close);
+    }
+    let stars = scan.stars_between(content_start, close);
+    let third = bytes.get(close + 2) == Some(&b'*');
+    if first == marker && stars < 2 && !third {
+        return None;
+    }
+    Some(if third && stars % 2 == 1 { close + 1 } else { close })
 }
 
 fn delta_data(ops: Vec<DeltaOp>) -> Value {
@@ -559,6 +640,25 @@ fn looks_like_yaml(line: &str) -> bool {
     }
 }
 
+fn todo_item(stripped: &str) -> Option<(bool, &str)> {
+    let rest = stripped.strip_prefix("- [")?;
+    let (checked, rest) = match rest.as_bytes().first()? {
+        b' ' => (false, rest.get(1..)?),
+        b'x' | b'X' => (true, rest.get(1..)?),
+        _ => return None,
+    };
+    match rest.strip_prefix(']')? {
+        "" => Some((checked, "")),
+        text => text.strip_prefix(' ').map(|text| (checked, text)),
+    }
+}
+
+fn empty_ordered_item(stripped: &str) -> bool {
+    stripped
+        .strip_suffix('.')
+        .is_some_and(|digits| (1..=9).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit()))
+}
+
 fn list_indent_level(line: &str) -> usize {
     let mut width = 0usize;
     for ch in line.chars() {
@@ -591,6 +691,7 @@ pub fn parse_markdown_to_blocks(
     let mut code_language = String::new();
     let mut code_indent = String::new();
     let mut code_level = 0usize;
+    let mut code_fence = 0usize;
     let mut in_code_block = false;
 
     let mut list_stack: Vec<(usize, Vec<usize>)> = Vec::new();
@@ -646,7 +747,9 @@ pub fn parse_markdown_to_blocks(
         let line = lines[i];
         let stripped = line.trim();
 
-        if let Some(fence_info) = stripped.strip_prefix("```") {
+        let ticks = stripped.bytes().take_while(|b| *b == b'`').count();
+        if ticks >= 3 && (!in_code_block || ticks >= code_fence) {
+            let fence_info = &stripped[ticks..];
             if in_code_block {
                 let block = Block::new(
                     "code",
@@ -665,6 +768,7 @@ pub fn parse_markdown_to_blocks(
                 code_indent =
                     line[..line.len() - line.trim_start_matches([' ', '\t']).len()].to_string();
                 code_language = fence_info.trim().to_string();
+                code_fence = ticks;
                 in_code_block = true;
             }
             i += 1;
@@ -765,9 +869,17 @@ pub fn parse_markdown_to_blocks(
             continue;
         }
 
-        if let Some(heading) = heading_pattern().captures(stripped) {
-            let heading_level = heading.get(1).map(|m| m.as_str().len()).unwrap_or(0);
-            let text = heading.get(2).map(|m| m.as_str()).unwrap_or("");
+        let heading = match heading_pattern().captures(stripped) {
+            Some(heading) => Some((
+                heading.get(1).map(|m| m.as_str().len()).unwrap_or(0),
+                heading.get(2).map(|m| m.as_str()).unwrap_or(""),
+            )),
+            None if stripped.len() <= 6 && stripped.bytes().all(|b| b == b'#') => {
+                Some((stripped.len(), ""))
+            }
+            None => None,
+        };
+        if let Some((heading_level, text)) = heading {
             let mut run = parse_rich_blocks(text, resolver.as_deref_mut());
             let head = run.first().cloned().unwrap_or_else(|| paragraph_block(""));
             let block = Block::with_children(
@@ -780,8 +892,8 @@ pub fn parse_markdown_to_blocks(
             continue;
         }
 
-        if stripped.starts_with("- [ ] ") || stripped.starts_with("- [x] ") {
-            let mut run = parse_rich_blocks(&stripped[6..], resolver.as_deref_mut());
+        if let Some((checked, text)) = todo_item(stripped) {
+            let mut run = parse_rich_blocks(text, resolver.as_deref_mut());
             let head = run.first().cloned().unwrap_or_else(|| paragraph_block(""));
             let extra: Vec<Block> = run.drain(1..).collect();
             push_list_item(
@@ -791,7 +903,7 @@ pub fn parse_markdown_to_blocks(
                 Block::with_children(
                     "todo_list",
                     json!({
-                        "checked": stripped.starts_with("- [x] "),
+                        "checked": checked,
                         "delta": head.data.get("delta").cloned().unwrap_or(json!([])),
                     }),
                     extra,
@@ -801,8 +913,9 @@ pub fn parse_markdown_to_blocks(
             continue;
         }
 
-        if stripped.starts_with("- ") || stripped.starts_with("* ") {
-            let mut run = parse_rich_blocks(&stripped[2..], resolver.as_deref_mut());
+        if stripped == "-" || stripped.starts_with("- ") || stripped.starts_with("* ") {
+            let text = stripped.get(2..).unwrap_or("");
+            let mut run = parse_rich_blocks(text, resolver.as_deref_mut());
             let head = run.first().cloned().unwrap_or_else(|| paragraph_block(""));
             let extra: Vec<Block> = run.drain(1..).collect();
             push_list_item(
@@ -815,8 +928,12 @@ pub fn parse_markdown_to_blocks(
             continue;
         }
 
-        if let Some(ordered) = ordered_list_pattern().captures(stripped) {
-            let text = ordered.get(1).map(|m| m.as_str()).unwrap_or("");
+        let ordered = match ordered_list_pattern().captures(stripped) {
+            Some(ordered) => Some(ordered.get(1).map(|m| m.as_str()).unwrap_or("")),
+            None if empty_ordered_item(stripped) => Some(""),
+            None => None,
+        };
+        if let Some(text) = ordered {
             let mut run = parse_rich_blocks(text, resolver.as_deref_mut());
             let head = run.first().cloned().unwrap_or_else(|| paragraph_block(""));
             let extra: Vec<Block> = run.drain(1..).collect();
@@ -830,7 +947,23 @@ pub fn parse_markdown_to_blocks(
             continue;
         }
 
-        if let Some(quote_text) = stripped.strip_prefix("> ") {
+        if stripped == ">" {
+            let beside = |at: Option<usize>| {
+                at.and_then(|at| lines.get(at))
+                    .is_some_and(|line| line.trim().starts_with('>'))
+            };
+            if beside(i.checked_sub(1)) || beside(Some(i + 1)) {
+                i += 1;
+                continue;
+            }
+        }
+
+        let quote_text = match stripped.strip_prefix("> ") {
+            Some(text) => Some(text),
+            None if stripped == ">" => Some(""),
+            None => None,
+        };
+        if let Some(quote_text) = quote_text {
             let run = parse_rich_blocks(quote_text, resolver.as_deref_mut());
             let mut run_iter = run.into_iter();
             let head = run_iter.next().unwrap_or_else(|| paragraph_block(""));

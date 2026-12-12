@@ -1,0 +1,358 @@
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use appf_core::collab::{BlockEntry, Document};
+use appf_core::delta::DeltaOp;
+use appf_core::markdown::{parse_markdown_to_blocks, parse_rich_text, Block};
+use appf_core::render::{delta_to_markdown, document_to_markdown};
+use serde_json::{json, Map, Value};
+
+fn add(document: &mut Document, block: &Block) -> String {
+    let id = format!("b{}", document.blocks.len());
+    let children_key = format!("c-{id}");
+    document.blocks.insert(
+        id.clone(),
+        BlockEntry {
+            ty: block.ty.clone(),
+            data: block.data.clone(),
+            children: children_key.clone(),
+            external_id: None,
+        },
+    );
+    let child_ids: Vec<String> = block
+        .children
+        .iter()
+        .map(|child| add(document, child))
+        .collect();
+    document.children_map.insert(children_key, child_ids);
+    id
+}
+
+fn to_document(blocks: Vec<Block>) -> Document {
+    let mut document = Document {
+        page_id: String::new(),
+        blocks: HashMap::new(),
+        children_map: HashMap::new(),
+        text_map: HashMap::new(),
+    };
+    let page = Block::with_children("page", json!({}), blocks);
+    document.page_id = add(&mut document, &page);
+    document
+}
+
+fn round_trip(markdown: &str) -> String {
+    document_to_markdown(&to_document(parse_markdown_to_blocks(markdown, None)), None)
+}
+
+fn assert_comes_back(markdown: &str) {
+    assert_eq!(round_trip(markdown), markdown);
+}
+
+fn op(text: &str, marks: &[&str]) -> DeltaOp {
+    if marks.is_empty() {
+        return DeltaOp::plain(text);
+    }
+    let mut attributes = Map::new();
+    for mark in marks {
+        attributes.insert((*mark).to_string(), json!(true));
+    }
+    DeltaOp::with_attributes(text, attributes)
+}
+
+fn marks_of(op: &DeltaOp) -> Vec<(String, Value)> {
+    let mut marks: Vec<(String, Value)> = op
+        .attributes
+        .iter()
+        .flatten()
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    marks.sort_by(|a, b| a.0.cmp(&b.0));
+    marks
+}
+
+fn merged(ops: &[DeltaOp]) -> Vec<(String, Vec<(String, Value)>)> {
+    let mut out: Vec<(String, Vec<(String, Value)>)> = Vec::new();
+    for op in ops {
+        let marks = marks_of(op);
+        match out.last_mut() {
+            Some((text, last)) if *last == marks => text.push_str(&op.insert),
+            _ => out.push((op.insert.clone(), marks)),
+        }
+    }
+    out
+}
+
+#[test]
+fn nested_list_comes_back_without_extra_blank_lines() {
+    assert_comes_back("- item\n  - sub one\n  - sub two\n- next\n\nafter the list\n");
+    assert_comes_back("1. one\n  1. inner\n  2. inner two\n2. two\n");
+    assert_comes_back("- a\n  1. b\n    - [ ] c\n    - [x] d\n- e\n");
+}
+
+#[test]
+fn bold_with_italic_at_its_end_comes_back_without_a_stray_star() {
+    assert_comes_back("**bold *italic***\n");
+    assert_comes_back("***both***\n");
+    assert_comes_back("***italic* then bold**\n");
+    assert_comes_back("**bold *italic* bold**\n");
+    assert_comes_back("text **bold *italic*** text *italic* **bold**\n");
+}
+
+#[test]
+fn every_order_of_plain_bold_italic_and_both_parses_back_to_the_same_pieces() {
+    let kinds: [&[&str]; 4] = [&[], &["bold"], &["italic"], &["bold", "italic"]];
+    let mut sequences: Vec<Vec<usize>> = (0..kinds.len()).map(|kind| vec![kind]).collect();
+    let mut checked = 0;
+    for _ in 0..4 {
+        for sequence in &sequences {
+            let ops: Vec<DeltaOp> = sequence
+                .iter()
+                .enumerate()
+                .map(|(at, kind)| op(&format!("t{at}"), kinds[*kind]))
+                .collect();
+            let markdown = delta_to_markdown(&ops);
+            assert_eq!(
+                merged(&parse_rich_text(&markdown)),
+                merged(&ops),
+                "markdown: {markdown}"
+            );
+            checked += 1;
+        }
+        sequences = sequences
+            .iter()
+            .flat_map(|sequence| {
+                (0..kinds.len())
+                    .filter(|kind| sequence.last() != Some(kind))
+                    .map(|kind| {
+                        let mut longer = sequence.clone();
+                        longer.push(kind);
+                        longer
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+    }
+    assert_eq!(checked, 4 + 12 + 36 + 108);
+}
+
+#[test]
+fn strikethrough_underline_code_and_links_inside_bold_parse_back() {
+    let samples: Vec<Vec<DeltaOp>> = vec![
+        vec![op("a", &["bold"]), op("b", &["bold", "strikethrough"])],
+        vec![op("a", &["underline"]), op("b", &["underline", "bold", "italic"])],
+        vec![op("a", &["bold"]), op("b", &["bold", "code"]), op("c", &["bold"])],
+        vec![op("x", &["strikethrough", "underline", "bold", "italic"])],
+        vec![op("*", &["bold"])],
+        vec![op("*", &["italic"]), op(" ", &[]), op("~", &["strikethrough"])],
+    ];
+    for ops in samples {
+        let markdown = delta_to_markdown(&ops);
+        assert_eq!(
+            merged(&parse_rich_text(&markdown)),
+            merged(&ops),
+            "markdown: {markdown}"
+        );
+    }
+}
+
+#[test]
+fn underline_tags_and_line_break_tags_parse_to_underline_and_a_line_break() {
+    assert_eq!(
+        merged(&parse_rich_text("a <u>b **c**</u><br>d<br/>e<br />f")),
+        merged(&[
+            op("a ", &[]),
+            op("b ", &["underline"]),
+            op("c", &["underline", "bold"]),
+            op("\nd\ne\nf", &[]),
+        ])
+    );
+    assert_eq!(
+        merged(&parse_rich_text("\\<u>typed\\</u> \\<br> <u>open <b> </u")),
+        merged(&[op("<u>typed</u> <br> <u>open <b> </u", &[])])
+    );
+    assert_comes_back("line one<br>line two with <u>underline</u>\n");
+    assert_comes_back("typed \\<br> and \\<u>tag\\</u>\n");
+}
+
+#[test]
+fn empty_items_headings_and_quotes_come_back() {
+    assert_comes_back("-\n");
+    assert_comes_back("1.\n");
+    assert_comes_back("- [ ]\n");
+    assert_comes_back("- [x]\n");
+    assert_comes_back("##\n");
+    assert_comes_back(">\n");
+    assert_comes_back("- a\n-\n- c\n");
+}
+
+#[test]
+fn text_that_only_looks_like_an_empty_item_stays_text() {
+    assert_comes_back("\\-\n");
+    assert_comes_back("1\\.\n");
+    assert_comes_back("\\#\n");
+    assert_comes_back("\\>\n");
+    assert_comes_back("- \\[ \\]\n");
+    let blocks = parse_markdown_to_blocks("#hashtag\n-dash\n1.5\n12345678901.\n", None);
+    assert!(blocks.iter().all(|block| block.ty == "paragraph"));
+}
+
+#[test]
+fn upper_case_x_checks_a_to_do() {
+    let blocks = parse_markdown_to_blocks("- [X] done\n", None);
+    assert_eq!(blocks[0].ty, "todo_list");
+    assert_eq!(blocks[0].data["checked"], true);
+    assert_eq!(blocks[0].data["delta"][0]["insert"], "done");
+}
+
+#[test]
+fn quote_lines_split_by_a_bare_marker_come_back_without_an_empty_quote() {
+    let blocks = parse_markdown_to_blocks("> one\n>\n> two\n\n>\n\nend\n", None);
+    let kinds: Vec<(&str, &str)> = blocks
+        .iter()
+        .map(|block| {
+            (
+                block.ty.as_str(),
+                block.data["delta"][0]["insert"].as_str().unwrap_or(""),
+            )
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![("quote", "one"), ("quote", "two"), ("quote", ""), ("paragraph", "end")]
+    );
+}
+
+#[test]
+fn code_blocks_come_back_with_and_without_a_language() {
+    assert_comes_back("```rust\nfn main() {\n    let x = a * b[0];\n}\n```\n");
+    assert_comes_back("```\n# plain\n\n- text\n```\n");
+    assert_comes_back("- item\n  ```python\n  print(1)\n  ```\n- next\n");
+}
+
+#[test]
+fn longer_fence_keeps_a_shorter_fence_inside_the_code() {
+    let markdown = "````markdown\n```rust\nfn main() {}\n```\n````\n\nafter\n";
+    let blocks = parse_markdown_to_blocks(markdown, None);
+    assert_eq!(blocks.len(), 2);
+    assert_eq!(blocks[0].ty, "code");
+    assert_eq!(blocks[0].data["language"], "markdown");
+    assert_eq!(
+        blocks[0].data["delta"][0]["insert"],
+        "```rust\nfn main() {}\n```"
+    );
+    assert_comes_back(markdown);
+}
+
+#[test]
+fn links_with_brackets_and_spaces_in_the_address_come_back_whole() {
+    let ops = vec![DeltaOp::with_attributes(
+        "wiki",
+        Map::from_iter([("href".to_string(), json!("https://x.example/A_(b) c"))]),
+    )];
+    let markdown = delta_to_markdown(&ops);
+    assert_eq!(markdown, "[wiki](https://x.example/A_%28b%29%20c)");
+    let back = parse_rich_text(&markdown);
+    assert_eq!(back.len(), 1);
+    assert_eq!(back[0].insert, "wiki");
+    assert_comes_back("[wiki](https://x.example/A_%28b%29%20c) and text\n");
+}
+
+#[test]
+fn a_varied_document_comes_back_the_same() {
+    let markdown = "\
+# Title
+
+## Section *one*
+
+A paragraph with **bold**, *italic*, ***both***, **bold *italic***, ~~struck~~,
+`code`, <u>underline</u> and a [link](https://x.example/page).
+";
+    let markdown = markdown.replace(",\n`code`", ", `code`");
+    let rest = "\
+- bullet one
+  - nested bullet
+    - deep bullet
+  - nested again
+- bullet two
+
+1. first
+2. second
+  1. inner first
+  2. inner second
+3. third
+
+- [ ] open task
+- [x] done task
+  - [ ] sub task
+
+> a quote with **bold**
+
+```rust
+fn main() {
+    println!(\"*not italic*\");
+}
+```
+
+| Name | Value |
+| --- | --- |
+| **a** | 1 |
+| b\\|c | `2` |
+
+![a picture](https://x.example/p.png)
+
+$$
+E = mc^2
+$$
+
+***
+
+Last line with \\*stars\\* and \\[brackets\\].
+";
+    let whole = format!("{markdown}\n{rest}");
+    assert_comes_back(&whole);
+}
+
+#[test]
+fn a_second_round_trip_changes_nothing_more() {
+    let loose = "\
+Intro
+* star bullet
+    * four space nested
+
++ not a bullet
+1. one
+
+2. two
+> quote
+```
+code
+```
+**bold***italic*  trailing
+| a | b |
+|---|:-:|
+| 1 | 2 |
+";
+    let once = round_trip(loose);
+    assert_eq!(round_trip(&once), once);
+}
+
+#[test]
+fn many_unclosed_underline_tags_and_star_runs_parse_in_linear_time() {
+    for piece in ["<u>a ", "***a ", "**a*** ", "***a* ", "<br", "*a***b "] {
+        let text = piece.repeat(50_000);
+        let started = Instant::now();
+        let ops = parse_rich_text(&text);
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{piece:?} took {:?}",
+            started.elapsed()
+        );
+        assert!(!ops.is_empty());
+    }
+    let mut closed = "<u>".repeat(50_000);
+    closed.push_str("x</u>");
+    let started = Instant::now();
+    let ops = parse_rich_text(&closed);
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(!ops.is_empty());
+}

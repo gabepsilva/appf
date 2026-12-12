@@ -1,4 +1,5 @@
-use std::collections::HashSet;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde_json::Value;
 
@@ -7,11 +8,22 @@ use crate::delta::DeltaOp;
 
 fn escape_inline(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    for ch in text.chars() {
-        if matches!(ch, '\\' | '`' | '*' | '[' | ']' | '~') {
-            out.push('\\');
+    let mut rest = text;
+    while let Some(ch) = rest.chars().next() {
+        let tail = &rest[ch.len_utf8()..];
+        match ch {
+            '\\' | '`' | '*' | '[' | ']' | '~' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            '<' if tail.starts_with("u>") || tail.starts_with("/u>") || tail.starts_with("br") => {
+                out.push_str("\\<");
+            }
+            '\n' => out.push_str("<br>"),
+            '\r' => {}
+            _ => out.push(ch),
         }
-        out.push(ch);
+        rest = tail;
     }
     out
 }
@@ -46,34 +58,418 @@ fn escape_leading_block_markers(text: &str) -> String {
     out
 }
 
-pub fn delta_to_markdown(delta: &[DeltaOp]) -> String {
-    let mut out = String::new();
-    for op in delta {
-        let empty = serde_json::Map::new();
-        let attrs = op.attributes.as_ref().unwrap_or(&empty);
-        let mut text = if attrs.get("code").is_some_and(py_truthy) {
-            format!("`{}`", op.insert)
-        } else {
-            escape_inline(&op.insert)
-        };
-        if out.is_empty() && !text.is_empty() {
-            text = escape_leading_block_markers(&text);
+fn link_target(url: &str) -> String {
+    let mut out = String::with_capacity(url.len());
+    for ch in url.chars() {
+        match ch {
+            ' ' => out.push_str("%20"),
+            '(' => out.push_str("%28"),
+            ')' => out.push_str("%29"),
+            '\n' => out.push_str("%0A"),
+            '\r' => out.push_str("%0D"),
+            '\t' => out.push_str("%09"),
+            ch if ch.is_control() => {}
+            ch => out.push(ch),
         }
-        if attrs.get("bold").is_some_and(py_truthy) {
-            text = format!("**{text}**");
-        }
-        if attrs.get("italic").is_some_and(py_truthy) {
-            text = format!("*{text}*");
-        }
-        if attrs.get("strikethrough").is_some_and(py_truthy) {
-            text = format!("~~{text}~~");
-        }
-        if let Some(href) = attrs.get("href").filter(|v| py_truthy(v)) {
-            text = format!("[{text}]({})", json_to_display(href));
-        }
-        out.push_str(&text);
     }
     out
+}
+
+fn one_line(text: &str) -> String {
+    text.chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect()
+}
+
+fn comment_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        let ch = if ch.is_control() { ' ' } else { ch };
+        if matches!(ch, '<' | '>') || (ch == '-' && out.ends_with('-')) {
+            continue;
+        }
+        out.push(ch);
+    }
+    out.trim().to_string()
+}
+
+fn comment(kind: &str, note: &str) -> String {
+    format!("<!-- {}: {} -->", comment_text(kind), comment_text(note))
+}
+
+fn unsupported(kind: &str) -> String {
+    format!("<!-- unsupported block: {} -->", comment_text(kind))
+}
+
+fn link(label: &str, target: &str) -> String {
+    format!("[{}]({})", escape_inline(&one_line(label)), link_target(target))
+}
+
+type Names = HashMap<String, String>;
+
+fn known_name<'n>(names: Option<&'n Names>, id: &str) -> Option<&'n str> {
+    names
+        .and_then(|names| names.get(id))
+        .map(String::as_str)
+        .filter(|name| !name.trim().is_empty())
+}
+
+#[derive(Clone, Default)]
+struct Segment {
+    text: String,
+    literal: bool,
+    code: bool,
+    href: Option<String>,
+    strike: bool,
+    underline: bool,
+    bold: bool,
+    italic: bool,
+}
+
+impl Segment {
+    fn plain(&self) -> bool {
+        !self.literal && !self.code
+    }
+
+    fn space_only(&self) -> bool {
+        self.plain() && self.text.chars().all(char::is_whitespace)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Mark {
+    Link,
+    Strike,
+    Underline,
+    Bold,
+    Italic,
+}
+
+const MARK_ORDER: [Mark; 5] = [
+    Mark::Link,
+    Mark::Strike,
+    Mark::Underline,
+    Mark::Bold,
+    Mark::Italic,
+];
+
+impl Mark {
+    fn on(self, segment: &Segment) -> bool {
+        match self {
+            Mark::Link => segment.href.is_some(),
+            Mark::Strike => segment.strike,
+            Mark::Underline => segment.underline,
+            Mark::Bold => segment.bold,
+            Mark::Italic => segment.italic,
+        }
+    }
+
+    fn same(self, a: &Segment, b: &Segment) -> bool {
+        match self {
+            Mark::Link => a.href == b.href,
+            _ => self.on(a) == self.on(b),
+        }
+    }
+
+    fn hoists_spaces(self) -> bool {
+        matches!(self, Mark::Strike | Mark::Bold | Mark::Italic)
+    }
+
+    fn open(self) -> &'static str {
+        match self {
+            Mark::Link => "[",
+            Mark::Strike => "~~",
+            Mark::Underline => "<u>",
+            Mark::Bold => "**",
+            Mark::Italic => "*",
+        }
+    }
+
+    fn close(self, segment: &Segment) -> String {
+        match self {
+            Mark::Link => format!(
+                "]({})",
+                link_target(segment.href.as_deref().unwrap_or_default())
+            ),
+            Mark::Underline => "</u>".to_string(),
+            _ => self.open().to_string(),
+        }
+    }
+}
+
+struct InlineWriter {
+    out: String,
+    at_start: bool,
+}
+
+impl InlineWriter {
+    fn raw(&mut self, text: &str) {
+        if !text.is_empty() {
+            self.out.push_str(text);
+            self.at_start = false;
+        }
+    }
+
+    fn text(&mut self, text: &str) {
+        if !self.at_start {
+            self.out.push_str(&escape_inline(text));
+            return;
+        }
+        let rest = text.trim_start_matches([' ', '\t']);
+        self.out.push_str(&text[..text.len() - rest.len()]);
+        if !rest.is_empty() {
+            self.out
+                .push_str(&escape_leading_block_markers(&escape_inline(rest)));
+            self.at_start = false;
+        }
+    }
+
+    fn leaf(&mut self, segment: &Segment) {
+        if segment.literal {
+            self.raw(&segment.text);
+        } else if segment.code {
+            self.raw(&format!("`{}`", one_line(&segment.text)));
+        } else {
+            self.text(&segment.text);
+        }
+    }
+
+    fn run(&mut self, segments: &[Segment], level: usize) {
+        let Some(&mark) = MARK_ORDER.get(level) else {
+            for segment in segments {
+                self.leaf(segment);
+            }
+            return;
+        };
+        let mut rest = segments;
+        while let Some(head) = rest.first() {
+            let len = rest
+                .iter()
+                .position(|segment| !mark.same(head, segment))
+                .unwrap_or(rest.len());
+            let (group, tail) = rest.split_at(len);
+            rest = tail;
+            if !mark.on(head) {
+                self.run(group, level + 1);
+            } else if !mark.hoists_spaces() {
+                self.raw(mark.open());
+                self.run(group, level + 1);
+                self.raw(&mark.close(head));
+            } else {
+                self.spaced(mark, group, level);
+            }
+        }
+    }
+
+    fn spaced(&mut self, mark: Mark, group: &[Segment], level: usize) {
+        let first = group.iter().position(|segment| !segment.space_only());
+        let last = group.iter().rposition(|segment| !segment.space_only());
+        let (Some(first), Some(last)) = (first, last) else {
+            for segment in group {
+                self.text(&segment.text);
+            }
+            return;
+        };
+        let mut lead = String::new();
+        let mut trail = String::new();
+        let mut inner: Vec<Segment> = Vec::with_capacity(last + 1 - first);
+        for (at, segment) in group.iter().enumerate() {
+            if at < first {
+                lead.push_str(&segment.text);
+            } else if at > last {
+                trail.push_str(&segment.text);
+            } else {
+                inner.push(segment.clone());
+            }
+        }
+        if let Some(head) = inner.first_mut().filter(|segment| segment.plain()) {
+            let cut = head.text.len() - head.text.trim_start().len();
+            lead.push_str(&head.text[..cut]);
+            head.text.drain(..cut);
+        }
+        if let Some(tail) = inner.last_mut().filter(|segment| segment.plain()) {
+            let keep = tail.text.trim_end().len();
+            trail.insert_str(0, &tail.text[keep..]);
+            tail.text.truncate(keep);
+        }
+        self.text(&lead);
+        self.raw(mark.open());
+        self.run(&inner, level + 1);
+        self.raw(mark.open());
+        self.text(&trail);
+    }
+}
+
+fn mention_str<'v>(mention: &'v Value, key: &str) -> &'v str {
+    mention.get(key).and_then(Value::as_str).unwrap_or_default()
+}
+
+fn date_part(raw: &str) -> Option<&str> {
+    let bytes = raw.as_bytes();
+    let shape = bytes.len() >= 10
+        && bytes.iter().take(10).enumerate().all(|(at, b)| {
+            if at == 4 || at == 7 {
+                *b == b'-'
+            } else {
+                b.is_ascii_digit()
+            }
+        });
+    if shape {
+        raw.get(..10)
+    } else {
+        None
+    }
+}
+
+fn time_part(raw: &str) -> Option<&str> {
+    let bytes = raw.as_bytes();
+    let shape = bytes.len() >= 16
+        && matches!(bytes.get(10), Some(b'T') | Some(b' '))
+        && bytes
+            .iter()
+            .skip(11)
+            .take(5)
+            .enumerate()
+            .all(|(at, b)| if at == 2 { *b == b':' } else { b.is_ascii_digit() });
+    if shape {
+        raw.get(11..16)
+    } else {
+        None
+    }
+}
+
+fn date_text(raw: &str, with_time: bool) -> String {
+    let Some(date) = date_part(raw) else {
+        return escape_inline(&one_line(raw));
+    };
+    match time_part(raw).filter(|_| with_time) {
+        Some(time) if raw.ends_with('Z') => format!("{date} {time} UTC"),
+        Some(time) => format!("{date} {time}"),
+        None => date.to_string(),
+    }
+}
+
+fn mention_markdown(mention: &Value, names: Option<&Names>) -> String {
+    let kind = mention_str(mention, "type");
+    let label = mention_str(mention, "label");
+    match kind {
+        "page" | "childPage" => {
+            let target = [
+                "page_id",
+                "row_document_id",
+                "database_row_id",
+                "row_id",
+                "database_view_id",
+                "database_id",
+            ]
+            .into_iter()
+            .map(|key| mention_str(mention, key))
+            .find(|id| !id.is_empty())
+            .unwrap_or_default();
+            let stored = mention
+                .get("data")
+                .and_then(|data| data.get("title"))
+                .and_then(Value::as_str)
+                .filter(|title| !title.trim().is_empty());
+            let fallback = if kind == "childPage" { "Sub-page" } else { "Page" };
+            let name = known_name(names, target)
+                .or(stored)
+                .or(Some(label).filter(|label| !label.trim().is_empty()))
+                .unwrap_or(fallback);
+            if target.is_empty() {
+                return escape_inline(&one_line(name));
+            }
+            let block = mention_str(mention, "block_id");
+            if block.is_empty() || mention_str(mention, "page_id").is_empty() {
+                link(name, target)
+            } else {
+                link(name, &format!("{target}#{block}"))
+            }
+        }
+        "date" | "reminder" => {
+            let raw = mention_str(mention, "date");
+            if raw.is_empty() {
+                return comment("mention", "date");
+            }
+            let with_time = mention.get("include_time").is_some_and(py_truthy);
+            let start = date_text(raw, with_time);
+            match mention_str(mention, "end") {
+                "" => start,
+                end => format!("{start} to {}", date_text(end, with_time)),
+            }
+        }
+        "externalLink" => {
+            let url = mention_str(mention, "url");
+            let name = Some(mention_str(mention, "link_name"))
+                .filter(|name| !name.trim().is_empty())
+                .or(Some(label).filter(|label| !label.trim().is_empty()))
+                .unwrap_or(url);
+            if url.is_empty() && name.is_empty() {
+                comment("mention", "externalLink")
+            } else if url.is_empty() {
+                escape_inline(&one_line(name))
+            } else {
+                link(name, url)
+            }
+        }
+        "person" => {
+            let name = ["person_name", "label", "person_id"]
+                .into_iter()
+                .map(|key| mention_str(mention, key))
+                .find(|name| !name.trim().is_empty());
+            match name {
+                Some(name) => format!("@{}", escape_inline(&one_line(name))),
+                None => comment("mention", "person"),
+            }
+        }
+        _ if !label.trim().is_empty() => escape_inline(&one_line(label)),
+        "" => comment("mention", "unknown"),
+        other => comment("mention", other),
+    }
+}
+
+fn segments_of(delta: &[DeltaOp], names: Option<&Names>) -> Vec<Segment> {
+    let mut segments = Vec::with_capacity(delta.len());
+    for op in delta {
+        let attrs = op.attributes.as_ref();
+        let attr = |key: &str| attrs.and_then(|attrs| attrs.get(key));
+        let flag = |key: &str| attr(key).is_some_and(py_truthy);
+        let mut segment = Segment {
+            href: attr("href").filter(|v| py_truthy(v)).map(json_to_display),
+            strike: flag("strikethrough"),
+            underline: flag("underline"),
+            bold: flag("bold"),
+            italic: flag("italic"),
+            ..Segment::default()
+        };
+        if let Some(mention) = attr("mention").filter(|v| v.is_object()) {
+            segment.text = mention_markdown(mention, names);
+            segment.literal = true;
+        } else if let Some(formula) = attr("formula").filter(|v| py_truthy(v)) {
+            segment.text = format!("${}$", one_line(&json_to_display(formula)));
+            segment.literal = true;
+        } else {
+            segment.text = op.insert.clone();
+            segment.code = flag("code");
+        }
+        if !segment.text.is_empty() {
+            segments.push(segment);
+        }
+    }
+    segments
+}
+
+fn render_delta(delta: &[DeltaOp], names: Option<&Names>) -> String {
+    let mut writer = InlineWriter {
+        out: String::new(),
+        at_start: true,
+    };
+    writer.run(&segments_of(delta, names), 0);
+    writer.out
+}
+
+pub fn delta_to_markdown(delta: &[DeltaOp]) -> String {
+    render_delta(delta, None)
 }
 
 fn py_truthy(v: &Value) -> bool {
@@ -99,15 +495,39 @@ fn data_str(data: &Value, key: &str) -> String {
     data.get(key).map(json_to_display).unwrap_or_default()
 }
 
+fn data_index(data: &Value, key: &str) -> Option<u64> {
+    match data.get(key)? {
+        Value::Number(n) => n
+            .as_u64()
+            .or_else(|| n.as_f64().filter(|f| *f >= 0.0).map(|f| f as u64)),
+        Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    }
+}
+
 pub fn document_to_markdown(document: &Document, title: Option<&str>) -> String {
+    render_document(document, title, None)
+}
+
+pub fn document_to_markdown_with_names(
+    document: &Document,
+    title: Option<&str>,
+    names: &HashMap<String, String>,
+) -> String {
+    render_document(document, title, Some(names))
+}
+
+fn render_document(document: &Document, title: Option<&str>, names: Option<&Names>) -> String {
     let mut renderer = Renderer {
         document,
+        names,
         lines: Vec::new(),
+        last_blank: false,
         seen: HashSet::from([document.page_id.as_str()]),
     };
     if let Some(title) = title.filter(|t| !t.is_empty()) {
-        renderer.lines.push(format!("# {title}"));
-        renderer.lines.push(String::new());
+        renderer.line("", &format!("# {title}"));
+        renderer.blank("");
     }
 
     let root_children = document
@@ -116,7 +536,7 @@ pub fn document_to_markdown(document: &Document, title: Option<&str>) -> String 
         .and_then(|b| document.children_map.get(b.children.as_str()))
         .map(Vec::as_slice)
         .unwrap_or(&[]);
-    renderer.render(root_children, 0, 0);
+    renderer.render(root_children, "", 0, false);
 
     while matches!(renderer.lines.last(), Some(line) if line.is_empty()) {
         renderer.lines.pop();
@@ -128,9 +548,63 @@ pub fn document_to_markdown(document: &Document, title: Option<&str>) -> String 
 
 const MAX_NESTING: usize = 256;
 
+fn marked(marker: &str, text: &str) -> String {
+    if text.is_empty() {
+        marker.to_string()
+    } else {
+        format!("{marker} {text}")
+    }
+}
+
+fn database_label(ty: &str) -> Option<&'static str> {
+    Some(match ty {
+        "grid" => "Grid database",
+        "board" => "Board database",
+        "calendar" => "Calendar database",
+        "list" => "List database",
+        "chart" => "Chart database",
+        "gallery" => "Gallery database",
+        "feed" => "Feed database",
+        "timeline" => "Timeline database",
+        "dashboard" => "Dashboard database",
+        _ => return None,
+    })
+}
+
+fn table_lines(rows: &[Vec<String>]) -> Vec<String> {
+    let ncols = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let Some((header, body)) = rows.split_first().filter(|_| ncols > 0) else {
+        return Vec::new();
+    };
+    let cells: usize = rows.iter().map(Vec::len).sum();
+    let pad = fits_a_grid(rows.len(), ncols, cells);
+    let fmt = |cells: &[String], width: usize| {
+        let padded: Vec<&str> = cells
+            .iter()
+            .map(String::as_str)
+            .chain(std::iter::repeat(""))
+            .take(width.max(cells.len()))
+            .collect();
+        format!("| {} |", padded.join(" | "))
+    };
+    let width = |cells: &[String]| if pad { ncols } else { cells.len().max(1) };
+    let mut out = vec![
+        fmt(header, ncols),
+        format!("| {} |", vec!["---"; ncols].join(" | ")),
+    ];
+    out.extend(body.iter().map(|row| fmt(row, width(row))));
+    out
+}
+
+fn fits_a_grid(rows: usize, columns: usize, cells: usize) -> bool {
+    rows.saturating_mul(columns) <= cells.saturating_mul(8).saturating_add(256)
+}
+
 struct Renderer<'a> {
     document: &'a Document,
+    names: Option<&'a Names>,
     lines: Vec<String>,
+    last_blank: bool,
     seen: HashSet<&'a str>,
 }
 
@@ -143,29 +617,60 @@ impl<'a> Renderer<'a> {
             .unwrap_or(&[])
     }
 
-    fn block_text(&self, block: &BlockEntry) -> String {
+    fn block_delta(&self, block: &'a BlockEntry) -> Cow<'a, [DeltaOp]> {
         if let Some(external_id) = block.external_id.as_deref().filter(|id| !id.is_empty()) {
             if let Some(delta) = self.document.text_map.get(external_id) {
-                return delta_to_markdown(delta);
+                return Cow::Borrowed(delta.as_slice());
             }
         }
         if let Some(delta) = block.data.get("delta").and_then(Value::as_array) {
             if let Ok(delta) = serde_json::from_value::<Vec<DeltaOp>>(Value::Array(delta.clone())) {
-                return delta_to_markdown(&delta);
+                return Cow::Owned(delta);
             }
         }
-        String::new()
+        Cow::Borrowed(&[])
     }
 
-    fn render(&mut self, block_ids: &'a [String], indent: usize, depth: usize) {
-        let prefix = "  ".repeat(indent);
-        if depth > MAX_NESTING {
-            self.lines
-                .push(format!("{prefix}<!-- nesting too deep -->"));
-            self.lines.push(String::new());
+    fn block_text(&self, block: &'a BlockEntry) -> String {
+        render_delta(&self.block_delta(block), self.names)
+    }
+
+    fn block_plain(&self, block: &'a BlockEntry) -> String {
+        self.block_delta(block)
+            .iter()
+            .map(|op| op.insert.as_str())
+            .collect()
+    }
+
+    fn blank(&mut self, prefix: &str) {
+        if self.lines.is_empty() || self.last_blank {
             return;
         }
-        let mut number = 0u32;
+        self.lines.push(prefix.trim_end().to_string());
+        self.last_blank = true;
+    }
+
+    fn line(&mut self, prefix: &str, text: &str) {
+        if text.is_empty() {
+            self.lines.push(prefix.trim_end().to_string());
+        } else {
+            self.lines.push(format!("{prefix}{text}"));
+        }
+        self.last_blank = false;
+    }
+
+    fn named_link(&self, id: &str, fallback: &str) -> String {
+        link(known_name(self.names, id).unwrap_or(fallback), id)
+    }
+
+    fn render(&mut self, block_ids: &'a [String], prefix: &str, depth: usize, in_list_item: bool) {
+        if depth > MAX_NESTING {
+            self.blank(prefix);
+            self.line(prefix, "<!-- nesting too deep -->");
+            return;
+        }
+        let mut number = 0u64;
+        let mut previous: Option<&str> = None;
         for (i, block_id) in block_ids.iter().enumerate() {
             let Some(block) = self.document.blocks.get(block_id) else {
                 continue;
@@ -175,192 +680,329 @@ impl<'a> Renderer<'a> {
             }
             let ty = block.ty.as_str();
             let data = &block.data;
-            let text = self.block_text(block);
-            number = if ty == "numbered_list" { number + 1 } else { 0 };
+            let is_list = matches!(ty, "bulleted_list" | "numbered_list" | "todo_list");
+            let tight = (in_list_item && i == 0) || (is_list && previous == Some(ty));
+            previous = Some(ty);
+            number = match ty {
+                "numbered_list" if number == 0 => {
+                    data_index(data, "number").filter(|n| *n > 0).unwrap_or(1)
+                }
+                "numbered_list" => number.saturating_add(1),
+                _ => 0,
+            };
+
+            let mut out: Vec<String> = Vec::new();
+            let mut later: Vec<&'a String> = Vec::new();
+            let mut child_prefix: Option<String> = None;
+            let mut children_done = false;
 
             match ty {
+                "page" | "simple_columns" | "simple_column" => {}
                 "heading" => {
                     let level = heading_level(data);
-                    self.lines
-                        .push(format!("{prefix}{} {text}", "#".repeat(level)));
-                    self.lines.push(String::new());
+                    out.push(marked(&"#".repeat(level), &self.block_text(block)));
                 }
-                "bulleted_list" => self.lines.push(format!("{prefix}- {text}")),
-                "numbered_list" => self.lines.push(format!("{prefix}{number}. {text}")),
+                "bulleted_list" => out.push(marked("-", &self.block_text(block))),
+                "numbered_list" => {
+                    out.push(marked(&format!("{number}."), &self.block_text(block)));
+                }
                 "todo_list" => {
                     let mark = if data.get("checked").is_some_and(py_truthy) {
-                        "x"
+                        "- [x]"
                     } else {
-                        " "
+                        "- [ ]"
                     };
-                    self.lines.push(format!("{prefix}- [{mark}] {text}"));
+                    out.push(marked(mark, &self.block_text(block)));
+                }
+                "toggle_list" => {
+                    let text = self.block_text(block);
+                    if data.get("level").is_some_and(py_truthy) {
+                        out.push(marked(&"#".repeat(heading_level(data)), &text));
+                    } else if !text.is_empty() {
+                        out.push(text);
+                    }
                 }
                 "quote" => {
-                    self.lines.push(format!("{prefix}> {text}"));
-                    self.lines.push(String::new());
-                }
-                "code" => {
-                    let language = data
-                        .get("language")
-                        .filter(|v| py_truthy(v))
-                        .map(json_to_display)
-                        .unwrap_or_default();
-                    self.lines.push(format!("{prefix}```{language}"));
-                    self.lines
-                        .extend(text.split('\n').map(|line| format!("{prefix}{line}")));
-                    self.lines.push(format!("{prefix}```"));
-                    self.lines.push(String::new());
-                }
-                "divider" => {
-                    self.lines.push(format!("{prefix}***"));
-                    self.lines.push(String::new());
-                }
-                "image" => {
-                    let url = data_str(data, "url");
-                    let caption = data
-                        .get("caption")
-                        .filter(|v| py_truthy(v))
-                        .map(json_to_display)
-                        .unwrap_or_default();
-                    self.lines.push(format!("{prefix}![{caption}]({url})"));
-                    self.lines.push(String::new());
-                }
-                "video" | "file" => {
-                    let url = data_str(data, "url");
-                    let name = data_str(data, "name");
-                    let label = if name.is_empty() { ty.to_string() } else { name.to_string() };
-                    self.lines.push(format!("{prefix}[{label}]({url})"));
-                    self.lines.push(String::new());
+                    out.push(marked(">", &self.block_text(block)));
+                    child_prefix = Some(format!("{prefix}> "));
                 }
                 "callout" => {
-                    let callout = match data.get("icon").filter(|v| py_truthy(v)) {
-                        Some(icon) => format!("{} {text}", json_to_display(icon))
-                            .trim()
-                            .to_string(),
-                        None => text.clone(),
+                    let icon = data_str(data, "icon");
+                    let icon = one_line(icon.trim());
+                    let shown = !icon.is_empty()
+                        && !icon.starts_with('{')
+                        && data_str(data, "icon_type") != "icon";
+                    let text = self.block_text(block);
+                    let body = match (shown, text.is_empty()) {
+                        (true, true) => icon,
+                        (true, false) => format!("{icon} {text}"),
+                        (false, _) => text,
                     };
-                    self.lines.push(format!("{prefix}> {callout}"));
-                    self.lines.push(String::new());
+                    out.push(marked(">", &body));
+                    child_prefix = Some(format!("{prefix}> "));
                 }
-                "simple_table" => {
-                    let table = self.render_simple_table(block);
-                    if table.is_empty() {
-                        self.lines
-                            .push(format!("{prefix}<!-- unsupported block: {ty} -->"));
-                        self.lines.push(String::new());
+                "code" => {
+                    let language: String = data_str(data, "language")
+                        .chars()
+                        .filter(|ch| !ch.is_control() && *ch != '`')
+                        .collect();
+                    let language = match language.trim() {
+                        "text" => "",
+                        other => other,
+                    };
+                    let body = self.block_plain(block);
+                    let longest = body
+                        .split('\n')
+                        .map(|line| line.trim_start().bytes().take_while(|b| *b == b'`').count())
+                        .max()
+                        .unwrap_or(0);
+                    let fence = "`".repeat(longest.max(2) + 1);
+                    out.push(format!("{fence}{language}"));
+                    out.extend(body.split('\n').map(|line| line.replace('\r', "")));
+                    out.push(fence);
+                }
+                "divider" => out.push("***".to_string()),
+                "image" => {
+                    let url = data_str(data, "url");
+                    let caption = one_line(&data_str(data, "caption"));
+                    if url.trim().is_empty() {
+                        out.push(comment("image", "no address"));
                     } else {
-                        for row in table {
-                            self.lines.push(format!("{prefix}{row}"));
-                        }
-                        self.lines.push(String::new());
+                        out.push(format!("![{caption}]({})", link_target(&url)));
                     }
-                    continue;
+                }
+                "multi_image" => {
+                    let urls: Vec<String> = data
+                        .get("images")
+                        .and_then(Value::as_array)
+                        .map(|images| {
+                            images
+                                .iter()
+                                .map(|image| data_str(image, "url"))
+                                .filter(|url| !url.trim().is_empty())
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    if urls.is_empty() {
+                        out.push(comment("multi_image", "no images"));
+                    }
+                    out.extend(urls.iter().map(|url| format!("![]({})", link_target(url))));
+                }
+                "video" | "file" | "audio" | "pdf" | "google_drive" => {
+                    let url = data_str(data, "url");
+                    let name = data_str(data, "name");
+                    let label = if name.trim().is_empty() { ty } else { name.as_str() };
+                    if url.trim().is_empty() {
+                        let note = if name.trim().is_empty() {
+                            "no address".to_string()
+                        } else {
+                            format!("{name}, no address")
+                        };
+                        out.push(comment(ty, &note));
+                    } else {
+                        out.push(link(label, &url));
+                    }
+                }
+                "link_preview" => {
+                    let url = data_str(data, "url");
+                    let name = data_str(data, "link_name");
+                    let label = if name.trim().is_empty() { url.as_str() } else { name.as_str() };
+                    if url.trim().is_empty() {
+                        out.push(comment("link_preview", "no address"));
+                    } else {
+                        out.push(link(label, &url));
+                    }
+                }
+                "outline" => out.push(comment("outline", "table of contents of this page")),
+                "sub_page" | "linked_page" => {
+                    let id = data_str(data, "view_id");
+                    let fallback = if ty == "sub_page" { "Sub-page" } else { "Linked page" };
+                    if id.trim().is_empty() {
+                        out.push(comment(ty, "no page id"));
+                    } else {
+                        out.push(self.named_link(&id, fallback));
+                    }
                 }
                 "math_equation" => {
                     let formula = match data.get("formula").filter(|v| py_truthy(v)) {
                         Some(f) => json_to_display(f),
-                        None => text.clone(),
+                        None => self.block_plain(block),
                     };
+                    out.push("$$".to_string());
                     let formula = formula.trim();
                     if !formula.is_empty() {
-                        self.lines.push(format!("{prefix}$$"));
-                        self.lines
-                            .extend(formula.split('\n').map(|line| format!("{prefix}{line}")));
-                        self.lines.push(format!("{prefix}$$"));
-                        self.lines.push(String::new());
+                        out.extend(formula.split('\n').map(|line| line.replace('\r', "")));
                     }
+                    out.push("$$".to_string());
                 }
-                "page" => {}
-                _ if !text.is_empty() => {
-                    self.lines.push(format!("{prefix}{text}"));
-                    self.lines.push(String::new());
+                "simple_table" => {
+                    let mut rows: Vec<Vec<String>> = Vec::new();
+                    for row_id in self.children_of(block) {
+                        let row = self.document.blocks.get(row_id);
+                        let Some(row) = row.filter(|row| row.ty == "simple_table_row") else {
+                            later.push(row_id);
+                            continue;
+                        };
+                        if !self.seen.insert(row_id.as_str()) {
+                            continue;
+                        }
+                        let mut cells: Vec<String> = Vec::new();
+                        for cell_id in self.children_of(row) {
+                            let Some(cell) = self.document.blocks.get(cell_id) else {
+                                continue;
+                            };
+                            if self.seen.insert(cell_id.as_str()) {
+                                cells.push(self.cell_markdown(cell, depth + 3));
+                            }
+                        }
+                        rows.push(cells);
+                    }
+                    out = table_lines(&rows);
+                    if out.is_empty() {
+                        out.push(comment("simple_table", "empty"));
+                    }
+                    children_done = true;
                 }
-                "paragraph" => {}
+                "table" => {
+                    let mut cells: BTreeMap<(u64, u64), String> = BTreeMap::new();
+                    let mut unplaced = 0u64;
+                    for cell_id in self.children_of(block) {
+                        let cell = self.document.blocks.get(cell_id);
+                        let Some(cell) = cell.filter(|cell| cell.ty == "table/cell") else {
+                            later.push(cell_id);
+                            continue;
+                        };
+                        if !self.seen.insert(cell_id.as_str()) {
+                            continue;
+                        }
+                        let text = self.cell_markdown(cell, depth + 2);
+                        let row = data_index(&cell.data, "rowPosition");
+                        let col = data_index(&cell.data, "colPosition");
+                        let place = match (row, col) {
+                            (Some(row), Some(col)) if !cells.contains_key(&(row, col)) => {
+                                (row, col)
+                            }
+                            _ => {
+                                unplaced += 1;
+                                (u64::MAX, unplaced)
+                            }
+                        };
+                        cells.insert(place, text);
+                    }
+                    let columns: BTreeSet<u64> = cells.keys().map(|(_, col)| *col).collect();
+                    let row_count = cells.keys().map(|(row, _)| *row).collect::<BTreeSet<_>>().len();
+                    let aligned = fits_a_grid(row_count, columns.len(), cells.len());
+                    let column_at: HashMap<u64, usize> = columns
+                        .iter()
+                        .enumerate()
+                        .map(|(at, col)| (*col, at))
+                        .collect();
+                    let mut rows: Vec<Vec<String>> = Vec::new();
+                    let mut current: Option<u64> = None;
+                    for ((row, col), text) in cells {
+                        if current != Some(row) {
+                            current = Some(row);
+                            rows.push(if aligned {
+                                vec![String::new(); columns.len()]
+                            } else {
+                                Vec::new()
+                            });
+                        }
+                        let Some(cells) = rows.last_mut() else {
+                            continue;
+                        };
+                        match column_at.get(&col).and_then(|at| cells.get_mut(*at)) {
+                            Some(slot) if aligned => *slot = text,
+                            _ => cells.push(text),
+                        }
+                    }
+                    out = table_lines(&rows);
+                    if out.is_empty() {
+                        out.push(unsupported(ty));
+                    }
+                    children_done = true;
+                }
                 _ => {
-                    self.lines
-                        .push(format!("{prefix}<!-- unsupported block: {ty} -->"));
-                    self.lines.push(String::new());
+                    let text = self.block_text(block);
+                    let url = data_str(data, "url");
+                    if let Some(label) = database_label(ty) {
+                        let id = ["view_id", "database_id", "parent_id"]
+                            .into_iter()
+                            .map(|key| data_str(data, key))
+                            .chain(
+                                data.get("view_ids")
+                                    .and_then(Value::as_array)
+                                    .and_then(|ids| ids.first())
+                                    .map(json_to_display),
+                            )
+                            .find(|id| !id.trim().is_empty());
+                        match id {
+                            Some(id) => out.push(self.named_link(&id, label)),
+                            None => out.push(comment(ty, "no view id")),
+                        }
+                    } else if !text.is_empty() {
+                        out.push(text);
+                    } else if ty != "paragraph"
+                        && data.get("url").is_some_and(Value::is_string)
+                        && !url.trim().is_empty()
+                    {
+                        let name = data_str(data, "name");
+                        let label = if name.trim().is_empty() { ty } else { name.as_str() };
+                        out.push(link(label, &url));
+                    } else if ty != "paragraph" {
+                        out.push(unsupported(ty));
+                    }
                 }
             }
 
-            let child_ids = self.children_of(block);
-            let is_list = matches!(ty, "bulleted_list" | "numbered_list" | "todo_list");
-            if !child_ids.is_empty() {
-                self.render(
-                    child_ids,
-                    if is_list { indent + 1 } else { indent },
-                    depth + 1,
-                );
-            }
-            if is_list {
-                let next = block_ids
-                    .get(i + 1)
-                    .and_then(|id| self.document.blocks.get(id));
-                if next.is_none_or(|b| b.ty != ty) {
-                    self.lines.push(String::new());
+            if !out.is_empty() {
+                if !tight {
+                    self.blank(prefix);
                 }
+                for text in &out {
+                    self.line(prefix, text);
+                }
+            }
+
+            for id in later {
+                self.render(std::slice::from_ref(id), prefix, depth + 1, false);
+            }
+            if children_done {
+                continue;
+            }
+            let child_ids = self.children_of(block);
+            let lines_before = self.lines.len();
+            if !child_ids.is_empty() {
+                let child_prefix = match child_prefix {
+                    Some(child_prefix) => child_prefix,
+                    None if is_list => format!("{prefix}  "),
+                    None => prefix.to_string(),
+                };
+                self.render(child_ids, &child_prefix, depth + 1, is_list);
+            }
+            if ty == "simple_columns" && self.lines.len() == lines_before {
+                self.blank(prefix);
+                self.line(prefix, &comment(ty, "empty"));
             }
         }
     }
 
-    fn render_simple_table(&self, table_block: &'a BlockEntry) -> Vec<String> {
-        let mut rows: Vec<Vec<String>> = Vec::new();
-        for row_id in self.children_of(table_block) {
-            let Some(row) = self.document.blocks.get(row_id) else {
-                continue;
-            };
-            if row.ty != "simple_table_row" {
-                continue;
-            }
-            let mut cells: Vec<String> = Vec::new();
-            for cell_id in self.children_of(row) {
-                let Some(cell) = self.document.blocks.get(cell_id) else {
-                    continue;
-                };
-                let mut parts: Vec<String> = Vec::new();
-                let own = self.block_text(cell);
-                if !own.is_empty() {
-                    parts.push(own);
-                }
-                for content_id in self.children_of(cell) {
-                    if let Some(content) = self.document.blocks.get(content_id) {
-                        let piece = self.block_text(content);
-                        if !piece.is_empty() {
-                            parts.push(piece);
-                        }
-                    }
-                }
-                let text = parts
-                    .join(" ")
-                    .replace('|', "\\|")
-                    .replace('\n', " ")
-                    .trim()
-                    .to_string();
-                cells.push(text);
-            }
-            rows.push(cells);
-        }
-
-        let ncols = rows.iter().map(Vec::len).max().unwrap_or(0);
-        if rows.is_empty() || ncols == 0 {
-            return Vec::new();
-        }
-
-        let fmt = |cells: &[String]| {
-            let padded: Vec<&str> = cells
-                .iter()
-                .map(String::as_str)
-                .chain(std::iter::repeat(""))
-                .take(ncols)
-                .collect();
-            format!("| {} |", padded.join(" | "))
-        };
-        let mut out = vec![
-            fmt(&rows[0]),
-            format!("| {} |", vec!["---"; ncols].join(" | ")),
-        ];
-        out.extend(rows[1..].iter().map(|r| fmt(r)));
-        out
+    fn cell_markdown(&mut self, cell: &'a BlockEntry, depth: usize) -> String {
+        let own = self.block_text(cell);
+        let outer_lines = std::mem::take(&mut self.lines);
+        let outer_blank = std::mem::replace(&mut self.last_blank, false);
+        self.render(self.children_of(cell), "", depth, false);
+        let inner = std::mem::replace(&mut self.lines, outer_lines);
+        self.last_blank = outer_blank;
+        Some(own)
+            .into_iter()
+            .chain(inner)
+            .filter(|line| !line.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join("<br>")
+            .replace('|', "\\|")
+            .trim()
+            .to_string()
     }
 }
 
@@ -381,7 +1023,7 @@ fn heading_level(data: &Value) -> usize {
 fn clean_filename(text: &str) -> String {
     let cleaned: String = text
         .chars()
-        .filter(|ch| !ch.is_control())
+        .filter(|ch| !ch.is_control() && !crate::output::reorders_or_hides_text(*ch))
         .map(|ch| if "/\\:*?\"<>|".contains(ch) { '-' } else { ch })
         .collect();
     cleaned
