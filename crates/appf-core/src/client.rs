@@ -13,6 +13,8 @@ pub const DEFAULT_BASE_URL: &str = "https://beta.appflowy.cloud";
 
 const ROW_DETAIL_BATCH_SIZE: usize = 100;
 
+const ROW_DETAIL_MAX_CONCURRENCY: usize = 4;
+
 pub const MULTIPART_CHUNK_SIZE_BYTES: usize = 5 * 1024 * 1024;
 
 const MULTIPART_MAX_CONCURRENCY: usize = 3;
@@ -403,21 +405,29 @@ impl AppFlowyClient {
         row_ids: &[String],
         with_doc: Option<bool>,
     ) -> Result<Value> {
+        use futures::StreamExt as _;
+
         if row_ids.is_empty() {
             return Err(Error::Validation("At least one row ID is required.".into()));
         }
         let (workspace_id, database_id) = (path_segment(workspace_id)?, path_segment(database_id)?);
         let path = format!("/api/workspace/{workspace_id}/database/{database_id}/row/detail");
-        let mut results = Vec::new();
+        let path = &path;
+        let mut batches = Vec::with_capacity(row_ids.len().div_ceil(ROW_DETAIL_BATCH_SIZE));
         for chunk in row_ids.chunks(ROW_DETAIL_BATCH_SIZE) {
-            let mut params = vec![("ids", chunk.join(","))];
-            if let Some(with_doc) = with_doc {
-                params.push(("with_doc", with_doc.to_string()));
-            }
-            let body = self
-                .request(Method::GET, &path, Some(&params), None)
-                .await?;
-            match body {
+            batches.push(async move {
+                let mut params = vec![("ids", chunk.join(","))];
+                if let Some(with_doc) = with_doc {
+                    params.push(("with_doc", with_doc.to_string()));
+                }
+                self.request(Method::GET, path, Some(&params), None).await
+            });
+        }
+        let mut answers =
+            futures::stream::iter(batches).buffered(ROW_DETAIL_MAX_CONCURRENCY);
+        let mut results = Vec::new();
+        while let Some(body) = answers.next().await {
+            match body? {
                 Value::Array(items) => results.extend(items),
                 other => results.push(other),
             }
@@ -1135,6 +1145,79 @@ mod tests {
             );
             mock.delete_async().await;
         }
+    }
+
+    fn row_ids(range: std::ops::Range<usize>) -> Vec<String> {
+        range.map(|index| format!("r{index}")).collect()
+    }
+
+    #[tokio::test]
+    async fn row_details_of_many_batches_come_back_in_the_order_asked() {
+        use httpmock::prelude::*;
+        let server = MockServer::start_async().await;
+        let ids = row_ids(0..250);
+        let mut batches = Vec::new();
+        for (batch, delay_ms) in [(0..100, 150), (100..200, 0), (200..250, 50)] {
+            let first = ids[batch.start].clone();
+            let joined = ids[batch].join(",");
+            let mock = server
+                .mock_async(|when, then| {
+                    when.method(GET)
+                        .path("/api/workspace/ws/database/db/row/detail")
+                        .query_param("ids", joined)
+                        .query_param("with_doc", "true");
+                    then.status(200)
+                        .delay(Duration::from_millis(delay_ms))
+                        .json_body(serde_json::json!({"code": 0, "data": [{"id": first}]}));
+                })
+                .await;
+            batches.push(mock);
+        }
+        let client = AppFlowyClient::new(None, None, server.base_url());
+
+        let rows = client
+            .get_database_row_details("ws", "db", &ids, Some(true))
+            .await
+            .expect("every batch is answered");
+        assert_eq!(
+            rows,
+            serde_json::json!([{"id": "r0"}, {"id": "r100"}, {"id": "r200"}])
+        );
+        for mock in batches {
+            mock.assert_async().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn row_details_fail_when_one_batch_fails() {
+        use httpmock::prelude::*;
+        let server = MockServer::start_async().await;
+        let ids = row_ids(0..150);
+        server
+            .mock_async(|when, then| {
+                when.method(GET)
+                    .path("/api/workspace/ws/database/db/row/detail")
+                    .query_param("ids", ids[..100].join(","));
+                then.status(200)
+                    .json_body(serde_json::json!({"code": 0, "data": [{"id": "r0"}]}));
+            })
+            .await;
+        server
+            .mock_async(|when, then| {
+                when.method(GET)
+                    .path("/api/workspace/ws/database/db/row/detail")
+                    .query_param("ids", ids[100..].join(","));
+                then.status(404)
+                    .json_body(serde_json::json!({"code": 1012, "message": "row not found"}));
+            })
+            .await;
+        let client = AppFlowyClient::new(None, None, server.base_url());
+
+        let err = client
+            .get_database_row_details("ws", "db", &ids, None)
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_string(), "row not found (code 1012, HTTP 404)");
     }
 
     #[tokio::test]
