@@ -1,0 +1,59 @@
+# Add a block
+
+`appf doc add <PATH> <KIND> [TEXT]` adds one block and prints its id. `appf doc add --help` lists
+every kind with its options. For plain Markdown text at the end of a page, `doc append` is shorter.
+
+```bash
+appf doc add "General/Notes" heading2 "Decisions"
+appf doc add "General/Notes" todo "Send the **minutes**" --index 0
+appf doc add "General/Notes" callout "Read this first" --icon "⚠️"
+appf doc add "General/Notes" code --language rust --file src/main.rs
+appf doc add "General/Notes" date "Due " --date 2026-12-24
+appf doc add "General/Notes" page-link "See " --page "General/Plan"
+```
+
+TEXT is one paragraph and takes Markdown marks: `**bold**`, `[a link](https://example.com)`. `code`
+keeps its text as it is.
+
+## Table
+
+```bash
+printf '%s\n' '| Item | Price |' '| --- | --- |' '| **Tea** | 2 |' |
+  appf doc add "General/Notes" table -
+```
+
+The first row is the header. The input holds one table and nothing else. The limit is 100 rows and
+50 columns. Use a database for data that people sort, filter or update.
+
+## Columns
+
+```bash
+appf doc add "General/Notes" columns --text='### Left' --text='- a list item'
+```
+
+2 to 4 columns, one `--text` for each, from left to right. Each `--text` can hold several Markdown
+blocks.
+
+## Databases and pages inside a page
+
+| Kind | What it makes |
+|---|---|
+| `grid`, `board`, `calendar` | A new database. |
+| `linked-grid`, `linked-board`, `linked-calendar` with `--db` | A view of a database that exists. Edits there change the same rows. |
+| `sub-page` | A new page under this one. |
+| `page-link` with `--page` | A link to a page that exists. |
+
+Name a new database or view with `--name "Bugs"`: TEXT after the kind is ignored there.
+
+`--json` gives the new page as `created_view_id` and the database as `database_id`. The first three
+rows of the table do not work on a row body (`row:<ROW_ID>`).
+
+When the error says that a page was created but its block was not added, trash that page as the
+message says, then run the command again.
+
+## Place
+
+Without `--index` the block goes last. `--index` counts top-level blocks only. To put a block inside
+another one, see "Write in the middle of a page" in [write.md](write.md).
+
+Images, videos, files and galleries: [files.md](files.md).

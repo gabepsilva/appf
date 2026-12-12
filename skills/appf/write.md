@@ -1,0 +1,106 @@
+# Write and edit
+
+## Pick the command
+
+| To do this | Run |
+|---|---|
+| Make a page with content | `appf save <PARENT> <TITLE> --file F` |
+| Add to the end of a page | `appf doc append <PATH>` |
+| Change the text of one block, or tick a to-do | `appf doc set-text` |
+| Add a block at a place | `appf doc add ... --index N`, see [blocks.md](blocks.md) |
+| Move a block | `appf doc move-block` |
+| Remove blocks | `appf doc rm-block` |
+| Make an empty page or a new database | `appf page create <PARENT> <NAME> --layout grid` |
+
+`save` and `doc append` read Markdown from `--file F`, `--content=TEXT` or standard input. They do
+not upload local images: use `appf import` for Markdown with images, or [files.md](files.md).
+
+Make a page that has content with `save`, in one step.
+
+## Edit one block
+
+1. Get the id: `appf doc blocks <PATH> --all`.
+2. Get the full text with its marks: `appf doc get <PATH>`.
+3. Write the whole new text. `set-text` replaces all of it, so carry over the bold, the links and
+   the parts that stay.
+
+```bash
+appf doc set-text "General/Notes/Meeting" 7eecf53097 "The **new** plan"
+appf doc set-text "General/Notes/Meeting" MjMt60s-4r --checked true      # only the tick
+```
+
+The block keeps its id, its kind and the blocks inside it. To change the kind, add a new block and
+remove the old one. `set-text` takes one line; a code block takes several.
+
+**A mention of a page or a date is lost without a warning**: `set-text` cannot write one. Before you
+change a block, look for one: `doc get --format json` has a `$` at the place where plain `doc get`
+has a date or a `[Page](id)` link. Keep such a block and add a new one beside it.
+
+## Move a block
+
+```bash
+appf --json doc move-block "General/Notes/Meeting" 7eecf53097 --after MjMt60s-4r
+```
+
+**The moved block and the blocks inside it get new ids.** Take the next ids from the answer
+(`block_id`, and `ids` from old to new), or run `doc blocks` again.
+
+## Write in the middle of a page
+
+`doc add --index N` counts top-level blocks; 0 is the top. It adds one block for each call, so raise
+N by one each time. `index` in `doc blocks` gives the position.
+
+To put a block inside another (a list item under a list item, text under a toggle):
+
+1. `appf --json doc add <PATH> bulleted-list "..."` (or `text`, `todo`, ...) and take `block_id`.
+2. `appf doc move-block <PATH> <BLOCK_ID> --into <PARENT_BLOCK_ID>`.
+
+## Replace all the content of a page
+
+There is no single command. This removes content for good, so the user must have asked for it.
+
+First look at what the page holds: `appf doc blocks <PATH> --all` and `appf doc get <PATH>`.
+Embedded databases, sub-pages, columns, files and mentions cannot be put back from Markdown. When
+there are some, name them to the user and ask which to keep. Removing the block of a database or a
+sub-page leaves that page in `appf tree`, under this page, with its content. Tell the user about
+such pages.
+
+Then add the new text before removing the old, and stop at the first failure:
+
+```bash
+page="General/Notes/Meeting"
+keep=$(mktemp -d) && echo "copy of the old page: $keep" &&
+appf doc get "$page" > "$keep/before.md" &&
+appf --json doc blocks "$page" > "$keep/blocks.json" &&
+jq -r '.blocks[].id' "$keep/blocks.json" > "$keep/old-ids" &&
+appf doc append "$page" --file new.md &&
+xargs -r appf doc rm-block "$page" -- < "$keep/old-ids"
+```
+
+On an empty page, run `doc append` alone. When an empty paragraph is still on top after that, remove
+it with `doc rm-block`.
+
+To keep a block, take its id out of `old-ids` before the last step. When a step fails, read the page
+before you go on: running it all again adds the new text twice.
+
+## When `doc append` stops halfway
+
+It sends one block at a time. `Append stopped after 3 of 8 block(s)` means that the first three are
+on the page. Send the rest only.
+
+## Pages
+
+```bash
+appf page rename "General/Notes" "Journal"
+appf page move "General/Notes" "General/Archive" --after "General/Archive/Old"
+appf page duplicate "General/Notes"
+appf page trash "General/Notes"
+appf page restore <VIEW_ID>
+```
+
+- `page move` puts the page first under its new parent unless you give `--after`.
+- `page duplicate` does not print the new id. Find it with `appf ls` on the parent.
+- `page restore` and `page delete` take the view id: a page in the trash has no PATH. `page trash`
+  prints it, and `appf trash list` shows it later.
+- `page trash` covers "delete this page": the user can still take it back. `page delete <VIEW_ID>
+  --yes` is for good, and works only on a page already in the trash.

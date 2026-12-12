@@ -1,0 +1,49 @@
+# Images, videos and files
+
+## Put one on a page
+
+```bash
+appf doc image "General/Notes" --file chart.png
+appf doc video "General/Notes" --file demo.mp4 --name "Demo"
+appf doc add "General/Notes" file --file report.pdf --name "Report"
+appf doc add "General/Notes" gallery --file a.png --file b.png
+```
+
+Each uploads the file and adds the block in one step. `--url URL` in place of `--file` links to a
+file on the web and uploads nothing. `--index N` sets the place; without it the block goes last.
+The same commands take `row:<ROW_ID>`.
+
+`appf file upload` only stores the file: nothing shows on the page. Use it when you need the URL and
+no block, or for an image with a caption, which `doc image` cannot set:
+
+1. `appf file upload chart.png --to "General/Notes"` and take the URL.
+2. `appf doc append "General/Notes" --content='![The caption](<URL>)'`
+3. To place it, get its id from `doc blocks` and run `doc move-block`.
+
+When `doc image`, `doc video` or `doc add` fails after the upload, the file is stored without a
+block. `appf file ls <PATH>` shows it.
+
+`--file` takes a regular file. Markdown with local images: `appf import`, see
+[export-import.md](export-import.md).
+
+## Download
+
+```bash
+appf file ls "General/Notes"                                   # the full file ids
+appf file download "General/Notes" "abc123=.pdf" -o report.pdf
+appf file download "<FILE_URL>" -o report.pdf
+```
+
+A stored file is found by its page and its file id. The id is not the name shown on the page. To
+download a certain image or video of a page, take its URL from `appf doc get <PATH>`.
+
+A file URL needs the session, so `appf file download` works where a plain web request fails.
+
+A file id can start with `-`. Put the options first, then `--`:
+`appf file download -o report.pdf -- "General/Notes" "-abc123=.pdf"`.
+
+## Delete
+
+`appf file rm <PATH> <FILE_ID> --yes` deletes the stored file for good, and every block
+that shows it breaks. The same file uploaded twice to a page is stored once, so two blocks can share
+it. Removing the block (`doc rm-block`) leaves the file in storage.

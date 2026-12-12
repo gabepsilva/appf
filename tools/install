@@ -2,10 +2,31 @@
 # Build the release binary and install it as "appf".
 #   tools/install             installs into ~/.local/bin
 #   tools/install /some/dir   installs into that directory
+#   tools/install --skill     also links the agent skill (skills/appf) into
+#                             ~/.agents/skills, and into ~/.claude/skills when ~/.claude exists
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-dest="${1:-${APPF_INSTALL_DIR:-$HOME/.local/bin}}"
+link_skill=no
+dest="${APPF_INSTALL_DIR:-$HOME/.local/bin}"
+for arg in "$@"; do
+  case "$arg" in
+    --skill) link_skill=yes ;;
+    -*) echo "unknown option: $arg" >&2; exit 2 ;;
+    *) dest="$arg" ;;
+  esac
+done
+
+link_skill_into() {
+  local link="$1/appf"
+  if [ -e "$link" ] && [ ! -L "$link" ]; then
+    echo "not linked: $link exists and is not a link" >&2
+    return 1
+  fi
+  mkdir -p "$1"
+  ln -sfn "$PWD/skills/appf" "$link"
+  echo "skill linked: $link"
+}
 
 tools/cargo build --release --locked -p appf
 
@@ -19,3 +40,10 @@ case ":$PATH:" in
   *":$dest:"*) ;;
   *) echo "note: $dest is not in PATH" ;;
 esac
+
+if [ "$link_skill" = yes ]; then
+  link_skill_into "$HOME/.agents/skills"
+  if [ -d "$HOME/.claude" ]; then
+    link_skill_into "$HOME/.claude/skills"
+  fi
+fi

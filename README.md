@@ -12,6 +12,8 @@ with a self-hosted server.
 It was tested against AppFlowy Cloud 0.22.6. [SAFETY.md](SAFETY.md) lists what `appf` refuses to do and
 how it protects your files and data.
 
+AI agents can use `appf` too: a [skill](#for-ai-agents) teaches them how, whatever the provider.
+
 ## Build
 
 Run cargo through `tools/cargo`. It caps the number of build jobs and keeps temporary build files
@@ -20,6 +22,7 @@ inside `target/`.
 ```bash
 tools/install                           # release build, installed as ~/.local/bin/appf
 tools/install /some/dir                 # ... or into another folder
+tools/install --skill                   # ... and link the skill for AI agents
 tools/cargo build --release -p appf     # only build: the binary is target/release/appf
 tools/cargo test --workspace            # offline tests, no server needed
 tools/cargo clippy --workspace --all-targets
@@ -130,6 +133,38 @@ appf db field rename QA/Bugs note Remarks
 appf doc video row:a0000008-0000-4000-8000-000000000008 --file run.mp4   # into the row's body
 appf export General -o ./general-backup
 ```
+
+## For AI agents
+
+[skills/appf](skills/appf/SKILL.md) is a skill that teaches an AI agent to use `appf`. It is plain
+Markdown in the open Agent Skills format and is not tied to one AI provider. The agent needs only a
+shell with `appf` on the `PATH`, and a session: run `appf login` yourself, so that the password stays
+out of the chat.
+
+The agent reads `SKILL.md` first, then only the file for the work in hand:
+
+| File | What it covers |
+|---|---|
+| [SKILL.md](skills/appf/SKILL.md) | What every task needs: the session, paths, output, and when to ask you first. |
+| [read.md](skills/appf/read.md) | Find pages, search, read a page. |
+| [write.md](skills/appf/write.md) | Make pages, edit and move blocks, replace content, rename and trash pages. |
+| [blocks.md](skills/appf/blocks.md) | Add tables, columns, callouts, code, dates, links and embedded databases. |
+| [database.md](skills/appf/database.md) | Rows, cells, fields and select options. |
+| [files.md](skills/appf/files.md) | Images, videos and files. |
+| [export-import.md](skills/appf/export-import.md) | Markdown out and in. |
+| [windows.md](skills/appf/windows.md) | The forms that work in PowerShell. Only an agent on Windows reads it. |
+
+To give it to an agent:
+
+- **The usual folders:** `tools/install --skill` installs `appf` and links the skill into
+  `~/.agents/skills`, and into `~/.claude/skills` when `~/.claude` exists. The link points to this
+  checkout, so keep the checkout where it is; an update of it updates the skill.
+- **Another skills folder:** link or copy `skills/appf` there.
+- **An agent without skills:** tell it to read `skills/appf/SKILL.md` before it uses `appf`, for
+  example in its instructions file.
+
+The skill tells the agent to ask before it deletes anything. That is advice to the agent and not a
+lock: [SAFETY.md](SAFETY.md) lists what `appf` itself refuses.
 
 ## Known limits
 
