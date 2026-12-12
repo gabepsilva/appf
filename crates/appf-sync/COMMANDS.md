@@ -29,11 +29,41 @@ changed since are written again.
 
 The summary says how many pages were written, skipped and failed.
 
+Markdown cannot hold everything AppFlowy can. Think of this before you use an export as a backup:
+an export followed by an import does not bring back
+
+- the kind of toggles, callouts and columns (their text stays, as plain blocks);
+- mentions and inline formulas (they become links or text);
+- colours;
+- a table without a header row (its first row becomes the header).
+
+When a page written in this run lost something, one `note:` line on standard error says what and
+in how many pages. With `--json` the same is under `losses`: `total` has the counts by kind, and
+`files` lists each file that lost something, as `path` and `counts`. Both are empty when nothing
+was lost. Pages that did not change are not fetched again, so their losses are not counted; export
+into a new folder to count them all.
+
+A mention of a page is a link with the page's name and its view id. A page that did not change is
+not written again, so its links may show the old name of a page that was renamed since.
+
 Example:
 
 ```bash
 appf export General -o ./general-backup
+# warning: skipped non-document view 'Tasks' (layout 1)
+# note: Markdown cannot hold 3 callouts (in 2 of 12 pages written). The export has plain text or
+#   links in their place, and an import will not bring them back. Keep the originals in AppFlowy
+#   if you need them as they are.
 # Wrote 12 pages to ./general-backup (1 skipped, 0 failed)
+
+appf --json export General -o ./new-folder | jq '.losses'
+# {
+#   "files": [
+#     { "counts": { "callout": 2 }, "path": "./new-folder/General/Plan.md" },
+#     { "counts": { "callout": 1 }, "path": "./new-folder/General/Ideas.md" }
+#   ],
+#   "total": { "callout": 3 }
+# }
 ```
 
 ## import

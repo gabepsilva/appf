@@ -5,20 +5,35 @@ pub mod progress;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
+use appf_core::ctx::{resolve_in_tree, view_names, FOLDER_DEPTH};
+use appf_core::losses::Losses;
 use appf_core::output::{layout_name, print_json, str_field, term_safe, term_safe_line};
 use appf_core::{Ctx, Error, Result};
 use serde_json::{json, Value};
 
 use crate::export::{
-    expand_tilde, export_views_to_directory_stats, fetch_page_markdown, planned_path_inside_base,
-    prepare_destination_directory, unique_path, DEFAULT_PAGE_BACKOFF_SECS, DEFAULT_PAGE_RETRIES,
+    expand_tilde, export_views_to_directory_with_losses, fetch_page_rendered,
+    planned_path_inside_base, prepare_destination_directory, unique_path, FileLosses,
+    DEFAULT_PAGE_BACKOFF_SECS, DEFAULT_PAGE_RETRIES,
 };
 use crate::importer::{ImportSummary, MarkdownImporter};
 use crate::progress::Progress;
 
+const EXPORT_LIMITS_HELP: &str = "\
+Markdown cannot hold everything AppFlowy can. An export followed by an import does not bring back:
+  - the kind of toggles, callouts and columns: their text stays, as plain blocks;
+  - mentions and inline formulas: they become links or text;
+  - colours;
+  - a table without a header row: its first row becomes the header.
+Grids, boards, calendars and chats are skipped. Do not delete pages in AppFlowy because you have
+an export of them, unless you can do without these. The export reports what it could not hold.";
+
 #[derive(Debug, clap::Subcommand)]
 pub enum Cmd {
-    #[command(about = "Export pages as Markdown: a leaf page to one file, a space or a page with children to a folder")]
+    #[command(
+        about = "Export pages as Markdown: a leaf page to one file, a space or a page with children to a folder",
+        after_help = EXPORT_LIMITS_HELP
+    )]
     Export {
         #[arg(help = "Space or page to export (`Space/Page` or a view id); leave out for the whole workspace")]
         path: Option<String>,
@@ -68,9 +83,41 @@ pub struct ExportSummary {
     pub failed: Vec<String>,
     pub unchanged: usize,
     pub warnings: Vec<String>,
+    pub losses: Vec<FileLosses>,
 }
 
 impl ExportSummary {
+    fn total_losses(&self) -> Losses {
+        let mut total = Losses::default();
+        for file in &self.losses {
+            total.add(&file.losses);
+        }
+        total
+    }
+
+    pub fn loss_note(&self) -> Option<String> {
+        if self.losses.is_empty() {
+            return None;
+        }
+        let total = self.total_losses();
+        let place = if self.tree {
+            let written = self.written.len();
+            let noun = if written == 1 { "page" } else { "pages" };
+            format!(" (in {} of {written} {noun} written)", self.losses.len())
+        } else {
+            " of this page".to_string()
+        };
+        let mut note = format!(
+            "note: Markdown cannot hold {total}{place}. The export has plain text or links in \
+             their place, and an import will not bring them back. Keep the originals in AppFlowy \
+             if you need them as they are."
+        );
+        if self.unchanged > 0 {
+            note.push_str(&format!(" Unchanged pages were not checked ({}).", self.unchanged));
+        }
+        Some(note)
+    }
+
     pub fn to_json(&self) -> Value {
         json!({
             "path": self.path.display().to_string(),
@@ -83,6 +130,14 @@ impl ExportSummary {
             "skipped_views": self.skipped,
             "failures": self.failed,
             "warnings": self.warnings,
+            "losses": {
+                "total": self.total_losses(),
+                "files": self
+                    .losses
+                    .iter()
+                    .map(|file| json!({"path": file.file, "counts": file.losses}))
+                    .collect::<Vec<_>>(),
+            },
         })
     }
 }
@@ -94,7 +149,9 @@ pub async fn cmd_export(
     output: &str,
 ) -> Result<ExportSummary> {
     let is_root = path.unwrap_or("").trim_matches('/').is_empty();
-    let node = ctx.resolve_path(workspace_id, path).await?;
+    let workspace_tree = ctx.folder(workspace_id, FOLDER_DEPTH).await?;
+    let names = view_names(&workspace_tree);
+    let node = resolve_in_tree(workspace_tree, path)?;
     let has_children = node
         .get("children")
         .and_then(Value::as_array)
@@ -118,14 +175,17 @@ pub async fn cmd_export(
         };
         let mut written = Vec::new();
         let mut warnings = Vec::new();
+        let mut losses = Vec::new();
         let mut unchanged = 0usize;
-        export_views_to_directory_stats(
+        export_views_to_directory_with_losses(
             &ctx.client,
             workspace_id,
             &roots,
             &directory,
+            &names,
             &mut written,
             &mut warnings,
+            &mut losses,
             Some(&mut unchanged),
             &progress,
         )
@@ -139,6 +199,7 @@ pub async fn cmd_export(
             failed,
             unchanged,
             warnings,
+            losses,
         });
     }
 
@@ -162,11 +223,12 @@ pub async fn cmd_export(
             "-o needs a file path (ending in .md) or a directory.".into(),
         ));
     }
-    let markdown = fetch_page_markdown(
+    let page = fetch_page_rendered(
         &ctx.client,
         workspace_id,
         &view_id,
         Some(&name),
+        &names,
         DEFAULT_PAGE_RETRIES,
         DEFAULT_PAGE_BACKOFF_SECS,
     )
@@ -176,7 +238,7 @@ pub async fn cmd_export(
         std::fs::create_dir_all(parent)?;
     }
     let file = unique_path(&file);
-    write_new_file(&file, &markdown)?;
+    write_new_file(&file, &page.markdown)?;
     Ok(ExportSummary {
         path: file.clone(),
         tree: false,
@@ -185,6 +247,7 @@ pub async fn cmd_export(
         failed: Vec::new(),
         unchanged: 0,
         warnings: Vec::new(),
+        losses: FileLosses::of(&file, page.losses).into_iter().collect(),
     })
 }
 
@@ -261,6 +324,9 @@ fn print_export(ctx: &Ctx, summary: &ExportSummary) {
     }
     for line in summary.skipped.iter().chain(&summary.failed).chain(&summary.warnings) {
         eprintln!("warning: {}", term_safe(line));
+    }
+    if let Some(note) = summary.loss_note() {
+        eprintln!("{note}");
     }
     let destination = summary.path.display().to_string();
     let destination = term_safe(&destination);

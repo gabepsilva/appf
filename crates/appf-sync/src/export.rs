@@ -17,7 +17,8 @@ use appf_core::client::path_segment;
 use appf_core::collab::decode_document;
 use appf_core::config::temporary_sibling;
 use appf_core::ctx::is_uuid;
-use appf_core::render::{document_to_markdown, sanitize_filename};
+use appf_core::losses::Losses;
+use appf_core::render::{render_with_losses, sanitize_filename, Rendered};
 use appf_core::{AppFlowyClient, Error, Result};
 
 use crate::progress::Progress;
@@ -29,7 +30,24 @@ pub const DEFAULT_PAGE_BACKOFF_SECS: f64 = 0.4;
 
 pub const EXPORT_TREE_DEPTH: &str = "10";
 
-pub type PrefetchCache = HashMap<String, std::result::Result<String, String>>;
+pub type ViewNames = HashMap<String, String>;
+
+pub type PrefetchCache = HashMap<String, std::result::Result<Rendered, String>>;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FileLosses {
+    pub file: String,
+    pub losses: Losses,
+}
+
+impl FileLosses {
+    pub fn of(file: &Path, losses: Losses) -> Option<Self> {
+        (!losses.is_empty()).then(|| Self {
+            file: file.display().to_string(),
+            losses,
+        })
+    }
+}
 
 pub const MANIFEST_FILE_NAME: &str = ".appflowy-export-manifest.json";
 pub const MANIFEST_VERSION: u32 = 1;
@@ -199,7 +217,8 @@ async fn fetch_page_view_markdown(
     workspace_id: &str,
     view_id: &str,
     title: Option<&str>,
-) -> Result<String> {
+    names: &ViewNames,
+) -> Result<Rendered> {
     let data = client
         .request(
             Method::GET,
@@ -221,7 +240,7 @@ async fn fetch_page_view_markdown(
         Error::Other("Page response encoded_collab is not a byte payload.".into())
     })?;
     let document = decode_document(&bytes)?;
-    Ok(document_to_markdown(&document, title))
+    Ok(render_with_losses(&document, title, names))
 }
 
 pub async fn fetch_collab_markdown(
@@ -230,6 +249,18 @@ pub async fn fetch_collab_markdown(
     object_id: &str,
     title: Option<&str>,
 ) -> (Option<String>, Vec<String>) {
+    let (page, attempts) =
+        fetch_collab_rendered(client, workspace_id, object_id, title, &ViewNames::new()).await;
+    (page.map(|page| page.markdown), attempts)
+}
+
+async fn fetch_collab_rendered(
+    client: &AppFlowyClient,
+    workspace_id: &str,
+    object_id: &str,
+    title: Option<&str>,
+    names: &ViewNames,
+) -> (Option<Rendered>, Vec<String>) {
     if !is_uuid(object_id) {
         return (
             None,
@@ -269,7 +300,7 @@ pub async fn fetch_collab_markdown(
         };
         match decode_document(&bytes) {
             Ok(document) => {
-                return (Some(document_to_markdown(&document, title)), attempts);
+                return (Some(render_with_losses(&document, title, names)), attempts);
             }
             Err(e) => {
                 attempts.push(format!(
@@ -290,29 +321,44 @@ pub async fn fetch_page_markdown(
     retries: u32,
     backoff_secs: f64,
 ) -> Result<String> {
+    let names = ViewNames::new();
+    fetch_page_rendered(client, workspace_id, view_id, title, &names, retries, backoff_secs)
+        .await
+        .map(|page| page.markdown)
+}
+
+pub async fn fetch_page_rendered(
+    client: &AppFlowyClient,
+    workspace_id: &str,
+    view_id: &str,
+    title: Option<&str>,
+    names: &ViewNames,
+    retries: u32,
+    backoff_secs: f64,
+) -> Result<Rendered> {
     if !is_uuid(view_id) {
         return Err(Error::Other(format!(
             "view id {view_id:?} is not a UUID; the page was not fetched"
         )));
     }
     let mut traces: Vec<String> = Vec::new();
-    let mut page_markdown: Option<String> = None;
+    let mut empty_page: Option<Rendered> = None;
     let mut page_error: Option<Error> = None;
     for attempt in 0..=retries {
-        match fetch_page_view_markdown(client, workspace_id, view_id, title).await {
-            Ok(markdown) => {
+        match fetch_page_view_markdown(client, workspace_id, view_id, title, names).await {
+            Ok(page) => {
                 page_error = None;
-                if !markdown_body_is_empty(&markdown, title) {
-                    return Ok(markdown);
+                if !markdown_body_is_empty(&page.markdown, title) {
+                    return Ok(page);
                 }
                 traces.push(format!(
                     "page-view GET /api/workspace/{workspace_id}/page-view/{view_id} (attempt {}): document body was empty",
                     attempt + 1
                 ));
-                page_markdown = Some(markdown);
+                empty_page = Some(page);
             }
             Err(e) => {
-                page_markdown = None;
+                empty_page = None;
                 traces.push(format!(
                     "page-view GET /api/workspace/{workspace_id}/page-view/{view_id} (attempt {}): {e}",
                     attempt + 1
@@ -327,18 +373,15 @@ pub async fn fetch_page_markdown(
     }
 
     let (fallback, mut collab_traces) =
-        fetch_collab_markdown(client, workspace_id, view_id, title).await;
+        fetch_collab_rendered(client, workspace_id, view_id, title, names).await;
     traces.append(&mut collab_traces);
-    if let Some(md) = &fallback {
-        if !markdown_body_is_empty(md, title) {
-            return Ok(md.clone());
+    if let Some(page) = &fallback {
+        if !markdown_body_is_empty(&page.markdown, title) {
+            return Ok(page.clone());
         }
     }
-    if let Some(md) = page_markdown {
-        return Ok(md);
-    }
-    if let Some(md) = fallback {
-        return Ok(md);
+    if let Some(page) = empty_page.or(fallback) {
+        return Ok(page);
     }
     let root_cause = page_error
         .map(|e| e.to_string())
@@ -397,19 +440,22 @@ pub async fn prefetch_page_markdowns(
             (view_id, name)
         })
         .collect();
-    prefetch_docs(client, workspace_id, &docs, &Progress::inactive()).await
+    let names = ViewNames::new();
+    prefetch_docs(client, workspace_id, &docs, &names, &Progress::inactive()).await
 }
 
 async fn prefetch_docs(
     client: &AppFlowyClient,
     workspace_id: &str,
     docs: &[(String, String)],
+    names: &ViewNames,
     progress: &Progress,
 ) -> PrefetchCache {
     let mut cache = HashMap::new();
     if docs.is_empty() {
         return cache;
     }
+    let names = Arc::new(names.clone());
     let workers = EXPORT_MAX_WORKERS.min(docs.len());
     let semaphore = Arc::new(Semaphore::new(workers));
     let mut set = JoinSet::new();
@@ -421,13 +467,15 @@ async fn prefetch_docs(
             .expect("semaphore never closed");
         let client = client.clone();
         let workspace_id = workspace_id.to_string();
+        let names = names.clone();
         set.spawn(async move {
             let _permit = permit;
-            let result = fetch_page_markdown(
+            let result = fetch_page_rendered(
                 &client,
                 &workspace_id,
                 &view_id,
                 Some(&name),
+                &names,
                 DEFAULT_PAGE_RETRIES,
                 DEFAULT_PAGE_BACKOFF_SECS,
             )
@@ -663,7 +711,9 @@ fn execute_page_plans<'a>(
     client: &'a AppFlowyClient,
     workspace_id: &'a str,
     plans: &'a [PagePlan<'a>],
+    names: &'a ViewNames,
     exported: &'a mut Vec<String>,
+    losses: &'a mut Vec<FileLosses>,
     warnings: &'a mut Vec<String>,
     skipped: &'a mut usize,
     cache: &'a PrefetchCache,
@@ -701,11 +751,12 @@ fn execute_page_plans<'a>(
                                     None
                                 }
                                 Some(Ok(md)) => Some(md.clone()),
-                                None => match fetch_page_markdown(
+                                None => match fetch_page_rendered(
                                     client,
                                     workspace_id,
                                     view_id,
                                     Some(name),
+                                    names,
                                     DEFAULT_PAGE_RETRIES,
                                     DEFAULT_PAGE_BACKOFF_SECS,
                                 )
@@ -718,10 +769,13 @@ fn execute_page_plans<'a>(
                                     }
                                 },
                             };
-                            if let (Some(md), Some(file)) = (markdown, &plan.file) {
+                            if let (Some(Rendered { markdown: md, losses: lost }), Some(file)) =
+                                (markdown, &plan.file)
+                            {
                                 match write_in_place_of(file, &md) {
                                     Ok(()) => {
                                         exported.push(file.display().to_string());
+                                        losses.extend(FileLosses::of(file, lost));
                                         if let Some(record) = &plan.record {
                                             pages.insert(view_id.to_string(), record.clone());
                                         }
@@ -744,7 +798,9 @@ fn execute_page_plans<'a>(
                 client,
                 workspace_id,
                 &plan.children,
+                names,
                 exported,
+                losses,
                 warnings,
                 skipped,
                 cache,
@@ -787,6 +843,34 @@ pub async fn export_views_to_directory_stats(
     skipped: Option<&mut usize>,
     progress: &Progress,
 ) -> Result<()> {
+    export_views_to_directory_with_losses(
+        client,
+        workspace_id,
+        views,
+        directory,
+        &ViewNames::new(),
+        exported,
+        warnings,
+        &mut Vec::new(),
+        skipped,
+        progress,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn export_views_to_directory_with_losses(
+    client: &AppFlowyClient,
+    workspace_id: &str,
+    views: &[Value],
+    directory: &Path,
+    names: &ViewNames,
+    exported: &mut Vec<String>,
+    warnings: &mut Vec<String>,
+    losses: &mut Vec<FileLosses>,
+    skipped: Option<&mut usize>,
+    progress: &Progress,
+) -> Result<()> {
     let manifest = load_manifest(directory, workspace_id, warnings);
     let mut occupancy = HashSet::new();
     let plans = plan_views(
@@ -798,14 +882,16 @@ pub async fn export_views_to_directory_stats(
         warnings,
     );
     let docs = collect_planned_fetches(&plans);
-    let cache = prefetch_docs(client, workspace_id, &docs, progress).await;
+    let cache = prefetch_docs(client, workspace_id, &docs, names, progress).await;
     let mut skipped_count = 0usize;
     let mut pages = BTreeMap::new();
     execute_page_plans(
         client,
         workspace_id,
         &plans,
+        names,
         exported,
+        losses,
         warnings,
         &mut skipped_count,
         &cache,
