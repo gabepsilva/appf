@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::collab::{BlockEntry, Document};
@@ -739,7 +740,7 @@ pub fn names_other_views(document: &Document) -> bool {
             || block
                 .data
                 .get("delta")
-                .and_then(|delta| serde_json::from_value::<Vec<DeltaOp>>(delta.clone()).ok())
+                .and_then(|delta| Vec::<DeltaOp>::deserialize(delta).ok())
                 .is_some_and(|delta| delta.iter().any(mentions_a_page))
     }) || document.text_map.values().flatten().any(mentions_a_page)
 }
@@ -1035,8 +1036,8 @@ impl<'a> Renderer<'a> {
                 return Cow::Borrowed(delta.as_slice());
             }
         }
-        if let Some(delta) = block.data.get("delta").and_then(Value::as_array) {
-            if let Ok(delta) = serde_json::from_value::<Vec<DeltaOp>>(Value::Array(delta.clone())) {
+        if let Some(delta) = block.data.get("delta").filter(|delta| delta.is_array()) {
+            if let Ok(delta) = Vec::<DeltaOp>::deserialize(delta) {
                 return Cow::Owned(delta);
             }
         }
