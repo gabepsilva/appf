@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use appf_core::collab::Document;
+use appf_core::collab::{refuse_nested_value, Document};
 use appf_core::{Error, Result};
 use serde_json::Value;
 use yrs::{Any, Array, ArrayPrelim, ArrayRef, Doc, In, Map, MapPrelim, MapRef, Out, ReadTxn, Transact};
@@ -21,11 +21,11 @@ fn map_str(map: &MapRef, txn: &impl ReadTxn, key: &str) -> Option<String> {
     }
 }
 
-fn out_str(out: Out) -> String {
+fn block_id(out: Out) -> Option<String> {
     match out {
-        Out::Any(Any::String(s)) => s.to_string(),
-        Out::Any(any) => any.to_string(),
-        _ => String::new(),
+        Out::Any(Any::String(s)) => Some(s.to_string()),
+        Out::Any(any) => Some(any.to_string()),
+        _ => None,
     }
 }
 
@@ -125,7 +125,7 @@ pub fn remove_blocks(doc: &Doc, ids: &[String]) -> Result<Vec<String>> {
             let holder = p.children_map.iter(&txn).find_map(|(_, out)| match out {
                 Out::YArray(array) => array
                     .iter(&txn)
-                    .any(|o| out_str(o) == *id)
+                    .any(|o| block_id(o).as_deref() == Some(id.as_str()))
                     .then_some(array),
                 _ => None,
             });
@@ -142,13 +142,25 @@ pub fn remove_blocks(doc: &Doc, ids: &[String]) -> Result<Vec<String>> {
                 };
                 let children_key = map_str(&block, &txn, "children");
                 let external_id = map_str(&block, &txn, "external_id");
+                refuse_nested_value(&Out::YMap(block), &txn, &format!("Block {bid}"))?;
                 if let Some(key) = &children_key {
-                    if let Some(Out::YArray(kids)) = p.children_map.get(&txn, key) {
+                    let list = p.children_map.get(&txn, key);
+                    if let Some(list) = &list {
+                        let what = format!("The child list {key} of block {bid}");
+                        refuse_nested_value(list, &txn, &what)?;
+                    }
+                    if let Some(Out::YArray(kids)) = list {
                         stack.extend(
                             kids.iter(&txn)
-                                .map(out_str)
+                                .filter_map(block_id)
                                 .filter(|kid| seen.insert(kid.clone())),
                         );
+                    }
+                }
+                if let (Some(texts), Some(key)) = (&p.text_map, &external_id) {
+                    if let Some(text) = texts.get(&txn, key) {
+                        let what = format!("The text {key} of block {bid}");
+                        refuse_nested_value(&text, &txn, &what)?;
                     }
                 }
                 drop_blocks.push((bid, children_key, external_id));
@@ -158,7 +170,10 @@ pub fn remove_blocks(doc: &Doc, ids: &[String]) -> Result<Vec<String>> {
 
     let mut txn = doc.transact_mut();
     for (array, id) in &detach {
-        while let Some(i) = array.iter(&txn).position(|o| out_str(o) == *id) {
+        while let Some(i) = array
+            .iter(&txn)
+            .position(|o| block_id(o).as_deref() == Some(id.as_str()))
+        {
             array.remove(&mut txn, i as u32);
         }
     }

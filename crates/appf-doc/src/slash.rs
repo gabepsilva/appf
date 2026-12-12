@@ -2,6 +2,7 @@ use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use appf_core::collab::refuse_nested_value;
 use appf_core::collab_doc::COLLAB_TYPE_DOCUMENT;
 use appf_core::collab_edit::{fetch_collab_doc, push_web_update};
 use appf_core::delta::DeltaOp;
@@ -640,6 +641,12 @@ pub fn insert_tree(doc: &Doc, spec: &BlockSpec, index: Option<u32>) -> Result<(S
         return edit::insert_media_block(doc, &spec.ty, &spec.data, index);
     }
     let p = parts(doc)?;
+    if p.text_map.is_none() {
+        let txn = doc.transact();
+        if let Some(existing) = p.meta.get(&txn, "text_map") {
+            refuse_nested_value(&existing, &txn, "The document's text map")?;
+        }
+    }
     let mut txn = doc.transact_mut();
     let text_map = match &p.text_map {
         Some(map) => map.clone(),

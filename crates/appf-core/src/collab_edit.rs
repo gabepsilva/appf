@@ -6,7 +6,7 @@ use yrs::{
 
 use crate::b64::base64_decode;
 use crate::client::{path_segment, AppFlowyClient};
-use crate::collab::{doc_from_state, on_decode_thread, plain_string};
+use crate::collab::{doc_from_state, on_decode_thread, plain_string, refuse_nested_value};
 use crate::error::{Error, Result};
 
 pub const COLLAB_TYPE_DATABASE: i64 = 1;
@@ -566,6 +566,38 @@ fn value_to_in(value: &Value) -> Result<In> {
     Ok(In::from(any))
 }
 
+fn refuse_nested_cell(
+    cells: &MapRef,
+    txn: &impl ReadTxn,
+    staged: &StagedCell,
+    row_id: &str,
+) -> Result<()> {
+    let field = &staged.field;
+    let cell = match cells.get(txn, &field.id) {
+        Some(Out::YMap(cell)) => cell,
+        Some(other) => {
+            let what = format!("The {} cell of row {row_id}", field.name);
+            return refuse_nested_value(&other, txn, &what);
+        }
+        None => return Ok(()),
+    };
+    let end_is_removed = field.field_type == FIELD_TYPE_DATE_TIME
+        && !staged.entries.contains_key("end_timestamp");
+    let written = staged
+        .entries
+        .keys()
+        .map(String::as_str)
+        .chain(end_is_removed.then_some("end_timestamp"))
+        .chain(["field_type", "source_field_type", "last_modified"]);
+    for key in written {
+        if let Some(value) = cell.get(txn, key) {
+            let what = format!("The {key} entry of the {} cell of row {row_id}", field.name);
+            refuse_nested_value(&value, txn, &what)?;
+        }
+    }
+    Ok(())
+}
+
 pub fn mutate_row_cells(
     doc: &Doc,
     database_id: &str,
@@ -597,6 +629,22 @@ pub fn mutate_row_cells(
             Some(Out::Any(Any::String(_))) => Stamp::Text(now_unix()),
             _ => Stamp::Number(now_unix()),
         };
+        if let Some(value) = row.get(&txn, "last_modified") {
+            let what = format!("The last_modified entry of row {row_id}");
+            refuse_nested_value(&value, &txn, &what)?;
+        }
+        match row.get(&txn, "cells") {
+            Some(Out::YMap(cells)) => {
+                for staged in staged {
+                    refuse_nested_cell(&cells, &txn, staged, row_id)?;
+                }
+            }
+            Some(other) => {
+                let what = format!("The cells entry of row {row_id}");
+                refuse_nested_value(&other, &txn, &what)?;
+            }
+            None => {}
+        }
     }
 
     let mut txn = doc.transact_mut();

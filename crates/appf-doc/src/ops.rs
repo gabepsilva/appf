@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use appf_core::client::path_segment;
-use appf_core::collab::{decode_document, Document};
+use appf_core::collab::{decode_document, refuse_nested_value, Document};
 use appf_core::collab_doc::COLLAB_TYPE_DOCUMENT;
 use appf_core::collab_edit::{
     decode_doc_state, fetch_collab_doc, push_web_update, COLLAB_TYPE_DATABASE_ROW,
@@ -135,6 +135,22 @@ pub async fn mark_row_body_filled(ctx: &Ctx, ws: &str, path: &str) -> Result<()>
     let doc = fetch_collab_doc(&ctx.client, ws, row_id, COLLAB_TYPE_DATABASE_ROW).await?;
     let root = doc.get_or_insert_map("data");
     let since = doc.transact().state_vector();
+    {
+        let txn = doc.transact();
+        match root.get(&txn, "meta") {
+            Some(Out::YMap(meta)) => {
+                if let Some(flag) = meta.get(&txn, &key) {
+                    let what = format!("The filled flag of row {row_id}");
+                    refuse_nested_value(&flag, &txn, &what)?;
+                }
+            }
+            Some(other) => {
+                let what = format!("The meta entry of row {row_id}");
+                refuse_nested_value(&other, &txn, &what)?;
+            }
+            None => {}
+        }
+    }
     let mut txn = doc.transact_mut();
     let meta: MapRef = match root.get(&txn, "meta") {
         Some(Out::YMap(map)) => map,

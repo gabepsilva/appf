@@ -142,8 +142,10 @@ appf export General -o ./general-backup
 - `doc add table` and `doc add columns` make empty blocks. Fill them in the app.
 - On a terminal, control characters in text from the server are shown as `�`. `--json` and
   output sent to a file or a pipe by `doc get` keep the text as it is.
-- A document whose values are nested deeper than 128 levels, or that is larger than 64 MB, is
-  refused.
+- A document whose values are nested deeper than 128 levels, that is larger than 64 MB, or that
+  holds more than 250 000 shared types, is refused.
+- A write command refuses a document in which a value it must delete or overwrite holds a nested
+  shared type where a plain value belongs. Nothing is written then.
 - `file download` has no limit on the size of the file it saves.
 - The checks on `credentials.json` (mode, symbolic link) run on Unix only.
 - Not tested: Windows and macOS, calendars, very large workspaces.

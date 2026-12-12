@@ -3,11 +3,14 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 use yrs::block::ClientID;
+use yrs::branch::{Branch, BranchPtr};
 use yrs::encoding::read::{Cursor, Error as ReadError, Read};
 use yrs::types::text::YChange;
 use yrs::types::Attrs;
 use yrs::updates::decoder::{Decode, Decoder, DecoderV1};
-use yrs::{Any, Array, Doc, Map, Number, Out, ReadTxn, Text, Transact, Update, ID};
+use yrs::{
+    Any, Array, ArrayRef, Doc, Map, MapRef, Number, Out, ReadTxn, Text, Transact, Update, ID,
+};
 
 use crate::delta::DeltaOp;
 use crate::error::{Error, Result};
@@ -32,10 +35,15 @@ pub const MAX_DOC_STATE_BYTES: usize = 64 * 1024 * 1024;
 
 pub const MAX_VALUE_NESTING: usize = 128;
 
+pub const MAX_SHARED_TYPES: usize = 250_000;
+
 const DECODE_STACK_BYTES: usize = 256 * 1024 * 1024;
+
+const STACK_BYTES_PER_SHARED_TYPE: usize = 4096;
 
 struct GuardedDecoder<'a> {
     inner: DecoderV1<'a>,
+    shared_types: usize,
 }
 
 fn check_value_nesting(bytes: &[u8]) -> std::result::Result<(), ReadError> {
@@ -131,6 +139,12 @@ impl Decoder for GuardedDecoder<'_> {
     }
 
     fn read_type_ref(&mut self) -> std::result::Result<u8, ReadError> {
+        self.shared_types += 1;
+        if self.shared_types > MAX_SHARED_TYPES {
+            return Err(ReadError::Custom(format!(
+                "it holds more than the {MAX_SHARED_TYPES} shared types appf accepts"
+            )));
+        }
         self.inner.read_type_ref()
     }
 
@@ -157,10 +171,17 @@ impl Decoder for GuardedDecoder<'_> {
 }
 
 pub(crate) fn on_decode_thread<T: Send>(work: impl FnOnce() -> Result<T> + Send) -> Result<T> {
+    on_thread_with_stack(DECODE_STACK_BYTES, work)
+}
+
+fn on_thread_with_stack<T: Send>(
+    stack_bytes: usize,
+    work: impl FnOnce() -> Result<T> + Send,
+) -> Result<T> {
     std::thread::scope(|scope| {
         let handle = std::thread::Builder::new()
             .name("collab-decode".into())
-            .stack_size(DECODE_STACK_BYTES)
+            .stack_size(stack_bytes)
             .spawn_scoped(scope, work)
             .map_err(|e| {
                 Error::Other(format!(
@@ -175,6 +196,24 @@ pub(crate) fn on_decode_thread<T: Send>(work: impl FnOnce() -> Result<T> + Send)
     })
 }
 
+fn decode_update(doc_state: &[u8], whose: &str) -> Result<(Update, usize)> {
+    let mut decoder = GuardedDecoder {
+        inner: DecoderV1::from(doc_state),
+        shared_types: 0,
+    };
+    let update = Update::decode(&mut decoder)
+        .map_err(|e| Error::Other(format!("invalid yjs update{whose}: {e}")))?;
+    Ok((update, decoder.shared_types))
+}
+
+fn apply_to_new_doc(update: Update, whose: &str) -> Result<Doc> {
+    let doc = Doc::new();
+    doc.transact_mut()
+        .apply_update(update)
+        .map_err(|e| Error::Other(format!("failed to apply yjs update{whose}: {e}")))?;
+    Ok(doc)
+}
+
 pub(crate) fn doc_from_state(doc_state: &[u8], whose: &str) -> Result<Doc> {
     if doc_state.len() > MAX_DOC_STATE_BYTES {
         return Err(Error::Other(format!(
@@ -182,16 +221,16 @@ pub(crate) fn doc_from_state(doc_state: &[u8], whose: &str) -> Result<Doc> {
             doc_state.len()
         )));
     }
-    let mut decoder = GuardedDecoder {
-        inner: DecoderV1::from(doc_state),
-    };
-    let update = Update::decode(&mut decoder)
-        .map_err(|e| Error::Other(format!("invalid yjs update{whose}: {e}")))?;
-    let doc = Doc::new();
-    doc.transact_mut()
-        .apply_update(update)
-        .map_err(|e| Error::Other(format!("failed to apply yjs update{whose}: {e}")))?;
-    Ok(doc)
+    let (update, shared_types) = decode_update(doc_state, whose)?;
+    let stack_bytes = shared_types * STACK_BYTES_PER_SHARED_TYPE;
+    if stack_bytes <= DECODE_STACK_BYTES {
+        return apply_to_new_doc(update, whose);
+    }
+    drop(update);
+    on_thread_with_stack(stack_bytes, || {
+        let (update, _) = decode_update(doc_state, whose)?;
+        apply_to_new_doc(update, whose)
+    })
 }
 
 pub(crate) fn plain_string(out: Out) -> String {
@@ -200,6 +239,51 @@ pub(crate) fn plain_string(out: Out) -> String {
         Out::Any(any) => any.to_string(),
         _ => String::new(),
     }
+}
+
+pub fn is_shared_type(out: &Out) -> bool {
+    !matches!(out, Out::Any(_))
+}
+
+fn branch_of(shared: &impl AsRef<Branch>) -> BranchPtr {
+    BranchPtr::from(shared.as_ref())
+}
+
+pub fn holds_shared_type(out: &Out, txn: &impl ReadTxn) -> bool {
+    let (branch, listed) = match out {
+        Out::Any(_) => return false,
+        Out::YMap(map) => {
+            let branch = branch_of(map);
+            let listed = ArrayRef::from(branch)
+                .iter(txn)
+                .any(|item| is_shared_type(&item));
+            (branch, listed)
+        }
+        Out::YArray(array) => (
+            branch_of(array),
+            array.iter(txn).any(|item| is_shared_type(&item)),
+        ),
+        Out::YText(text) => (
+            branch_of(text),
+            text.diff(txn, YChange::identity)
+                .iter()
+                .any(|piece| is_shared_type(&piece.insert)),
+        ),
+        _ => return true,
+    };
+    listed
+        || MapRef::from(branch)
+            .iter(txn)
+            .any(|(_, value)| is_shared_type(&value))
+}
+
+pub fn refuse_nested_value(out: &Out, txn: &impl ReadTxn, what: &str) -> Result<()> {
+    if holds_shared_type(out, txn) {
+        return Err(Error::Validation(format!(
+            "{what} holds a nested value where a plain one belongs, and appf does not delete or overwrite such a value (no changes were written)."
+        )));
+    }
+    Ok(())
 }
 
 pub fn decode_document(encoded_collab: &[u8]) -> Result<Document> {
