@@ -2,6 +2,15 @@ use std::fs::File;
 use std::io::Read as _;
 use std::path::Path;
 
+pub const CHECKS_HARD_LINKS: bool = cfg!(unix);
+
+pub fn missing_hard_link_check_warning(checked: bool) -> Option<&'static str> {
+    (!checked).then_some(
+        "this system has no check for files with a second name (hard link); import only a \
+         folder whose files are your own",
+    )
+}
+
 #[derive(Debug)]
 pub enum Refused {
     Unreadable(std::io::Error),

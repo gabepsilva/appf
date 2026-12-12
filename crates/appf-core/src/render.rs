@@ -6,6 +6,7 @@ use serde_json::Value;
 use crate::collab::{BlockEntry, Document};
 use crate::delta::DeltaOp;
 use crate::losses::Losses;
+use crate::markdown::parse_rich_text;
 
 fn escape_inline(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -460,17 +461,195 @@ fn segments_of(delta: &[DeltaOp], names: Option<&Names>) -> Vec<Segment> {
     segments
 }
 
-fn render_delta(delta: &[DeltaOp], names: Option<&Names>) -> String {
+fn write_segments(segments: &[Segment]) -> String {
     let mut writer = InlineWriter {
         out: String::new(),
         at_start: true,
     };
-    writer.run(&segments_of(delta, names), 0);
+    writer.run(segments, 0);
     writer.out
 }
 
 pub fn delta_to_markdown(delta: &[DeltaOp]) -> String {
-    render_delta(delta, None)
+    write_segments(&segments_of(delta, None))
+}
+
+fn parsed_segments(markdown: &str) -> Vec<Segment> {
+    segments_of(&parse_rich_text(markdown), None)
+}
+
+fn expected_segments(segments: &[Segment]) -> Vec<Segment> {
+    let mut expected = Vec::with_capacity(segments.len());
+    for segment in segments {
+        let href = segment.href.as_deref().map(link_target);
+        if !segment.literal {
+            expected.push(Segment { href, ..segment.clone() });
+            continue;
+        }
+        expected.extend(parsed_segments(&segment.text).into_iter().map(|part| Segment {
+            href: part.href.or_else(|| href.clone()),
+            strike: part.strike || segment.strike,
+            underline: part.underline || segment.underline,
+            bold: part.bold || segment.bold,
+            italic: part.italic || segment.italic,
+            ..part
+        }));
+    }
+    expected
+}
+
+#[derive(PartialEq)]
+struct Glyph {
+    ch: char,
+    link: usize,
+    code: bool,
+    marks: [bool; 4],
+}
+
+fn link_numbers<'s>(segments: &'s [Segment], known: &mut HashMap<&'s str, usize>) -> Vec<usize> {
+    segments
+        .iter()
+        .map(|segment| match segment.href.as_deref() {
+            None => 0,
+            Some(href) => {
+                let next = known.len() + 1;
+                *known.entry(href).or_insert(next)
+            }
+        })
+        .collect()
+}
+
+fn glyphs<'s>(segments: &'s [Segment], links: &'s [usize]) -> impl Iterator<Item = Glyph> + 's {
+    segments.iter().zip(links).flat_map(|(segment, link)| {
+        let visible_marks = [segment.strike, segment.underline, segment.bold, segment.italic];
+        segment.text.chars().filter(|ch| *ch != '\r').map(move |ch| Glyph {
+            ch: if ch == '\t' { ' ' } else { ch },
+            link: *link,
+            code: segment.code,
+            marks: if ch.is_whitespace() { [false; 4] } else { visible_marks },
+        })
+    })
+}
+
+fn style_comes_back(segments: &[Segment], markdown: &str) -> bool {
+    let expected = expected_segments(segments);
+    let parsed = parsed_segments(markdown);
+    let mut known = HashMap::new();
+    let expected_links = link_numbers(&expected, &mut known);
+    let parsed_links = link_numbers(&parsed, &mut known);
+    glyphs(&expected, &expected_links).eq(glyphs(&parsed, &parsed_links))
+}
+
+fn attribute<'d>(op: &'d DeltaOp, key: &str) -> Option<&'d Value> {
+    op.attributes.as_ref()?.get(key).filter(|value| py_truthy(value))
+}
+
+fn runs<'d, K: PartialEq + Copy>(
+    delta: &'d [DeltaOp],
+    key_of: impl Fn(&'d DeltaOp) -> Option<K>,
+) -> Vec<K> {
+    let mut found = Vec::new();
+    let mut last = None;
+    for op in delta {
+        let key = key_of(op);
+        if key != last {
+            found.extend(key);
+        }
+        last = key;
+    }
+    found
+}
+
+fn colour_of<'d>(op: &'d DeltaOp, keys: [&str; 2]) -> Option<&'d Value> {
+    keys.into_iter()
+        .filter_map(|key| attribute(op, key))
+        .find(|value| is_colour(value))
+}
+
+fn mention_kind(mention: &Value) -> &'static str {
+    match mention_str(mention, "type") {
+        "page" | "childPage" => "page mention",
+        "reminder" => "reminder",
+        "date" if !mention_str(mention, "reminder_id").is_empty() => "reminder",
+        "date" => "date mention",
+        "person" => "person mention",
+        "externalLink" => "external link mention",
+        _ => "mention",
+    }
+}
+
+const KNOWN_ATTRIBUTES: [&str; 18] = [
+    "bold",
+    "italic",
+    "underline",
+    "strikethrough",
+    "code",
+    "href",
+    "mention",
+    "formula",
+    "reference",
+    "af_text_color",
+    "font_color",
+    "af_background_color",
+    "bg_color",
+    "font_family",
+    "font_size",
+    "comment-ids",
+    "autoComplete",
+    "transparent",
+];
+
+fn unknown_attribute(op: &DeltaOp) -> Option<&str> {
+    op.attributes
+        .as_ref()?
+        .iter()
+        .find(|(key, value)| py_truthy(value) && !KNOWN_ATTRIBUTES.contains(&key.as_str()))
+        .map(|(key, _)| key.as_str())
+}
+
+fn record_inline_losses(losses: &mut Losses, delta: &[DeltaOp]) {
+    record_inline_objects(losses, delta);
+    record_unwritten_styles(losses, delta);
+}
+
+pub fn inline_objects(delta: &[DeltaOp]) -> Losses {
+    let mut found = Losses::default();
+    record_inline_objects(&mut found, delta);
+    found
+}
+
+fn record_inline_objects(losses: &mut Losses, delta: &[DeltaOp]) {
+    let mention = |op| attribute(op, "mention").filter(|mention| mention.is_object());
+    for mention in runs(delta, mention) {
+        losses.record(mention_kind(mention));
+    }
+    let plain = |op| mention(op).is_none();
+    for _ in runs(delta, |op| attribute(op, "formula").filter(|_| plain(op))) {
+        losses.record("formula in text");
+    }
+    for _ in runs(delta, |op| attribute(op, "reference")) {
+        losses.record("block reference");
+    }
+}
+
+fn record_unwritten_styles(losses: &mut Losses, delta: &[DeltaOp]) {
+    let colours = |op| {
+        let text = colour_of(op, ["af_text_color", "font_color"]);
+        let background = colour_of(op, ["af_background_color", "bg_color"]);
+        (text.is_some() || background.is_some()).then_some((text, background))
+    };
+    for _ in runs(delta, colours) {
+        losses.record("colour");
+    }
+    for _ in runs(delta, |op| attribute(op, "font_family")) {
+        losses.record("font");
+    }
+    for _ in runs(delta, |op| attribute(op, "font_size")) {
+        losses.record("text size");
+    }
+    for _ in runs(delta, unknown_attribute) {
+        losses.record("other text style");
+    }
 }
 
 fn py_truthy(v: &Value) -> bool {
@@ -507,7 +686,7 @@ fn data_index(data: &Value, key: &str) -> Option<u64> {
 }
 
 pub fn document_to_markdown(document: &Document, title: Option<&str>) -> String {
-    render_document(document, title, None)
+    render_document(document, title, None).markdown
 }
 
 pub fn document_to_markdown_with_names(
@@ -515,7 +694,7 @@ pub fn document_to_markdown_with_names(
     title: Option<&str>,
     names: &HashMap<String, String>,
 ) -> String {
-    render_document(document, title, Some(names))
+    render_document(document, title, Some(names)).markdown
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -529,21 +708,12 @@ pub fn render_with_losses(
     title: Option<&str>,
     names: &HashMap<String, String>,
 ) -> Rendered {
-    let mut losses = Losses::default();
-    for block in document.blocks.values() {
-        if block.ty == "callout" {
-            losses.record("callout");
-        }
-    }
-    Rendered {
-        markdown: render_document(document, title, Some(names)),
-        losses,
-    }
+    render_document(document, title, Some(names))
 }
 
 pub fn names_other_views(document: &Document) -> bool {
     let is_view_block = |ty: &str| {
-        matches!(ty, "sub_page" | "linked_page") || database_label(ty).is_some()
+        matches!(ty, "sub_page" | "linked_page") || is_database_block(ty)
     };
     let mentions_a_page = |op: &DeltaOp| {
         op.attributes
@@ -561,13 +731,15 @@ pub fn names_other_views(document: &Document) -> bool {
     }) || document.text_map.values().flatten().any(mentions_a_page)
 }
 
-fn render_document(document: &Document, title: Option<&str>, names: Option<&Names>) -> String {
+fn render_document(document: &Document, title: Option<&str>, names: Option<&Names>) -> Rendered {
     let mut renderer = Renderer {
         document,
         names,
         lines: Vec::new(),
         last_blank: false,
         seen: HashSet::from([document.page_id.as_str()]),
+        losses: Losses::default(),
+        comments: HashSet::new(),
     };
     if let Some(title) = title.filter(|t| !t.is_empty()) {
         renderer.line("", &format!("# {title}"));
@@ -580,14 +752,17 @@ fn render_document(document: &Document, title: Option<&str>, names: Option<&Name
         .and_then(|b| document.children_map.get(b.children.as_str()))
         .map(Vec::as_slice)
         .unwrap_or(&[]);
-    renderer.render(root_children, "", 0, false);
+    renderer.render(root_children, "", 0, false, None);
 
     while matches!(renderer.lines.last(), Some(line) if line.is_empty()) {
         renderer.lines.pop();
     }
-    let mut out = renderer.lines.join("\n");
-    out.push('\n');
-    out
+    let mut markdown = renderer.lines.join("\n");
+    markdown.push('\n');
+    Rendered {
+        markdown,
+        losses: renderer.losses,
+    }
 }
 
 const MAX_NESTING: usize = 256;
@@ -598,6 +773,10 @@ fn marked(marker: &str, text: &str) -> String {
     } else {
         format!("{marker} {text}")
     }
+}
+
+pub fn is_database_block(ty: &str) -> bool {
+    database_label(ty).is_some()
 }
 
 fn database_label(ty: &str) -> Option<&'static str> {
@@ -613,6 +792,173 @@ fn database_label(ty: &str) -> Option<&'static str> {
         "dashboard" => "Dashboard database",
         _ => return None,
     })
+}
+
+const IN_QUOTE: &str = "block inside a quote or callout";
+const IN_CELL: &str = "block inside a table cell";
+const INDENTED: &str = "indented block";
+
+fn lost_kind(ty: &str) -> Option<&'static str> {
+    Some(match ty {
+        "page" | "paragraph" | "heading" | "bulleted_list" | "numbered_list" | "todo_list"
+        | "quote" | "code" | "divider" | "image" | "math_equation" | "simple_table" | "table"
+        | "simple_column" => return None,
+        "toggle_list" => "toggle",
+        "callout" => "callout",
+        "simple_columns" => "column layout",
+        "video" => "video",
+        "audio" => "audio clip",
+        "file" => "file attachment",
+        "pdf" => "PDF",
+        "google_drive" => "Google Drive file",
+        "link_preview" => "link preview",
+        "multi_image" => "photo gallery",
+        "outline" => "table of contents",
+        "sub_page" => "sub-page link",
+        "linked_page" => "page link",
+        _ if is_database_block(ty) => "embedded database",
+        _ => "unsupported block",
+    })
+}
+
+fn place_of_children(ty: &str, place: Option<&'static str>) -> Option<&'static str> {
+    match (place, ty) {
+        (Some(IN_QUOTE | IN_CELL), _) => place,
+        (_, "quote" | "callout") => Some(IN_QUOTE),
+        (_, "paragraph" | "heading" | "code" | "divider" | "image" | "math_equation") => {
+            Some(INDENTED)
+        }
+        _ => None,
+    }
+}
+
+fn is_colour(value: &Value) -> bool {
+    let Value::String(colour) = value else {
+        return false;
+    };
+    let colour = colour.trim();
+    let see_through = colour.eq_ignore_ascii_case("transparent")
+        || (colour.len() == 10 && colour.starts_with("0x00"));
+    !colour.is_empty() && !see_through
+}
+
+fn any_entry(data: &Value, keys: &[&str], hit: impl Fn(&Value) -> bool) -> bool {
+    keys.iter()
+        .filter_map(|key| data.get(key).and_then(Value::as_object))
+        .flat_map(|entries| entries.values())
+        .any(hit)
+}
+
+fn has_block_colour(data: &Value) -> bool {
+    [
+        "bgColor",
+        "font_color",
+        "textColor",
+        "rowBackgroundColor",
+        "colBackgroundColor",
+    ]
+    .into_iter()
+    .filter_map(|key| data.get(key))
+    .any(is_colour)
+        || any_entry(
+            data,
+            &[
+                "row_colors",
+                "column_colors",
+                "row_text_colors",
+                "column_text_colors",
+            ],
+            is_colour,
+        )
+}
+
+fn set_away_from(default: &str, value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|chosen| !chosen.is_empty() && !chosen.eq_ignore_ascii_case(default))
+}
+
+fn has_text_alignment(ty: &str, data: &Value) -> bool {
+    match ty {
+        "simple_table" => any_entry(data, &["row_aligns", "column_aligns"], |align| {
+            set_away_from("left", align)
+        }),
+        "paragraph" | "heading" | "bulleted_list" | "numbered_list" | "todo_list"
+        | "toggle_list" | "quote" | "callout" => data
+            .get("align")
+            .is_some_and(|align| set_away_from("left", align)),
+        _ => false,
+    }
+}
+
+fn has_text_direction(data: &Value) -> bool {
+    data.get("textDirection")
+        .is_some_and(|direction| set_away_from("ltr", direction))
+}
+
+fn has_text(data: &Value, key: &str) -> bool {
+    !data_str(data, key).trim().is_empty()
+}
+
+fn has_own_width(width: &Value) -> bool {
+    const WIDTHS_WITHOUT_A_CHOICE: [f64; 2] = [150.0, 160.0];
+    width
+        .as_f64()
+        .is_some_and(|width| !WIDTHS_WITHOUT_A_CHOICE.contains(&width))
+}
+
+fn table_losses(ty: &str, data: &Value) -> Vec<&'static str> {
+    let enabled = |key: &str| data.get(key).is_some_and(py_truthy);
+    let mut lost = Vec::new();
+    if ty == "table" || !enabled("enable_header_row") {
+        lost.push("table without a header row");
+    }
+    if enabled("enable_header_column") {
+        lost.push("table with a header column");
+    }
+    if any_entry(data, &["column_widths"], has_own_width) {
+        lost.push("table with its own column widths");
+    }
+    if any_entry(data, &["row_bold_attributes", "column_bold_attributes"], py_truthy) {
+        lost.push("table with bold rows or columns");
+    }
+    lost
+}
+
+fn image_losses(data: &Value) -> Vec<&'static str> {
+    if !has_text(data, "url") {
+        return vec!["image without an address"];
+    }
+    if data_str(data, "caption").contains(']') {
+        return vec!["image with a bracket in its caption"];
+    }
+    let sized = |key: &str| data.get(key).and_then(Value::as_f64).is_some_and(|size| size > 0.0);
+    let mut lost = Vec::new();
+    if sized("width") || sized("height") {
+        lost.push("image size");
+    }
+    if data.get("align").is_some_and(|align| set_away_from("center", align)) {
+        lost.push("image alignment");
+    }
+    if has_text(data, "link") {
+        lost.push("image link");
+    }
+    lost
+}
+
+fn block_losses(ty: &str, data: &Value) -> Vec<&'static str> {
+    match ty {
+        "simple_table" | "table" => table_losses(ty, data),
+        "image" => image_losses(data),
+        _ => Vec::new(),
+    }
+}
+
+fn drops_caption(ty: &str) -> bool {
+    matches!(
+        ty,
+        "code" | "video" | "file" | "audio" | "pdf" | "google_drive" | "link_preview"
+    )
 }
 
 fn table_lines(rows: &[Vec<String>]) -> Vec<String> {
@@ -650,6 +996,15 @@ struct Renderer<'a> {
     lines: Vec<String>,
     last_blank: bool,
     seen: HashSet<&'a str>,
+    losses: Losses,
+    comments: HashSet<String>,
+}
+
+struct Shown<'a> {
+    lines: Vec<String>,
+    later: Vec<&'a String>,
+    lost: Option<&'static str>,
+    coloured_cells: bool,
 }
 
 impl<'a> Renderer<'a> {
@@ -675,8 +1030,29 @@ impl<'a> Renderer<'a> {
         Cow::Borrowed(&[])
     }
 
-    fn block_text(&self, block: &'a BlockEntry) -> String {
-        render_delta(&self.block_delta(block), self.names)
+    fn record_text_losses(&mut self, delta: &[DeltaOp], style_is_lost: bool) {
+        record_inline_losses(&mut self.losses, delta);
+        if style_is_lost {
+            self.losses.record("text style");
+        }
+        let ids = delta
+            .iter()
+            .filter_map(|op| attribute(op, "comment-ids")?.as_array())
+            .flatten()
+            .filter_map(Value::as_str);
+        for id in ids {
+            if self.comments.insert(id.to_string()) {
+                self.losses.record("comment on text");
+            }
+        }
+    }
+
+    fn block_text(&mut self, block: &'a BlockEntry) -> String {
+        let delta = self.block_delta(block);
+        let segments = segments_of(&delta, self.names);
+        let text = write_segments(&segments);
+        self.record_text_losses(&delta, !style_comes_back(&segments, &text));
+        text
     }
 
     fn block_plain(&self, block: &'a BlockEntry) -> String {
@@ -684,6 +1060,40 @@ impl<'a> Renderer<'a> {
             .iter()
             .map(|op| op.insert.as_str())
             .collect()
+    }
+
+    fn code_text(&mut self, block: &'a BlockEntry) -> String {
+        const STYLES: [&str; 6] = ["bold", "italic", "underline", "strikethrough", "code", "href"];
+        let delta = self.block_delta(block);
+        let styled = |op: &DeltaOp| {
+            !op.insert.trim().is_empty() && STYLES.iter().any(|key| attribute(op, key).is_some())
+        };
+        self.record_text_losses(&delta, delta.iter().any(styled));
+        self.block_plain(block)
+    }
+
+    fn record_block(&mut self, block: &BlockEntry, lost: Option<&'static str>, coloured: bool) {
+        let (ty, data) = (block.ty.as_str(), &block.data);
+        match lost {
+            Some(kind) => self.losses.record(kind),
+            None => {
+                for kind in block_losses(ty, data) {
+                    self.losses.record(kind);
+                }
+            }
+        }
+        if coloured || has_block_colour(data) {
+            self.losses.record("colour");
+        }
+        if has_text_alignment(ty, data) {
+            self.losses.record("text alignment");
+        }
+        if has_text_direction(data) {
+            self.losses.record("text direction");
+        }
+        if drops_caption(ty) && has_text(data, "caption") {
+            self.losses.record("caption");
+        }
     }
 
     fn blank(&mut self, prefix: &str) {
@@ -707,8 +1117,306 @@ impl<'a> Renderer<'a> {
         link(known_name(self.names, id).unwrap_or(fallback), id)
     }
 
-    fn render(&mut self, block_ids: &'a [String], prefix: &str, depth: usize, in_list_item: bool) {
+    fn own_lines(&mut self, block: &'a BlockEntry, number: u64) -> Vec<String> {
+        let ty = block.ty.as_str();
+        let data = &block.data;
+        let mut out: Vec<String> = Vec::new();
+        match ty {
+            "page" | "simple_columns" | "simple_column" => {}
+            "heading" => {
+                let level = heading_level(data);
+                out.push(marked(&"#".repeat(level), &self.block_text(block)));
+            }
+            "bulleted_list" => out.push(marked("-", &self.block_text(block))),
+            "numbered_list" => {
+                out.push(marked(&format!("{number}."), &self.block_text(block)));
+            }
+            "todo_list" => {
+                let mark = if data.get("checked").is_some_and(py_truthy) {
+                    "- [x]"
+                } else {
+                    "- [ ]"
+                };
+                out.push(marked(mark, &self.block_text(block)));
+            }
+            "toggle_list" => {
+                let text = self.block_text(block);
+                if data.get("level").is_some_and(py_truthy) {
+                    out.push(marked(&"#".repeat(heading_level(data)), &text));
+                } else if !text.is_empty() {
+                    out.push(text);
+                }
+            }
+            "quote" => out.push(marked(">", &self.block_text(block))),
+            "callout" => {
+                let icon = data_str(data, "icon");
+                let icon = one_line(icon.trim());
+                let shown = !icon.is_empty()
+                    && !icon.starts_with('{')
+                    && data_str(data, "icon_type") != "icon";
+                let text = self.block_text(block);
+                let body = match (shown, text.is_empty()) {
+                    (true, true) => icon,
+                    (true, false) => format!("{icon} {text}"),
+                    (false, _) => text,
+                };
+                out.push(marked(">", &body));
+            }
+            "code" => {
+                let language: String = data_str(data, "language")
+                    .chars()
+                    .filter(|ch| !ch.is_control() && *ch != '`')
+                    .collect();
+                let language = match language.trim() {
+                    "text" => "",
+                    other => other,
+                };
+                let body = self.code_text(block);
+                let longest = body
+                    .split('\n')
+                    .map(|line| line.trim_start().bytes().take_while(|b| *b == b'`').count())
+                    .max()
+                    .unwrap_or(0);
+                let fence = "`".repeat(longest.max(2) + 1);
+                out.push(format!("{fence}{language}"));
+                out.extend(body.split('\n').map(|line| line.replace('\r', "")));
+                out.push(fence);
+            }
+            "divider" => out.push("***".to_string()),
+            "image" => {
+                let url = data_str(data, "url");
+                let caption = one_line(&data_str(data, "caption"));
+                if url.trim().is_empty() {
+                    out.push(comment("image", "no address"));
+                } else {
+                    out.push(format!("![{caption}]({})", link_target(&url)));
+                }
+            }
+            "multi_image" => {
+                let urls: Vec<String> = data
+                    .get("images")
+                    .and_then(Value::as_array)
+                    .map(|images| {
+                        images
+                            .iter()
+                            .map(|image| data_str(image, "url"))
+                            .filter(|url| !url.trim().is_empty())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if urls.is_empty() {
+                    out.push(comment("multi_image", "no images"));
+                }
+                out.extend(urls.iter().map(|url| format!("![]({})", link_target(url))));
+            }
+            "video" | "file" | "audio" | "pdf" | "google_drive" => {
+                let url = data_str(data, "url");
+                let name = data_str(data, "name");
+                let label = if name.trim().is_empty() { ty } else { name.as_str() };
+                if url.trim().is_empty() {
+                    let note = if name.trim().is_empty() {
+                        "no address".to_string()
+                    } else {
+                        format!("{name}, no address")
+                    };
+                    out.push(comment(ty, &note));
+                } else {
+                    out.push(link(label, &url));
+                }
+            }
+            "link_preview" => {
+                let url = data_str(data, "url");
+                let name = data_str(data, "link_name");
+                let label = if name.trim().is_empty() { url.as_str() } else { name.as_str() };
+                if url.trim().is_empty() {
+                    out.push(comment("link_preview", "no address"));
+                } else {
+                    out.push(link(label, &url));
+                }
+            }
+            "outline" => out.push(comment("outline", "table of contents of this page")),
+            "sub_page" | "linked_page" => {
+                let id = data_str(data, "view_id");
+                let fallback = if ty == "sub_page" { "Sub-page" } else { "Linked page" };
+                if id.trim().is_empty() {
+                    out.push(comment(ty, "no page id"));
+                } else {
+                    out.push(self.named_link(&id, fallback));
+                }
+            }
+            "math_equation" => {
+                let formula = match data.get("formula").filter(|v| py_truthy(v)) {
+                    Some(f) => json_to_display(f),
+                    None => self.block_plain(block),
+                };
+                out.push("$$".to_string());
+                let formula = formula.trim();
+                if !formula.is_empty() {
+                    out.extend(formula.split('\n').map(|line| line.replace('\r', "")));
+                }
+                out.push("$$".to_string());
+            }
+            _ => {
+                let label = database_label(ty);
+                let text = match label {
+                    Some(_) => String::new(),
+                    None => self.block_text(block),
+                };
+                let url = data_str(data, "url");
+                if let Some(label) = label {
+                    let id = ["view_id", "database_id", "parent_id"]
+                        .into_iter()
+                        .map(|key| data_str(data, key))
+                        .chain(
+                            data.get("view_ids")
+                                .and_then(Value::as_array)
+                                .and_then(|ids| ids.first())
+                                .map(json_to_display),
+                        )
+                        .find(|id| !id.trim().is_empty());
+                    match id {
+                        Some(id) => out.push(self.named_link(&id, label)),
+                        None => out.push(comment(ty, "no view id")),
+                    }
+                } else if !text.is_empty() {
+                    out.push(text);
+                } else if ty != "paragraph"
+                    && data.get("url").is_some_and(Value::is_string)
+                    && !url.trim().is_empty()
+                {
+                    let name = data_str(data, "name");
+                    let label = if name.trim().is_empty() { ty } else { name.as_str() };
+                    out.push(link(label, &url));
+                } else if ty != "paragraph" {
+                    out.push(unsupported(ty));
+                }
+            }
+        }
+        out
+    }
+
+    fn simple_table(&mut self, block: &'a BlockEntry, depth: usize) -> Shown<'a> {
+        let mut later: Vec<&'a String> = Vec::new();
+        let mut lost = None;
+        let mut coloured_cells = false;
+        let mut rows: Vec<Vec<String>> = Vec::new();
+        for row_id in self.children_of(block) {
+            let row = self.document.blocks.get(row_id);
+            let Some(row) = row.filter(|row| row.ty == "simple_table_row") else {
+                later.push(row_id);
+                continue;
+            };
+            if !self.seen.insert(row_id.as_str()) {
+                continue;
+            }
+            coloured_cells |= has_block_colour(&row.data);
+            let mut cells: Vec<String> = Vec::new();
+            for cell_id in self.children_of(row) {
+                let Some(cell) = self.document.blocks.get(cell_id) else {
+                    continue;
+                };
+                if self.seen.insert(cell_id.as_str()) {
+                    coloured_cells |= has_block_colour(&cell.data);
+                    cells.push(self.cell_markdown(cell, depth + 3));
+                }
+            }
+            rows.push(cells);
+        }
+        let mut out = table_lines(&rows);
+        if out.is_empty() {
+            out.push(comment("simple_table", "empty"));
+            lost = Some("empty table");
+        }
+        Shown {
+            lines: out,
+            later,
+            lost,
+            coloured_cells,
+        }
+    }
+
+    fn old_table(&mut self, block: &'a BlockEntry, depth: usize) -> Shown<'a> {
+        let mut later: Vec<&'a String> = Vec::new();
+        let mut lost = None;
+        let mut coloured_cells = false;
+        let mut cells: BTreeMap<(u64, u64), String> = BTreeMap::new();
+        let mut unplaced = 0u64;
+        for cell_id in self.children_of(block) {
+            let cell = self.document.blocks.get(cell_id);
+            let Some(cell) = cell.filter(|cell| cell.ty == "table/cell") else {
+                later.push(cell_id);
+                continue;
+            };
+            if !self.seen.insert(cell_id.as_str()) {
+                continue;
+            }
+            coloured_cells |= has_block_colour(&cell.data);
+            let text = self.cell_markdown(cell, depth + 2);
+            let row = data_index(&cell.data, "rowPosition");
+            let col = data_index(&cell.data, "colPosition");
+            let place = match (row, col) {
+                (Some(row), Some(col)) if !cells.contains_key(&(row, col)) => {
+                    (row, col)
+                }
+                _ => {
+                    unplaced += 1;
+                    (u64::MAX, unplaced)
+                }
+            };
+            cells.insert(place, text);
+        }
+        let columns: BTreeSet<u64> = cells.keys().map(|(_, col)| *col).collect();
+        let row_count = cells.keys().map(|(row, _)| *row).collect::<BTreeSet<_>>().len();
+        let aligned = fits_a_grid(row_count, columns.len(), cells.len());
+        let column_at: HashMap<u64, usize> = columns
+            .iter()
+            .enumerate()
+            .map(|(at, col)| (*col, at))
+            .collect();
+        let mut rows: Vec<Vec<String>> = Vec::new();
+        let mut current: Option<u64> = None;
+        for ((row, col), text) in cells {
+            if current != Some(row) {
+                current = Some(row);
+                rows.push(if aligned {
+                    vec![String::new(); columns.len()]
+                } else {
+                    Vec::new()
+                });
+            }
+            let Some(cells) = rows.last_mut() else {
+                continue;
+            };
+            match column_at.get(&col).and_then(|at| cells.get_mut(*at)) {
+                Some(slot) if aligned => *slot = text,
+                _ => cells.push(text),
+            }
+        }
+        let mut out = table_lines(&rows);
+        if out.is_empty() {
+            out.push(unsupported(&block.ty));
+            lost = Some("empty table");
+        }
+        Shown {
+            lines: out,
+            later,
+            lost,
+            coloured_cells,
+        }
+    }
+
+    fn render(
+        &mut self,
+        block_ids: &'a [String],
+        prefix: &str,
+        depth: usize,
+        in_list_item: bool,
+        place: Option<&'static str>,
+    ) {
         if depth > MAX_NESTING {
+            if !block_ids.is_empty() {
+                self.losses.record("part nested too deep");
+            }
             self.blank(prefix);
             self.line(prefix, "<!-- nesting too deep -->");
             return;
@@ -727,6 +1435,7 @@ impl<'a> Renderer<'a> {
             let is_list = matches!(ty, "bulleted_list" | "numbered_list" | "todo_list");
             let tight = (in_list_item && i == 0) || (is_list && previous == Some(ty));
             previous = Some(ty);
+            let starts_numbering = ty == "numbered_list" && number == 0;
             number = match ty {
                 "numbered_list" if number == 0 => {
                     data_index(data, "number").filter(|n| *n > 0).unwrap_or(1)
@@ -735,294 +1444,50 @@ impl<'a> Renderer<'a> {
                 _ => 0,
             };
 
-            let mut out: Vec<String> = Vec::new();
-            let mut later: Vec<&'a String> = Vec::new();
-            let mut child_prefix: Option<String> = None;
-            let mut children_done = false;
+            let shown = match ty {
+                "simple_table" => self.simple_table(block, depth),
+                "table" => self.old_table(block, depth),
+                _ => Shown {
+                    lines: self.own_lines(block, number),
+                    later: Vec::new(),
+                    lost: lost_kind(ty),
+                    coloured_cells: false,
+                },
+            };
 
-            match ty {
-                "page" | "simple_columns" | "simple_column" => {}
-                "heading" => {
-                    let level = heading_level(data);
-                    out.push(marked(&"#".repeat(level), &self.block_text(block)));
-                }
-                "bulleted_list" => out.push(marked("-", &self.block_text(block))),
-                "numbered_list" => {
-                    out.push(marked(&format!("{number}."), &self.block_text(block)));
-                }
-                "todo_list" => {
-                    let mark = if data.get("checked").is_some_and(py_truthy) {
-                        "- [x]"
-                    } else {
-                        "- [ ]"
-                    };
-                    out.push(marked(mark, &self.block_text(block)));
-                }
-                "toggle_list" => {
-                    let text = self.block_text(block);
-                    if data.get("level").is_some_and(py_truthy) {
-                        out.push(marked(&"#".repeat(heading_level(data)), &text));
-                    } else if !text.is_empty() {
-                        out.push(text);
-                    }
-                }
-                "quote" => {
-                    out.push(marked(">", &self.block_text(block)));
-                    child_prefix = Some(format!("{prefix}> "));
-                }
-                "callout" => {
-                    let icon = data_str(data, "icon");
-                    let icon = one_line(icon.trim());
-                    let shown = !icon.is_empty()
-                        && !icon.starts_with('{')
-                        && data_str(data, "icon_type") != "icon";
-                    let text = self.block_text(block);
-                    let body = match (shown, text.is_empty()) {
-                        (true, true) => icon,
-                        (true, false) => format!("{icon} {text}"),
-                        (false, _) => text,
-                    };
-                    out.push(marked(">", &body));
-                    child_prefix = Some(format!("{prefix}> "));
-                }
-                "code" => {
-                    let language: String = data_str(data, "language")
-                        .chars()
-                        .filter(|ch| !ch.is_control() && *ch != '`')
-                        .collect();
-                    let language = match language.trim() {
-                        "text" => "",
-                        other => other,
-                    };
-                    let body = self.block_plain(block);
-                    let longest = body
-                        .split('\n')
-                        .map(|line| line.trim_start().bytes().take_while(|b| *b == b'`').count())
-                        .max()
-                        .unwrap_or(0);
-                    let fence = "`".repeat(longest.max(2) + 1);
-                    out.push(format!("{fence}{language}"));
-                    out.extend(body.split('\n').map(|line| line.replace('\r', "")));
-                    out.push(fence);
-                }
-                "divider" => out.push("***".to_string()),
-                "image" => {
-                    let url = data_str(data, "url");
-                    let caption = one_line(&data_str(data, "caption"));
-                    if url.trim().is_empty() {
-                        out.push(comment("image", "no address"));
-                    } else {
-                        out.push(format!("![{caption}]({})", link_target(&url)));
-                    }
-                }
-                "multi_image" => {
-                    let urls: Vec<String> = data
-                        .get("images")
-                        .and_then(Value::as_array)
-                        .map(|images| {
-                            images
-                                .iter()
-                                .map(|image| data_str(image, "url"))
-                                .filter(|url| !url.trim().is_empty())
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    if urls.is_empty() {
-                        out.push(comment("multi_image", "no images"));
-                    }
-                    out.extend(urls.iter().map(|url| format!("![]({})", link_target(url))));
-                }
-                "video" | "file" | "audio" | "pdf" | "google_drive" => {
-                    let url = data_str(data, "url");
-                    let name = data_str(data, "name");
-                    let label = if name.trim().is_empty() { ty } else { name.as_str() };
-                    if url.trim().is_empty() {
-                        let note = if name.trim().is_empty() {
-                            "no address".to_string()
-                        } else {
-                            format!("{name}, no address")
-                        };
-                        out.push(comment(ty, &note));
-                    } else {
-                        out.push(link(label, &url));
-                    }
-                }
-                "link_preview" => {
-                    let url = data_str(data, "url");
-                    let name = data_str(data, "link_name");
-                    let label = if name.trim().is_empty() { url.as_str() } else { name.as_str() };
-                    if url.trim().is_empty() {
-                        out.push(comment("link_preview", "no address"));
-                    } else {
-                        out.push(link(label, &url));
-                    }
-                }
-                "outline" => out.push(comment("outline", "table of contents of this page")),
-                "sub_page" | "linked_page" => {
-                    let id = data_str(data, "view_id");
-                    let fallback = if ty == "sub_page" { "Sub-page" } else { "Linked page" };
-                    if id.trim().is_empty() {
-                        out.push(comment(ty, "no page id"));
-                    } else {
-                        out.push(self.named_link(&id, fallback));
-                    }
-                }
-                "math_equation" => {
-                    let formula = match data.get("formula").filter(|v| py_truthy(v)) {
-                        Some(f) => json_to_display(f),
-                        None => self.block_plain(block),
-                    };
-                    out.push("$$".to_string());
-                    let formula = formula.trim();
-                    if !formula.is_empty() {
-                        out.extend(formula.split('\n').map(|line| line.replace('\r', "")));
-                    }
-                    out.push("$$".to_string());
-                }
-                "simple_table" => {
-                    let mut rows: Vec<Vec<String>> = Vec::new();
-                    for row_id in self.children_of(block) {
-                        let row = self.document.blocks.get(row_id);
-                        let Some(row) = row.filter(|row| row.ty == "simple_table_row") else {
-                            later.push(row_id);
-                            continue;
-                        };
-                        if !self.seen.insert(row_id.as_str()) {
-                            continue;
-                        }
-                        let mut cells: Vec<String> = Vec::new();
-                        for cell_id in self.children_of(row) {
-                            let Some(cell) = self.document.blocks.get(cell_id) else {
-                                continue;
-                            };
-                            if self.seen.insert(cell_id.as_str()) {
-                                cells.push(self.cell_markdown(cell, depth + 3));
-                            }
-                        }
-                        rows.push(cells);
-                    }
-                    out = table_lines(&rows);
-                    if out.is_empty() {
-                        out.push(comment("simple_table", "empty"));
-                    }
-                    children_done = true;
-                }
-                "table" => {
-                    let mut cells: BTreeMap<(u64, u64), String> = BTreeMap::new();
-                    let mut unplaced = 0u64;
-                    for cell_id in self.children_of(block) {
-                        let cell = self.document.blocks.get(cell_id);
-                        let Some(cell) = cell.filter(|cell| cell.ty == "table/cell") else {
-                            later.push(cell_id);
-                            continue;
-                        };
-                        if !self.seen.insert(cell_id.as_str()) {
-                            continue;
-                        }
-                        let text = self.cell_markdown(cell, depth + 2);
-                        let row = data_index(&cell.data, "rowPosition");
-                        let col = data_index(&cell.data, "colPosition");
-                        let place = match (row, col) {
-                            (Some(row), Some(col)) if !cells.contains_key(&(row, col)) => {
-                                (row, col)
-                            }
-                            _ => {
-                                unplaced += 1;
-                                (u64::MAX, unplaced)
-                            }
-                        };
-                        cells.insert(place, text);
-                    }
-                    let columns: BTreeSet<u64> = cells.keys().map(|(_, col)| *col).collect();
-                    let row_count = cells.keys().map(|(row, _)| *row).collect::<BTreeSet<_>>().len();
-                    let aligned = fits_a_grid(row_count, columns.len(), cells.len());
-                    let column_at: HashMap<u64, usize> = columns
-                        .iter()
-                        .enumerate()
-                        .map(|(at, col)| (*col, at))
-                        .collect();
-                    let mut rows: Vec<Vec<String>> = Vec::new();
-                    let mut current: Option<u64> = None;
-                    for ((row, col), text) in cells {
-                        if current != Some(row) {
-                            current = Some(row);
-                            rows.push(if aligned {
-                                vec![String::new(); columns.len()]
-                            } else {
-                                Vec::new()
-                            });
-                        }
-                        let Some(cells) = rows.last_mut() else {
-                            continue;
-                        };
-                        match column_at.get(&col).and_then(|at| cells.get_mut(*at)) {
-                            Some(slot) if aligned => *slot = text,
-                            _ => cells.push(text),
-                        }
-                    }
-                    out = table_lines(&rows);
-                    if out.is_empty() {
-                        out.push(unsupported(ty));
-                    }
-                    children_done = true;
-                }
-                _ => {
-                    let text = self.block_text(block);
-                    let url = data_str(data, "url");
-                    if let Some(label) = database_label(ty) {
-                        let id = ["view_id", "database_id", "parent_id"]
-                            .into_iter()
-                            .map(|key| data_str(data, key))
-                            .chain(
-                                data.get("view_ids")
-                                    .and_then(Value::as_array)
-                                    .and_then(|ids| ids.first())
-                                    .map(json_to_display),
-                            )
-                            .find(|id| !id.trim().is_empty());
-                        match id {
-                            Some(id) => out.push(self.named_link(&id, label)),
-                            None => out.push(comment(ty, "no view id")),
-                        }
-                    } else if !text.is_empty() {
-                        out.push(text);
-                    } else if ty != "paragraph"
-                        && data.get("url").is_some_and(Value::is_string)
-                        && !url.trim().is_empty()
-                    {
-                        let name = data_str(data, "name");
-                        let label = if name.trim().is_empty() { ty } else { name.as_str() };
-                        out.push(link(label, &url));
-                    } else if ty != "paragraph" {
-                        out.push(unsupported(ty));
-                    }
+            if !shown.lines.is_empty() || shown.lost.is_some() {
+                let displaced = place.filter(|place| *place != IN_CELL || ty != "paragraph");
+                let lost = shown.lost.or(displaced);
+                self.record_block(block, lost, shown.coloured_cells);
+                if starts_numbering && number != 1 && lost.is_none() {
+                    self.losses.record("list start number");
                 }
             }
-
-            if !out.is_empty() {
+            if !shown.lines.is_empty() {
                 if !tight {
                     self.blank(prefix);
                 }
-                for text in &out {
+                for text in &shown.lines {
                     self.line(prefix, text);
                 }
             }
 
-            for id in later {
-                self.render(std::slice::from_ref(id), prefix, depth + 1, false);
+            for id in shown.later {
+                self.render(std::slice::from_ref(id), prefix, depth + 1, false, place);
             }
-            if children_done {
+            if matches!(ty, "simple_table" | "table") {
                 continue;
             }
             let child_ids = self.children_of(block);
             let lines_before = self.lines.len();
             if !child_ids.is_empty() {
-                let child_prefix = match child_prefix {
-                    Some(child_prefix) => child_prefix,
-                    None if is_list => format!("{prefix}  "),
-                    None => prefix.to_string(),
+                let child_prefix = match ty {
+                    "quote" | "callout" => format!("{prefix}> "),
+                    _ if is_list => format!("{prefix}  "),
+                    _ => prefix.to_string(),
                 };
-                self.render(child_ids, &child_prefix, depth + 1, is_list);
+                let place = place_of_children(ty, place);
+                self.render(child_ids, &child_prefix, depth + 1, is_list, place);
             }
             if ty == "simple_columns" && self.lines.len() == lines_before {
                 self.blank(prefix);
@@ -1035,7 +1500,7 @@ impl<'a> Renderer<'a> {
         let own = self.block_text(cell);
         let outer_lines = std::mem::take(&mut self.lines);
         let outer_blank = std::mem::replace(&mut self.last_blank, false);
-        self.render(self.children_of(cell), "", depth, false);
+        self.render(self.children_of(cell), "", depth, false, Some(IN_CELL));
         let inner = std::mem::replace(&mut self.lines, outer_lines);
         self.last_blank = outer_blank;
         Some(own)

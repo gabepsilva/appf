@@ -166,53 +166,13 @@ To give it to an agent:
 The skill tells the agent to ask before it deletes anything. That is advice to the agent and not a
 lock: [SAFETY.md](SAFETY.md) lists what `appf` itself refuses.
 
-## Known limits
+## Not tested
 
-- `db row upsert` sends the server a key that may differ from yours by an ending, so that the row
-  gets an id the web app can show. Another program that upserts with the plain key addresses a
-  different row; `--raw-key` sends the key unchanged, and the web app may not show such a row.
-  A key must not be empty or hold the character U+001F.
-- `db field rm` leaves the grouping of a board alone, and the cells of the deleted field stay in
-  the stored rows. `db field rename` refuses a name another field has.
-- A new grid starts with three empty rows. That is the server's default.
-- `doc move-block` gives the moved block, and the blocks inside it, new ids (the web app moves a
-  block the same way) and prints them. It refuses the page itself, a move into itself, a target
-  that cannot hold blocks, table rows and cells, columns, and the only block of a column.
-- `doc set-text` refuses a block that has no text, and text of several lines except for a code
-  block, whose text is kept as it is.
-- `doc get` and `export` show every block. A block with no Markdown form is an HTML comment that
-  names it, for example `<!-- outline: table of contents of this page -->`. A mention of a page is
-  `[Page](view id)`, because a document does not hold page names. A line break inside one block
-  is written as `<br>`.
-- Markdown round trip: headings, lists, to-dos, quotes, code blocks, tables, images, links, bold,
-  italic, strikethrough, underline (`<u>`) and line breaks inside a block (`<br>`) come back as
-  they went in. Not kept: italic around bold (`*a **b** c*`), the kind of a toggle, a callout or
-  columns, mentions and inline formulas (they come back as links or text), and colours.
-- A table without a header row is exported with its first row as the header. A link address with
-  spaces or parentheses is exported percent-encoded.
-- `doc add table` takes at most 100 rows and 50 columns; `doc add columns` makes 2 to 4 columns.
-- An uploaded PNG, JPEG, GIF or WebP image is shown at its own width. An image from a link fills
-  the text width.
-- On a new page or a new row body, `doc add`, `doc image` and `doc video` replace the empty first
-  paragraph. `doc append` leaves it on top.
-- `file url` percent-encodes the file id. The web app writes the id as it is. Both addresses work.
-- On a terminal, control characters in text from the server are shown as `�`. `--json` and
-  output sent to a file or a pipe by `doc get` keep the text as it is.
-- A document whose values are nested deeper than 128 levels, that is larger than 64 MB, or that
-  holds more than 250 000 shared types, is refused.
-- A document in which a list holds text content with characters outside ASCII is refused, because
-  reading such a list would never end. Text in the document's own text blocks is not affected.
-- A write command refuses a document in which a value it must delete or overwrite holds a nested
-  shared type where a plain value belongs. Nothing is written then.
-- `file download` has no limit on the size of the file it saves.
-- `file url`, `download`, `info` and `rm` take a file id without its ending. When two files
-  match, appf refuses and asks for the full id. Put `--` before an id that starts with `-` when
-  appf takes it for an option.
-- A linked folder inside a re-used export folder is still followed.
-- On Windows the hard-link check of `import` is not made.
-- The checks on `credentials.json` (mode, symbolic link) run on Unix only.
-- Not tested: Windows and macOS, calendars, very large workspaces. The new document and database
-  commands were checked against the stored data and the web app's source, not seen in a browser.
+macOS, calendars and very large workspaces. Windows was tried on one machine, with Windows 11 and
+PowerShell 5.1.
+
+`appf` itself says what it cannot do or keep, at the moment it matters. `appf export --help` lists
+what Markdown cannot hold; read it before you use an export as a backup.
 
 ## Layout
 

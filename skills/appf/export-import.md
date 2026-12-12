@@ -7,24 +7,24 @@ appf export "General/Notes/Meeting" -o meeting.md      # a page without children
 appf export "General" -o ./general-2026-12-24          # a space, or a page with children: a folder
 ```
 
-- **Export to a new folder every time**, for example with the date in its name. `appf` also accepts
-  the folder of an earlier export, but then it can leave out pages whose text changed, count them as
-  `unchanged` and exit with code 0. It also keeps the files of renamed pages and adds copies of pages
-  that share a name.
+- **A new folder gives a clean copy.** An export into the folder of an earlier export brings the
+  changed pages up to date there. The files of renamed and deleted pages stay. A file that was edited
+  by hand is kept as `Page.md.local-copy` when its page changed too, and a warning names it.
 - A single file is never overwritten: the new one gets ` (2)` in its name. The output says which
   path was written.
 - Grids, boards, calendars and chats are skipped. Read a database with `appf --json db rows`.
-- **Exit code 0 does not mean that every page came out.** Read the counts in the summary, or
-  `failed`, `failures` and `skipped_views` with `--json`.
+- Exit code 1 can come with a part of the pages written. Read `failed`, `failures` and
+  `skipped_views` with `--json`.
 
-Export is a copy to read or to back up the text. Some blocks have no Markdown form, so an export
-that is imported again is not the same page.
+Markdown cannot hold everything, such as colours, callouts and mentions. The `note:` line, or `losses`
+with `--json`, says what this export lost. Tell the user when the export is meant as a backup, or
+when pages would be deleted because of it.
 
 ## Import
 
 ```bash
 appf import "General" ./notes                          # a folder: a page, with a page for each file
-appf import "General" report.md --title "Report"       # one file
+appf import "General" report.md --title "Report"       # one file; only here --title works
 ```
 
 - A folder becomes a page, and its `README.md` or `index.md` becomes the text of that page.

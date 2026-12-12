@@ -245,6 +245,25 @@ fn write(path: &Path, text: &str) {
 }
 
 #[tokio::test]
+async fn a_title_for_a_folder_is_refused_before_any_request() {
+    let server = MockServer::start_async().await;
+    let any = server
+        .mock_async(|_when, then| {
+            then.status(500);
+        })
+        .await;
+    let ctx = ctx(&server).await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.md"), "text").unwrap();
+    let error = cmd_import(&ctx, "ws", PARENT, dir.path().to_str().unwrap(), false, Some("Name"))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("--title is for a single Markdown file"), "{error}");
+    any.assert_calls_async(0).await;
+}
+
+#[tokio::test]
 async fn import_directory_creates_pages_and_uploads_images() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("notes");

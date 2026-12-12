@@ -98,7 +98,16 @@ fn a_file_id_that_matches_two_stored_files_is_refused_and_both_are_named() {
     assert!(error.contains("2 stored files"), "{error}");
     assert!(error.contains("abc_DEF-1=.txt"), "{error}");
     assert!(error.contains("abc_DEF-1=.md"), "{error}");
-    assert!(error.contains("full file id"), "{error}");
+    assert!(error.contains("one of these full file ids"), "{error}");
+}
+
+#[test]
+fn the_error_for_two_matching_files_keeps_each_stored_id_on_one_line() {
+    let files = [stored("abc=.a\nb"), stored("abc=.\u{1b}c")];
+
+    let error = match_file_id(&files, "abc=").unwrap_err().to_string();
+
+    assert!(!error.contains(['\n', '\u{1b}']), "{error:?}");
 }
 
 #[test]

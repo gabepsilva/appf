@@ -90,9 +90,14 @@ fn a_table_past_the_size_limit_is_refused() {
     }
     let err = slash::table_from_markdown(&long).expect_err("too long").to_string();
     assert!(err.contains("up to 100 rows and 50 columns"), "{err}");
+    assert!(err.contains("Split it into smaller tables"), "{err}");
+    assert!(err.contains("`appf doc append <PATH>`"), "{err}");
     let wide = format!("|{}\n|{}\n", " x |".repeat(51), "---|".repeat(51));
     let err = slash::table_from_markdown(&wide).expect_err("too wide").to_string();
     assert!(err.contains("51 columns"), "{err}");
+    let appended = appf_core::markdown::parse_markdown_to_blocks(&wide, None);
+    assert_eq!(appended[0].ty, "simple_table");
+    assert_eq!(appended[0].children[0].children.len(), 51, "append takes what `table` refuses");
 }
 
 #[derive(Debug, Parser)]

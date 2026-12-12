@@ -7,6 +7,7 @@ use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
 
 use appf_core::output::{print_json, print_table, term_safe, term_safe_line};
+use appf_core::text_input::{read_text_file, read_text_from};
 use appf_core::{Ctx, Error, Result};
 use clap::{Args, Subcommand, ValueEnum};
 use serde_json::Value;
@@ -60,7 +61,10 @@ pub enum DocCmd {
         #[arg(long, help = "Name shown for the video. Default: the file name")]
         name: Option<String>,
     },
-    #[command(about = "Put an image block into a document, from a link or an uploaded file")]
+    #[command(
+        about = "Put an image block into a document, from a link or an uploaded file",
+        after_help = "appf does not download the file behind --url, so such an image fills the text width. To show it at its own width, use --file with a PNG, JPEG, GIF or WebP file, or resize it in the app."
+    )]
     Image {
         #[arg(help = "Space/Page path or document id")]
         path: String,
@@ -99,8 +103,7 @@ pub struct Input {
 impl Input {
     fn read(&self) -> Result<String> {
         if let Some(file) = &self.file {
-            return std::fs::read_to_string(file)
-                .map_err(|e| Error::Other(format!("Cannot read {}: {e}", file.display())));
+            return read_text_file(file);
         }
         if let Some(content) = &self.content {
             return Ok(content.clone());
@@ -110,7 +113,7 @@ impl Input {
                 "No content. Give --content TEXT, --file F, or pipe Markdown in.".into(),
             ));
         }
-        Ok(std::io::read_to_string(std::io::stdin())?)
+        read_text_from(std::io::stdin())
     }
 }
 
@@ -215,11 +218,19 @@ async fn run_doc(ctx: &Ctx, cmd: DocCmd) -> Result<()> {
             if ctx.json {
                 print_json(&out);
             } else {
+                let replaced = if out.get("replaced_empty_paragraph").is_some() {
+                    " (in place of the page's empty first paragraph)"
+                } else {
+                    ""
+                };
                 println!(
-                    "Added {} block(s) to {}",
+                    "Added {} block(s) to {}{replaced}",
                     out.get("block_count").unwrap_or(&Value::Null),
                     term_safe_line(out.get("view_id").and_then(Value::as_str).unwrap_or(""))
                 );
+            }
+            if let Some(note) = out.get("note").and_then(Value::as_str) {
+                eprintln!("note: {}", term_safe_line(note));
             }
         }
         DocCmd::Video { path, media, name } => {

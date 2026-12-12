@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use appf_core::collab::{decode_document, BlockEntry, Document, MAX_DOC_STATE_BYTES};
+use appf_core::collab::{decode_document, BlockEntry, Document, MAX_DOC_STATE_BYTES, IN_THE_APP};
 use appf_core::collab_edit::fetch_collab_doc;
 use appf_core::markdown::{parse_markdown_to_blocks, parse_rich_text};
 use appf_core::output::{table_lines, term_safe, term_safe_line};
@@ -252,6 +252,7 @@ fn deeply_nested_update_is_refused_without_killing_the_process() {
     for depth in [129, 5_000, 100_000, 1_000_000, 20_000_000] {
         let err = decode_document(&deep_any_update(depth)).expect_err("refused");
         assert!(err.to_string().contains(NESTING_ERROR), "depth {depth}: {err}");
+        assert!(err.to_string().contains("Open and edit it in the AppFlowy app."), "{err}");
     }
 }
 
@@ -270,8 +271,9 @@ fn doc_state_over_64_mebibytes_is_refused_before_decoding() {
     assert_eq!(MAX_DOC_STATE_BYTES, 64 * 1024 * 1024);
     let err = decode_document(&vec![0u8; MAX_DOC_STATE_BYTES + 1]).expect_err("refused");
     let text = err.to_string();
-    assert!(text.contains("67108865 bytes"), "{text}");
-    assert!(text.contains("more than the 67108864 bytes appf accepts"), "{text}");
+    assert!(text.contains("is 64.1 MB, more than the 64 MB appf reads"), "{text}");
+    assert!(text.contains("split into smaller pages"), "{text}");
+    assert!(text.contains(IN_THE_APP), "{text}");
 }
 
 #[test]
@@ -390,7 +392,7 @@ fn normal_inline_samples_parse_exactly_as_before() {
         rich("*a **b** c*"),
         json!([
             {"insert": "a ", "attributes": {"italic": true}},
-            {"insert": "b", "attributes": {"italic": true}},
+            {"insert": "b", "attributes": {"bold": true, "italic": true}},
             {"insert": " c", "attributes": {"italic": true}}
         ])
     );

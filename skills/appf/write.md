@@ -32,9 +32,9 @@ appf doc set-text "General/Notes/Meeting" MjMt60s-4r --checked true      # only 
 The block keeps its id, its kind and the blocks inside it. To change the kind, add a new block and
 remove the old one. `set-text` takes one line; a code block takes several.
 
-**A mention of a page or a date is lost without a warning**: `set-text` cannot write one. Before you
-change a block, look for one: `doc get --format json` has a `$` at the place where plain `doc get`
-has a date or a `[Page](id)` link. Keep such a block and add a new one beside it.
+`set-text` cannot write a mention (a date, a page, a person) or a formula, so it refuses a block that
+holds one. Keep such a block and add a new one beside it. `--replace-all` drops what it holds: use it
+only when the user agreed to lose that.
 
 ## Move a block
 
@@ -77,8 +77,8 @@ appf doc append "$page" --file new.md &&
 xargs -r appf doc rm-block "$page" -- < "$keep/old-ids"
 ```
 
-On an empty page, run `doc append` alone. When an empty paragraph is still on top after that, remove
-it with `doc rm-block`.
+**On an empty page, run `doc append` alone.** The new text takes the place of the empty paragraph
+there, so the last step would find nothing to remove and fail.
 
 To keep a block, take its id out of `old-ids` before the last step. When a step fails, read the page
 before you go on: running it all again adds the new text twice.

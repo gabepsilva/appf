@@ -6,6 +6,7 @@ use appf_core::output::{
 };
 use appf_core::{Ctx, Error, Method, Result};
 use serde_json::{json, Map, Value};
+use uuid::Uuid;
 use yrs::{ReadTxn, Transact};
 
 use crate::cells::{cell_value, display_cell, normalize_fields, parse_cell_arg, short};
@@ -271,26 +272,131 @@ async fn row_get(ctx: &Ctx, ws: &str, db: &str, row_id: &str) -> Result<()> {
     Ok(())
 }
 
-fn cells_by_name(fields: &[CellField], args: &CellArgs) -> Result<Map<String, Value>> {
-    let mut cells = Map::new();
-    for arg in &args.cell {
-        let (key, raw) = parse_cell_arg(arg)?;
-        let field = collab_edit::field_for(fields, &key)?;
-        let value = cell_value(field, &raw)?;
-        let select = matches!(
-            field.field_type,
-            collab_edit::FIELD_TYPE_SINGLE_SELECT | collab_edit::FIELD_TYPE_MULTI_SELECT
-        );
-        if select {
-            collab_edit::encode_cell(field, &value, None).map_err(|e| {
-                Error::Validation(format!(
-                    "{e}. Nothing was written. Add an option with `appf db field option add`."
-                ))
-            })?;
+#[derive(Clone)]
+struct GivenCell {
+    arg: String,
+    field: CellField,
+    value: Value,
+}
+
+fn given_cells(fields: &[CellField], args: &CellArgs) -> Result<Vec<GivenCell>> {
+    args.cell
+        .iter()
+        .map(|arg| {
+            let (key, raw) = parse_cell_arg(arg)?;
+            let field = collab_edit::field_for(fields, &key)?;
+            let value = cell_value(field, &raw)?;
+            Ok(GivenCell { arg: arg.clone(), field: field.clone(), value })
+        })
+        .collect()
+}
+
+fn is_select(field: &CellField) -> bool {
+    matches!(
+        field.field_type,
+        collab_edit::FIELD_TYPE_SINGLE_SELECT | collab_edit::FIELD_TYPE_MULTI_SELECT
+    )
+}
+
+fn gives_option_names(value: &Value, encoded: &Map<String, Value>) -> bool {
+    let ids = str_field_of(encoded, "data");
+    let names: Vec<&Value> = match value {
+        Value::Array(items) => items.iter().collect(),
+        one => vec![one],
+    };
+    names
+        .iter()
+        .zip(ids.split(','))
+        .all(|(name, id)| name.as_str().is_some_and(|name| name.is_empty() || name != id))
+}
+
+fn str_field_of<'a>(entries: &'a Map<String, Value>, key: &str) -> &'a str {
+    entries.get(key).and_then(Value::as_str).unwrap_or_default()
+}
+
+#[derive(Default)]
+struct NewRowCells {
+    by_name: Map<String, Value>,
+    through_collab: Vec<GivenCell>,
+}
+
+fn new_row_cells(fields: &[CellField], args: &CellArgs) -> Result<NewRowCells> {
+    let given = given_cells(fields, args)?;
+    let mut cells = NewRowCells::default();
+    for (index, cell) in given.iter().enumerate() {
+        let encoded = collab_edit::encode_cell(&cell.field, &cell.value, None).map_err(|e| {
+            let hint = if is_select(&cell.field) {
+                " Add an option with `appf db field option add`."
+            } else {
+                ""
+            };
+            Error::Validation(format!("{e}. Nothing was written.{hint}"))
+        })?;
+        let given_again = given.iter().skip(index + 1).any(|later| later.field.id == cell.field.id);
+        if given_again {
+            continue;
         }
-        cells.insert(field.name.clone(), value);
+        let server_stores_it_like_row_set = match cell.field.field_type {
+            collab_edit::FIELD_TYPE_CHECKLIST | collab_edit::FIELD_TYPE_DATE_TIME => false,
+            _ if is_select(&cell.field) => gives_option_names(&cell.value, &encoded),
+            _ => true,
+        };
+        if server_stores_it_like_row_set {
+            cells.by_name.insert(cell.field.name.clone(), cell.value.clone());
+        } else {
+            cells.through_collab.push(cell.clone());
+        }
     }
     Ok(cells)
+}
+
+async fn write_cells(
+    ctx: &Ctx,
+    ws: &str,
+    db: &str,
+    row_id: &str,
+    cells: &[GivenCell],
+) -> Result<(Vec<String>, usize)> {
+    let row = collab_edit::COLLAB_TYPE_DATABASE_ROW;
+    let doc = collab_edit::fetch_collab_doc(&ctx.client, ws, row_id, row).await?;
+    let mut staged = Vec::new();
+    for cell in cells {
+        let current = collab_edit::current_cell_data(&doc, &cell.field.id);
+        let entries = collab_edit::encode_cell(&cell.field, &cell.value, current.as_deref())
+            .map_err(Error::Validation)?;
+        staged.push(collab_edit::StagedCell { field: cell.field.clone(), entries });
+    }
+    let since = doc.transact().state_vector();
+    let updated = collab_edit::mutate_row_cells(&doc, db, &staged, row_id)?;
+    let bytes = collab_edit::push_web_update(&ctx.client, ws, row_id, row, &doc, &since).await?;
+    Ok((updated, bytes))
+}
+
+fn shell_word(text: &str) -> String {
+    let plain = |ch: char| ch.is_ascii_alphanumeric() || "-_./".contains(ch);
+    if !text.is_empty() && text.chars().all(plain) {
+        text.to_string()
+    } else {
+        format!("'{}'", text.replace('\'', "'\\''"))
+    }
+}
+
+fn row_set_command(ws: &str, db: &str, row_id: &str, cells: &[GivenCell]) -> String {
+    let mut command = format!(
+        "appf db row set {} {}",
+        shell_word(db),
+        shell_word(&term_safe_line(row_id))
+    );
+    for cell in cells {
+        command.push_str(&format!(" --cell {}", shell_word(&cell.arg)));
+    }
+    format!("{command} -w {}", shell_word(ws))
+}
+
+fn field_names(cells: &[GivenCell]) -> String {
+    let names: Vec<String> =
+        cells.iter().map(|cell| term_safe_line(&format!("{:?}", cell.field.name))).collect();
+    names.join(", ")
 }
 
 fn id_text(value: &Value) -> String {
@@ -300,13 +406,32 @@ fn id_text(value: &Value) -> String {
     }
 }
 
+fn is_empty_date(cell: &GivenCell) -> bool {
+    cell.field.field_type == collab_edit::FIELD_TYPE_DATE_TIME
+        && cell.value.as_str().is_some_and(|text| text.trim().is_empty())
+}
+
 async fn row_add(ctx: &Ctx, ws: &str, db: &str, args: &CellArgs, doc: Option<String>) -> Result<()> {
     let (_, fields) = fetch_fields(ctx, ws, db).await?;
-    let cells = Value::Object(cells_by_name(&fields, args)?);
+    let mut cells = new_row_cells(&fields, args)?;
+    cells.through_collab.retain(|cell| !is_empty_date(cell));
     let doc = doc.filter(|d| !d.is_empty());
     let initialized = doc.is_some();
-    let answer = ctx.client.create_database_row(ws, db, Some(cells), doc).await?;
+    let by_name = Value::Object(cells.by_name);
+    let answer = ctx.client.create_database_row(ws, db, Some(by_name), doc).await?;
     let id = id_text(&answer);
+    let rest = cells.through_collab;
+    if !rest.is_empty() {
+        write_cells(ctx, ws, db, &id, &rest).await.map_err(|e| {
+            Error::Other(format!(
+                "Row {} was created, but these cells are not set: {} ({e}). \
+                 Do not run `appf db row add` again: it would create a second row. To set the cells, run:\n{}",
+                term_safe_line(&id),
+                field_names(&rest),
+                row_set_command(ws, db, &id, &rest)
+            ))
+        })?;
+    }
     if ctx.json {
         print_json(&json!({"id": id, "document_initialized": initialized}));
     } else {
@@ -368,6 +493,15 @@ async fn old_style_row_exists(ctx: &Ctx, ws: &str, db: &str, target: &UpsertKey)
     }
 }
 
+fn raw_key_note(row_id: &str) -> Option<String> {
+    let id = Uuid::parse_str(row_id).ok()?;
+    (!upsert_key::shown_by_the_web_app(&id)).then(|| {
+        "The web app may not show this row. Leave out --raw-key so that appf picks a key form that shows; \
+         that addresses a different row."
+            .to_string()
+    })
+}
+
 async fn row_upsert(
     ctx: &Ctx,
     ws: &str,
@@ -379,7 +513,7 @@ async fn row_upsert(
 ) -> Result<()> {
     let target = if raw {
         if key.is_empty() {
-            return Err(Error::Validation("The upsert key must not be empty.".into()));
+            return Err(Error::Validation(upsert_key::EMPTY_KEY.into()));
         }
         None
     } else {
@@ -387,12 +521,22 @@ async fn row_upsert(
     };
     let pre_hash = target.as_ref().map_or(key, |t| t.pre_hash.as_str());
     let (_, fields) = fetch_fields(ctx, ws, db).await?;
-    let cells = Value::Object(cells_by_name(&fields, args)?);
+    let cells = new_row_cells(&fields, args)?;
     let doc = doc.filter(|d| !d.is_empty());
     let initialized = doc.is_some();
-    let answer = ctx.client.upsert_database_row(ws, db, pre_hash, Some(cells), doc).await?;
+    let by_name = Value::Object(cells.by_name);
+    let answer = ctx.client.upsert_database_row(ws, db, pre_hash, Some(by_name), doc).await?;
     let id = id_text(&answer);
+    let rest = cells.through_collab;
+    let unset = if rest.is_empty() {
+        None
+    } else {
+        write_cells(ctx, ws, db, &id, &rest).await.err()
+    };
     let mut notes = Vec::new();
+    if raw {
+        notes.extend(raw_key_note(&id));
+    }
     if let Some(target) = &target {
         let expected = target.row_id.to_string();
         if id != expected {
@@ -409,7 +553,18 @@ async fn row_upsert(
             ));
         }
     }
-    let check = show_row_in_views(ctx, ws, db, &id).await?;
+    let check = show_row_in_views(ctx, ws, db, &id).await;
+    if let Some(e) = unset {
+        let hidden = check.err().map(|e| format!("{e}\n")).unwrap_or_default();
+        return Err(Error::Other(format!(
+            "{hidden}Row {} was written, but these cells are not set: {} ({e}). \
+             Run the same command again, which writes to the same row, or set the cells with:\n{}",
+            term_safe_line(&id),
+            field_names(&rest),
+            row_set_command(ws, db, &id, &rest)
+        )));
+    }
+    let check = check?;
     notes.extend(check.note.clone());
     if ctx.json {
         print_json(&json!({
@@ -425,9 +580,7 @@ async fn row_upsert(
         if check.restored > 0 {
             println!("The row was deleted earlier; it is shown again in {} view(s).", check.restored);
         }
-        for note in &notes {
-            eprintln!("note: {note}");
-        }
+        print_notes(&notes);
     }
     Ok(())
 }
@@ -444,31 +597,12 @@ async fn row_set(ctx: &Ctx, ws: &str, db: &str, row_id: &str, args: &CellArgs) -
     if fields.is_empty() {
         return Err(Error::Other(format!("Database {db} has no fields.")));
     }
-    let doc = collab_edit::fetch_collab_doc(&ctx.client, ws, row_id, collab_edit::COLLAB_TYPE_DATABASE_ROW).await?;
-    let mut staged = Vec::new();
-    for arg in &args.cell {
-        let (key, raw) = parse_cell_arg(arg)?;
-        let field = collab_edit::field_for(&fields, &key)?;
-        let value = cell_value(field, &raw)?;
-        let current = collab_edit::current_cell_data(&doc, &field.id);
-        let entries = collab_edit::encode_cell(field, &value, current.as_deref()).map_err(Error::Validation)?;
-        staged.push(collab_edit::StagedCell { field: field.clone(), entries });
-    }
-    let since = doc.transact().state_vector();
-    let updated = collab_edit::mutate_row_cells(&doc, db, &staged, row_id)?;
-    let bytes = collab_edit::push_web_update(
-        &ctx.client,
-        ws,
-        row_id,
-        collab_edit::COLLAB_TYPE_DATABASE_ROW,
-        &doc,
-        &since,
-    )
-    .await?;
+    let cells = given_cells(&fields, args)?;
+    let (updated, bytes) = write_cells(ctx, ws, db, row_id, &cells).await?;
     if ctx.json {
         print_json(&json!({"row_id": row_id, "updated": updated, "update_bytes": bytes}));
     } else {
-        println!("Updated row {row_id} ({} cell(s))", staged.len());
+        println!("Updated row {row_id} ({} cell(s))", cells.len());
     }
     Ok(())
 }
@@ -479,6 +613,21 @@ fn primary_name(raw_fields: &Value) -> Option<&str> {
         .find(|f| f.get("is_primary").and_then(Value::as_bool) == Some(true))
         .and_then(|f| f.get("name"))
         .and_then(Value::as_str)
+}
+
+const OTHER_CELLS_SHOWN: usize = 3;
+
+fn other_filled_cells(raw_fields: &Value, cells: &Value, primary: Option<&str>) -> String {
+    let shown: Vec<String> = items(raw_fields)
+        .iter()
+        .filter_map(|field| field.get("name").and_then(Value::as_str))
+        .filter(|name| Some(*name) != primary)
+        .filter_map(|name| Some((name, short(&display_cell(cells.get(name)?), CELL_WIDTH))))
+        .filter(|(_, text)| !text.trim().is_empty())
+        .take(OTHER_CELLS_SHOWN)
+        .map(|(name, text)| format!("{name}: {text}"))
+        .collect();
+    shown.join("; ")
 }
 
 async fn row_rm(ctx: &Ctx, ws: &str, db: &str, row_ids: &[String], yes: bool) -> Result<()> {
@@ -494,25 +643,29 @@ async fn row_rm(ctx: &Ctx, ws: &str, db: &str, row_ids: &[String], yes: bool) ->
         let table: Vec<Vec<String>> = row_ids
             .iter()
             .map(|id| {
-                let title = found
+                let cells = found
                     .iter()
                     .find(|r| str_field(r, "id", "") == id)
                     .and_then(|r| r.get("cells"))
-                    .and_then(|cells| primary.and_then(|name| cells.get(name)))
+                    .unwrap_or(&Value::Null);
+                let title = primary
+                    .and_then(|name| cells.get(name))
                     .map(|cell| short(&display_cell(cell), CELL_WIDTH))
                     .unwrap_or_default();
-                vec![id.clone(), title]
+                vec![id.clone(), title, other_filled_cells(&raw_fields, cells, primary)]
             })
             .collect();
         if ctx.json {
             let rows: Vec<Value> = table
                 .iter()
-                .map(|line| json!({"row_id": line.first(), "primary_cell": line.get(1)}))
+                .map(|line| {
+                    json!({"row_id": line.first(), "primary_cell": line.get(1), "other_cells": line.get(2)})
+                })
                 .collect();
             print_json(&json!({"would_delete": rows, "database_id": db}));
         } else {
             println!("Would delete {} row(s) of database {db}:", row_ids.len());
-            print_table(&["ROW", primary.unwrap_or("PRIMARY CELL")], &table);
+            print_table(&["ROW", primary.unwrap_or("PRIMARY CELL"), "OTHER CELLS"], &table);
         }
         return Err(Error::Validation(
             "Nothing was deleted. Run it again with --yes to delete these rows.".into(),
@@ -627,6 +780,33 @@ fn pick_field(raw_fields: &Value, token: &str) -> Result<FieldPick> {
     }
 }
 
+const CHOOSE_GROUP_BY: &str = "choose another \"Group by\" field for that board in the app";
+
+fn grouping_left(groups: usize) -> Option<String> {
+    (groups > 0).then(|| {
+        format!(
+            "{groups} grouping(s) of a board still name this field; the web app leaves them too. \
+             To fix that, {CHOOSE_GROUP_BY}."
+        )
+    })
+}
+
+fn kept_by_field_rm(groups: usize) -> Vec<String> {
+    let cells = "The cells of this field would stay in the stored rows, but no longer show.";
+    let grouping = (groups > 0).then(|| {
+        format!(
+            "{groups} grouping(s) of a board would still name this field. After deleting, {CHOOSE_GROUP_BY}."
+        )
+    });
+    std::iter::once(cells.to_string()).chain(grouping).collect()
+}
+
+fn print_notes(notes: &[String]) {
+    for note in notes {
+        eprintln!("note: {note}");
+    }
+}
+
 async fn field_rm(ctx: &Ctx, ws: &str, db: &str, token: &str, yes: bool) -> Result<()> {
     let (raw_fields, _) = fetch_fields(ctx, ws, db).await?;
     let field = pick_field(&raw_fields, token)?;
@@ -662,11 +842,13 @@ async fn field_rm(ctx: &Ctx, ws: &str, db: &str, token: &str, yes: bool) -> Resu
         term_safe_line(&field.type_name)
     );
     if !yes {
+        let notes = kept_by_field_rm(removal.groups_left);
         if ctx.json {
-            print_json(&json!({"would_delete": summary}));
+            print_json(&json!({"would_delete": summary, "notes": notes}));
         } else {
             println!("Would delete {label} of database {db} for good.");
             println!("It would go from {parts}.");
+            print_notes(&notes);
         }
         return Err(Error::Validation(
             "Nothing was deleted. Run it again with --yes to delete this field for good.".into(),
@@ -681,17 +863,13 @@ async fn field_rm(ctx: &Ctx, ws: &str, db: &str, token: &str, yes: bool) -> Resu
         &since,
     )
     .await?;
+    let notes: Vec<String> = grouping_left(removal.groups_left).into_iter().collect();
     if ctx.json {
-        print_json(&json!({"deleted": summary, "update_bytes": bytes}));
+        print_json(&json!({"deleted": summary, "update_bytes": bytes, "notes": notes}));
     } else {
         println!("Deleted {label}");
         println!("Removed from {parts}.");
-        if removal.groups_left > 0 {
-            eprintln!(
-                "note: {} grouping(s) of a board still name this field; the web app leaves them too.",
-                removal.groups_left
-            );
-        }
+        print_notes(&notes);
     }
     Ok(())
 }
@@ -703,13 +881,16 @@ async fn field_rename(ctx: &Ctx, ws: &str, db: &str, token: &str, new_name: &str
     }
     let (raw_fields, _) = fetch_fields(ctx, ws, db).await?;
     let field = pick_field(&raw_fields, token)?;
-    let taken = items(&raw_fields).iter().any(|f| {
+    let holder = items(&raw_fields).iter().find(|f| {
         str_field(f, "id", "") != field.id
             && str_field(f, "name", "").trim().to_lowercase() == new_name.to_lowercase()
     });
-    if taken {
+    if let Some(holder) = holder {
         return Err(Error::Validation(format!(
-            "Another field of database {db} is already named {new_name:?}. Nothing was changed."
+            "Another field of database {db} is already named {new_name:?}: {} (field id {}). \
+             Nothing was changed. Give another name, or rename that field first.",
+            term_safe_line(&format!("{:?}", str_field(holder, "name", ""))),
+            term_safe_line(str_field(holder, "id", "?"))
         )));
     }
     let changed = field.name != new_name;

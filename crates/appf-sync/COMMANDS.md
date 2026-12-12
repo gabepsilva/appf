@@ -16,24 +16,83 @@ Writes pages as Markdown files.
   overwritten: a ` (2)` name is used instead. The file is always a new file: appf does not write
   through a symbolic link that waits at that name, and it stops with an error instead.
 - In a folder export, a page file or `.appflowy-export-manifest.json` that is a symbolic link is
-  replaced by a plain file. The file the link pointed to is left as it was. A linked folder inside
-  DEST is still followed, so export into a folder that only you can write to.
+  replaced by a plain file when it is written. The file the link pointed to is left as it was. A
+  symbolic link inside DEST that stands where a page folder belongs is not followed: that page and
+  the pages below it are not written, the link is reported as a failure, and the rest of the export
+  goes on. Remove or rename the link, or export into a new folder. DEST itself may be a link.
 
 Inline formatting (bold, italic, code, links), tables, nested lists, to-dos and math come through.
 Grids, boards, calendars and chats are skipped and reported. A page that cannot be fetched is
 reported, and the rest of the export goes on. Up to 8 pages are fetched at once.
 
 The DEST folder must be new or empty. The one exception: a folder that holds an earlier
-export of the same workspace (its `.appflowy-export-manifest.json`). Then only pages that
-changed since are written again.
+export of the same workspace (its `.appflowy-export-manifest.json`). Then only pages whose text
+changed since are written again, each over its own earlier file. You can export different pages into
+the same folder one after the other. Two pages whose names differ only in capital letters get
+different file names, so the folder can be copied to any disk. For the same reason a name that
+Windows reserves gets an underscore: a page `CON` goes to `CON_.md`. A file that an earlier export
+wrote keeps its name.
 
-The summary says how many pages were written, skipped and failed.
+Every page is fetched in every run, also when AppFlowy shows no new edited time: the server does
+not raise that time for each change. `unchanged` means that the page has the same text as at the
+last export, and its file is not touched. A page that cannot be fetched is a failure, never
+`unchanged`; its earlier file stays.
+
+When you change an exported file by hand:
+
+- while the page in AppFlowy keeps its text, your file stays as it is, and the page counts as
+  `unchanged`. Delete the file to get the text of the page back;
+- when the page changed too, the page is written to the file, and your text is kept beside it as
+  `Page.md.local-copy` (then `Page.md.local-copy-2`, and so on). A warning names both files.
+
+The manifest keeps a digest of each text for this. A manifest of an earlier version has none. The
+first run with such a manifest writes each page whose file differs from AppFlowy, and keeps a
+`.local-copy` only of a file that was changed after that manifest was saved. If you changed files by
+hand and exported again with the earlier version since, copy them first.
+
+The summary says how many pages were written, skipped and failed. When a page failed, the command
+ends with an error, also when other pages were written. Run it again when the cause is gone.
+
+Markdown cannot hold everything AppFlowy can. Think of this before you use an export as a backup:
+an export followed by an import does not bring back
+
+- the kind of toggles, callouts and columns (their text stays, as plain blocks);
+- the kind of videos, files, link previews, photo galleries, sub-pages and embedded databases (they
+  become links or images);
+- mentions and inline formulas (they become links or text);
+- colours, fonts, text sizes, alignment, right-to-left direction, and comments on text;
+- the size, alignment and link of an image, and the captions of other blocks;
+- a table without a header row (its first row becomes the header);
+- a table's header column, column widths, and bold rows and columns;
+- blocks indented under a paragraph or heading, and blocks inside a quote, callout or table cell
+  (their text stays, in another place).
+
+When a page written in this run lost something, one `note:` line on standard error says what and
+in how many pages. With `--json` the same is under `losses`: `total` has the counts by kind, and
+`files` lists each file that lost something, as `path` and `counts`. Both are empty when nothing
+was lost. Pages that did not change are not counted; export into a new folder to count them all.
+
+A mention of a page is a link with the page's name and its view id. When that page gets another
+name, the page with the mention is written again.
 
 Example:
 
 ```bash
 appf export General -o ./general-backup
+# warning: skipped non-document view 'Tasks' (layout 1)
+# note: Markdown cannot hold everything, so an import of this export will not bring back:
+#   3 callouts (in 2 of 12 pages written). Keep the originals in AppFlowy if you need them as
+#   they are.
 # Wrote 12 pages to ./general-backup (1 skipped, 0 failed)
+
+appf --json export General -o ./new-folder | jq '.losses'
+# {
+#   "files": [
+#     { "counts": { "callout": 2 }, "path": "./new-folder/General/Plan.md" },
+#     { "counts": { "callout": 1 }, "path": "./new-folder/General/Ideas.md" }
+#   ],
+#   "total": { "callout": 3 }
+# }
 ```
 
 ## import
@@ -45,7 +104,7 @@ Makes pages under PATH from local Markdown.
 - LOCAL is a folder: the folder becomes a page, each `.md` file a page under it, each sub-folder
   a page with its own pages. The text of `README.md` or `index.md` goes into the folder's page.
   Folders without Markdown (an `img` folder, for example) make no page.
-- LOCAL is one file: one page. `--title` names it; by default the file name is used.
+- LOCAL is one file: one page. `--title` names it; by default the file name is used. With a folder, `--title` is refused.
 
 Local images are uploaded to file storage and their links point to the uploaded files.
 Web images keep their links. A missing image is a warning. `--no-assets` uploads nothing and
@@ -61,7 +120,9 @@ is read. On Linux and macOS a Markdown file or an image with more than one hard 
 read: it may be a second name of a file kept outside the folder. A Markdown file like that is
 skipped with a warning (one single file: refused), an image is reported as an error and not
 uploaded. To import such a file, make a plain copy of it first (`cp linked.md copy.md`).
-On Windows the hard-link check is not made.
+Windows and other systems that are not Unix have no hard-link check: import only a folder whose
+files are your own. Each import there says so once, in its warnings: `this system has no check
+for files with a second name (hard link); import only a folder whose files are your own`.
 
 ```bash
 appf import General/Notes ./notes

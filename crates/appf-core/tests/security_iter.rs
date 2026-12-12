@@ -180,6 +180,7 @@ fn refused_for_text_in_a_list<T>(result: appf_core::Result<T>) {
         Err(err) => err.to_string(),
     };
     assert!(message.contains(TEXT_IN_A_LIST), "{message}");
+    assert!(message.contains("Open and edit it in the AppFlowy app."), "{message}");
 }
 
 fn map_at(map: &MapRef, txn: &impl ReadTxn, key: &str) -> MapRef {

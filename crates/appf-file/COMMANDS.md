@@ -7,9 +7,17 @@ Every command takes `--json` (before the command name) for raw JSON.
 A stored file id ends with a dot and the file ending, for example `abc123=.pdf`.
 `file url`, `file download`, `file info` and `file rm` also take the id without
 that ending (`abc123=`): appf looks the file up among the files of the page.
-When two files of the page match, appf stops and names both; give the full id then.
-A file id may start with `-`. When appf takes it for an option (an id that starts
-with `-o`, for example), put `--` before it.
+When two files of the page match, appf stops and names both full ids; run the
+command again with one of them.
+
+A file id may start with `-`. Give it as it is, `--` is not needed:
+
+    appf file info "General/Notes" -abc123=.pdf
+
+An option joined to its value (`-oout.pdf`, `-wOther`) cannot stand before the
+file id or directly after a full file URL: appf would read it as the file id, so
+it stops and says so. Write it with a space (`-o out.pdf`, `-w Other`) or put it
+after the file id.
 
 ## file upload
 

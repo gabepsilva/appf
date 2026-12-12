@@ -38,6 +38,10 @@ pub const MAX_VALUE_NESTING: usize = 128;
 
 pub const MAX_SHARED_TYPES: usize = 250_000;
 
+pub const IN_THE_APP: &str = "in the AppFlowy app";
+
+const MEGABYTE: usize = 1024 * 1024;
+
 const DECODE_STACK_BYTES: usize = 256 * 1024 * 1024;
 
 const STACK_BYTES_PER_SHARED_TYPE: usize = 4096;
@@ -70,7 +74,7 @@ fn check_value_nesting(bytes: &[u8]) -> std::result::Result<(), ReadError> {
                 Ok(len) => {
                     if open.len() >= MAX_VALUE_NESTING {
                         return Err(ReadError::Custom(format!(
-                            "a value is nested deeper than {MAX_VALUE_NESTING} levels"
+                            "a value is nested deeper than {MAX_VALUE_NESTING} levels, more than appf reads. Open and edit it {IN_THE_APP}."
                         )));
                     }
                     open.push((len, tag == 118));
@@ -143,7 +147,7 @@ impl Decoder for GuardedDecoder<'_> {
         self.shared_types += 1;
         if self.shared_types > MAX_SHARED_TYPES {
             return Err(ReadError::Custom(format!(
-                "it holds more than the {MAX_SHARED_TYPES} shared types appf accepts"
+                "it holds more than the {MAX_SHARED_TYPES} shared types appf accepts. Open it {IN_THE_APP}; a large page can be split into smaller pages there."
             )));
         }
         self.inner.read_type_ref()
@@ -249,7 +253,7 @@ fn refuse_text_content_no_list_can_iterate(doc: &Doc, whose: &str) -> Result<()>
         } else {
             if list_holds_text_outside_ascii(branch, &txn) {
                 return Err(Error::Validation(format!(
-                    "the collab{whose} holds text content where list values belong, with characters outside ASCII, and appf refuses it because reading such a list would never end."
+                    "the collab{whose} holds text content where list values belong, with characters outside ASCII, and appf refuses it because reading such a list would never end. Open and edit it {IN_THE_APP}."
                 )));
             }
             open.extend(
@@ -276,11 +280,16 @@ fn apply_to_new_doc(update: Update, whose: &str) -> Result<Doc> {
     Ok(doc)
 }
 
+fn megabytes_rounded_up(bytes: usize) -> f64 {
+    (bytes as f64 * 10.0 / MEGABYTE as f64).ceil() / 10.0
+}
+
 pub(crate) fn doc_from_state(doc_state: &[u8], whose: &str) -> Result<Doc> {
     if doc_state.len() > MAX_DOC_STATE_BYTES {
         return Err(Error::Other(format!(
-            "the collab{whose} is {} bytes, more than the {MAX_DOC_STATE_BYTES} bytes appf accepts.",
-            doc_state.len()
+            "the collab{whose} is {:.1} MB, more than the {} MB appf reads. Open it {IN_THE_APP}; a page that is too large can be split into smaller pages there.",
+            megabytes_rounded_up(doc_state.len()),
+            MAX_DOC_STATE_BYTES / MEGABYTE
         )));
     }
     let (update, shared_types) = decode_update(doc_state, whose)?;
@@ -346,7 +355,7 @@ pub fn holds_shared_type(out: &Out, txn: &impl ReadTxn) -> bool {
 pub fn refuse_nested_value(out: &Out, txn: &impl ReadTxn, what: &str) -> Result<()> {
     if holds_shared_type(out, txn) {
         return Err(Error::Validation(format!(
-            "{what} holds a nested value where a plain one belongs, and appf does not delete or overwrite such a value (no changes were written)."
+            "{what} holds a nested value where a plain one belongs, and appf does not delete or overwrite such a value (no changes were written). Make this change {IN_THE_APP}."
         )));
     }
     Ok(())

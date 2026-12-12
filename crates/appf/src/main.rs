@@ -2,7 +2,7 @@ use std::io::{IsTerminal as _, Read as _, Write as _};
 use std::process::ExitCode;
 
 use appf_core::config::{self, Credentials};
-use appf_core::output::{print_json, print_table, str_field};
+use appf_core::output::{print_json, print_table, str_field, term_safe_line};
 use appf_core::{AppFlowyClient, Ctx, Error, GlobalOpts, Method, Result};
 use clap::{Args, Parser, Subcommand};
 use serde_json::{json, Value};
@@ -77,13 +77,30 @@ struct LoginArgs {
     token_file: Option<String>,
 }
 
+fn asks_for_json(args: impl Iterator<Item = std::ffi::OsString>) -> bool {
+    args.take_while(|arg| arg != "--").any(|arg| arg == "--json")
+}
+
+fn usage_error(err: &clap::Error) -> String {
+    let text = err.render().to_string();
+    let text = text.trim();
+    text.strip_prefix("error: ").unwrap_or(text).to_string()
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     #[cfg(unix)]
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);
     }
-    let cli = Cli::parse();
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(err) if err.use_stderr() && asks_for_json(std::env::args_os().skip(1)) => {
+            eprintln!("{}", json!({"error": usage_error(&err)}));
+            return ExitCode::from(2);
+        }
+        Err(err) => err.exit(),
+    };
     let json_out = cli.json;
     match run(cli).await {
         Ok(()) => ExitCode::SUCCESS,
@@ -145,7 +162,7 @@ fn prompt_line(prompt: &str) -> Result<String> {
 }
 
 fn parse_token_input(text: &str) -> Result<(String, Option<String>)> {
-    let text = text.trim();
+    let text = text.trim_start_matches('\u{feff}').trim();
     if text.is_empty() {
         return Err(Error::Validation("the token input is empty".into()));
     }
@@ -214,6 +231,9 @@ async fn cmd_login(ctx: &Ctx, args: &LoginArgs) -> Result<()> {
         access_token: client.access_token().await,
         refresh_token: client.refresh_token_value().await,
     })?;
+    if let Some(warning) = config::missing_reader_check_warning(config::CHECKS_WHO_CAN_READ) {
+        eprintln!("warning: {warning}");
+    }
     let email = client.email().await.unwrap_or_default();
     let base_url = client.base_url().await;
     if ctx.json {
@@ -223,7 +243,7 @@ async fn cmd_login(ctx: &Ctx, args: &LoginArgs) -> Result<()> {
             "credentials_file": config::credentials_path(),
         }));
     } else {
-        println!("Signed in as {email} at {base_url}");
+        println!("Signed in as {} at {base_url}", term_safe_line(&email));
         println!("Session saved to {}", config::credentials_path().display());
     }
     Ok(())
@@ -278,11 +298,11 @@ async fn cmd_whoami(ctx: &Ctx) -> Result<()> {
         print_json(&profile);
         return Ok(());
     }
-    println!("{}", str_field(&profile, "email", "?"));
+    println!("{}", term_safe_line(str_field(&profile, "email", "?")));
     if has_profile {
-        println!("name: {}", str_field(&profile, "name", ""));
+        println!("name: {}", term_safe_line(str_field(&profile, "name", "")));
         if let Some(uid) = profile.get("uid") {
-            println!("uid: {uid}");
+            println!("uid: {}", term_safe_line(&uid.to_string()));
         }
     } else {
         println!("This account has no AppFlowy profile yet.");
@@ -295,7 +315,7 @@ async fn cmd_use(ctx: &Ctx, target: Option<&str>) -> Result<()> {
     let mut saved = config::load_config();
     let Some(target) = target else {
         match saved.workspace.as_deref().filter(|w| !w.is_empty()) {
-            Some(current) => println!("{current}"),
+            Some(current) => println!("{}", term_safe_line(current)),
             None => println!("(no default workspace)"),
         }
         return Ok(());
@@ -308,7 +328,11 @@ async fn cmd_use(ctx: &Ctx, target: Option<&str>) -> Result<()> {
     if ctx.json {
         print_json(&json!({"workspace_id": id, "workspace_name": name}));
     } else {
-        println!("Default workspace: {name} ({id})");
+        println!(
+            "Default workspace: {} ({})",
+            term_safe_line(&name),
+            term_safe_line(&id)
+        );
     }
     Ok(())
 }
@@ -370,7 +394,7 @@ async fn cmd_health(ctx: &Ctx) -> Result<()> {
         println!("api:     {}", if api_ok { "ok" } else { "FAILED" });
         println!("sign-in: {}", if auth_ok { "ok" } else { "FAILED" });
         if !version.is_empty() {
-            println!("version: {version}");
+            println!("version: {}", term_safe_line(&version));
         }
     }
     if api_ok && auth_ok {
@@ -405,6 +429,21 @@ mod tests {
         assert!(parse_token_input("hello").is_err());
         assert!(parse_token_input("").is_err());
         assert!(parse_token_input(r#"{"refresh_token":"r"}"#).is_err());
+    }
+
+    #[test]
+    fn json_is_asked_for_only_before_two_hyphens() {
+        let asks = |args: &[&str]| asks_for_json(args.iter().map(std::ffi::OsString::from));
+        assert!(asks(&["doc", "get", "--json"]));
+        assert!(!asks(&["doc", "get", "--", "--json"]));
+        assert!(!asks(&["doc", "get"]));
+    }
+
+    #[test]
+    fn a_usage_error_keeps_its_text_without_the_label() {
+        let err = Cli::try_parse_from(["appf", "--json", "doc", "fly"]).unwrap_err();
+        let text = usage_error(&err);
+        assert!(text.starts_with("unrecognized subcommand 'fly'"), "{text}");
     }
 
     #[test]

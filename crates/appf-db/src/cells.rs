@@ -1,5 +1,5 @@
 use appf_core::collab_edit::{
-    CellField, FIELD_TYPE_CHECKBOX, FIELD_TYPE_CHECKLIST, FIELD_TYPE_MULTI_SELECT,
+    CellField, FIELD_TYPE_CHECKBOX, FIELD_TYPE_CHECKLIST, FIELD_TYPE_MULTI_SELECT, FIELD_TYPE_NUMBER,
 };
 use appf_core::{Error, Result};
 use serde_json::{json, Value};
@@ -11,6 +11,85 @@ pub fn parse_cell_arg(arg: &str) -> Result<(String, String)> {
             "'{arg}' is not a cell. Write it as 'Field name=value'."
         ))),
     }
+}
+
+const MAX_NUMBER_DIGITS: usize = 28;
+const MAX_EXPONENT: i64 = 100;
+
+#[derive(Debug, PartialEq, Eq)]
+enum NotANumber {
+    Malformed,
+    TooManyDigits,
+}
+
+fn all_digits(text: &str) -> bool {
+    text.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn plain_number(text: &str) -> std::result::Result<String, NotANumber> {
+    let (sign, unsigned) = match text.strip_prefix('-') {
+        Some(rest) => ("-", rest),
+        None => ("", text.strip_prefix('+').unwrap_or(text)),
+    };
+    let (mantissa, exponent) = match unsigned.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => {
+            let digits = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
+            if digits.is_empty() || !all_digits(digits) {
+                return Err(NotANumber::Malformed);
+            }
+            (mantissa, exponent.parse::<i64>().unwrap_or(i64::MAX))
+        }
+        None => (unsigned, 0),
+    };
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let mut digits = format!("{whole}{fraction}");
+    if digits.is_empty() || !all_digits(&digits) {
+        return Err(NotANumber::Malformed);
+    }
+    if digits.bytes().all(|b| b == b'0') {
+        return Ok("0".to_string());
+    }
+    if !(-MAX_EXPONENT..=MAX_EXPONENT).contains(&exponent) {
+        return Err(NotANumber::TooManyDigits);
+    }
+    let shift = exponent.unsigned_abs() as usize;
+    let mut point = whole.len();
+    if exponent < 0 {
+        digits.insert_str(0, &"0".repeat(shift));
+    } else {
+        point += shift;
+        digits.push_str(&"0".repeat(point.saturating_sub(digits.len())));
+    }
+    let (whole, fraction) = digits.split_at(point);
+    let whole = whole.trim_start_matches('0');
+    if whole.len() + fraction.len() > MAX_NUMBER_DIGITS {
+        return Err(NotANumber::TooManyDigits);
+    }
+    let whole = if whole.is_empty() { "0" } else { whole };
+    Ok(if fraction.is_empty() {
+        format!("{sign}{whole}")
+    } else {
+        format!("{sign}{whole}.{fraction}")
+    })
+}
+
+fn number_value(field: &CellField, text: &str) -> Result<Value> {
+    if text.is_empty() {
+        return Ok(json!(""));
+    }
+    plain_number(text).map(Value::String).map_err(|reason| {
+        Error::Validation(match reason {
+            NotANumber::Malformed => format!(
+                "Field {:?} is a number: use digits such as 42, -3.5 or 1.5e3, with no currency sign, \
+                 percent sign or thousands separator, not {text:?}.",
+                field.name
+            ),
+            NotANumber::TooManyDigits => format!(
+                "Field {:?} is a number: use at most {MAX_NUMBER_DIGITS} digits, not {text:?}.",
+                field.name
+            ),
+        })
+    })
 }
 
 pub fn cell_value(field: &CellField, raw: &str) -> Result<Value> {
@@ -37,6 +116,7 @@ pub fn cell_value(field: &CellField, raw: &str) -> Result<Value> {
                 .map(|s| json!(s))
                 .collect(),
         ),
+        FIELD_TYPE_NUMBER => number_value(field, trimmed)?,
         2 if trimmed.starts_with('{') => serde_json::from_str(trimmed)
             .map_err(|e| Error::Validation(format!("Field {:?}: bad JSON ({e}).", field.name)))?,
         _ => Value::String(raw.to_string()),
@@ -98,5 +178,73 @@ pub fn display_cell(value: &Value) -> String {
             }
         }
         Value::Object(_) => value.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn number() -> CellField {
+        CellField {
+            id: "n1".into(),
+            name: "N".into(),
+            field_type: FIELD_TYPE_NUMBER,
+            content: json!({}),
+        }
+    }
+
+    #[test]
+    fn a_number_is_stored_as_plain_digits_with_the_same_value() {
+        for (given, stored) in [
+            ("42", "42"),
+            (" 42 ", "42"),
+            ("007", "7"),
+            ("+5", "5"),
+            ("-3.50", "-3.50"),
+            (".5", "0.5"),
+            ("-.5", "-0.5"),
+            ("5.", "5"),
+            ("0", "0"),
+            ("0.00", "0"),
+            ("-0", "0"),
+            ("1.5e3", "1500"),
+            ("1E5", "100000"),
+            ("-2.5e-3", "-0.0025"),
+            ("12.345e1", "123.45"),
+            ("12.345e+3", "12345"),
+            ("123e-2", "1.23"),
+            ("1234567890123456789012345678", "1234567890123456789012345678"),
+            ("", ""),
+            ("  ", ""),
+        ] {
+            assert_eq!(cell_value(&number(), given).expect(given), json!(stored), "{given:?}");
+        }
+    }
+
+    #[test]
+    fn text_that_would_be_stored_as_another_number_is_refused() {
+        for given in [
+            "abc", "12abc", "1,234", "3,5", "1.234.567", "1 000", "$5", "5 €", "50%", "--1", "-", ".", "e5",
+            "1e", "1e+", "1e2.5", "NaN", "inf", "0x10", "1_000", "−5", "５", "{\"a\":1}",
+        ] {
+            let err = cell_value(&number(), given).expect_err(given).to_string();
+            assert!(err.contains("use digits such as 42, -3.5 or 1.5e3"), "{err}");
+            assert!(err.contains(&format!("{given:?}")), "{err}");
+        }
+    }
+
+    #[test]
+    fn a_number_too_long_to_be_stored_exactly_is_refused() {
+        for given in [
+            "12345678901234567890123456789",
+            "1e28",
+            "1e-29",
+            "1e999999999999999999999",
+            "1e-999999999999999999999",
+        ] {
+            let err = cell_value(&number(), given).expect_err(given).to_string();
+            assert!(err.contains("use at most 28 digits"), "{err}");
+        }
     }
 }

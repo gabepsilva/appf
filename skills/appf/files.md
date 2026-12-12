@@ -39,8 +39,7 @@ download a certain image or video of a page, take its URL from `appf doc get <PA
 
 A file URL needs the session, so `appf file download` works where a plain web request fails.
 
-A file id can start with `-`. Put the options first, then `--`:
-`appf file download -o report.pdf -- "General/Notes" "-abc123=.pdf"`.
+A file id can start with `-` and needs no `--`. Put a space after `-o` and `-w`: `-o report.pdf`.
 
 ## Delete
 

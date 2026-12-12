@@ -5,20 +5,42 @@ pub mod progress;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use appf_core::output::{layout_name, print_json, str_field, term_safe, term_safe_line};
+use appf_core::ctx::{resolve_in_tree, view_names, FOLDER_DEPTH};
+use appf_core::losses::Losses;
+use appf_core::output::{layout_name, print_json, str_field, term_safe_line};
 use appf_core::{Ctx, Error, Result};
 use serde_json::{json, Value};
 
 use crate::export::{
-    expand_tilde, export_views_to_directory_stats, fetch_page_markdown, planned_path_inside_base,
-    prepare_destination_directory, unique_path, DEFAULT_PAGE_BACKOFF_SECS, DEFAULT_PAGE_RETRIES,
+    allowed_on_windows, count_pages, expand_tilde,
+    export_views_to_directory_with_losses, fetch_page_rendered,
+    planned_path_inside_base, prepare_destination_directory, unique_path, FileLosses,
+    DEFAULT_PAGE_BACKOFF_SECS, DEFAULT_PAGE_RETRIES,
 };
 use crate::importer::{ImportSummary, MarkdownImporter};
 use crate::progress::Progress;
 
+const EXPORT_LIMITS_HELP: &str = "\
+Markdown cannot hold everything AppFlowy can. An export followed by an import does not bring back:
+  - the kind of toggles, callouts and columns: their text stays, as plain blocks;
+  - the kind of videos, files, link previews, photo galleries, sub-pages and embedded databases:
+    they become links or images;
+  - mentions and inline formulas: they become links or text;
+  - colours, fonts, text sizes, alignment, right-to-left direction, and comments on text;
+  - the size, alignment and link of an image, and the captions of other blocks;
+  - a table without a header row: its first row becomes the header;
+  - a table's header column, column widths, and bold rows and columns;
+  - blocks indented under a paragraph or heading, and blocks inside a quote, callout or table cell:
+    their text stays, in another place.
+Grids, boards, calendars and chats are skipped. Do not delete pages in AppFlowy because you have
+an export of them, unless you can do without these. The export reports what it could not hold.";
+
 #[derive(Debug, clap::Subcommand)]
 pub enum Cmd {
-    #[command(about = "Export pages as Markdown: a leaf page to one file, a space or a page with children to a folder")]
+    #[command(
+        about = "Export pages as Markdown: a leaf page to one file, a space or a page with children to a folder",
+        after_help = EXPORT_LIMITS_HELP
+    )]
     Export {
         #[arg(help = "Space or page to export (`Space/Page` or a view id); leave out for the whole workspace")]
         path: Option<String>,
@@ -43,8 +65,7 @@ pub async fn run(ctx: &Ctx, cmd: Cmd) -> Result<()> {
         Cmd::Export { path, output } => {
             let ws = ctx.workspace_id().await?;
             let summary = cmd_export(ctx, &ws, path.as_deref(), &output).await?;
-            print_export(ctx, &summary);
-            Ok(())
+            print_export(ctx, &summary)
         }
         Cmd::Import {
             path,
@@ -66,23 +87,63 @@ pub struct ExportSummary {
     pub written: Vec<String>,
     pub skipped: Vec<String>,
     pub failed: Vec<String>,
+    pub failed_pages: usize,
     pub unchanged: usize,
     pub warnings: Vec<String>,
+    pub losses: Vec<FileLosses>,
 }
 
 impl ExportSummary {
+    fn total_losses(&self) -> Losses {
+        let mut total = Losses::default();
+        for file in &self.losses {
+            total.add(&file.losses);
+        }
+        total
+    }
+
+    pub fn loss_note(&self) -> Option<String> {
+        if self.losses.is_empty() {
+            return None;
+        }
+        let total = self.total_losses();
+        let place = if self.tree {
+            let written = self.written.len();
+            let noun = if written == 1 { "page" } else { "pages" };
+            format!(" (in {} of {written} {noun} written)", self.losses.len())
+        } else {
+            String::new()
+        };
+        let mut note = format!(
+            "note: Markdown cannot hold everything, so an import of this export will not bring \
+             back: {total}{place}. Keep the originals in AppFlowy if you need them as they are."
+        );
+        if self.unchanged > 0 {
+            note.push_str(&format!(" Unchanged pages are not counted ({}).", self.unchanged));
+        }
+        Some(note)
+    }
+
     pub fn to_json(&self) -> Value {
         json!({
             "path": self.path.display().to_string(),
             "kind": if self.tree { "tree" } else { "page" },
             "written": self.written.len(),
             "skipped": self.skipped.len(),
-            "failed": self.failed.len(),
+            "failed": self.failed_pages,
             "unchanged": self.unchanged,
             "written_files": self.written,
             "skipped_views": self.skipped,
             "failures": self.failed,
             "warnings": self.warnings,
+            "losses": {
+                "total": self.total_losses(),
+                "files": self
+                    .losses
+                    .iter()
+                    .map(|file| json!({"path": file.file, "counts": file.losses}))
+                    .collect::<Vec<_>>(),
+            },
         })
     }
 }
@@ -94,7 +155,9 @@ pub async fn cmd_export(
     output: &str,
 ) -> Result<ExportSummary> {
     let is_root = path.unwrap_or("").trim_matches('/').is_empty();
-    let node = ctx.resolve_path(workspace_id, path).await?;
+    let workspace_tree = ctx.folder(workspace_id, FOLDER_DEPTH).await?;
+    let names = view_names(&workspace_tree);
+    let node = resolve_in_tree(&workspace_tree, path)?;
     let has_children = node
         .get("children")
         .and_then(Value::as_array)
@@ -118,27 +181,33 @@ pub async fn cmd_export(
         };
         let mut written = Vec::new();
         let mut warnings = Vec::new();
+        let mut losses = Vec::new();
         let mut unchanged = 0usize;
-        export_views_to_directory_stats(
+        export_views_to_directory_with_losses(
             &ctx.client,
             workspace_id,
             &roots,
             &directory,
+            &names,
             &mut written,
             &mut warnings,
+            &mut losses,
             Some(&mut unchanged),
             &progress,
         )
         .await?;
         let (skipped, failed, warnings) = split_warnings(warnings);
+        let failed_pages = count_pages(&roots).saturating_sub(written.len() + unchanged);
         return Ok(ExportSummary {
             path: directory,
             tree: true,
             written,
             skipped,
             failed,
+            failed_pages,
             unchanged,
             warnings,
+            losses,
         });
     }
 
@@ -162,11 +231,12 @@ pub async fn cmd_export(
             "-o needs a file path (ending in .md) or a directory.".into(),
         ));
     }
-    let markdown = fetch_page_markdown(
+    let page = fetch_page_rendered(
         &ctx.client,
         workspace_id,
         &view_id,
         Some(&name),
+        &names,
         DEFAULT_PAGE_RETRIES,
         DEFAULT_PAGE_BACKOFF_SECS,
     )
@@ -176,15 +246,17 @@ pub async fn cmd_export(
         std::fs::create_dir_all(parent)?;
     }
     let file = unique_path(&file);
-    write_new_file(&file, &markdown)?;
+    write_new_file(&file, &page.markdown)?;
     Ok(ExportSummary {
         path: file.clone(),
         tree: false,
         written: vec![file.display().to_string()],
         skipped: Vec::new(),
         failed: Vec::new(),
+        failed_pages: 0,
         unchanged: 0,
         warnings: Vec::new(),
+        losses: FileLosses::of(&file, page.losses).into_iter().collect(),
     })
 }
 
@@ -216,7 +288,7 @@ pub fn leaf_file_path(mut path: PathBuf, name: &str) -> Result<PathBuf> {
         let fallback = "page";
         let file_name = format!(
             "{}.md",
-            appf_core::render::sanitize_filename(name, fallback)
+            allowed_on_windows(&appf_core::render::sanitize_filename(name, fallback))
         );
         return file_inside_directory(&path, &file_name);
     }
@@ -254,16 +326,32 @@ fn split_warnings(warnings: Vec<String>) -> (Vec<String>, Vec<String>, Vec<Strin
     (skipped, failed, other)
 }
 
-fn print_export(ctx: &Ctx, summary: &ExportSummary) {
+fn print_export(ctx: &Ctx, summary: &ExportSummary) -> Result<()> {
     if ctx.json {
         print_json(&summary.to_json());
-        return;
+    } else {
+        print_export_for_people(summary);
     }
+    match summary.failed_pages {
+        0 if summary.failed.is_empty() => Ok(()),
+        0 => Err(Error::Other("The export is not complete.".into())),
+        pages => Err(Error::Other(format!(
+            "{pages} {} not exported. When the cause is gone, run the same command again: it \
+             writes only what is missing or changed.",
+            if pages == 1 { "page was" } else { "pages were" }
+        ))),
+    }
+}
+
+fn print_export_for_people(summary: &ExportSummary) {
     for line in summary.skipped.iter().chain(&summary.failed).chain(&summary.warnings) {
-        eprintln!("warning: {}", term_safe(line));
+        eprintln!("warning: {}", term_safe_line(line));
+    }
+    if let Some(note) = summary.loss_note() {
+        eprintln!("{note}");
     }
     let destination = summary.path.display().to_string();
-    let destination = term_safe(&destination);
+    let destination = term_safe_line(&destination);
     if !summary.tree {
         println!("Wrote {destination}");
         return;
@@ -273,7 +361,7 @@ fn print_export(ctx: &Ctx, summary: &ExportSummary) {
         summary.written.len(),
         destination,
         summary.skipped.len(),
-        summary.failed.len()
+        summary.failed_pages
     );
     if summary.unchanged > 0 {
         line.push_str(&format!(", {} unchanged", summary.unchanged));
@@ -297,8 +385,16 @@ pub async fn cmd_import(
                 .into(),
         ));
     }
-    let parent_view_id = ctx.resolve_view_id(workspace_id, path).await?;
     let local = expand_tilde(local);
+    if title.is_some() && local.is_dir() {
+        return Err(Error::Validation(
+            "--title is for a single Markdown file; the page of a folder gets the folder's name. \
+             Leave --title out, and change the name afterwards with `appf page rename`. Nothing \
+             was imported."
+                .into(),
+        ));
+    }
+    let parent_view_id = ctx.resolve_view_id(workspace_id, path).await?;
     if !local.exists() {
         return Err(Error::Validation(format!(
             "{} does not exist. Give a Markdown file or a directory.",
@@ -333,13 +429,13 @@ fn print_import(ctx: &Ctx, summary: &ImportSummary) -> Result<()> {
             );
         }
         for warning in &summary.warnings {
-            eprintln!("warning: {}", term_safe(warning));
+            eprintln!("warning: {}", term_safe_line(warning));
         }
         for error in &summary.errors {
             eprintln!(
                 "error: {}: {}",
-                term_safe(&error.path),
-                term_safe(&error.error)
+                term_safe_line(&error.path),
+                term_safe_line(&error.error)
             );
         }
         println!(

@@ -1,20 +1,23 @@
+use std::collections::HashMap;
 use std::path::Path;
+use std::time::Duration;
 
-use appf_core::client::path_segment;
-use appf_core::collab::{decode_document, refuse_nested_value, Document};
+use appf_core::client::{path_segment, ANSWER_TOO_LARGE};
+use appf_core::collab::{decode_document, holds_shared_type, Document, IN_THE_APP};
 use appf_core::collab_doc::COLLAB_TYPE_DOCUMENT;
 use appf_core::collab_edit::{
     decode_doc_state, fetch_collab_doc, push_web_update, COLLAB_TYPE_DATABASE_ROW,
 };
-use appf_core::ctx::is_uuid;
+use appf_core::ctx::{is_uuid, resolve_in_tree, view_names, FOLDER_DEPTH};
 use appf_core::markdown::{parse_content_to_blocks, Block};
 use appf_core::output::str_field;
-use appf_core::render::document_to_markdown;
+use appf_core::render::{document_to_markdown_with_names, names_other_views};
 use appf_core::{Ctx, Error, Method, Result};
 use serde_json::{json, Value};
 use yrs::{Any, In, Map, MapPrelim, MapRef, Out, ReadTxn, Transact};
 
 use crate::edit;
+use crate::slash::BlankState;
 
 pub const MULTIPART_THRESHOLD: usize = 5 * 1024 * 1024;
 
@@ -41,15 +44,32 @@ pub fn row_document_id(row_id: &str) -> Result<String> {
     Ok(uuid::Uuid::new_v5(&row, b"document_id").to_string())
 }
 
+struct FoundDoc {
+    id: String,
+    name: Option<String>,
+    tree: Option<Value>,
+}
+
+impl FoundDoc {
+    fn by_id(id: String) -> Self {
+        Self { id, name: None, tree: None }
+    }
+}
+
 pub async fn resolve_doc(ctx: &Ctx, ws: &str, path: &str) -> Result<(String, Option<String>)> {
+    find_doc(ctx, ws, path).await.map(|found| (found.id, found.name))
+}
+
+async fn find_doc(ctx: &Ctx, ws: &str, path: &str) -> Result<FoundDoc> {
     if let Some(row) = row_id_of(path)? {
-        return Ok((row_document_id(row)?, None));
+        return Ok(FoundDoc::by_id(row_document_id(row)?));
     }
     let trimmed = path.trim_matches('/');
     if is_uuid(trimmed) {
-        return Ok((trimmed.to_string(), None));
+        return Ok(FoundDoc::by_id(trimmed.to_string()));
     }
-    let node = ctx.resolve_path(ws, Some(path)).await?;
+    let tree = ctx.folder(ws, FOLDER_DEPTH).await?;
+    let node = resolve_in_tree(&tree, Some(path))?;
     let id = str_field(&node, "view_id", "");
     if id.is_empty() {
         return Err(Error::Other(format!("'{path}' has no view id.")));
@@ -60,7 +80,7 @@ pub async fn resolve_doc(ctx: &Ctx, ws: &str, path: &str) -> Result<(String, Opt
         )));
     }
     let name = Some(str_field(&node, "name", "").to_string()).filter(|n| !n.is_empty());
-    Ok((id.to_string(), name))
+    Ok(FoundDoc { id: id.to_string(), name, tree: Some(tree) })
 }
 
 pub async fn resolve_doc_for_write(ctx: &Ctx, ws: &str, path: &str) -> Result<(String, Option<String>)> {
@@ -129,6 +149,14 @@ pub async fn mark_row_body_filled(ctx: &Ctx, ws: &str, path: &str) -> Result<()>
     let Some(row_id) = row_id_of(path)? else {
         return Ok(());
     };
+    write_filled_flag(ctx, ws, row_id).await.map_err(|e| {
+        Error::Other(format!(
+            "The change to the body of row {row_id} was made, but the row could not be marked as having text, so the apps may show it without a body. Do not run the command again: that could make the change twice. ({e})"
+        ))
+    })
+}
+
+async fn write_filled_flag(ctx: &Ctx, ws: &str, row_id: &str) -> Result<()> {
     let row = uuid::Uuid::parse_str(row_id)
         .map_err(|e| Error::Validation(format!("'{row_id}' is not a row id: {e}")))?;
     let key = uuid::Uuid::new_v5(&row, b"is_document_empty").to_string();
@@ -140,13 +168,11 @@ pub async fn mark_row_body_filled(ctx: &Ctx, ws: &str, path: &str) -> Result<()>
         match root.get(&txn, "meta") {
             Some(Out::YMap(meta)) => {
                 if let Some(flag) = meta.get(&txn, &key) {
-                    let what = format!("The filled flag of row {row_id}");
-                    refuse_nested_value(&flag, &txn, &what)?;
+                    refuse_unknown_form(&flag, &txn, "mark")?;
                 }
             }
             Some(other) => {
-                let what = format!("The meta entry of row {row_id}");
-                refuse_nested_value(&other, &txn, &what)?;
+                refuse_unknown_form(&other, &txn, "meta entry")?;
             }
             None => {}
         }
@@ -165,6 +191,15 @@ pub async fn mark_row_body_filled(ctx: &Ctx, ws: &str, path: &str) -> Result<()>
     Ok(())
 }
 
+fn refuse_unknown_form(found: &Out, txn: &impl ReadTxn, what: &str) -> Result<()> {
+    if holds_shared_type(found, txn) {
+        return Err(Error::Validation(format!(
+            "the {what} of the row is stored in a form that appf does not overwrite"
+        )));
+    }
+    Ok(())
+}
+
 pub async fn fetch_document(ctx: &Ctx, ws: &str, id: &str) -> Result<Document> {
     let data = ctx
         .get(
@@ -172,9 +207,30 @@ pub async fn fetch_document(ctx: &Ctx, ws: &str, id: &str) -> Result<Document> {
             &[("collab_type", COLLAB_TYPE_DOCUMENT.to_string())],
         )
         .await
-        .map_err(|e| not_a_doc(id, e))?;
+        .map_err(|e| read_as_json_instead(id, not_a_doc(id, e)))?;
     let bytes = decode_doc_state(&data)?;
-    decode_document(&bytes)
+    decode_document(&bytes).map_err(|e| read_as_json_instead(id, e))
+}
+
+fn read_as_json_instead(id: &str, e: Error) -> Error {
+    let message = e.to_string();
+    if !(message.contains(IN_THE_APP) || message.starts_with(ANSWER_TOO_LARGE)) {
+        return e;
+    }
+    let advice = format!("To read it, try `appf doc get {id} --format json`, which the server decodes.");
+    match e {
+        Error::Validation(refusal) => Error::Validation(format!("{refusal} {advice}")),
+        _ => Error::Other(format!("{message} {advice}")),
+    }
+}
+
+pub(crate) fn split_if_too_large(e: Error) -> Error {
+    let message = e.to_string();
+    if message.starts_with(ANSWER_TOO_LARGE) {
+        Error::Other(format!("{message} Split the page into smaller pages {IN_THE_APP}."))
+    } else {
+        e
+    }
 }
 
 fn not_a_doc(id: &str, e: Error) -> Error {
@@ -182,15 +238,29 @@ fn not_a_doc(id: &str, e: Error) -> Error {
         Some(404) => Error::Other(format!(
             "No document with id {id}. Check the path with `appf ls`, or that it is a page and not a database. ({e})"
         )),
-        _ => e,
+        _ => split_if_too_large(e),
     }
 }
 
+const NAME_LOOKUP_LIMIT: Duration = Duration::from_secs(5);
+
 pub async fn get_markdown(ctx: &Ctx, path: &str) -> Result<Value> {
+    get_markdown_with_limit(ctx, path, NAME_LOOKUP_LIMIT).await
+}
+
+pub async fn get_markdown_with_limit(ctx: &Ctx, path: &str, name_lookup: Duration) -> Result<Value> {
     let ws = ctx.workspace_id().await?;
-    let (id, name) = resolve_doc(ctx, &ws, path).await?;
+    let FoundDoc { id, name, tree } = find_doc(ctx, &ws, path).await?;
     let document = fetch_document(ctx, &ws, &id).await?;
-    let markdown = document_to_markdown(&document, name.as_deref());
+    let names = match tree {
+        _ if !names_other_views(&document) => HashMap::new(),
+        Some(tree) => view_names(&tree),
+        None => match tokio::time::timeout(name_lookup, ctx.folder(&ws, FOLDER_DEPTH)).await {
+            Ok(Ok(tree)) => view_names(&tree),
+            Ok(Err(_)) | Err(_) => HashMap::new(),
+        },
+    };
+    let markdown = document_to_markdown_with_names(&document, name.as_deref(), &names);
     Ok(json!({"view_id": id, "name": name, "markdown": markdown}))
 }
 
@@ -221,21 +291,40 @@ pub async fn blocks(ctx: &Ctx, path: &str) -> Result<Value> {
     }))
 }
 
-pub async fn append_blocks(ctx: &Ctx, ws: &str, page_id: &str, blocks: Vec<Block>) -> Result<usize> {
+struct Stopped {
+    written: usize,
+    total: usize,
+    cause: Error,
+}
+
+impl Stopped {
+    fn into_error(self) -> Error {
+        let Stopped { written, total, cause } = self;
+        let stopped = format!("Append stopped after {written} of {total} block(s): {cause}");
+        if written == 0 {
+            return Error::Other(stopped);
+        }
+        Error::Other(format!(
+            "{stopped}. What was sent before that is in the document, and the same command would add it a second time. See what is there with `appf doc get <PATH>`, then append only the rest."
+        ))
+    }
+}
+
+async fn append_blocks(
+    ctx: &Ctx,
+    ws: &str,
+    page_id: &str,
+    blocks: Vec<Value>,
+) -> std::result::Result<usize, Stopped> {
     let total = blocks.len();
-    for (index, block) in blocks.into_iter().enumerate() {
-        let block = server_order(serde_json::to_value(block)?);
+    for (written, block) in blocks.into_iter().enumerate() {
         ctx.send(
             Method::POST,
             &format!("/api/workspace/{ws}/page-view/{page_id}/append-block"),
             Some(json!({ "blocks": [block] })),
         )
         .await
-        .map_err(|e| {
-            Error::Other(format!(
-                "Append stopped after {index} of {total} block(s): {e}"
-            ))
-        })?;
+        .map_err(|cause| Stopped { written, total, cause })?;
     }
     Ok(total)
 }
@@ -273,9 +362,71 @@ pub async fn append(ctx: &Ctx, path: &str, content: &str) -> Result<Value> {
     let blocks = parse_markdown(content)?;
     let ws = ctx.workspace_id().await?;
     let (id, _) = resolve_doc_for_write(ctx, &ws, path).await?;
-    let count = append_blocks(ctx, &ws, &id, blocks).await?;
+    let blocks = blocks
+        .into_iter()
+        .map(|block| serde_json::to_value(block).map(server_order))
+        .collect::<std::result::Result<Vec<Value>, _>>()?;
+    let first_read = lone_blank_paragraph(ctx, &ws, &id).await;
+    let count = match append_blocks(ctx, &ws, &id, blocks).await {
+        Ok(count) => count,
+        Err(stopped) => {
+            if stopped.written > 0 {
+                finish_a_part(ctx, &ws, path, &id, first_read).await;
+            }
+            return Err(stopped.into_error());
+        }
+    };
     mark_row_body_filled(ctx, &ws, path).await?;
-    Ok(json!({"view_id": id, "block_count": count}))
+    let mut out = json!({"view_id": id, "block_count": count});
+    if count == 0 {
+        return Ok(out);
+    }
+    let (key, value) = match first_read {
+        Ok(None) => return Ok(out),
+        Ok(Some(blank)) => match remove_blank_above_content(ctx, &ws, &id, &blank).await {
+            Ok(true) => ("replaced_empty_paragraph", blank),
+            Ok(false) => return Ok(out),
+            Err(e) => ("note", format!(
+                "The text was added, but the empty first paragraph (block {blank}) may still be above it. `appf doc rm-block` removes it. ({e})"
+            )),
+        },
+        Err(e) => ("note", format!(
+            "The text was added, but the document could not be read first. If it held only an empty paragraph, that one is still above the text. ({e})"
+        )),
+    };
+    if let Some(map) = out.as_object_mut() {
+        map.insert(key.into(), json!(value));
+    }
+    Ok(out)
+}
+
+async fn finish_a_part(ctx: &Ctx, ws: &str, path: &str, id: &str, first_read: Result<Option<String>>) {
+    let _ = mark_row_body_filled(ctx, ws, path).await;
+    if let Ok(Some(blank)) = first_read {
+        let _ = remove_blank_above_content(ctx, ws, id, &blank).await;
+    }
+}
+
+async fn lone_blank_paragraph(ctx: &Ctx, ws: &str, id: &str) -> Result<Option<String>> {
+    let doc = fetch_collab_doc(&ctx.client, ws, id, COLLAB_TYPE_DOCUMENT).await?;
+    crate::slash::blank_start(&doc)
+}
+
+async fn remove_blank_above_content(ctx: &Ctx, ws: &str, id: &str, blank: &str) -> Result<bool> {
+    let doc = fetch_collab_doc(&ctx.client, ws, id, COLLAB_TYPE_DOCUMENT).await?;
+    match crate::slash::blank_state(&doc, blank)? {
+        BlankState::NoLongerBlankOnTop => return Ok(false),
+        BlankState::Alone => {
+            return Err(Error::Other(
+                "The server does not show the added blocks in the document yet.".into(),
+            ))
+        }
+        BlankState::AboveOtherBlocks => {}
+    }
+    let before = doc.transact().state_vector();
+    edit::remove_blocks(&doc, &[blank.to_string()])?;
+    push_web_update(&ctx.client, ws, id, COLLAB_TYPE_DOCUMENT, &doc, &before).await?;
+    Ok(true)
 }
 
 pub async fn save(ctx: &Ctx, parent: &str, title: &str, content: &str) -> Result<Value> {

@@ -24,6 +24,8 @@ pub enum SessionSource {
     File,
 }
 
+pub const FOLDER_DEPTH: u32 = 10;
+
 pub struct Ctx {
     pub client: AppFlowyClient,
     pub json: bool,
@@ -265,66 +267,8 @@ impl Ctx {
     }
 
     pub async fn resolve_path(&self, workspace_id: &str, path: Option<&str>) -> Result<Value> {
-        let root = self.folder(workspace_id, 10).await?;
-        let segments: Vec<&str> = path
-            .unwrap_or("")
-            .split('/')
-            .filter(|s| !s.is_empty())
-            .collect();
-        if let [only] = segments.as_slice() {
-            if is_uuid(only) {
-                if let Some(found) = find_view(&root, only) {
-                    return Ok(found.clone());
-                }
-            }
-        }
-        let mut node = root;
-        for segment in segments {
-            let children = node
-                .get("children")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            let mut matches: Vec<&Value> = children
-                .iter()
-                .filter(|c| c.get("view_id").and_then(Value::as_str) == Some(segment))
-                .collect();
-            if matches.is_empty() {
-                let folded = segment.to_lowercase();
-                matches = children
-                    .iter()
-                    .filter(|c| str_field(c, "name", "").to_lowercase() == folded)
-                    .collect();
-            }
-            if matches.len() == 1 {
-                node = matches[0].clone();
-                continue;
-            }
-            let place = match str_field(&node, "name", "") {
-                "" => "workspace root",
-                name => name,
-            };
-            if !matches.is_empty() {
-                let listing = matches
-                    .iter()
-                    .map(|c| format!("{} ({})", str_field(c, "name", "?"), str_field(c, "view_id", "?")))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                return Err(Error::Other(format!(
-                    "Ambiguous segment '{segment}' under {place}. Use a view id: {listing}"
-                )));
-            }
-            let names = children
-                .iter()
-                .map(|c| str_field(c, "name", "?"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let available = if names.is_empty() { "(none)" } else { &names };
-            return Err(Error::Other(format!(
-                "No '{segment}' under {place}. Children: {available}"
-            )));
-        }
-        Ok(node)
+        let root = self.folder(workspace_id, FOLDER_DEPTH).await?;
+        resolve_in_tree(&root, path)
     }
 
     pub async fn resolve_view_id(&self, workspace_id: &str, path_or_id: &str) -> Result<String> {
@@ -341,6 +285,68 @@ impl Ctx {
             ))),
         }
     }
+}
+
+pub fn resolve_in_tree(root: &Value, path: Option<&str>) -> Result<Value> {
+    let segments: Vec<&str> = path
+        .unwrap_or("")
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .collect();
+    if let [only] = segments.as_slice() {
+        if is_uuid(only) {
+            if let Some(found) = find_view(root, only) {
+                return Ok(found.clone());
+            }
+        }
+    }
+    let mut node = root;
+    for segment in segments {
+        let children = node
+            .get("children")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let mut matches: Vec<&Value> = children
+            .iter()
+            .filter(|c| c.get("view_id").and_then(Value::as_str) == Some(segment))
+            .collect();
+        if matches.is_empty() {
+            let folded = segment.to_lowercase();
+            matches = children
+                .iter()
+                .filter(|c| str_field(c, "name", "").to_lowercase() == folded)
+                .collect();
+        }
+        if matches.len() == 1 {
+            node = matches[0];
+            continue;
+        }
+        let place = match str_field(node, "name", "") {
+            "" => "workspace root",
+            name => name,
+        };
+        if !matches.is_empty() {
+            let listing = matches
+                .iter()
+                .map(|c| format!("{} ({})", str_field(c, "name", "?"), str_field(c, "view_id", "?")))
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Err(Error::Other(format!(
+                "Ambiguous segment '{segment}' under {place}. Use a view id: {listing}"
+            )));
+        }
+        let names = children
+            .iter()
+            .map(|c| str_field(c, "name", "?"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let available = if names.is_empty() { "(none)" } else { &names };
+        return Err(Error::Other(format!(
+            "No '{segment}' under {place}. Children: {available}"
+        )));
+    }
+    Ok(node.clone())
 }
 
 pub fn find_view<'a>(node: &'a Value, view_id: &str) -> Option<&'a Value> {

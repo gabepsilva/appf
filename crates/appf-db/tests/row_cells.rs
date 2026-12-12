@@ -1,0 +1,461 @@
+use std::sync::{Arc, Mutex};
+
+use appf_core::{AppFlowyClient, Ctx};
+use appf_db::{run, Cmd};
+use clap::Parser;
+use httpmock::prelude::*;
+use httpmock::Mock;
+use serde_json::{json, Value};
+use yrs::updates::decoder::Decode;
+use yrs::{Any, Doc, In, Map, MapPrelim, Out, ReadTxn, StateVector, Transact, Update};
+
+const WS: &str = "a0000001-0000-4000-8000-000000000001";
+const DB: &str = "a0000002-0000-4000-8000-000000000002";
+const VIEW: &str = "a0000003-0000-4000-8000-000000000003";
+const ROW: &str = "a0000007-0000-4000-8000-000000000007";
+
+#[derive(Parser)]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+async fn ctx_printing(server: &MockServer, json: bool) -> Ctx {
+    let client = AppFlowyClient::new(None, None, server.base_url());
+    client.set_access_token(Some("t".into())).await;
+    Ctx::for_test(client, json, Some(WS.into()))
+}
+
+async fn exec(server: &MockServer, args: &[&str]) -> appf_core::Result<()> {
+    let mut line = vec!["appf", "db", "row"];
+    line.extend(args);
+    let cli = Cli::try_parse_from(line).expect("parse");
+    run(&ctx_printing(server, true).await, cli.cmd).await
+}
+
+fn ok(data: Value) -> Value {
+    json!({"data": data, "code": 0, "message": "ok"})
+}
+
+async fn mock_database(server: &MockServer) {
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path(format!("/api/workspace/{WS}/database"));
+            then.status(200).json_body(ok(json!([
+                {"id": DB, "views": [{"view_id": VIEW, "name": "Grid", "layout": 1}]}
+            ])));
+        })
+        .await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path(format!("/api/workspace/{WS}/database/{DB}/fields"));
+            then.status(200).json_body(ok(json!([
+                {"id": "f1", "name": "Name", "field_type": "RichText", "field_type_id": 0, "type_option": {}, "is_primary": true},
+                {"id": "f2", "name": "N", "field_type": "Number", "field_type_id": 1, "type_option": {}, "is_primary": false},
+                {"id": "f3", "name": "Due", "field_type": "DateTime", "field_type_id": 2, "type_option": {}, "is_primary": false},
+                {"id": "f4", "name": "Tasks", "field_type": "Checklist", "field_type_id": 7, "type_option": {}, "is_primary": false},
+                {"id": "f5", "name": "Tags", "field_type": "MultiSelect", "field_type_id": 4,
+                 "type_option": {"content": {"options": [{"id": "o1", "name": "red"}, {"id": "o2", "name": "blue"}]}}, "is_primary": false},
+                {"id": "f6", "name": "Done", "field_type": "Checkbox", "field_type_id": 5, "type_option": {}, "is_primary": false},
+                {"id": "f7", "name": "Made", "field_type": "CreatedTime", "field_type_id": 9, "type_option": {}, "is_primary": false}
+            ])));
+        })
+        .await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/database/{DB}/row/detail"))
+                .query_param("ids", ROW);
+            then.status(200).json_body(ok(json!([{"id": ROW, "cells": {"Name": "x"}}])));
+        })
+        .await;
+}
+
+fn row_collab(cells: &[(&str, Value)]) -> Doc {
+    let doc = Doc::new();
+    let root = doc.get_or_insert_map("data");
+    {
+        let mut txn = doc.transact_mut();
+        let row = root.insert(&mut txn, "data", MapPrelim::default());
+        row.insert(&mut txn, "id", ROW);
+        row.insert(&mut txn, "database_id", DB);
+        let map = row.insert(&mut txn, "cells", MapPrelim::default());
+        for (field_id, entries) in cells {
+            let cell = map.insert(&mut txn, *field_id, MapPrelim::default());
+            for (key, value) in entries.as_object().expect("entries") {
+                let any: Any = serde_json::from_value(value.clone()).expect("an any");
+                cell.insert(&mut txn, key.as_str(), In::from(any));
+            }
+        }
+    }
+    doc
+}
+
+async fn mock_row_collab(server: &MockServer, doc: &Doc) {
+    let bytes = doc.transact().encode_state_as_update_v1(&StateVector::default());
+    server
+        .mock_async(move |when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/v1/{WS}/collab/{ROW}"))
+                .query_param("collab_type", "4");
+            then.status(200).json_body(ok(json!({"doc_state": bytes, "state_vector": []})));
+        })
+        .await;
+}
+
+type Bodies = Arc<Mutex<Vec<Value>>>;
+
+async fn mock_keeping_bodies<'a>(
+    server: &'a MockServer,
+    method: httpmock::Method,
+    path: String,
+    answer: Value,
+) -> (Mock<'a>, Bodies) {
+    let bodies: Bodies = Arc::new(Mutex::new(Vec::new()));
+    let keep = bodies.clone();
+    let mock = server
+        .mock_async(move |when, then| {
+            when.method(method).path(path).is_true(move |req| {
+                if let Ok(body) = serde_json::from_slice::<Value>(req.body().as_ref()) {
+                    keep.lock().expect("lock").push(body);
+                }
+                true
+            });
+            then.status(200).json_body(ok(answer));
+        })
+        .await;
+    (mock, bodies)
+}
+
+async fn mock_row_write(server: &MockServer, method: httpmock::Method) -> (Mock<'_>, Bodies) {
+    let path = format!("/api/workspace/{WS}/database/{DB}/row");
+    mock_keeping_bodies(server, method, path, json!(ROW)).await
+}
+
+async fn mock_web_update(server: &MockServer) -> (Mock<'_>, Bodies) {
+    let path = format!("/api/workspace/v1/{WS}/collab/{ROW}/web-update");
+    mock_keeping_bodies(server, POST, path, Value::Null).await
+}
+
+fn only(bodies: &Bodies) -> Value {
+    let bodies = bodies.lock().expect("lock");
+    assert_eq!(bodies.len(), 1, "{bodies:?}");
+    bodies[0].clone()
+}
+
+fn cell_after(doc: &Doc, pushed: &Value, field_id: &str) -> Value {
+    assert_eq!(pushed["collab_type"], 4);
+    let update: Vec<u8> = serde_json::from_value(pushed["doc_state"].clone()).expect("bytes");
+    doc.transact_mut()
+        .apply_update(Update::decode_v1(&update).expect("an update"))
+        .expect("applied");
+    let root = doc.get_or_insert_map("data");
+    let txn = doc.transact();
+    let Some(Out::YMap(row)) = root.get(&txn, "data") else {
+        panic!("no row");
+    };
+    let Some(Out::YMap(cells)) = row.get(&txn, "cells") else {
+        panic!("no cells");
+    };
+    let Some(Out::YMap(cell)) = cells.get(&txn, field_id) else {
+        return Value::Null;
+    };
+    cell.iter(&txn)
+        .map(|(key, out)| match out {
+            Out::Any(any) => (key.to_string(), serde_json::to_value(&any).expect("json")),
+            other => panic!("unknown value: {other:?}"),
+        })
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
+fn without_stamps(mut cell: Value) -> Value {
+    let map = cell.as_object_mut().expect("a cell");
+    map.remove("created_at").expect("created_at");
+    map.remove("last_modified").expect("last_modified");
+    cell
+}
+
+fn tasks_of(cell: &Value) -> Vec<(String, bool)> {
+    let data: Value = serde_json::from_str(cell["data"].as_str().expect("text")).expect("json");
+    let ticked = data["selected_option_ids"].as_array().expect("ids");
+    data["options"]
+        .as_array()
+        .expect("options")
+        .iter()
+        .map(|task| {
+            assert_eq!(task["id"].as_str().expect("an id").len(), 6);
+            (task["name"].as_str().expect("a name").to_string(), ticked.contains(&task["id"]))
+        })
+        .collect()
+}
+
+async fn cell_after_set(start: &[(&str, Value)], cell: &str, field_id: &str) -> Value {
+    let server = MockServer::start_async().await;
+    mock_database(&server).await;
+    let doc = row_collab(start);
+    mock_row_collab(&server, &doc).await;
+    let (_, pushed) = mock_web_update(&server).await;
+    exec(&server, &["set", DB, ROW, "--cell", cell]).await.unwrap();
+    cell_after(&doc, &only(&pushed), field_id)
+}
+
+#[tokio::test]
+async fn a_bad_number_is_refused_by_every_row_command_before_any_write() {
+    let server = MockServer::start_async().await;
+    mock_database(&server).await;
+    mock_row_collab(&server, &row_collab(&[("f2", json!({"data": "7", "field_type": 1}))])).await;
+    let (post, _) = mock_row_write(&server, POST).await;
+    let (put, _) = mock_row_write(&server, PUT).await;
+    let (update, _) = mock_web_update(&server).await;
+    for command in [vec!["add", DB], vec!["upsert", DB, "--key", "k1"], vec!["set", DB, ROW]] {
+        let mut args = command.clone();
+        args.extend(["--cell", "N=abc"]);
+        let err = exec(&server, &args).await.expect_err("refused").to_string();
+        assert!(
+            err.contains(
+                "Field \"N\" is a number: use digits such as 42, -3.5 or 1.5e3, with no currency sign, \
+                 percent sign or thousands separator, not \"abc\"."
+            ),
+            "{err}"
+        );
+    }
+    assert_eq!(post.calls_async().await + put.calls_async().await + update.calls_async().await, 0);
+}
+
+#[tokio::test]
+async fn an_empty_number_still_clears_the_cell() {
+    let cell = cell_after_set(&[("f2", json!({"data": "7", "field_type": 1}))], "N=", "f2").await;
+    assert_eq!(cell["data"], "");
+}
+
+fn due_with_range_and_reminder() -> Value {
+    json!({
+        "data": "1790812800",
+        "end_timestamp": "1790985600",
+        "include_time": false,
+        "is_range": true,
+        "reminder_id": "reminder-1",
+        "field_type": 2,
+    })
+}
+
+#[tokio::test]
+async fn set_shows_the_time_of_a_value_with_a_time_and_hides_it_for_a_date_alone() {
+    let start = [("f3", due_with_range_and_reminder())];
+    let timed = cell_after_set(&start, "Due=2026-12-24T10:00:00", "f3").await;
+    assert_eq!(timed["data"], "1798106400");
+    assert_eq!(timed["include_time"], true);
+    assert_eq!(timed["reminder_id"], "reminder-1");
+    let day = cell_after_set(&start, "Due=2026-12-24", "f3").await;
+    assert_eq!(day["data"], "1798070400");
+    assert_eq!(day["include_time"], false);
+    assert_eq!(day["reminder_id"], "reminder-1");
+}
+
+#[tokio::test]
+async fn set_with_an_empty_value_clears_a_date_and_its_end() {
+    let cell = cell_after_set(&[("f3", due_with_range_and_reminder())], "Due=", "f3").await;
+    assert_eq!(cell["data"], "");
+    assert_eq!(cell["include_time"], false);
+    assert_eq!(cell["is_range"], false);
+    assert_eq!(cell["end_timestamp"], Value::Null);
+}
+
+async fn written_by_a_new_row(command: &[&str], method: httpmock::Method, cells: &[&str]) -> (Value, Value, Doc) {
+    let server = MockServer::start_async().await;
+    mock_database(&server).await;
+    let doc = row_collab(&[]);
+    mock_row_collab(&server, &doc).await;
+    let (_, sent) = mock_row_write(&server, method).await;
+    let (_, pushed) = mock_web_update(&server).await;
+    let mut args = command.to_vec();
+    for cell in cells {
+        args.extend(["--cell", cell]);
+    }
+    exec(&server, &args).await.unwrap();
+    (only(&sent)["cells"].clone(), only(&pushed), doc)
+}
+
+const TASKS: &str = r#"Tasks=["a", {"name": "b", "done": true}]"#;
+
+#[tokio::test]
+async fn add_and_upsert_store_the_checklist_that_set_stores() {
+    let by_set = cell_after_set(&[], TASKS, "f4").await;
+    for (command, method) in [(vec!["add", DB], POST), (vec!["upsert", DB, "--key", "k1"], PUT)] {
+        let (sent, pushed, doc) = written_by_a_new_row(&command, method, &["Name=x", TASKS]).await;
+        assert_eq!(sent, json!({"Name": "x"}));
+        let cell = cell_after(&doc, &pushed, "f4");
+        assert_eq!(tasks_of(&cell), [("a".to_string(), false), ("b".to_string(), true)]);
+        assert_eq!(tasks_of(&cell), tasks_of(&by_set));
+        assert_eq!(cell["field_type"], by_set["field_type"]);
+        assert_eq!(
+            cell.as_object().expect("a cell").keys().collect::<Vec<_>>(),
+            by_set.as_object().expect("a cell").keys().collect::<Vec<_>>()
+        );
+    }
+}
+
+#[tokio::test]
+async fn upsert_keeps_the_ids_of_tasks_the_row_has() {
+    let server = MockServer::start_async().await;
+    mock_database(&server).await;
+    let data = json!({"options": [{"id": "task-b", "name": "b", "color": "Purple"}], "selected_option_ids": []});
+    let doc = row_collab(&[("f4", json!({"data": data.to_string(), "field_type": 7}))]);
+    mock_row_collab(&server, &doc).await;
+    mock_row_write(&server, PUT).await;
+    let (_, pushed) = mock_web_update(&server).await;
+    exec(&server, &["upsert", DB, "--key", "k1", "--cell", TASKS]).await.unwrap();
+    let cell = cell_after(&doc, &only(&pushed), "f4");
+    let data: Value = serde_json::from_str(cell["data"].as_str().expect("text")).expect("json");
+    assert_eq!(data["selected_option_ids"], json!(["task-b"]));
+}
+
+#[tokio::test]
+async fn add_and_upsert_store_the_date_that_set_stores() {
+    for cell in ["Due=2026-12-24T10:00:00", "Due=2026-12-24", r#"Due={"start": "2026-12-24", "end": "2026-12-26"}"#] {
+        let by_set = without_stamps(cell_after_set(&[], cell, "f3").await);
+        assert_eq!(by_set["include_time"], cell.contains("10:00"));
+        for (command, method) in [(vec!["add", DB], POST), (vec!["upsert", DB, "--key", "k1"], PUT)] {
+            let (sent, pushed, doc) = written_by_a_new_row(&command, method, &[cell]).await;
+            assert_eq!(sent, json!({}));
+            assert_eq!(without_stamps(cell_after(&doc, &pushed, "f3")), by_set);
+        }
+    }
+}
+
+#[tokio::test]
+async fn add_with_an_empty_date_creates_a_row_without_a_date() {
+    let server = MockServer::start_async().await;
+    mock_database(&server).await;
+    let (_, sent) = mock_row_write(&server, POST).await;
+    let (update, _) = mock_web_update(&server).await;
+    exec(&server, &["add", DB, "--cell", "Name=x", "--cell", "Due="]).await.unwrap();
+    assert_eq!(only(&sent)["cells"], json!({"Name": "x"}));
+    assert_eq!(update.calls_async().await, 0);
+}
+
+#[tokio::test]
+async fn upsert_with_an_empty_date_clears_the_date_of_the_row() {
+    let server = MockServer::start_async().await;
+    mock_database(&server).await;
+    let doc = row_collab(&[("f3", due_with_range_and_reminder())]);
+    mock_row_collab(&server, &doc).await;
+    mock_row_write(&server, PUT).await;
+    let (_, pushed) = mock_web_update(&server).await;
+    exec(&server, &["upsert", DB, "--key", "k1", "--cell", "Due="]).await.unwrap();
+    let cell = cell_after(&doc, &only(&pushed), "f3");
+    assert_eq!(cell["data"], "");
+    assert_eq!(cell["end_timestamp"], Value::Null);
+}
+
+#[tokio::test]
+async fn the_last_value_of_a_field_given_twice_wins() {
+    let (sent, pushed, doc) =
+        written_by_a_new_row(&["add", DB], POST, &["N=1", "Tasks=a", "Tasks=b", "N=2"]).await;
+    assert_eq!(sent, json!({"N": "2"}));
+    assert_eq!(tasks_of(&cell_after(&doc, &pushed, "f4")), [("b".to_string(), false)]);
+}
+
+#[tokio::test]
+async fn an_option_given_by_its_id_is_stored_as_set_stores_it() {
+    let by_set = without_stamps(cell_after_set(&[], "Tags=o1,blue", "f5").await);
+    assert_eq!(by_set["data"], "o1,o2");
+    let (sent, pushed, doc) = written_by_a_new_row(&["add", DB], POST, &["Tags=o1,blue"]).await;
+    assert_eq!(sent, json!({}));
+    assert_eq!(without_stamps(cell_after(&doc, &pushed, "f5")), by_set);
+}
+
+#[tokio::test]
+async fn cells_the_server_stores_itself_need_no_second_write() {
+    let server = MockServer::start_async().await;
+    mock_database(&server).await;
+    let (_, sent) = mock_row_write(&server, POST).await;
+    let (update, _) = mock_web_update(&server).await;
+    let args = ["add", DB, "--cell", "Name=x", "--cell", "N=1.5e3", "--cell", "Tags=red,blue", "--cell", "Done=yes"];
+    exec(&server, &args).await.unwrap();
+    assert_eq!(
+        only(&sent)["cells"],
+        json!({"Name": "x", "N": "1500", "Tags": ["red", "blue"], "Done": true})
+    );
+    assert_eq!(update.calls_async().await, 0);
+}
+
+#[tokio::test]
+async fn add_and_upsert_refuse_what_set_refuses_before_any_write() {
+    let server = MockServer::start_async().await;
+    mock_database(&server).await;
+    let (post, _) = mock_row_write(&server, POST).await;
+    let (put, _) = mock_row_write(&server, PUT).await;
+    for (cell, reason) in [
+        ("Due=soon", "Field \"Due\": not an ISO 8601 date/datetime: \"soon\". Nothing was written."),
+        (r#"Tasks={"check": ["a"]}"#, "no checklist task \"a\" (tasks: ). Nothing was written."),
+        ("Made=2026-12-24", "field type 9 is computed and cannot be set. Nothing was written."),
+    ] {
+        for command in [vec!["add", DB], vec!["upsert", DB, "--key", "k1"]] {
+            let mut args = command.clone();
+            args.extend(["--cell", cell]);
+            let err = exec(&server, &args).await.expect_err("refused").to_string();
+            assert!(err.ends_with(reason), "{err}");
+        }
+    }
+    assert_eq!(post.calls_async().await + put.calls_async().await, 0);
+}
+
+async fn mock_failing_web_update(server: &MockServer) -> Mock<'_> {
+    server
+        .mock_async(|when, then| {
+            when.method(POST).path(format!("/api/workspace/v1/{WS}/collab/{ROW}/web-update"));
+            then.status(400).json_body(json!({"code": 1012, "message": "no such luck"}));
+        })
+        .await
+}
+
+#[tokio::test]
+async fn add_says_how_to_finish_when_the_cells_cannot_be_written_after_the_row() {
+    let server = MockServer::start_async().await;
+    mock_database(&server).await;
+    mock_row_collab(&server, &row_collab(&[])).await;
+    let (post, _) = mock_row_write(&server, POST).await;
+    mock_failing_web_update(&server).await;
+    let args = ["add", DB, "--cell", "Name=x", "--cell", "Tasks=a, it's b", "--cell", "Due=2026-12-24"];
+    let err = exec(&server, &args).await.expect_err("half done").to_string();
+    assert_eq!(
+        err,
+        format!(
+            "Row {ROW} was created, but these cells are not set: \"Tasks\", \"Due\" \
+             (no such luck (code 1012, HTTP 400)). Do not run `appf db row add` again: it would create a second row. \
+             To set the cells, run:\n\
+             appf db row set {DB} {ROW} --cell 'Tasks=a, it'\\''s b' --cell 'Due=2026-12-24' -w {WS}"
+        )
+    );
+    assert_eq!(post.calls_async().await, 1);
+}
+
+#[tokio::test]
+async fn add_names_the_row_when_the_new_row_cannot_be_read() {
+    let server = MockServer::start_async().await;
+    mock_database(&server).await;
+    mock_row_write(&server, POST).await;
+    let err = exec(&server, &["add", DB, "--cell", "Tasks=a"]).await.expect_err("half done").to_string();
+    assert!(err.starts_with(&format!("Row {ROW} was created, but these cells are not set: \"Tasks\"")), "{err}");
+    assert!(err.ends_with(&format!("appf db row set {DB} {ROW} --cell 'Tasks=a' -w {WS}")), "{err}");
+}
+
+#[tokio::test]
+async fn upsert_says_how_to_finish_when_the_cells_cannot_be_written_after_the_row() {
+    let server = MockServer::start_async().await;
+    mock_database(&server).await;
+    mock_row_collab(&server, &row_collab(&[])).await;
+    mock_row_write(&server, PUT).await;
+    mock_failing_web_update(&server).await;
+    let err = exec(&server, &["upsert", DB, "--key", "k1", "--cell", "Tasks=a"]).await.expect_err("half done");
+    assert_eq!(
+        err.to_string(),
+        format!(
+            "Row {ROW} was written, but these cells are not set: \"Tasks\" (no such luck (code 1012, HTTP 400)). \
+             Run the same command again, which writes to the same row, or set the cells with:\n\
+             appf db row set {DB} {ROW} --cell 'Tasks=a' -w {WS}"
+        )
+    );
+}

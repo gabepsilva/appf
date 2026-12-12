@@ -48,9 +48,9 @@ When a command says `No workspace selected`, list them with `appf workspaces` an
 - With `--json`, the id of a new page is `view_id`, of a new row `id`, and of a new block
   `block_id`.
 - Exit code 0 is success, 1 is a refusal or a failure, 2 is a wrong argument. Errors go to standard
-  error; with `--json` a code 1 error is `{"error": "..."}`, and a code 2 error is plain text. The
-  message names the fix or the valid choices. Any other code, or a failure with no message, is a
-  crash: after a write, read the page before you try again.
+  error, with `--json` as `{"error": "..."}`. The message names the fix or the valid choices. Any
+  other code, or a failure with no message, is a crash: after a write, read the page before you try
+  again.
 
 ## Text that starts with `-`
 
@@ -85,11 +85,10 @@ These have no `--yes` and still lose content, so the same rule holds:
 | Command | What is lost |
 |---|---|
 | `doc rm-block` | The block and everything inside it. There is no undo. |
-| `doc set-text` | The old text of the block. |
+| `doc set-text` | The old text of the block. `--replace-all` also drops its mentions and formulas. |
 | `db row set`, `db row upsert` | The old values of the cells you give. `upsert --doc` also replaces the whole body of the row. |
 | `page trash` | Nothing yet: `page restore` brings back the page and the pages under it. |
 | `file download --force` | The local file at that path. |
-| `export` into an earlier export folder | Local edits to the files there. Use a new folder. |
 
 `page delete --yes` deletes a page **and every page under it** for good, and `trash list` names only
 the top one. Run `appf tree <PATH>` before `page trash`, and name the pages under it when you ask.

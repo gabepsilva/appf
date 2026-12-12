@@ -22,6 +22,15 @@ pub struct Config {
     pub workspace: Option<String>,
 }
 
+pub const CHECKS_WHO_CAN_READ: bool = cfg!(unix);
+
+pub fn missing_reader_check_warning(checked: bool) -> Option<&'static str> {
+    (!checked).then_some(
+        "appf cannot check on this system who can read the credentials file; keep it in your \
+         own user profile folder",
+    )
+}
+
 pub fn config_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("APPF_CONFIG_DIR").filter(|d| !d.is_empty()) {
         return PathBuf::from(dir);
@@ -58,10 +67,8 @@ fn path_without_home(path: &Path) -> String {
     }
 }
 
-#[cfg(unix)]
 fn read_private_file(path: &Path) -> Option<String> {
     use std::io::Read as _;
-    use std::os::unix::fs::MetadataExt as _;
 
     let found = std::fs::symlink_metadata(path).ok()?;
     let shown = path_without_home(path);
@@ -74,8 +81,7 @@ fn read_private_file(path: &Path) -> Option<String> {
     }
     let mut file = std::fs::File::open(path).ok()?;
     let opened = file.metadata().ok()?;
-    let replaced_meanwhile = (found.dev(), found.ino()) != (opened.dev(), opened.ino());
-    if replaced_meanwhile || opened.mode() & 0o077 != 0 {
+    if !is_private_to_this_user(&found, &opened) {
         eprintln!(
             "warning: the saved session is not used: other users can read or write {shown}. \
              To fix it, run `chmod 600 {shown}`."
@@ -87,9 +93,16 @@ fn read_private_file(path: &Path) -> Option<String> {
     Some(text)
 }
 
+#[cfg(unix)]
+fn is_private_to_this_user(found: &std::fs::Metadata, opened: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    let same_file = (found.dev(), found.ino()) == (opened.dev(), opened.ino());
+    same_file && opened.mode() & 0o077 == 0
+}
+
 #[cfg(not(unix))]
-fn read_private_file(path: &Path) -> Option<String> {
-    std::fs::read_to_string(path).ok()
+fn is_private_to_this_user(_found: &std::fs::Metadata, _opened: &std::fs::Metadata) -> bool {
+    true
 }
 
 fn create_private_dir(dir: &Path) -> std::io::Result<()> {
@@ -104,11 +117,7 @@ fn create_private_dir(dir: &Path) -> std::io::Result<()> {
 }
 
 pub fn temporary_sibling(path: &Path) -> PathBuf {
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    path.with_file_name(format!(".{name}.{}.tmp", uuid::Uuid::new_v4().simple()))
+    path.with_file_name(format!(".appf-{}.tmp", uuid::Uuid::new_v4().simple()))
 }
 
 fn write_new_private_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {

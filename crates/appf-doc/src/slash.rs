@@ -9,6 +9,7 @@ use appf_core::delta::DeltaOp;
 use appf_core::markdown::{parse_content_to_blocks, parse_rich_text, Block};
 use appf_core::ctx::is_uuid;
 use appf_core::output::{print_json, str_field, term_safe_line};
+use appf_core::text_input::{read_text_file, read_text_from};
 use appf_core::{Ctx, Error, Method, Result};
 use clap::{Args, ValueEnum};
 use serde_json::{json, Map as JsonMap, Value};
@@ -426,7 +427,7 @@ pub fn table_from_markdown(markdown: &str) -> Result<BlockSpec> {
     let cols = table.children.first().map_or(0, |row| row.children.len());
     if table.children.len() > TABLE_MAX_ROWS || cols > TABLE_MAX_COLS {
         return Err(Error::Validation(format!(
-            "The table has {} rows and {cols} columns. `table` takes up to {TABLE_MAX_ROWS} rows and {TABLE_MAX_COLS} columns.",
+            "The table has {} rows and {cols} columns. `table` takes up to {TABLE_MAX_ROWS} rows and {TABLE_MAX_COLS} columns. Split it into smaller tables, or add it with `appf doc append <PATH>`, which has no such limit.",
             table.children.len()
         )));
     }
@@ -741,35 +742,74 @@ pub fn blank_start(doc: &Doc) -> Result<Option<String>> {
     let Some(Out::Any(Any::String(id))) = p.root.get(&txn, 0) else {
         return Ok(None);
     };
-    let Some(Out::YMap(block)) = p.blocks.get(&txn, &id) else {
-        return Ok(None);
-    };
-    if map_str(&block, &txn, "ty").as_deref() != Some("paragraph") {
-        return Ok(None);
+    Ok(is_empty_paragraph(&p, &txn, &id).then(|| id.to_string()))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlankState {
+    Alone,
+    AboveOtherBlocks,
+    NoLongerBlankOnTop,
+}
+
+pub fn blank_state(doc: &Doc, blank: &str) -> Result<BlankState> {
+    let p = parts(doc)?;
+    let txn = doc.transact();
+    let on_top = p.root.get(&txn, 0).and_then(edit::block_id).as_deref() == Some(blank);
+    if !on_top || !is_empty_paragraph(&p, &txn, blank) {
+        return Ok(BlankState::NoLongerBlankOnTop);
     }
-    let data = map_str(&block, &txn, "data").unwrap_or_default();
-    let holds_delta = match serde_json::from_str::<Value>(&data) {
-        Ok(Value::Object(map)) => map
-            .get("delta")
-            .is_some_and(|delta| delta.as_array().is_none_or(|ops| !ops.is_empty())),
+    let holds_other_blocks = p.root.iter(&txn).filter_map(edit::block_id).any(|id| {
+        id != blank && matches!(p.blocks.get(&txn, &id), Some(Out::YMap(_)))
+    });
+    Ok(if holds_other_blocks {
+        BlankState::AboveOtherBlocks
+    } else {
+        BlankState::Alone
+    })
+}
+
+fn is_default_data(key: &str, value: &Value) -> bool {
+    match value {
+        Value::Null | Value::Bool(false) => true,
+        Value::Bool(true) => false,
+        Value::Number(number) => number.as_f64() == Some(0.0),
+        Value::String(text) => {
+            text.is_empty() || matches!((key, text.as_str()), ("align", "left") | ("textDirection", "ltr"))
+        }
+        Value::Array(items) => items.is_empty(),
+        Value::Object(entries) => entries.is_empty(),
+    }
+}
+
+fn is_empty_paragraph(p: &Parts, txn: &impl ReadTxn, id: &str) -> bool {
+    let Some(Out::YMap(block)) = p.blocks.get(txn, id) else {
+        return false;
+    };
+    if map_str(&block, txn, "ty").as_deref() != Some("paragraph") {
+        return false;
+    }
+    let data = map_str(&block, txn, "data").unwrap_or_default();
+    let holds_data = match serde_json::from_str::<Value>(&data) {
+        Ok(Value::Object(map)) => map.iter().any(|(key, value)| !is_default_data(key, value)),
         Ok(_) | Err(_) => !data.is_empty(),
     };
-    let child_list = map_str(&block, &txn, "children").and_then(|key| p.children_map.get(&txn, &key));
+    let child_list = map_str(&block, txn, "children").and_then(|key| p.children_map.get(txn, &key));
     let holds_children = match child_list {
-        Some(Out::YArray(kids)) => kids.len(&txn) > 0,
+        Some(Out::YArray(kids)) => kids.len(txn) > 0,
         Some(_) => true,
         None => false,
     };
-    let text = match (&p.text_map, map_str(&block, &txn, "external_id")) {
-        (Some(texts), Some(key)) => texts.get(&txn, &key),
+    let text = match (&p.text_map, map_str(&block, txn, "external_id")) {
+        (Some(texts), Some(key)) => texts.get(txn, &key),
         _ => None,
     };
     let holds_text = match text {
-        Some(Out::YText(text)) => text.len(&txn) > 0,
+        Some(Out::YText(text)) => text.len(txn) > 0,
         Some(_) => true,
         None => false,
     };
-    Ok((!holds_delta && !holds_children && !holds_text).then(|| id.to_string()))
+    !holds_data && !holds_children && !holds_text
 }
 
 pub fn drop_blank_start(doc: &Doc, blank: Option<&str>, at: u32) -> Result<u32> {
@@ -814,7 +854,7 @@ fn not_a_doc(id: &str, e: Error) -> Error {
         Some(404) => Error::Other(format!(
             "No document with id {id}. Check the path with `appf ls`, or that it is a page and not a database. ({e})"
         )),
-        _ => e,
+        _ => ops::split_if_too_large(e),
     }
 }
 
@@ -872,12 +912,10 @@ impl AddArgs {
                         "Nothing on standard input. Pipe the {what} in, or give TEXT or --file F."
                     )));
                 }
-                Ok(Some(std::io::read_to_string(std::io::stdin())?))
+                read_text_from(std::io::stdin()).map(Some)
             }
             ([], Some(text)) => Ok(Some(text.to_string())),
-            ([file], None) => std::fs::read_to_string(file)
-                .map(Some)
-                .map_err(|e| Error::Other(format!("Cannot read {}: {e}", file.display()))),
+            ([file], None) => read_text_file(file).map(Some),
             _ => Err(Error::Validation(format!(
                 "Give the {what} once: as TEXT, or with one --file F."
             ))),
@@ -943,9 +981,14 @@ impl AddArgs {
             Kind::Columns => {
                 let count = self.column_count();
                 if !(2..=4).contains(&count) {
-                    return Err(Error::Validation(
-                        "`columns` takes --count 2, 3 or 4 (the same as --cols 2, 3 or 4), as the apps' menu does.".into(),
-                    ));
+                    let instead = if count > 4 {
+                        "For more side by side, use `appf doc add <PATH> table --rows 1 --cols N`."
+                    } else {
+                        "For a single column, use `appf doc add <PATH> text`."
+                    };
+                    return Err(Error::Validation(format!(
+                        "`columns` takes --count 2, 3 or 4 (the same as --cols 2, 3 or 4), as the apps' menu does. {instead}"
+                    )));
                 }
                 if self.column_text.len() > count as usize {
                     return Err(Error::Validation(format!(
@@ -968,9 +1011,14 @@ impl AddArgs {
                 }
                 let (rows, cols) = (self.rows.unwrap_or(2), self.cols.unwrap_or(2));
                 if !(1..=100).contains(&rows) || !(1..=50).contains(&cols) {
-                    return Err(Error::Validation(
-                        "`table` takes --rows 1 to 100 and --cols 1 to 50.".into(),
-                    ));
+                    let instead = if rows > 100 || cols > 50 {
+                        " For a larger table, make several, or write it as a Markdown table and add it with `appf doc append <PATH>`."
+                    } else {
+                        ""
+                    };
+                    return Err(Error::Validation(format!(
+                        "`table` takes --rows 1 to 100 and --cols 1 to 50.{instead}"
+                    )));
                 }
             }
             Kind::PageLink => {
@@ -1193,6 +1241,13 @@ async fn build_database(ctx: &Ctx, ws: &str, doc_id: &str, args: &AddArgs, made:
     Ok(spec)
 }
 
+fn how_to_remove(kind: Kind, view: &str) -> String {
+    match kind.database() {
+        Some((_, _, false)) => "It is inside a new database under this page: find that database with `appf ls <PATH>` and remove it with `appf page trash`".into(),
+        _ => format!("Remove it with `appf page trash {view}`"),
+    }
+}
+
 pub async fn add(ctx: &Ctx, args: &AddArgs) -> Result<Value> {
     args.validate()?;
     if matches!(args.kind, Kind::Image | Kind::Video) {
@@ -1232,7 +1287,9 @@ pub async fn add(ctx: &Ctx, args: &AddArgs) -> Result<Value> {
         .await
         .map_err(|e| match &made.view_id {
             Some(view) => Error::Other(format!(
-                "The page {view} was created, but its block was not added to the document: {e}. Remove the page with `appf page trash {view}`, then run this again."
+                "The {} {view} was created, but its block was not added to the document: {e}. {}, then run this again.",
+                if args.kind.database().is_some() { "view" } else { "page" },
+                how_to_remove(args.kind, view)
             )),
             None => e,
         })?;

@@ -45,24 +45,24 @@ deleted row brings that row back with its old body and its old values in the cel
 | Field type | Value |
 |---|---|
 | text, url | As it is. |
-| number | Digits only, such as `12.5`. **Other text is accepted and empties the cell.** |
+| number | Digits, such as `12.5` or `-3`. No currency or percent sign, and no thousands separator. |
 | checkbox | `true` or `false` |
 | select | One option name, exact. |
 | multiselect | `ui,startup`. It replaces the whole selection. |
-| date without a time | `2026-12-24` |
-| date with a time, or a range | `{"start":"2026-12-24T10:00:00+01:00","include_time":true}`, with `"end"` for a range |
-| checklist | `first task,second task`, **only with `db row set`** |
+| date | `2026-12-24` |
+| date with a time | `2026-12-24T10:00:00+01:00` |
+| date range | `{"start":"2026-12-24T10:00:00+01:00","end":"2026-12-24T11:00:00+01:00"}` |
+| checklist | `first task,second task`, or `["first task",{"name":"second task","done":true}]` |
 
-- **Date:** write the offset of the user's time zone, and ask for the zone when you do not know it.
-  Use the form with `include_time`, because a plain `2026-12-24T10:00:00Z` may show only the day:
-  `--cell 'Due={"start":"2026-12-24T10:00:00+01:00","include_time":true}'`.
-- **Checklist on a new row:** `db row add`, and an `upsert` that makes the row, succeed and drop the
-  tasks. Make the row first, then run `db row set` with the id it prints.
+- **Date:** write the offset of the user's time zone, and ask for the zone when you do not know it. A
+  time without an offset is stored as UTC. A date that does not exist, such as `2026-02-31`, is
+  accepted and moves to the next month.
+- **`... was created, but these cells are not set`** after `db row add`: the row exists. Run the
+  `db row set` command from the message. A second `add` makes a second row.
 - **Change a checklist:**
   `db row set ... --cell 'Steps={"check":["first task"],"add":["third task"]}'`, also `uncheck` and
   `remove`. A plain list replaces every task and clears the ticks.
-- **Empty a cell:** `--cell 'Status='`. A checkbox becomes `false`. A date cannot be emptied with
-  `appf`: ask the user to do it in the app.
+- **Empty a cell:** `--cell 'Due='`. A checkbox becomes `false`.
 
 An unknown select option is refused and nothing is written. Use one of the names in the error. Add
 an option when the user wants a new one: `appf db field option add "QA/Bugs" Status "Blocked"`.
@@ -87,9 +87,8 @@ Fields belong to the database: a change shows in every view of it.
 ## Delete rows or a field
 
 Run `db row rm` or `db field rm` without `--yes` first. It prints what would go and exits with code
-1. For a row it shows only the id and the first field, so read the row with `db row get` when that
-is not enough to know it. Show that to the user and run it again with `--yes` after they agree.
-Deleting a field loses its values in every row.
+1. Show that to the user and run it again with `--yes` after they agree. Deleting a field loses its
+values in every row.
 
 ## A new database
 

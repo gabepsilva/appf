@@ -12,6 +12,7 @@ pub mod losses;
 pub mod markdown;
 pub mod output;
 pub mod render;
+pub mod text_input;
 
 pub use client::AppFlowyClient;
 pub use ctx::{Ctx, GlobalOpts};

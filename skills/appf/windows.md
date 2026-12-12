@@ -34,21 +34,11 @@ appf doc rm-block $page -- -abcdefghi
 ## Write and save files
 
 ```powershell
-[IO.File]::WriteAllText("$PWD\new.md", $text, (New-Object System.Text.UTF8Encoding $false))
+$text | Set-Content -Encoding UTF8 new.md                   # a file for --file
+appf doc get $page | Set-Content -Encoding UTF8 page.md     # the text of a page
 ```
 
-Make every file for `appf` this way. `Set-Content -Encoding UTF8` and `Out-File -Encoding utf8` put
-an invisible mark at the start, which lands in the page and spoils a heading on the first line. `>`
-writes UTF-16, which `appf` refuses.
-
-To save the text of a page as a file:
-
-```powershell
-$text = (appf doc get $page) -join "`n"
-if ($LASTEXITCODE) { 'doc get failed' } else {
-  [IO.File]::WriteAllText("$PWD\page.md", $text, (New-Object System.Text.UTF8Encoding $false))
-}
-```
+`>` writes UTF-16, which `appf` refuses.
 
 ## JSON in `--cell`
 
@@ -56,7 +46,7 @@ Put `\"` for each quote, and a space after the first brace:
 
 ```powershell
 appf db row set $db $row --cell 'Steps={ \"check\":[\"first task\"],\"add\":[\"third task\"]}'
-appf db row set $db $row --cell 'Due={ \"start\":\"2026-12-24T10:00:00+01:00\",\"include_time\":true}'
+appf db row set $db $row --cell 'Due={ \"start\":\"2026-12-24\",\"end\":\"2026-12-26\"}'
 ```
 
 When a value itself holds a quote or a `\`, build the JSON from an object:

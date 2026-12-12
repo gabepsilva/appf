@@ -7,6 +7,8 @@ use appf_core::collab_edit::{fetch_collab_doc, push_web_update};
 use appf_core::delta::DeltaOp;
 use appf_core::markdown::parse_rich_text;
 use appf_core::output::{print_json, print_table, term_safe_line};
+use appf_core::render::{inline_objects, is_database_block};
+use appf_core::text_input::read_text_from;
 use appf_core::{Ctx, Error, Result};
 use clap::Args;
 use serde_json::{json, Value};
@@ -55,6 +57,49 @@ pub const FIXED_TYPES: [&str; 5] = [
 
 const UNCHANGED: &str = "Nothing was changed.";
 
+const TABLE_AND_COLUMN_PARTS: [&str; 7] = [
+    "simple_table",
+    "simple_table_row",
+    "simple_table_cell",
+    "simple_columns",
+    "simple_column",
+    "table",
+    "table/cell",
+];
+
+fn rm_block_id(id: &str) -> String {
+    if id.starts_with('-') {
+        format!("-- {id}")
+    } else {
+        id.to_string()
+    }
+}
+
+const BLOCKS_ADD_MAKES: [&str; 8] = [
+    "image",
+    "video",
+    "file",
+    "divider",
+    "math_equation",
+    "link_preview",
+    "multi_image",
+    "outline",
+];
+
+fn instead_of_text(ty: &str, id: &str) -> String {
+    match ty {
+        "page" => "To change the title, use `appf page rename <PATH> <NEW_NAME>`; for a row, change its title cell with `appf db row set`.".into(),
+        _ if TABLE_AND_COLUMN_PARTS.contains(&ty) => "Its text is in the paragraphs inside it: take the id of one from `appf doc blocks <PATH> --all`.".into(),
+        "sub_page" | "linked_page" => "To rename the page it shows, use `appf page rename <PATH> <NEW_NAME>` with the path of that page.".into(),
+        _ if is_database_block(ty) => "To rename the database it shows, do it in the AppFlowy app.".into(),
+        _ if !BLOCKS_ADD_MAKES.contains(&ty) => "Change it in the AppFlowy app.".into(),
+        _ => format!(
+            "To replace it, run `appf doc rm-block <PATH> {}`, then `appf doc add <PATH> <KIND>`.",
+            rm_block_id(id)
+        ),
+    }
+}
+
 fn unknown_block(id: &str) -> Error {
     Error::Validation(format!(
         "Block {id} is not in this document. Run `appf doc blocks --all` to see the ids. {UNCHANGED}"
@@ -97,12 +142,13 @@ pub fn set_block_text(
         let ty = type_of(&block, &txn);
         if text.is_some() && !TEXT_TYPES.contains(&ty.as_str()) {
             return Err(Error::Validation(format!(
-                "Block {id} is a {ty} block; it has no text to change. {UNCHANGED}"
+                "Block {id} is a {ty} block; it has no text to change. {} {UNCHANGED}",
+                instead_of_text(&ty, id)
             )));
         }
         if text.is_some_and(|t| t.contains('\n')) && ty != "code" {
             return Err(Error::Validation(format!(
-                "The text has more than one line, and a {ty} block holds one line. Use `appf doc append` to add more blocks. {UNCHANGED}"
+                "The text has more than one line, and set-text takes one line for a {ty} block. Write <br> for a line break inside the block, or add new blocks at the end with `appf doc append <PATH>`. {UNCHANGED}"
             )));
         }
         let new_data = match checked {
@@ -184,6 +230,44 @@ pub fn set_block_text(
     })
 }
 
+fn text_of(p: &Parts, txn: &impl ReadTxn, block: &MapRef) -> Vec<DeltaOp> {
+    let text = map_str(block, txn, "external_id")
+        .filter(|key| !key.is_empty())
+        .and_then(|key| p.text_map.as_ref()?.get(txn, &key));
+    if let Some(Out::YText(text)) = text {
+        return text
+            .diff(txn, YChange::identity)
+            .into_iter()
+            .map(|piece| DeltaOp {
+                insert: piece.insert.to_string(txn),
+                attributes: piece.attributes.map(|attributes| {
+                    attributes
+                        .iter()
+                        .map(|(key, value)| (key.to_string(), serde_json::to_value(value).unwrap_or_default()))
+                        .collect()
+                }),
+            })
+            .collect();
+    }
+    map_str(block, txn, "data")
+        .and_then(|data| serde_json::from_str::<Value>(&data).ok())
+        .and_then(|data| serde_json::from_value(data.get("delta")?.clone()).ok())
+        .unwrap_or_default()
+}
+
+pub fn refuse_to_drop_inline_objects(doc: &Doc, id: &str) -> Result<()> {
+    let p = parts(doc)?;
+    let txn = doc.transact();
+    let block = block_map(&p, &txn, id)?;
+    let held = inline_objects(&text_of(&p, &txn, &block));
+    if held.is_empty() {
+        return Ok(());
+    }
+    Err(Error::Validation(format!(
+        "The text of block {id} holds {held}, which set-text cannot write, so the new text would drop it. Change the text in the AppFlowy app, or give --replace-all to drop it. {UNCHANGED}"
+    )))
+}
+
 fn checked_data(block: &MapRef, txn: &impl ReadTxn, id: &str, checked: bool) -> Result<String> {
     let mut data = match block.get(txn, "data") {
         None | Some(Out::Any(Any::Null)) => serde_json::Map::new(),
@@ -260,6 +344,44 @@ fn holder_of(p: &Parts, txn: &impl ReadTxn, id: &str) -> Option<(String, ArrayRe
         _ => None,
     })?;
     Some((parent, list, index))
+}
+
+fn ancestors(p: &Parts, txn: &impl ReadTxn, id: &str) -> Vec<(String, String, String)> {
+    let mut seen = HashSet::new();
+    let mut chain = Vec::new();
+    let mut current = id.to_string();
+    while seen.insert(current.clone()) {
+        let Some((parent, _, _)) = holder_of(p, txn, &current) else {
+            break;
+        };
+        let ty = block_map(p, txn, &parent).map_or_else(|_| String::new(), |b| type_of(&b, txn));
+        chain.push((current, parent.clone(), ty));
+        current = parent;
+    }
+    chain
+}
+
+fn move_the_whole(p: &Parts, txn: &impl ReadTxn, id: &str) -> String {
+    ancestors(p, txn, id)
+        .into_iter()
+        .find_map(|(_, parent, ty)| match ty.as_str() {
+            "simple_table" | "table" => Some(("table", parent)),
+            "simple_columns" => Some(("columns block", parent)),
+            _ => None,
+        })
+        .map_or_else(String::new, |(what, whole)| {
+            format!("To move the whole {what}, run `appf doc move-block <PATH> {whole}` with the place you want. ")
+        })
+}
+
+fn beside_instead(p: &Parts, txn: &impl ReadTxn, id: &str) -> String {
+    ancestors(p, txn, id)
+        .into_iter()
+        .find(|(_, _, ty)| HOLDER_TYPES.contains(&ty.as_str()))
+        .map_or_else(
+            || "Use --top or --bottom instead.".to_string(),
+            |(outer, _, _)| format!("Use `--before {outer}` or `--after {outer}` instead."),
+        )
 }
 
 fn read_subtree(p: &Parts, txn: &impl ReadTxn, id: &str) -> Result<Vec<Source>> {
@@ -375,7 +497,7 @@ pub fn move_block(doc: &Doc, id: &str, place: &Place) -> Result<Moved> {
     let p = parts(doc)?;
     if id == p.page_id {
         return Err(Error::Validation(format!(
-            "Block {id} is the page itself; it cannot be moved. {UNCHANGED}"
+            "Block {id} is the page itself; it cannot be moved. To move the page in the page tree, use `appf page move <PATH> <NEW_PARENT_PATH>`. {UNCHANGED}"
         )));
     }
     let (sources, target, parent_id, at, final_index) = {
@@ -384,7 +506,8 @@ pub fn move_block(doc: &Doc, id: &str, place: &Place) -> Result<Moved> {
         let ty = type_of(&block, &txn);
         if FIXED_TYPES.contains(&ty.as_str()) {
             return Err(Error::Validation(format!(
-                "Block {id} is a {ty} block, a fixed part of a table or of columns; it does not move on its own. {UNCHANGED}"
+                "Block {id} is a {ty} block, a fixed part of a table or of columns; it does not move on its own. {}{UNCHANGED}",
+                move_the_whole(&p, &txn, id)
             )));
         }
         let Some((from_parent, from_list, from_index)) = holder_of(&p, &txn, id) else {
@@ -421,7 +544,7 @@ pub fn move_block(doc: &Doc, id: &str, place: &Place) -> Result<Moved> {
         let sources = read_subtree(&p, &txn, id)?;
         if sources.iter().any(|s| s.old_id == parent_id) {
             return Err(Error::Validation(format!(
-                "Block {id} cannot move into itself or into a block inside it. {UNCHANGED}"
+                "Block {id} cannot move into itself or into a block inside it. Pick a block outside it; `appf doc blocks <PATH> --all` shows what is inside what. {UNCHANGED}"
             )));
         }
         let parent = block_map(&p, &txn, &parent_id)?;
@@ -429,10 +552,12 @@ pub fn move_block(doc: &Doc, id: &str, place: &Place) -> Result<Moved> {
         if !HOLDER_TYPES.contains(&parent_ty.as_str()) {
             return Err(Error::Validation(match beside {
                 Some((target, _)) => format!(
-                    "Block {target} sits inside a {parent_ty} block; other blocks do not go beside it. {UNCHANGED}"
+                    "Block {target} sits inside a {parent_ty} block; other blocks do not go beside it. {} {UNCHANGED}",
+                    beside_instead(&p, &txn, target)
                 ),
                 None => format!(
-                    "Block {parent_id} is a {parent_ty} block; blocks do not go inside it. {UNCHANGED}"
+                    "Block {parent_id} is a {parent_ty} block; blocks do not go inside it. {} {UNCHANGED}",
+                    beside_instead(&p, &txn, &parent_id)
                 ),
             }));
         }
@@ -461,7 +586,8 @@ pub fn move_block(doc: &Doc, id: &str, place: &Place) -> Result<Moved> {
         let from_ty = block_map(&p, &txn, &from_parent).map(|b| type_of(&b, &txn))?;
         if from_ty == "simple_column" && from_list.len(&txn) == 1 {
             return Err(Error::Validation(format!(
-                "Block {id} is the only block of its column, and a column needs one block. Add another block to the column first. {UNCHANGED}"
+                "Block {id} is the only block of its column, and a column needs one block. Move another block in first with `appf doc move-block <PATH> <OTHER_ID> --into {}`, then move this one. {UNCHANGED}",
+                from_parent
             )));
         }
         let final_index = if same_parent && from_index < at { at - 1 } else { at };
@@ -534,7 +660,7 @@ fn not_a_doc(id: &str, e: Error) -> Error {
         Some(404) => Error::Other(format!(
             "No document with id {id}. Check the path with `appf ls`, or that it is a page and not a database. ({e})"
         )),
-        _ => e,
+        _ => ops::split_if_too_large(e),
     }
 }
 
@@ -544,6 +670,7 @@ pub async fn set_text(
     block_id: &str,
     text: Option<&str>,
     checked: Option<bool>,
+    replace_all: bool,
 ) -> Result<Value> {
     let ws = ctx.workspace_id().await?;
     let (id, _) = ops::resolve_doc(ctx, &ws, path).await?;
@@ -551,6 +678,9 @@ pub async fn set_text(
         .await
         .map_err(|e| not_a_doc(&id, e))?;
     let before = doc.transact().state_vector();
+    if text.is_some() && !replace_all {
+        refuse_to_drop_inline_objects(&doc, block_id)?;
+    }
     let change = set_block_text(&doc, block_id, text, checked)?;
     let bytes = push_web_update(&ctx.client, &ws, &id, COLLAB_TYPE_DOCUMENT, &doc, &before).await?;
     if text.is_some_and(|t| !t.is_empty()) {
@@ -618,6 +748,8 @@ pub struct SetTextArgs {
     text: Option<String>,
     #[arg(long, value_name = "true|false", action = clap::ArgAction::Set, help = "To-do block: tick or untick the box. With no TEXT, only the box changes")]
     checked: Option<bool>,
+    #[arg(long, help = "Replace the text also when it holds a mention (a date, a page, a person) or a formula, which set-text cannot write. They are dropped")]
+    replace_all: bool,
 }
 
 impl SetTextArgs {
@@ -629,7 +761,7 @@ impl SetTextArgs {
                         "No text. Give TEXT, or pipe the text in.".into(),
                     ));
                 }
-                let text = std::io::read_to_string(std::io::stdin())?;
+                let text = read_text_from(std::io::stdin())?;
                 let text = text.strip_suffix('\n').unwrap_or(&text);
                 Ok(Some(text.strip_suffix('\r').unwrap_or(text).to_string()))
             }
@@ -641,7 +773,7 @@ impl SetTextArgs {
 
 pub async fn run_set_text(ctx: &Ctx, args: SetTextArgs) -> Result<()> {
     let text = args.new_text()?;
-    let out = set_text(ctx, &args.path, &args.block_id, text.as_deref(), args.checked).await?;
+    let out = set_text(ctx, &args.path, &args.block_id, text.as_deref(), args.checked, args.replace_all).await?;
     if ctx.json {
         print_json(&out);
         return Ok(());

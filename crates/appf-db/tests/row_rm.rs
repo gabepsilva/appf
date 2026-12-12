@@ -1,3 +1,5 @@
+mod printed;
+
 use std::sync::{Arc, Mutex};
 
 use appf_core::{AppFlowyClient, Ctx};
@@ -263,4 +265,35 @@ async fn row_rm_of_a_row_the_database_does_not_have_fails_with_and_without_yes()
     let without = exec(&c, &["row", "rm", DB, "R9"]).await.expect_err("refused");
     assert!(without.to_string().contains("Row R9 was not found"), "{without}");
     assert_eq!(update.calls_async().await, 0);
+}
+
+async fn refused_rm_to_print(json: bool) {
+    let server = MockServer::start_async().await;
+    mock_database(&server, fields_body()).await;
+    mock_rows(&server).await;
+    let client = AppFlowyClient::new(None, None, server.base_url());
+    client.set_access_token(Some("t".into())).await;
+    let c = Ctx::for_test(client, json, Some(WS.into()));
+    exec(&c, &["row", "rm", DB, "R1", "R2"]).await.expect_err("refused");
+}
+
+#[tokio::test]
+async fn row_rm_without_yes_shows_the_primary_cell_and_other_filled_cells() {
+    if let Some(json) = printed::json_wanted() {
+        refused_rm_to_print(json).await;
+        return;
+    }
+    let name = "row_rm_without_yes_shows_the_primary_cell_and_other_filled_cells";
+    let printed::Printed { stdout: text, stderr } = printed::run_again(name, false);
+    assert!(!stderr.contains("note:"), "{stderr}");
+    let line = |start: &str| {
+        let line = text.lines().find(|line| line.starts_with(start)).expect("a line");
+        line.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(line("ROW"), "ROW Name OTHER CELLS");
+    assert_eq!(line("R1"), "R1 first Count: 1");
+    assert_eq!(
+        printed::run_again(name, true).json()["would_delete"][1],
+        json!({"row_id": "R2", "primary_cell": "second", "other_cells": "Count: 2"})
+    );
 }
