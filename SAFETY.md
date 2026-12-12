@@ -1,7 +1,11 @@
 # Safety
 
-- There is no command that empties the trash, and none that creates or deletes a workspace or a
-  space, or changes members or sharing.
+- There is no command that empties the trash, creates or deletes a workspace, creates a space, or
+  changes members or sharing.
+- The `page` commands do not refuse a space. `page rename`, `page move`, `page trash` and
+  `page delete` send the request for a space as they do for a page, and the server decides. A space
+  holds every page in it, so check the PATH first: one part, such as `General`, is a whole space.
+- `page delete` works only on what is already in the trash.
 - `page delete`, `file rm`, `db row rm` and `db field rm` delete for good and need `--yes`.
   Without it, the `db` commands list what would go and end with an error.
 - `file rm` refuses an id the page does not hold and deletes nothing.
