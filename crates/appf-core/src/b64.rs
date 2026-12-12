@@ -1,34 +1,39 @@
 pub fn base64_decode(input: &str) -> Option<Vec<u8>> {
-    let mut sextets: Vec<u8> = Vec::new();
-    let mut padding = 0usize;
+    let mut out = Vec::with_capacity(input.len() / 4 * 3 + 3);
+    let mut quad = [0u8; 4];
+    let mut filled = 0usize;
+    let mut padded = false;
     for &b in input.as_bytes() {
-        match b {
-            b'A'..=b'Z' => sextets.push(b - b'A'),
-            b'a'..=b'z' => sextets.push(b - b'a' + 26),
-            b'0'..=b'9' => sextets.push(b - b'0' + 52),
-            b'+' => sextets.push(62),
-            b'/' => sextets.push(63),
-            b'=' => padding += 1,
-            _ => {}
+        quad[filled] = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => {
+                padded = true;
+                continue;
+            }
+            _ => continue,
+        };
+        filled += 1;
+        if filled == 4 {
+            out.extend_from_slice(&[
+                (quad[0] << 2) | (quad[1] >> 4),
+                (quad[1] << 4) | (quad[2] >> 2),
+                (quad[2] << 6) | quad[3],
+            ]);
+            filled = 0;
         }
     }
-    if sextets.len() % 4 == 1 || (!sextets.len().is_multiple_of(4) && padding == 0) {
-        return None;
-    }
-    let mut out = Vec::with_capacity(sextets.len() * 3 / 4 + 3);
-    let (chunks, remainder) = sextets.as_chunks::<4>();
-    for chunk in chunks {
-        out.push((chunk[0] << 2) | (chunk[1] >> 4));
-        out.push((chunk[1] << 4) | (chunk[2] >> 2));
-        out.push((chunk[2] << 6) | chunk[3]);
-    }
-    match remainder {
-        [a, b] => out.push((a << 2) | (b >> 4)),
-        [a, b, c] => {
-            out.push((a << 2) | (b >> 4));
-            out.push((b << 4) | (c >> 2));
+    match (filled, padded) {
+        (0, _) => {}
+        (2, true) => out.push((quad[0] << 2) | (quad[1] >> 4)),
+        (3, true) => {
+            out.push((quad[0] << 2) | (quad[1] >> 4));
+            out.push((quad[1] << 4) | (quad[2] >> 2));
         }
-        _ => {}
+        _ => return None,
     }
     Some(out)
 }
@@ -53,5 +58,7 @@ mod tests {
         assert_eq!(base64_decode("SGVsbG8"), None);
         assert_eq!(base64_decode("aGVsbG8"), None);
         assert_eq!(base64_decode("a"), None);
+        assert_eq!(base64_decode("QQ"), None);
+        assert_eq!(base64_decode("QUJDREVGRw=="), Some(b"ABCDEFG".to_vec()));
     }
 }
