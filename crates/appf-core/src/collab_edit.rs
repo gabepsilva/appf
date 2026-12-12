@@ -92,14 +92,24 @@ pub async fn push_web_update(
         path_segment(object_id)?
     );
     let update = doc.transact().encode_state_as_update_v1(since);
-    let body = json!({
-        "doc_state": update.iter().map(|b| json!(*b)).collect::<Vec<_>>(),
-        "collab_type": collab_type,
-    });
+    let body = web_update_body(&update, collab_type)?;
     client
-        .request(Method::POST, &path, None, Some(body))
+        .request_content(Method::POST, &path, &body, "application/json")
         .await?;
     Ok(update.len())
+}
+
+#[derive(serde::Serialize)]
+struct WebUpdate<'a> {
+    collab_type: i64,
+    doc_state: &'a [u8],
+}
+
+fn web_update_body(update: &[u8], collab_type: i64) -> serde_json::Result<Vec<u8>> {
+    serde_json::to_vec(&WebUpdate {
+        collab_type,
+        doc_state: update,
+    })
 }
 
 #[derive(Clone)]
@@ -1272,6 +1282,18 @@ mod tests {
     use yrs::Update;
 
     use super::*;
+
+    #[test]
+    fn web_update_body_is_the_json_object_with_every_byte_as_a_number() {
+        let update: Vec<u8> = (0..=255).collect();
+        let as_value = json!({
+            "doc_state": update.iter().map(|b| json!(*b)).collect::<Vec<_>>(),
+            "collab_type": COLLAB_TYPE_DATABASE,
+        });
+        let body = web_update_body(&update, COLLAB_TYPE_DATABASE).unwrap();
+        assert_eq!(body, serde_json::to_vec(&as_value).unwrap());
+        assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), as_value);
+    }
 
     fn field(id: &str, name: &str, field_type: i64, content: Value) -> CellField {
         CellField {
