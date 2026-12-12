@@ -1,0 +1,243 @@
+//! Offline tests: the `db` commands against a mock server.
+
+use appf_core::{AppFlowyClient, Ctx};
+use appf_db::{cell_value, display_cell, normalize_fields, parse_cell_arg, run, Cmd};
+use clap::Parser;
+use httpmock::prelude::*;
+use serde_json::{json, Value};
+
+const WS: &str = "a0000001-0000-4000-8000-000000000001";
+const DB: &str = "a0000002-0000-4000-8000-000000000002";
+const VIEW: &str = "a0000003-0000-4000-8000-000000000003";
+
+#[derive(Parser)]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+async fn ctx(server: &MockServer) -> Ctx {
+    let client = AppFlowyClient::new(None, None, server.base_url());
+    client.set_access_token(Some("t".into())).await;
+    Ctx::for_test(client, true, Some(WS.into()))
+}
+
+async fn exec(ctx: &Ctx, line: &str) -> appf_core::Result<()> {
+    let mut args = vec!["appf"];
+    args.extend(line.split_whitespace());
+    // Arguments with spaces use '_' in these tests and are fixed here.
+    let args: Vec<String> = args.iter().map(|a| a.replace('_', " ")).collect();
+    let cli = Cli::try_parse_from(args).expect("parse");
+    run(ctx, cli.cmd).await
+}
+
+fn ok(data: Value) -> Value {
+    json!({"data": data, "code": 0, "message": "ok"})
+}
+
+fn fields_body() -> Value {
+    ok(json!([
+        {"id": "f1", "name": "Name", "field_type": "RichText", "field_type_id": 0, "type_option": {}, "is_primary": true},
+        {"id": "f2", "name": "Done", "field_type": "Checkbox", "field_type_id": 5, "type_option": {}, "is_primary": false},
+        {"id": "f3", "name": "Tags", "field_type": "MultiSelect", "field_type_id": 4,
+         "type_option": {"content": {"options": [{"id": "o1", "name": "red"}]}}, "is_primary": false}
+    ]))
+}
+
+async fn mock_db_list(server: &MockServer) {
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path(format!("/api/workspace/{WS}/database"));
+            then.status(200).json_body(ok(json!([
+                {"id": DB, "views": [{"view_id": VIEW, "name": "Grid", "layout": 1}]}
+            ])));
+        })
+        .await;
+}
+
+async fn mock_fields(server: &MockServer) {
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path(format!("/api/workspace/{WS}/database/{DB}/fields"));
+            then.status(200).json_body(fields_body());
+        })
+        .await;
+}
+
+#[test]
+fn cell_args_split_at_the_first_equals() {
+    assert_eq!(parse_cell_arg("Name=a=b").unwrap(), ("Name".into(), "a=b".into()));
+    assert!(parse_cell_arg("no equals").is_err());
+    assert!(parse_cell_arg("=x").is_err());
+}
+
+#[test]
+fn values_follow_the_field_type() {
+    let fields = appf_core::collab_edit::parse_fields(&normalize_fields(&fields_body()["data"]));
+    assert_eq!(fields.len(), 3);
+    assert_eq!(fields[1].field_type, 5);
+    assert_eq!(cell_value(&fields[1], "true").unwrap(), json!(true));
+    assert!(cell_value(&fields[1], "maybe").is_err());
+    assert_eq!(cell_value(&fields[2], "red, blue").unwrap(), json!(["red", "blue"]));
+    assert_eq!(cell_value(&fields[0], "7").unwrap(), json!("7"));
+}
+
+#[test]
+fn cells_show_as_one_line() {
+    assert_eq!(display_cell(&json!(["a", "b"])), "a, b");
+    assert_eq!(display_cell(&json!(null)), "");
+    assert_eq!(
+        display_cell(&json!({"start": "2026-12-24T10:00:00+00:00", "pretty_start_date": "2026-12-24", "end": null})),
+        "2026-12-24"
+    );
+}
+
+#[tokio::test]
+async fn list_and_fields_read_the_database_endpoints() {
+    let server = MockServer::start_async().await;
+    mock_db_list(&server).await;
+    mock_fields(&server).await;
+    let c = ctx(&server).await;
+    exec(&c, "db list").await.unwrap();
+    // a view id resolves to its database
+    exec(&c, &format!("db fields {VIEW}")).await.unwrap();
+}
+
+#[tokio::test]
+async fn rows_asks_for_details_of_the_limited_ids() {
+    let server = MockServer::start_async().await;
+    mock_db_list(&server).await;
+    mock_fields(&server).await;
+    let ids = server
+        .mock_async(|when, then| {
+            when.method(GET).path(format!("/api/workspace/{WS}/database/{DB}/row"));
+            then.status(200).json_body(ok(json!([{"id": "r1"}, {"id": "r2"}, {"id": "r3"}])));
+        })
+        .await;
+    let detail = server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/database/{DB}/row/detail"))
+                .query_param("ids", "r1,r2")
+                .query_param("with_doc", "false");
+            then.status(200).json_body(ok(json!([
+                {"id": "r1", "cells": {"Name": "a"}}, {"id": "r2", "cells": {"Name": "b"}}
+            ])));
+        })
+        .await;
+    let c = ctx(&server).await;
+    exec(&c, &format!("db rows {DB} --limit 2")).await.unwrap();
+    ids.assert_async().await;
+    detail.assert_async().await;
+}
+
+#[tokio::test]
+async fn rows_updated_after_uses_the_updated_endpoint() {
+    let server = MockServer::start_async().await;
+    mock_db_list(&server).await;
+    mock_fields(&server).await;
+    let updated = server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/database/{DB}/row/updated"))
+                .query_param("after", "2026-12-01T00:00:00Z");
+            then.status(200).json_body(ok(json!([{"row_id": "r9", "updated_at": "x"}])));
+        })
+        .await;
+    let detail = server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/database/{DB}/row/detail"))
+                .query_param("ids", "r9");
+            then.status(200).json_body(ok(json!([{"id": "r9", "cells": {}}])));
+        })
+        .await;
+    let c = ctx(&server).await;
+    exec(&c, &format!("db rows {DB} --updated-after 2026-12-01T00:00:00Z")).await.unwrap();
+    updated.assert_async().await;
+    detail.assert_async().await;
+}
+
+#[tokio::test]
+async fn row_add_posts_cells_by_field_name() {
+    let server = MockServer::start_async().await;
+    mock_db_list(&server).await;
+    mock_fields(&server).await;
+    let post = server
+        .mock_async(|when, then| {
+            when.method(POST)
+                .path(format!("/api/workspace/{WS}/database/{DB}/row"))
+                .json_body(json!({
+                    "cells": {"Name": "x", "Done": true, "Tags": ["red"]},
+                    "document": "# hi"
+                }));
+            then.status(200).json_body(ok(json!("new-row")));
+        })
+        .await;
+    let c = ctx(&server).await;
+    // field ids work as keys too
+    exec(&c, &format!("db row add {DB} --cell Name=x --cell f2=true --cell Tags=red --doc #_hi"))
+        .await
+        .unwrap();
+    post.assert_async().await;
+}
+
+#[tokio::test]
+async fn row_add_rejects_an_unknown_field_before_any_write() {
+    let server = MockServer::start_async().await;
+    mock_db_list(&server).await;
+    mock_fields(&server).await;
+    let c = ctx(&server).await;
+    let err = exec(&c, &format!("db row add {DB} --cell Nope=1")).await.unwrap_err();
+    assert!(err.to_string().contains("No field"), "{err}");
+}
+
+#[tokio::test]
+async fn row_upsert_puts_the_key() {
+    let server = MockServer::start_async().await;
+    mock_db_list(&server).await;
+    mock_fields(&server).await;
+    let put = server
+        .mock_async(|when, then| {
+            when.method(PUT)
+                .path(format!("/api/workspace/{WS}/database/{DB}/row"))
+                .json_body(json!({"pre_hash": "k1", "cells": {"Name": "x"}}));
+            then.status(200).json_body(ok(json!("derived-id")));
+        })
+        .await;
+    let c = ctx(&server).await;
+    exec(&c, &format!("db row upsert {DB} --key k1 --cell Name=x")).await.unwrap();
+    put.assert_async().await;
+}
+
+#[tokio::test]
+async fn field_add_posts_name_and_type() {
+    let server = MockServer::start_async().await;
+    mock_db_list(&server).await;
+    let post = server
+        .mock_async(|when, then| {
+            when.method(POST)
+                .path(format!("/api/workspace/{WS}/database/{DB}/fields"))
+                .json_body(json!({"name": "Count", "field_type": 1}));
+            then.status(200).json_body(ok(json!("fid")));
+        })
+        .await;
+    let c = ctx(&server).await;
+    exec(&c, &format!("db field add {DB} Count --type number")).await.unwrap();
+    post.assert_async().await;
+}
+
+#[tokio::test]
+async fn row_set_stops_when_the_row_is_missing() {
+    let server = MockServer::start_async().await;
+    mock_db_list(&server).await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path(format!("/api/workspace/{WS}/database/{DB}/row/detail"));
+            then.status(200).json_body(ok(json!([])));
+        })
+        .await;
+    let c = ctx(&server).await;
+    let err = exec(&c, &format!("db row set {DB} r1 --cell Name=x")).await.unwrap_err();
+    assert!(err.to_string().contains("was not found"), "{err}");
+}
