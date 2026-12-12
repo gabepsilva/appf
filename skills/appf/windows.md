@@ -41,7 +41,14 @@ Make every file for `appf` this way. `Set-Content -Encoding UTF8` and `Out-File 
 an invisible mark at the start, which lands in the page and spoils a heading on the first line. `>`
 writes UTF-16, which `appf` refuses.
 
-To save a page as a file, use `appf export $page -o page.md`.
+To save the text of a page as a file:
+
+```powershell
+$text = (appf doc get $page) -join "`n"
+if ($LASTEXITCODE) { 'doc get failed' } else {
+  [IO.File]::WriteAllText("$PWD\page.md", $text, (New-Object System.Text.UTF8Encoding $false))
+}
+```
 
 ## JSON in `--cell`
 
@@ -91,23 +98,25 @@ Find-Page (appf --json tree | ConvertFrom-Json) 'meeting'
 
 ## Replace all the content of a page
 
-Read the section with this name in [write.md](write.md) first: the same conditions hold. This script
-takes the place of the Bash commands there. Save it as `replace.ps1` and run
-`.\replace.ps1 "General/Notes/Meeting" new.md`:
+Read the section with this name in [write.md](write.md) first: the same conditions hold. This
+function takes the place of the Bash commands there. Paste it into the session. Windows refuses to
+run script files by default, and a function needs no change to that setting.
 
 ```powershell
-param($page, $new)
-$ErrorActionPreference = 'Stop'
-$keep = Join-Path $env:TEMP "appf-$([guid]::NewGuid())"
-New-Item -ItemType Directory $keep | Out-Null
-"copy of the old page: $keep"
-appf doc get $page | Set-Content -Encoding UTF8 "$keep\before.md"
-if ($LASTEXITCODE) { throw 'doc get failed' }
-$json = appf --json doc blocks $page
-if ($LASTEXITCODE) { throw 'doc blocks failed' }
-$old = @(($json | ConvertFrom-Json).blocks | ForEach-Object { $_.id })
-appf doc append $page --file $new
-if ($LASTEXITCODE) { throw 'doc append failed: read the page' }
-if ($old) { appf doc rm-block $page -- $old }
-if ($LASTEXITCODE) { throw 'doc rm-block failed: read the page' }
+function Replace-Page($page, $new) {
+  $ErrorActionPreference = 'Stop'
+  $keep = Join-Path $env:TEMP "appf-$([guid]::NewGuid())"
+  New-Item -ItemType Directory $keep | Out-Null
+  "copy of the old page: $keep"
+  appf doc get $page | Set-Content -Encoding UTF8 "$keep\before.md"
+  if ($LASTEXITCODE) { throw 'doc get failed' }
+  $json = appf --json doc blocks $page
+  if ($LASTEXITCODE) { throw 'doc blocks failed' }
+  $old = @(($json | ConvertFrom-Json).blocks | ForEach-Object { $_.id })
+  appf doc append $page --file $new
+  if ($LASTEXITCODE) { throw 'doc append failed: read the page' }
+  if ($old) { appf doc rm-block $page -- $old }
+  if ($LASTEXITCODE) { throw 'doc rm-block failed: read the page' }
+}
+Replace-Page "General/Notes/Meeting" new.md
 ```
