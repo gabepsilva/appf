@@ -502,6 +502,11 @@ pub enum Source<'a> {
 }
 
 pub async fn upload(ctx: &Ctx, ws: &str, doc_id: &str, file: &Path) -> Result<(String, usize)> {
+    let (url, content) = upload_content(ctx, ws, doc_id, file).await?;
+    Ok((url, content.len()))
+}
+
+async fn upload_content(ctx: &Ctx, ws: &str, doc_id: &str, file: &Path) -> Result<(String, Vec<u8>)> {
     let content = appf_core::local_file::read_regular_file(file).map_err(|e| {
         Error::Other(format!("Cannot read {}: {e}", file.display()))
     })?;
@@ -530,10 +535,8 @@ pub async fn upload(ctx: &Ctx, ws: &str, doc_id: &str, file: &Path) -> Result<(S
     }
     let base = ctx.client.base_url().await;
     let base = base.trim_end_matches('/');
-    Ok((
-        format!("{base}/api/file_storage/{ws}/v1/blob/{doc_id}/{file_id}"),
-        content.len(),
-    ))
+    let url = format!("{base}/api/file_storage/{ws}/v1/blob/{doc_id}/{file_id}");
+    Ok((url, content))
 }
 
 pub(crate) fn file_name(source: &Source<'_>) -> String {
@@ -653,12 +656,9 @@ pub fn image_size(bytes: &[u8]) -> Option<(u32, u32)> {
     (size.0 > 0 && size.1 > 0).then_some(size)
 }
 
-pub fn uploaded_image_data(url: &str, file: &Path) -> Value {
+pub fn uploaded_image_data(url: &str, content: &[u8]) -> Value {
     let mut data = image_data(url, true);
-    let size = appf_core::local_file::read_regular_file(file)
-        .ok()
-        .and_then(|bytes| image_size(&bytes));
-    if let (Some((width, _)), Some(map)) = (size, data.as_object_mut()) {
+    if let (Some((width, _)), Some(map)) = (image_size(content), data.as_object_mut()) {
         map.insert("width".into(), json!(width));
     }
     data
@@ -682,11 +682,11 @@ pub async fn insert_media(
         Source::Url(url) if ty == "video" => video_data(url, &name, None),
         Source::Url(url) => image_data(url, false),
         Source::File(file) => {
-            let (url, size) = upload(ctx, &open.ws, &open.id, file).await?;
+            let (url, content) = upload_content(ctx, &open.ws, &open.id, file).await?;
             if ty == "video" {
-                video_data(&url, &name, Some(size))
+                video_data(&url, &name, Some(content.len()))
             } else {
-                uploaded_image_data(&url, file)
+                uploaded_image_data(&url, &content)
             }
         }
     };
