@@ -29,13 +29,6 @@ fn table_separator_cell_pattern() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"^:?-+:?$").expect("TABLE_SEPARATOR_CELL_PATTERN must compile"))
 }
 
-fn math_block_pattern() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r"^\$\$(?P<formula>.+?)\$\$$").expect("MATH_BLOCK_PATTERN must compile")
-    })
-}
-
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Block {
     #[serde(rename = "type")]
@@ -947,21 +940,23 @@ pub fn parse_markdown_to_blocks(
             continue;
         }
 
-        if let Some(math) = math_block_pattern().captures(stripped) {
-            if let Some(formula) = math.name("formula") {
-                let level = list_indent_level(line);
-                push_non_list_block(
-                    &mut blocks,
-                    &mut list_stack,
-                    level,
-                    math_block(formula.as_str().to_string()),
-                );
-                i += 1;
-                continue;
-            }
+        let one_line_formula = stripped
+            .strip_prefix("$$")
+            .and_then(|rest| rest.strip_suffix("$$"))
+            .filter(|formula| !formula.is_empty());
+        if let Some(formula) = one_line_formula {
+            let level = list_indent_level(line);
+            push_non_list_block(&mut blocks, &mut list_stack, level, math_block(formula));
+            i += 1;
+            continue;
         }
 
-        if let Some(image) = image_pattern().captures(stripped) {
+        let image = if stripped.starts_with("![") {
+            image_pattern().captures(stripped)
+        } else {
+            None
+        };
+        if let Some(image) = image {
             let alt = image.name("alt").map(|m| m.as_str()).unwrap_or("");
             let url = image.name("url").map(|m| m.as_str()).unwrap_or("");
             let image_url = match resolver.as_deref_mut() {
@@ -975,7 +970,12 @@ pub fn parse_markdown_to_blocks(
             continue;
         }
 
-        let heading = match heading_pattern().captures(stripped) {
+        let heading_line = if stripped.starts_with('#') {
+            heading_pattern().captures(stripped)
+        } else {
+            None
+        };
+        let heading = match heading_line {
             Some(heading) => Some((
                 heading.get(1).map(|m| m.as_str().len()).unwrap_or(0),
                 heading.get(2).map(|m| m.as_str()).unwrap_or(""),
@@ -1017,7 +1017,12 @@ pub fn parse_markdown_to_blocks(
             continue;
         }
 
-        let ordered = match ordered_list_pattern().captures(stripped) {
+        let ordered_line = if stripped.starts_with(char::is_numeric) {
+            ordered_list_pattern().captures(stripped)
+        } else {
+            None
+        };
+        let ordered = match ordered_line {
             Some(ordered) => Some(ordered.get(1).map(|m| m.as_str()).unwrap_or("")),
             None if empty_ordered_item(stripped) => Some(""),
             None => None,
