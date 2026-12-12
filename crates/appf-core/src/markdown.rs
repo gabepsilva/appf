@@ -444,14 +444,21 @@ fn parse_inline_range(
                 }
             }
             _ => {
-                let ch = text[i..].chars().next().expect("non-empty tail");
-                plain.push(ch);
-                i += ch.len_utf8();
+                let run_end = bytes[i + 1..]
+                    .iter()
+                    .position(|b| starts_inline_markup(*b))
+                    .map_or(end, |at| i + 1 + at);
+                plain.push_str(&text[i..run_end]);
+                i = run_end;
             }
         }
     }
     flush(&mut events, &mut plain);
     events
+}
+
+fn starts_inline_markup(b: u8) -> bool {
+    matches!(b, b'\\' | b'`' | b'!' | b'[' | b'*' | b'~' | b'<')
 }
 
 fn is_escapable(b: u8) -> bool {
