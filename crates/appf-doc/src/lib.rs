@@ -6,7 +6,7 @@ pub mod slash;
 use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
 
-use appf_core::output::{print_json, print_table, term_safe, term_safe_line};
+use appf_core::output::{print_json, term_safe, term_safe_line};
 use appf_core::text_input::{read_text_file, read_text_from};
 use appf_core::{Ctx, Error, Result};
 use clap::{Args, Subcommand, ValueEnum};
@@ -184,33 +184,16 @@ async fn run_doc(ctx: &Ctx, cmd: DocCmd) -> Result<()> {
             if ctx.json {
                 print_json(&out);
             } else {
-                let rows: Vec<Vec<String>> = out
-                    .get("blocks")
-                    .and_then(Value::as_array)
-                    .map(|a| a.as_slice())
-                    .unwrap_or(&[])
-                    .iter()
-                    .map(|b| {
-                        ["index", "id", "type", "preview"]
-                            .iter()
-                            .map(|k| match b.get(*k) {
-                                Some(Value::String(s)) => s.clone(),
-                                Some(v) => v.to_string(),
-                                None => String::new(),
-                            })
-                            .collect()
-                    })
-                    .collect();
-                if rows.is_empty() {
-                    println!("(no blocks)");
-                } else {
-                    print_table(&["#", "BLOCK ID", "TYPE", "PREVIEW"], &rows);
-                }
-                if let Some(d) = out.get("dangling_ids").and_then(Value::as_array) {
-                    if !d.is_empty() {
-                        eprintln!("warning: {} child id(s) point at no block: {d:?}", d.len());
-                    }
-                }
+                modify::print_block_table(&out, &["#", "BLOCK ID", "TYPE", "PREVIEW"], |b| {
+                    ["index", "id", "type", "preview"]
+                        .iter()
+                        .map(|k| match b.get(*k) {
+                            Some(Value::String(s)) => s.clone(),
+                            Some(v) => v.to_string(),
+                            None => String::new(),
+                        })
+                        .collect()
+                });
             }
         }
         DocCmd::Append { path, input } => {

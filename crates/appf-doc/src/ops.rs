@@ -308,20 +308,30 @@ pub async fn get_json(ctx: &Ctx, path: &str) -> Result<Value> {
     .map_err(|e| not_a_doc(&id, e))
 }
 
-pub async fn blocks(ctx: &Ctx, path: &str) -> Result<Value> {
+pub(crate) async fn block_listing(
+    ctx: &Ctx,
+    path: &str,
+    rows: fn(&Document) -> Vec<Value>,
+) -> Result<Value> {
     let ws = ctx.workspace_id().await?;
     let (id, _) = resolve_doc(ctx, &ws, path).await?;
     let document = fetch_document(ctx, &ws, &id).await?;
-    let rows: Vec<Value> = edit::top_level_blocks(&document)
-        .into_iter()
-        .map(|r| json!({"index": r.index, "id": r.id, "type": r.ty, "preview": r.preview}))
-        .collect();
     Ok(json!({
         "view_id": id,
         "page_id": document.page_id,
-        "blocks": rows,
+        "blocks": rows(&document),
         "dangling_ids": edit::dangling_ids(&document),
     }))
+}
+
+pub async fn blocks(ctx: &Ctx, path: &str) -> Result<Value> {
+    block_listing(ctx, path, |document| {
+        edit::top_level_blocks(document)
+            .into_iter()
+            .map(|r| json!({"index": r.index, "id": r.id, "type": r.ty, "preview": r.preview}))
+            .collect()
+    })
+    .await
 }
 
 struct Stopped {

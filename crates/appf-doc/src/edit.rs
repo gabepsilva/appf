@@ -203,12 +203,11 @@ pub struct BlockRow {
 }
 
 pub fn top_level_blocks(document: &Document) -> Vec<BlockRow> {
-    let root = document
+    let root: &[String] = document
         .blocks
         .get(&document.page_id)
         .and_then(|b| document.children_map.get(b.children.as_str()))
-        .cloned()
-        .unwrap_or_default();
+        .map_or(&[], Vec::as_slice);
     root.iter()
         .enumerate()
         .map(|(index, id)| {

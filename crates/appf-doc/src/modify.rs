@@ -694,24 +694,18 @@ pub async fn move_to(ctx: &Ctx, path: &str, block_id: &str, place: &Place) -> Re
 }
 
 pub async fn blocks_all(ctx: &Ctx, path: &str) -> Result<Value> {
-    let ws = ctx.workspace_id().await?;
-    let (id, _) = ops::resolve_doc(ctx, &ws, path).await?;
-    let document = ops::fetch_document(ctx, &ws, &id).await?;
-    let rows: Vec<Value> = edit::all_blocks(&document)
-        .into_iter()
-        .map(|r| {
-            json!({
-                "index": r.index, "depth": r.depth, "id": r.id, "type": r.ty,
-                "parent": r.parent, "preview": r.preview,
+    ops::block_listing(ctx, path, |document| {
+        edit::all_blocks(document)
+            .into_iter()
+            .map(|r| {
+                json!({
+                    "index": r.index, "depth": r.depth, "id": r.id, "type": r.ty,
+                    "parent": r.parent, "preview": r.preview,
+                })
             })
-        })
-        .collect();
-    Ok(json!({
-        "view_id": id,
-        "page_id": document.page_id,
-        "blocks": rows,
-        "dangling_ids": edit::dangling_ids(&document),
-    }))
+            .collect()
+    })
+    .await
 }
 
 #[derive(Debug, Args)]
@@ -852,34 +846,32 @@ pub async fn run_blocks_all(ctx: &Ctx, path: &str) -> Result<()> {
         print_json(&out);
         return Ok(());
     }
-    let rows: Vec<Vec<String>> = out
-        .get("blocks")
-        .and_then(Value::as_array)
-        .map(|a| a.as_slice())
-        .unwrap_or(&[])
-        .iter()
-        .map(|b| {
-            let s = |k: &str| b.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-            let n = |k: &str| b.get(k).and_then(Value::as_u64).unwrap_or(0);
-            let indent = "  ".repeat(n("depth").min(40) as usize);
-            vec![
-                n("index").to_string(),
-                format!("{indent}{}", s("id")),
-                s("type"),
-                s("parent"),
-                s("preview"),
-            ]
-        })
-        .collect();
+    print_block_table(&out, &["#", "BLOCK ID", "TYPE", "INSIDE", "PREVIEW"], |b| {
+        let s = |k: &str| b.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let n = |k: &str| b.get(k).and_then(Value::as_u64).unwrap_or(0);
+        let indent = "  ".repeat(n("depth").min(40) as usize);
+        vec![
+            n("index").to_string(),
+            format!("{indent}{}", s("id")),
+            s("type"),
+            s("parent"),
+            s("preview"),
+        ]
+    });
+    Ok(())
+}
+
+pub(crate) fn print_block_table(out: &Value, headers: &[&str], row: impl Fn(&Value) -> Vec<String>) {
+    let blocks = out.get("blocks").and_then(Value::as_array);
+    let rows: Vec<Vec<String>> = blocks.into_iter().flatten().map(row).collect();
     if rows.is_empty() {
         println!("(no blocks)");
     } else {
-        print_table(&["#", "BLOCK ID", "TYPE", "INSIDE", "PREVIEW"], &rows);
+        print_table(headers, &rows);
     }
     if let Some(d) = out.get("dangling_ids").and_then(Value::as_array) {
         if !d.is_empty() {
             eprintln!("warning: {} child id(s) point at no block: {d:?}", d.len());
         }
     }
-    Ok(())
 }
