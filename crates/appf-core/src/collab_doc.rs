@@ -10,6 +10,7 @@ use yrs::{
 };
 
 use crate::b64::base64_decode;
+use crate::collab::plain_string;
 use crate::delta::DeltaOp;
 use crate::error::{Error, Result};
 use crate::markdown::{parse_rich_text, Block};
@@ -197,10 +198,9 @@ pub fn delete_block_from_parent(doc: &Doc, block_id: &str) -> Result<DeleteOutco
             let Out::YArray(array) = out else {
                 continue;
             };
-            let index = array.iter(&txn).position(|out| match out {
-                Out::Any(Any::String(id)) => id.as_ref() == block_id,
-                other => other.to_string(&txn) == block_id,
-            });
+            let index = array
+                .iter(&txn)
+                .position(|out| matches!(out, Out::Any(_)) && plain_string(out) == block_id);
             if let Some(index) = index {
                 found = Some((key.to_string(), array, index as u32));
                 break;
@@ -570,7 +570,7 @@ mod tests {
             panic!("no children_map");
         };
         match children_map.get(&txn, "c_page") {
-            Some(Out::YArray(array)) => array.iter(&txn).map(|v| v.to_string(&txn)).collect(),
+            Some(Out::YArray(array)) => array.iter(&txn).map(plain_string).collect(),
             other => panic!("no c_page array: {other:?}"),
         }
     }
@@ -817,7 +817,7 @@ mod tests {
         let mut linked = Vec::new();
         for (_, out) in children_map.iter(&txn) {
             if let Out::YArray(array) = out {
-                linked.extend(array.iter(&txn).map(|v| v.to_string(&txn)));
+                linked.extend(array.iter(&txn).map(plain_string));
             }
         }
         linked
@@ -857,7 +857,7 @@ mod tests {
             panic!()
         };
         ids.iter(&txn)
-            .map(|v| v.to_string(&txn))
+            .map(plain_string)
             .map(|id| {
                 let Some(Out::YMap(block)) = blocks.get(&txn, &id) else {
                     panic!("new block {id} missing");

@@ -1,3 +1,4 @@
+use std::cell::OnceCell;
 use std::sync::OnceLock;
 
 use regex::Regex;
@@ -135,11 +136,110 @@ enum RichEvent {
     Image { alt: String, url: String },
 }
 
+const NO_MATCH: usize = usize::MAX;
+
+struct InlineScan<'a> {
+    text: &'a str,
+    bracket: OnceCell<Vec<usize>>,
+    star: OnceCell<Vec<usize>>,
+    star_pair: OnceCell<Vec<usize>>,
+    tilde_pair: OnceCell<Vec<usize>>,
+    escaped_bracket: OnceCell<Vec<usize>>,
+    paren: OnceCell<Vec<usize>>,
+    backtick: OnceCell<Vec<usize>>,
+}
+
+fn unescaped_table(bytes: &[u8], marker: u8, pair: bool) -> Vec<usize> {
+    let mut table = vec![NO_MATCH; bytes.len() + 1];
+    for at in (0..bytes.len()).rev() {
+        table[at] = if bytes[at] == b'\\' && at + 1 < bytes.len() && is_escapable(bytes[at + 1]) {
+            table[at + 2]
+        } else if bytes[at] == marker && (!pair || bytes.get(at + 1) == Some(&marker)) {
+            at
+        } else {
+            table[at + 1]
+        };
+    }
+    table
+}
+
+fn first_table(len: usize, hit: impl Fn(usize) -> bool) -> Vec<usize> {
+    let mut table = vec![NO_MATCH; len + 1];
+    for at in (0..len).rev() {
+        table[at] = if hit(at) { at } else { table[at + 1] };
+    }
+    table
+}
+
+fn before(found: usize, end: usize) -> Option<usize> {
+    (found < end).then_some(found)
+}
+
+impl<'a> InlineScan<'a> {
+    fn new(text: &'a str) -> Self {
+        InlineScan {
+            text,
+            bracket: OnceCell::new(),
+            star: OnceCell::new(),
+            star_pair: OnceCell::new(),
+            tilde_pair: OnceCell::new(),
+            escaped_bracket: OnceCell::new(),
+            paren: OnceCell::new(),
+            backtick: OnceCell::new(),
+        }
+    }
+
+    fn unescaped(&self, from: usize, end: usize, marker: u8, pair: bool) -> Option<usize> {
+        let cell = match (marker, pair) {
+            (b']', _) => &self.bracket,
+            (b'*', false) => &self.star,
+            (b'*', true) => &self.star_pair,
+            _ => &self.tilde_pair,
+        };
+        let table = cell.get_or_init(|| unescaped_table(self.text.as_bytes(), marker, pair));
+        before(table[from], end.saturating_sub(usize::from(pair)))
+    }
+
+    fn escaped_bracket(&self, from: usize, end: usize) -> Option<usize> {
+        let bytes = self.text.as_bytes();
+        let table = self.escaped_bracket.get_or_init(|| {
+            first_table(bytes.len(), |at| bytes[at..].starts_with(b"\\]("))
+        });
+        before(table[from], end.saturating_sub(2))
+    }
+
+    fn paren(&self, from: usize, end: usize) -> Option<usize> {
+        let bytes = self.text.as_bytes();
+        let table = self
+            .paren
+            .get_or_init(|| first_table(bytes.len(), |at| bytes[at] == b')'));
+        before(table[from], end)
+    }
+
+    fn backtick(&self, from: usize, end: usize) -> Option<usize> {
+        let bytes = self.text.as_bytes();
+        let table = self
+            .backtick
+            .get_or_init(|| first_table(bytes.len(), |at| bytes[at] == b'`'));
+        before(table[from], end)
+    }
+}
+
 fn parse_inline_events(text: &str, extra: &Map<String, Value>) -> Vec<RichEvent> {
+    parse_inline_range(&InlineScan::new(text), 0, text.len(), extra)
+}
+
+fn parse_inline_range(
+    scan: &InlineScan<'_>,
+    from: usize,
+    end: usize,
+    extra: &Map<String, Value>,
+) -> Vec<RichEvent> {
     let mut events: Vec<RichEvent> = Vec::new();
     let mut plain = String::new();
-    let bytes = text.as_bytes();
-    let mut i = 0usize;
+    let text = scan.text;
+    let bytes = &text.as_bytes()[..end];
+    let mut i = from;
 
     let flush = |events: &mut Vec<RichEvent>, plain: &mut String| {
         if !plain.is_empty() {
@@ -169,11 +269,11 @@ fn parse_inline_events(text: &str, extra: &Map<String, Value>) -> Vec<RichEvent>
             continue;
         }
         match b {
-            b'`' => match try_code(text, i) {
-                Some((content, end)) => {
+            b'`' => match try_code(scan, i, end) {
+                Some(close) => {
                     flush(&mut events, &mut plain);
-                    push_op(&mut events, content, "code", json!(true));
-                    i = end;
+                    push_op(&mut events, &text[i + 1..close], "code", json!(true));
+                    i = close + 1;
                 }
                 None => {
                     plain.push('`');
@@ -181,14 +281,14 @@ fn parse_inline_events(text: &str, extra: &Map<String, Value>) -> Vec<RichEvent>
                 }
             },
             b'!' if bytes.get(i + 1) == Some(&b'[') => {
-                match try_image(text, i) {
-                    Some((alt, url, end)) => {
+                match try_image(scan, i, end) {
+                    Some((close, url_end)) => {
                         flush(&mut events, &mut plain);
                         events.push(RichEvent::Image {
-                            alt: alt.to_string(),
-                            url: url.to_string(),
+                            alt: text[i + 2..close].to_string(),
+                            url: text[close + 2..url_end].to_string(),
                         });
-                        i = end;
+                        i = url_end + 1;
                     }
                     None => {
                         plain.push('!');
@@ -196,14 +296,14 @@ fn parse_inline_events(text: &str, extra: &Map<String, Value>) -> Vec<RichEvent>
                     }
                 }
             }
-            b'[' => match try_link(text, i) {
-                Some((link_text, url, end)) => {
+            b'[' => match try_link(scan, i, end) {
+                Some((close, url_end)) => {
                     flush(&mut events, &mut plain);
                     let mut attrs = extra.clone();
-                    attrs.insert("href".to_string(), json!(url));
-                    let nested = parse_inline_events(link_text, &attrs);
+                    attrs.insert("href".to_string(), json!(&text[close + 2..url_end]));
+                    let nested = parse_inline_range(scan, i + 1, close, &attrs);
                     events.extend(nested);
-                    i = end;
+                    i = url_end + 1;
                 }
                 None => {
                     plain.push('[');
@@ -213,14 +313,14 @@ fn parse_inline_events(text: &str, extra: &Map<String, Value>) -> Vec<RichEvent>
             b'*' => {
                 let pair = bytes.get(i + 1) == Some(&b'*');
                 let (width, key) = if pair { (2, "bold") } else { (1, "italic") };
-                match try_container(text, i, b'*', width) {
-                    Some((content, end)) => {
+                match try_container(scan, i, end, b'*', width) {
+                    Some(close) => {
                         flush(&mut events, &mut plain);
                         let mut attrs = extra.clone();
                         attrs.insert(key.to_string(), json!(true));
-                        let nested = parse_inline_events(content, &attrs);
+                        let nested = parse_inline_range(scan, i + width, close, &attrs);
                         events.extend(nested);
-                        i = end;
+                        i = close + width;
                     }
                     None => {
                         plain.push('*');
@@ -228,14 +328,14 @@ fn parse_inline_events(text: &str, extra: &Map<String, Value>) -> Vec<RichEvent>
                     }
                 }
             }
-            b'~' if bytes.get(i + 1) == Some(&b'~') => match try_container(text, i, b'~', 2) {
-                Some((content, end)) => {
+            b'~' if bytes.get(i + 1) == Some(&b'~') => match try_container(scan, i, end, b'~', 2) {
+                Some(close) => {
                     flush(&mut events, &mut plain);
                     let mut attrs = extra.clone();
                     attrs.insert("strikethrough".to_string(), json!(true));
-                    let nested = parse_inline_events(content, &attrs);
+                    let nested = parse_inline_range(scan, i + 2, close, &attrs);
                     events.extend(nested);
-                    i = end;
+                    i = close + 2;
                 }
                 None => {
                     plain.push('~');
@@ -260,101 +360,53 @@ fn is_escapable(b: u8) -> bool {
     )
 }
 
-fn find_unescaped(text: &str, from: usize, marker: u8, pair: bool) -> Option<usize> {
-    let bytes = text.as_bytes();
-    let mut i = from;
-    while i < bytes.len() {
-        if bytes[i] == b'\\' && i + 1 < bytes.len() && is_escapable(bytes[i + 1]) {
-            i += 2;
-            continue;
-        }
-        if bytes[i] == marker && (!pair || bytes.get(i + 1) == Some(&marker)) {
-            return Some(i);
-        }
-        i += 1;
-    }
-    None
+fn try_code(scan: &InlineScan<'_>, start: usize, end: usize) -> Option<usize> {
+    scan.backtick(start + 1, end)
+        .filter(|close| *close > start + 1)
 }
 
-fn try_code(text: &str, start: usize) -> Option<(&str, usize)> {
-    let offset = text[start + 1..].find('`').filter(|off| *off > 0)?;
-    Some((&text[start + 1..start + 1 + offset], start + 2 + offset))
+fn url_end_after(scan: &InlineScan<'_>, close: usize, end: usize) -> Option<usize> {
+    let url_start = close + 2;
+    scan.paren(url_start, end)
+        .filter(|url_end| *url_end != url_start)
 }
 
-fn try_link(text: &str, start: usize) -> Option<(&str, &str, usize)> {
-    let bytes = text.as_bytes();
-    let mut close = None;
-    let mut i = start + 1;
-    while i < bytes.len() {
-        if bytes[i] == b'\\' && i + 1 < bytes.len() && is_escapable(bytes[i + 1]) {
-            i += 2;
-            continue;
-        }
-        if bytes[i] == b']' {
-            close = Some(i);
-            break;
-        }
-        i += 1;
-    }
-    let close = match close {
+fn try_link(scan: &InlineScan<'_>, start: usize, end: usize) -> Option<(usize, usize)> {
+    let bytes = &scan.text.as_bytes()[..end];
+    let close = match scan.unescaped(start + 1, end, b']', false) {
         Some(close) if bytes.get(close + 1) == Some(&b'(') => close,
         Some(_) => return None,
-        None => {
-            let mut i = start + 1;
-            let mut escaped = None;
-            while i + 1 < bytes.len() {
-                if bytes[i] == b'\\' && bytes[i + 1] == b']' && bytes.get(i + 2) == Some(&b'(') {
-                    escaped = Some(i);
-                    break;
-                }
-                i += 1;
-            }
-            escaped?
-        }
+        None => scan.escaped_bracket(start + 1, end)?,
     };
     if close == start + 1 {
         return None;
     }
-    let url_start = close + 2;
-    let url_end = url_start + text[url_start..].find(')')?;
-    if url_end == url_start {
-        return None;
-    }
-    Some((
-        &text[start + 1..close],
-        &text[url_start..url_end],
-        url_end + 1,
-    ))
+    Some((close, url_end_after(scan, close, end)?))
 }
 
-fn try_image(text: &str, start: usize) -> Option<(&str, &str, usize)> {
-    let bytes = text.as_bytes();
+fn try_image(scan: &InlineScan<'_>, start: usize, end: usize) -> Option<(usize, usize)> {
+    let bytes = &scan.text.as_bytes()[..end];
     debug_assert!(bytes[start] == b'!' && bytes.get(start + 1) == Some(&b'['));
-    let close = find_unescaped(text, start + 2, b']', false)?;
+    let close = scan.unescaped(start + 2, end, b']', false)?;
     if bytes.get(close + 1) != Some(&b'(') {
         return None;
     }
-    let url_start = close + 2;
-    let url_end = url_start + text[url_start..].find(')')?;
-    if url_end == url_start {
-        return None;
-    }
-    Some((
-        &text[start + 2..close],
-        &text[url_start..url_end],
-        url_end + 1,
-    ))
+    Some((close, url_end_after(scan, close, end)?))
 }
 
-fn try_container(text: &str, start: usize, marker: u8, width: usize) -> Option<(&str, usize)> {
+fn try_container(
+    scan: &InlineScan<'_>,
+    start: usize,
+    end: usize,
+    marker: u8,
+    width: usize,
+) -> Option<usize> {
     let content_start = start + width;
-    match text.as_bytes().get(content_start) {
+    match scan.text.as_bytes()[..end].get(content_start) {
         Some(&b) if b != marker => {}
         _ => return None,
     }
-    let pair = width == 2;
-    let end = find_unescaped(text, content_start + 1, marker, pair)?;
-    Some((&text[content_start..end], end + width))
+    scan.unescaped(content_start + 1, end, marker, width == 2)
 }
 
 fn delta_data(ops: Vec<DeltaOp>) -> Value {

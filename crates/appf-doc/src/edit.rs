@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use appf_core::collab::Document;
 use appf_core::{Error, Result};
 use serde_json::Value;
@@ -19,10 +21,11 @@ fn map_str(map: &MapRef, txn: &impl ReadTxn, key: &str) -> Option<String> {
     }
 }
 
-fn out_str(out: Out, txn: &impl ReadTxn) -> String {
+fn out_str(out: Out) -> String {
     match out {
         Out::Any(Any::String(s)) => s.to_string(),
-        other => other.to_string(txn),
+        Out::Any(any) => any.to_string(),
+        _ => String::new(),
     }
 }
 
@@ -105,6 +108,7 @@ pub fn remove_blocks(doc: &Doc, ids: &[String]) -> Result<Vec<String>> {
     let p = parts(doc)?;
     let mut detach: Vec<(ArrayRef, String)> = Vec::new();
     let mut drop_blocks: Vec<(String, Option<String>, Option<String>)> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::from([p.page_id.clone()]);
     {
         let txn = doc.transact();
         for id in ids {
@@ -121,14 +125,17 @@ pub fn remove_blocks(doc: &Doc, ids: &[String]) -> Result<Vec<String>> {
             let holder = p.children_map.iter(&txn).find_map(|(_, out)| match out {
                 Out::YArray(array) => array
                     .iter(&txn)
-                    .any(|o| out_str(o, &txn) == *id)
+                    .any(|o| out_str(o) == *id)
                     .then_some(array),
                 _ => None,
             });
             if let Some(array) = holder {
                 detach.push((array, id.clone()));
             }
-            let mut stack = vec![id.clone()];
+            let mut stack = Vec::new();
+            if seen.insert(id.clone()) {
+                stack.push(id.clone());
+            }
             while let Some(bid) = stack.pop() {
                 let Some(Out::YMap(block)) = p.blocks.get(&txn, &bid) else {
                     continue;
@@ -137,7 +144,11 @@ pub fn remove_blocks(doc: &Doc, ids: &[String]) -> Result<Vec<String>> {
                 let external_id = map_str(&block, &txn, "external_id");
                 if let Some(key) = &children_key {
                     if let Some(Out::YArray(kids)) = p.children_map.get(&txn, key) {
-                        stack.extend(kids.iter(&txn).map(|o| out_str(o, &txn)));
+                        stack.extend(
+                            kids.iter(&txn)
+                                .map(out_str)
+                                .filter(|kid| seen.insert(kid.clone())),
+                        );
                     }
                 }
                 drop_blocks.push((bid, children_key, external_id));
@@ -147,7 +158,7 @@ pub fn remove_blocks(doc: &Doc, ids: &[String]) -> Result<Vec<String>> {
 
     let mut txn = doc.transact_mut();
     for (array, id) in &detach {
-        while let Some(i) = array.iter(&txn).position(|o| out_str(o, &txn) == *id) {
+        while let Some(i) = array.iter(&txn).position(|o| out_str(o) == *id) {
             array.remove(&mut txn, i as u32);
         }
     }

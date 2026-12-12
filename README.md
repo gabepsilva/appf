@@ -26,16 +26,22 @@ tools/cargo clippy --workspace --all-targets
 
 ```bash
 appf --base-url https://appflowy.example.com login    # asks for email and password
+appf login --email user@example.com < password-file    # for scripts: the password on standard input
 appf login --token-file token.json                     # for single sign-on accounts
 appf whoami
 appf logout                                            # ends the session on the server too
 ```
 
 - `login` saves tokens only, never the password. The file is `credentials.json` in the
-  configuration folder, readable by you alone (mode 600).
+  configuration folder, readable by you alone (mode 600). `appf` makes the folder with mode 700.
+- The password is never a command-line argument, so it stays out of the process list and the shell
+  history. On a terminal `login` asks for it. A script gives it on standard input, or sets
+  `APPFLOWY_PASSWORD`.
 - A single sign-on account has no password. Give `--token-file` the access token, or the JSON that
   the web app keeps under `token` in its local storage. `-` reads it from standard input.
 - When the server gives new tokens during a command, the saved session is updated.
+- `appf` does not use a `credentials.json` that other users can read or write, or that is a
+  symbolic link. It prints a warning that says how to fix the file.
 
 The session comes from the first of these that is set:
 
@@ -44,6 +50,13 @@ The session comes from the first of these that is set:
 3. the session saved by `appf login`.
 
 The server address comes from `--base-url`, then `APPFLOWY_BASE_URL`, then the saved session.
+
+- The saved session is sent only to the server it was made at. With another server address,
+  `appf` says that you are not signed in there; `appf --base-url <URL> login` signs in at that
+  server and replaces the saved session. `appf logout` ends the saved session at its own server.
+- The server address must start with `https://`. Plain `http://` works for a server on this
+  machine (`localhost`, `127.0.0.1`, `::1`); for any other host, pass `--allow-http`.
+- `appf` does not follow redirects. Give the final address of the server.
 
 The configuration folder is `APPF_CONFIG_DIR`, else `$XDG_CONFIG_HOME/appf`, else `~/.config/appf`.
 
@@ -69,6 +82,7 @@ the first write.
 | `--json` | Print raw JSON, not the summary for people. Errors are JSON too. |
 | `-w, --workspace <NAME_OR_ID>` | The workspace for this one command. |
 | `--base-url <URL>` | The server address. |
+| `--allow-http` | Accept a plain `http://` server address for a host that is not this machine. |
 
 A command that fails exits with a code other than 0 and prints `error: ...` on standard error.
 
@@ -111,6 +125,12 @@ appf export General -o ./general-backup
   space, or changes members or sharing.
 - `page delete` and `file rm` delete for good and need `--yes`. `db row rm` does not ask.
 - `export` never writes into a folder that holds other files.
+- `export` never writes outside the destination folder, whatever names and ids the server sends.
+  A page whose id is not a UUID is not fetched and is reported as failed.
+- `import` uploads only images that sit inside the folder you import (for one file: the folder of
+  that file). It skips symbolic links to Markdown files and to folders, with a warning.
+- The password and the tokens are never printed. See "Sign in" for where the session is kept and
+  which server it is sent to.
 
 ## Known limits
 

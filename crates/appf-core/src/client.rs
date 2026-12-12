@@ -21,6 +21,14 @@ const MULTIPART_MAX_PART_RETRIES: u32 = 3;
 
 const MAX_RETRY_AFTER_SECS: f64 = 60.0;
 
+const MEGABYTE: usize = 1024 * 1024;
+
+pub const JSON_RESPONSE_LIMIT_BYTES: usize = 64 * MEGABYTE;
+
+pub const RAW_RESPONSE_LIMIT_BYTES: usize = 256 * MEGABYTE;
+
+const ERROR_ENVELOPE_LIMIT_BYTES: usize = MEGABYTE;
+
 const PATH_ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
     .remove(b'_')
@@ -32,6 +40,124 @@ pub struct TokenResponse {
     pub access_token: String,
     pub refresh_token: String,
     pub expires_in: Option<i64>,
+}
+
+pub fn path_segment(id: &str) -> Result<String> {
+    if matches!(id, "" | "." | "..") {
+        return Err(Error::Validation(format!(
+            "'{id}' cannot be used as an id in a request path."
+        )));
+    }
+    Ok(encode_segment(id))
+}
+
+fn encode_segment(part: &str) -> String {
+    utf8_percent_encode(part, PATH_ENCODE_SET).to_string()
+}
+
+fn origin(base_url: &str) -> Option<(String, String, Option<u16>)> {
+    let url = reqwest::Url::parse(base_url.trim_end_matches('/')).ok()?;
+    let host = url.host_str()?.to_string();
+    Some((url.scheme().to_string(), host, url.port_or_known_default()))
+}
+
+pub fn same_server(left: &str, right: &str) -> bool {
+    matches!((origin(left), origin(right)), (Some(left), Some(right)) if left == right)
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|address| address.is_loopback())
+}
+
+pub fn check_base_url(base_url: &str, allow_http: bool) -> Result<()> {
+    let Some((scheme, host, _)) = origin(base_url) else {
+        return Err(Error::Validation(format!(
+            "'{base_url}' is not a server address. Give a URL such as https://appflowy.example.com."
+        )));
+    };
+    match scheme.as_str() {
+        "https" => Ok(()),
+        "http" if allow_http || is_loopback_host(&host) => Ok(()),
+        "http" => Err(Error::Other(format!(
+            "Refused to use {base_url}: over plain http:// the password and the session tokens \
+             cross the network unencrypted. Use an https:// address, or pass --allow-http to \
+             accept this."
+        ))),
+        _ => Err(Error::Validation(format!(
+            "'{base_url}' is not a server address. It must start with https://."
+        ))),
+    }
+}
+
+fn is_token_grant(path: &str) -> bool {
+    path.starts_with("/gotrue/token")
+}
+
+fn response_too_large(limit: usize) -> Error {
+    Error::Other(format!(
+        "The server sent more than {} MB in one answer; appf stopped reading it.",
+        limit / MEGABYTE
+    ))
+}
+
+async fn read_body(mut response: Response, limit: usize) -> Result<Vec<u8>> {
+    if response
+        .content_length()
+        .is_some_and(|length| length > limit as u64)
+    {
+        return Err(response_too_large(limit));
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        if body.len() + chunk.len() > limit {
+            return Err(response_too_large(limit));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
+fn content_type_of(response: &Response) -> Option<String> {
+    response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string)
+}
+
+fn raw_body_error(status: u16, content_type: Option<&str>, body: &[u8]) -> Option<Error> {
+    let looks_json = content_type.is_some_and(|ct| ct.contains("json")) || body.first() == Some(&b'{');
+    if looks_json {
+        if let Ok(Value::Object(map)) = serde_json::from_slice::<Value>(body) {
+            let code = map.get("code").and_then(Value::as_i64);
+            if status >= 400 || code.is_some_and(|code| code != 0) {
+                let message = api_error_message(&map, status);
+                return Some(Error::api(message, Some(status), code));
+            }
+        }
+    }
+    if status >= 400 {
+        let snippet: String = String::from_utf8_lossy(body)
+            .trim()
+            .chars()
+            .take(200)
+            .collect();
+        return Some(Error::NonJsonBody {
+            status,
+            body_snippet: snippet,
+        });
+    }
+    None
+}
+
+pub struct Download {
+    pub bytes: u64,
+    pub content_type: Option<String>,
 }
 
 pub struct RawResponse {
@@ -79,10 +205,12 @@ impl AppFlowyClient {
             inner: Arc::new(ClientInner {
                 http: reqwest::Client::builder()
                     .timeout(Duration::from_secs(60))
+                    .redirect(reqwest::redirect::Policy::none())
                     .build()
                     .unwrap_or_else(|_| {
                         reqwest::Client::builder()
                             .timeout(Duration::from_secs(60))
+                            .redirect(reqwest::redirect::Policy::none())
                             .build()
                             .expect("reqwest client builds with no custom config")
                     }),
@@ -221,6 +349,7 @@ impl AppFlowyClient {
         workspace_id: &str,
         database_id: &str,
     ) -> Result<Value> {
+        let (workspace_id, database_id) = (path_segment(workspace_id)?, path_segment(database_id)?);
         self.request(
             Method::GET,
             &format!("/api/workspace/{workspace_id}/database/{database_id}/fields"),
@@ -235,6 +364,7 @@ impl AppFlowyClient {
         workspace_id: &str,
         database_id: &str,
     ) -> Result<Value> {
+        let (workspace_id, database_id) = (path_segment(workspace_id)?, path_segment(database_id)?);
         self.request(
             Method::GET,
             &format!("/api/workspace/{workspace_id}/database/{database_id}/row"),
@@ -250,6 +380,7 @@ impl AppFlowyClient {
         database_id: &str,
         after: Option<&str>,
     ) -> Result<Value> {
+        let (workspace_id, database_id) = (path_segment(workspace_id)?, path_segment(database_id)?);
         let params: Vec<(&str, String)> = after
             .map(|after| vec![("after", after.to_string())])
             .unwrap_or_default();
@@ -272,6 +403,7 @@ impl AppFlowyClient {
         if row_ids.is_empty() {
             return Err(Error::Validation("At least one row ID is required.".into()));
         }
+        let (workspace_id, database_id) = (path_segment(workspace_id)?, path_segment(database_id)?);
         let path = format!("/api/workspace/{workspace_id}/database/{database_id}/row/detail");
         let mut results = Vec::new();
         for chunk in row_ids.chunks(ROW_DETAIL_BATCH_SIZE) {
@@ -297,6 +429,7 @@ impl AppFlowyClient {
         cells: Option<Value>,
         document: Option<String>,
     ) -> Result<Value> {
+        let (workspace_id, database_id) = (path_segment(workspace_id)?, path_segment(database_id)?);
         self.request(
             Method::POST,
             &format!("/api/workspace/{workspace_id}/database/{database_id}/row"),
@@ -317,6 +450,7 @@ impl AppFlowyClient {
         cells: Option<Value>,
         document: Option<String>,
     ) -> Result<Value> {
+        let (workspace_id, database_id) = (path_segment(workspace_id)?, path_segment(database_id)?);
         self.request(
             Method::PUT,
             &format!("/api/workspace/{workspace_id}/database/{database_id}/row"),
@@ -337,11 +471,12 @@ impl AppFlowyClient {
         content: &[u8],
         content_type: &str,
     ) -> Result<Value> {
-        let encoded_parent_dir = utf8_percent_encode(parent_dir, PATH_ENCODE_SET).to_string();
+        let workspace = path_segment(workspace_id)?;
+        let encoded_parent_dir = path_segment(parent_dir)?;
         let data = self
             .request_content_inner(
                 Method::PUT,
-                &format!("/api/file_storage/{workspace_id}/v1/blob/{encoded_parent_dir}"),
+                &format!("/api/file_storage/{workspace}/v1/blob/{encoded_parent_dir}"),
                 content,
                 content_type,
                 true,
@@ -382,11 +517,12 @@ impl AppFlowyClient {
         parent_dir: &str,
         file_id: &str,
     ) -> String {
-        let encoded_parent_dir = utf8_percent_encode(parent_dir, PATH_ENCODE_SET).to_string();
-        let encoded_file_id = utf8_percent_encode(file_id, PATH_ENCODE_SET).to_string();
         format!(
-            "{}/api/file_storage/{workspace_id}/v1/blob/{encoded_parent_dir}/{encoded_file_id}",
-            self.base_url().await
+            "{}/api/file_storage/{}/v1/blob/{}/{}",
+            self.base_url().await,
+            encode_segment(workspace_id),
+            encode_segment(parent_dir),
+            encode_segment(file_id)
         )
     }
 
@@ -397,11 +533,13 @@ impl AppFlowyClient {
         content: &[u8],
         content_type: &str,
     ) -> Result<Value> {
+        let workspace = path_segment(workspace_id)?;
+        let encoded_parent_dir = path_segment(parent_dir)?;
         let file_id = uuid::Uuid::new_v4().to_string();
         let data = self
             .request(
                 Method::POST,
-                &format!("/api/file_storage/{workspace_id}/create_upload"),
+                &format!("/api/file_storage/{workspace}/create_upload"),
                 None,
                 Some(json!({
                     "file_id": file_id,
@@ -421,6 +559,7 @@ impl AppFlowyClient {
                 "Create multipart upload response did not include upload_id.".into(),
             ));
         };
+        let encoded_upload_id = path_segment(&upload_id)?;
 
         match self
             .upload_parts_and_complete(
@@ -435,13 +574,11 @@ impl AppFlowyClient {
         {
             Ok(data) => Ok(data),
             Err(err) => {
-                let encoded_parent_dir =
-                    utf8_percent_encode(parent_dir, PATH_ENCODE_SET).to_string();
                 let _ = self
                     .request(
                         Method::DELETE,
                         &format!(
-                            "/api/file_storage/{workspace_id}/upload/{encoded_parent_dir}/{file_id}/{upload_id}"
+                            "/api/file_storage/{workspace}/upload/{encoded_parent_dir}/{file_id}/{encoded_upload_id}"
                         ),
                         None,
                         None,
@@ -463,7 +600,9 @@ impl AppFlowyClient {
     ) -> Result<Value> {
         use futures::StreamExt as _;
 
-        let encoded_parent_dir = utf8_percent_encode(parent_dir, PATH_ENCODE_SET).to_string();
+        let workspace = path_segment(workspace_id)?;
+        let encoded_parent_dir = path_segment(parent_dir)?;
+        let encoded_upload_id = path_segment(upload_id)?;
         let chunks: Vec<(usize, &[u8])> = content
             .chunks(MULTIPART_CHUNK_SIZE_BYTES)
             .enumerate()
@@ -472,7 +611,7 @@ impl AppFlowyClient {
         let mut uploads = Vec::with_capacity(chunks.len());
         for (part_number, bytes) in chunks {
             let path = format!(
-                "/api/file_storage/{workspace_id}/upload_part/{encoded_parent_dir}/{file_id}/{upload_id}/{part_number}"
+                "/api/file_storage/{workspace}/upload_part/{encoded_parent_dir}/{file_id}/{encoded_upload_id}/{part_number}"
             );
             uploads.push(async move {
                 let mut attempt = 0u32;
@@ -528,7 +667,7 @@ impl AppFlowyClient {
         let data = self
             .request(
                 Method::PUT,
-                &format!("/api/file_storage/{workspace_id}/complete_upload"),
+                &format!("/api/file_storage/{workspace}/complete_upload"),
                 None,
                 Some(json!({
                     "file_id": file_id,
@@ -608,35 +747,10 @@ impl AppFlowyClient {
             .await?;
         let status = response.status().as_u16();
         let headers = response.headers().clone();
-        let content_type = headers
-            .get(reqwest::header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_string);
-        let body = response.bytes().await?.to_vec();
-
-        let looks_json = content_type
-            .as_deref()
-            .is_some_and(|ct| ct.contains("json"))
-            || body.first() == Some(&b'{');
-        if looks_json {
-            if let Ok(Value::Object(map)) = serde_json::from_slice::<Value>(&body) {
-                let code = map.get("code").and_then(Value::as_i64);
-                if status >= 400 || code.is_some_and(|code| code != 0) {
-                    let message = api_error_message(&map, status);
-                    return Err(Error::api(message, Some(status), code));
-                }
-            }
-        }
-        if status >= 400 {
-            let snippet: String = String::from_utf8_lossy(&body)
-                .trim()
-                .chars()
-                .take(200)
-                .collect();
-            return Err(Error::NonJsonBody {
-                status,
-                body_snippet: snippet,
-            });
+        let content_type = content_type_of(&response);
+        let body = read_body(response, RAW_RESPONSE_LIMIT_BYTES).await?;
+        if let Some(err) = raw_body_error(status, content_type.as_deref(), &body) {
+            return Err(err);
         }
 
         Ok(RawResponse {
@@ -644,6 +758,55 @@ impl AppFlowyClient {
             content_type,
             headers,
             body,
+        })
+    }
+
+    pub async fn download_to<W>(&self, path: &str, sink: &mut W) -> Result<Download>
+    where
+        W: tokio::io::AsyncWrite + Unpin,
+    {
+        use tokio::io::AsyncWriteExt as _;
+
+        let mut response = self
+            .send(&Method::GET, path, None, BodyKind::Json(None), true, &[])
+            .await?;
+        let status = response.status().as_u16();
+        let content_type = content_type_of(&response);
+        let declared_json = content_type.as_deref().is_some_and(|ct| ct.contains("json"));
+        let mut held: Vec<u8> = Vec::new();
+        let mut holding = true;
+        let mut bytes = 0u64;
+        while let Some(chunk) = response.chunk().await? {
+            if !holding {
+                sink.write_all(&chunk).await?;
+                bytes += chunk.len() as u64;
+                continue;
+            }
+            held.extend_from_slice(&chunk);
+            let may_be_error_envelope =
+                status >= 400 || declared_json || held.first() == Some(&b'{');
+            if may_be_error_envelope && held.len() <= ERROR_ENVELOPE_LIMIT_BYTES {
+                continue;
+            }
+            if status >= 400 {
+                break;
+            }
+            sink.write_all(&held).await?;
+            bytes += held.len() as u64;
+            held = Vec::new();
+            holding = false;
+        }
+        if holding {
+            if let Some(err) = raw_body_error(status, content_type.as_deref(), &held) {
+                return Err(err);
+            }
+            sink.write_all(&held).await?;
+            bytes += held.len() as u64;
+        }
+        sink.flush().await?;
+        Ok(Download {
+            bytes,
+            content_type,
         })
     }
 
@@ -717,7 +880,7 @@ impl AppFlowyClient {
             let encoded: Vec<String> = params
                 .iter()
                 .map(|(name, value)| {
-                    format!("{name}={}", utf8_percent_encode(value, PATH_ENCODE_SET))
+                    format!("{name}={}", encode_segment(value))
                 })
                 .collect();
             if !encoded.is_empty() {
@@ -750,7 +913,7 @@ impl AppFlowyClient {
                 .http
                 .request(method.clone(), self.build_url(path, params).await)
                 .header("Accept", "application/json");
-            if let Some(token) = &token_before {
+            if let Some(token) = token_before.as_ref().filter(|_| !is_token_grant(path)) {
                 request = request.bearer_auth(token);
             }
             request = match &body {
@@ -770,6 +933,15 @@ impl AppFlowyClient {
             }
             let response = request.send().await?;
             let status = response.status();
+
+            if status.is_redirection() && status != StatusCode::NOT_MODIFIED {
+                return Err(Error::Other(format!(
+                    "The server at {} answered with a redirect (HTTP {}). appf does not follow \
+                     redirects; check the server address.",
+                    self.base_url().await,
+                    status.as_u16()
+                )));
+            }
 
             if status == StatusCode::UNAUTHORIZED && allow_reauth && !reauthed {
                 reauthed = true;
@@ -829,7 +1001,8 @@ impl AppFlowyClient {
 
     async fn handle_response(response: Response) -> Result<Value> {
         let status = response.status().as_u16();
-        let text = response.text().await?;
+        let bytes = read_body(response, JSON_RESPONSE_LIMIT_BYTES).await?;
+        let text = String::from_utf8_lossy(&bytes).into_owned();
         let body: Value = match serde_json::from_str(&text) {
             Ok(body) => body,
             Err(_) => {

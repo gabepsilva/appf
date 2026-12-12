@@ -1,16 +1,11 @@
 use std::path::{Path, PathBuf};
 
-use appf_core::client::MULTIPART_CHUNK_SIZE_BYTES;
+use appf_core::client::{path_segment, Download, MULTIPART_CHUNK_SIZE_BYTES};
+use appf_core::config::temporary_sibling;
 use appf_core::output::{print_json, str_field};
 use appf_core::{Ctx, Error, Method, Result};
-use percent_encoding::{percent_decode_str, utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
+use percent_encoding::percent_decode_str;
 use serde_json::{json, Value};
-
-const ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
-    .remove(b'-')
-    .remove(b'_')
-    .remove(b'.')
-    .remove(b'~');
 
 #[derive(Debug, clap::Subcommand)]
 pub enum Cmd {
@@ -91,16 +86,21 @@ pub async fn run(ctx: &Ctx, cmd: Cmd) -> Result<()> {
     }
 }
 
-fn enc(part: &str) -> String {
-    utf8_percent_encode(part, ENCODE_SET).to_string()
+fn stored_file_path(ws: &str, kind: &str, parent: &str, file_id: &str) -> Result<String> {
+    Ok(format!(
+        "/api/file_storage/{}/v1/{kind}/{}/{}",
+        path_segment(ws)?,
+        path_segment(parent)?,
+        path_segment(file_id)?
+    ))
 }
 
-fn blob_path(ws: &str, parent: &str, file_id: &str) -> String {
-    format!("/api/file_storage/{ws}/v1/blob/{}/{}", enc(parent), enc(file_id))
+fn blob_path(ws: &str, parent: &str, file_id: &str) -> Result<String> {
+    stored_file_path(ws, "blob", parent, file_id)
 }
 
-fn meta_path(ws: &str, parent: &str, file_id: &str) -> String {
-    format!("/api/file_storage/{ws}/v1/metadata/{}/{}", enc(parent), enc(file_id))
+fn meta_path(ws: &str, parent: &str, file_id: &str) -> Result<String> {
+    stored_file_path(ws, "metadata", parent, file_id)
 }
 
 pub fn parse_file_url(url: &str) -> Option<(String, String, String)> {
@@ -109,11 +109,11 @@ pub fn parse_file_url(url: &str) -> Option<(String, String, String)> {
     let (ws, rest) = rest.split_once("/v1/blob/")?;
     let (parent, file_id) = rest.split_once('/')?;
     let decode = |s: &str| percent_decode_str(s).decode_utf8().ok().map(|c| c.into_owned());
-    let (parent, file_id) = (decode(parent)?, decode(file_id.trim_end_matches('/'))?);
+    let (ws, parent, file_id) = (decode(ws)?, decode(parent)?, decode(file_id.trim_end_matches('/'))?);
     if ws.is_empty() || parent.is_empty() || file_id.is_empty() {
         return None;
     }
-    Some((ws.to_string(), parent, file_id))
+    Some((ws, parent, file_id))
 }
 
 pub fn pick_content_type(given: Option<&str>, file: &Path) -> String {
@@ -185,30 +185,46 @@ pub async fn download(
             output.display()
         )));
     }
-    let raw = ctx
-        .client
-        .request_bytes_ext(Method::GET, &blob_path(&ws, &parent, &file_id), None, None, &[])
-        .await?;
-    if let Err(err) = tokio::fs::write(output, &raw.body).await {
-        let _ = tokio::fs::remove_file(output).await;
-        return Err(Error::Other(format!("Cannot write '{}': {err}", output.display())));
-    }
+    let source = blob_path(&ws, &parent, &file_id)?;
+    let partial = temporary_sibling(output);
+    let saved = match save_stream(ctx, &source, &partial, output).await {
+        Ok(saved) => saved,
+        Err(err) => {
+            let _ = tokio::fs::remove_file(&partial).await;
+            return Err(match err {
+                Error::Io(err) => Error::Other(format!("Cannot write '{}': {err}", output.display())),
+                other => other,
+            });
+        }
+    };
     if ctx.json {
         print_json(&json!({
             "file": output.display().to_string(),
-            "bytes": raw.body.len(),
-            "content_type": raw.content_type,
+            "bytes": saved.bytes,
+            "content_type": saved.content_type,
         }));
     } else {
-        println!("saved {} bytes to {}", raw.body.len(), output.display());
+        println!("saved {} bytes to {}", saved.bytes, output.display());
     }
     Ok(())
+}
+
+async fn save_stream(ctx: &Ctx, source: &str, partial: &Path, output: &Path) -> Result<Download> {
+    let mut file = tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(partial)
+        .await?;
+    let saved = ctx.client.download_to(source, &mut file).await?;
+    drop(file);
+    tokio::fs::rename(partial, output).await?;
+    Ok(saved)
 }
 
 pub async fn info(ctx: &Ctx, path: &str, file_id: &str) -> Result<()> {
     let ws = ctx.workspace_id().await?;
     let parent = ctx.resolve_view_id(&ws, path).await?;
-    let data = ctx.get(&meta_path(&ws, &parent, file_id), &[]).await?;
+    let data = ctx.get(&meta_path(&ws, &parent, file_id)?, &[]).await?;
     if ctx.json {
         print_json(&data);
     } else {
@@ -231,7 +247,7 @@ pub async fn rm(ctx: &Ctx, path: &str, file_id: &str, yes: bool) -> Result<()> {
     }
     let ws = ctx.workspace_id().await?;
     let parent = ctx.resolve_view_id(&ws, path).await?;
-    ctx.send(Method::DELETE, &blob_path(&ws, &parent, file_id), None).await?;
+    ctx.send(Method::DELETE, &blob_path(&ws, &parent, file_id)?, None).await?;
     if ctx.json {
         print_json(&json!({"deleted": true, "parent_dir": parent, "file_id": file_id}));
     } else {
@@ -242,7 +258,9 @@ pub async fn rm(ctx: &Ctx, path: &str, file_id: &str, yes: bool) -> Result<()> {
 
 pub async fn usage(ctx: &Ctx) -> Result<()> {
     let ws = ctx.workspace_id().await?;
-    let data = ctx.get(&format!("/api/file_storage/{ws}/usage"), &[]).await?;
+    let data = ctx
+        .get(&format!("/api/file_storage/{}/usage", path_segment(&ws)?), &[])
+        .await?;
     if ctx.json {
         print_json(&data);
     } else {
@@ -278,6 +296,6 @@ mod tests {
 
     #[test]
     fn paths_encode_equals() {
-        assert!(blob_path("w", "d", "a=b.").ends_with("/d/a%3Db."));
+        assert!(blob_path("w", "d", "a=b.").unwrap().ends_with("/d/a%3Db."));
     }
 }

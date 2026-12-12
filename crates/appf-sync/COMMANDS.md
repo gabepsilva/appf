@@ -47,6 +47,11 @@ Local images are uploaded to file storage and their links point to the uploaded 
 Web images keep their links. A missing image is a warning. `--no-assets` uploads nothing and
 keeps the image links as written.
 
+Only images inside the folder you import are uploaded (for one file: the folder of that file). An
+image link that leads outside it, by an absolute path, by `..` or through a symbolic link, is a
+warning and nothing is uploaded. Symbolic links to Markdown files and to folders are skipped with
+a warning, and a single Markdown file that is a symbolic link is refused.
+
 PATH must be a space or a page, not the workspace root.
 
 Example:

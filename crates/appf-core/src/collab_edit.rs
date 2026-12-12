@@ -1,13 +1,12 @@
 use reqwest::Method;
 use serde_json::{json, Map as JsonMap, Value};
-use yrs::updates::decoder::Decode;
 use yrs::{
     Any, Array, ArrayRef, Doc, In, Map, MapPrelim, MapRef, Out, ReadTxn, StateVector, Transact,
-    Update,
 };
 
 use crate::b64::base64_decode;
-use crate::client::AppFlowyClient;
+use crate::client::{path_segment, AppFlowyClient};
+use crate::collab::{doc_from_state, on_decode_thread, plain_string};
 use crate::error::{Error, Result};
 
 pub const COLLAB_TYPE_DATABASE: i64 = 1;
@@ -64,21 +63,18 @@ pub async fn fetch_collab_doc(
     object_id: &str,
     collab_type: i64,
 ) -> Result<Doc> {
-    let path = format!("/api/workspace/v1/{workspace_id}/collab/{object_id}");
+    let path = format!(
+        "/api/workspace/v1/{}/collab/{}",
+        path_segment(workspace_id)?,
+        path_segment(object_id)?
+    );
     let params = [("collab_type", collab_type.to_string())];
     let data = client
         .request(Method::GET, &path, Some(&params), None)
         .await?;
     let bytes = decode_doc_state(&data)?;
-    let update = Update::decode_v1(&bytes)
-        .map_err(|e| Error::Other(format!("invalid yjs update for collab {object_id}: {e}")))?;
-    let doc = Doc::new();
-    doc.transact_mut().apply_update(update).map_err(|e| {
-        Error::Other(format!(
-            "failed to apply yjs update for collab {object_id}: {e}"
-        ))
-    })?;
-    Ok(doc)
+    let whose = format!(" for collab {object_id}");
+    on_decode_thread(|| doc_from_state(&bytes, &whose))
 }
 
 pub async fn push_web_update(
@@ -89,18 +85,18 @@ pub async fn push_web_update(
     doc: &Doc,
     since: &StateVector,
 ) -> Result<usize> {
+    let path = format!(
+        "/api/workspace/v1/{}/collab/{}/web-update",
+        path_segment(workspace_id)?,
+        path_segment(object_id)?
+    );
     let update = doc.transact().encode_state_as_update_v1(since);
     let body = json!({
         "doc_state": update.iter().map(|b| json!(*b)).collect::<Vec<_>>(),
         "collab_type": collab_type,
     });
     client
-        .request(
-            Method::POST,
-            &format!("/api/workspace/v1/{workspace_id}/collab/{object_id}/web-update"),
-            None,
-            Some(body),
-        )
+        .request(Method::POST, &path, None, Some(body))
         .await?;
     Ok(update.len())
 }
@@ -590,7 +586,7 @@ pub fn mutate_row_cells(
             "root/data",
         )?;
         if let Some(database_of_row) = row.get(&txn, "database_id") {
-            let database_of_row = database_of_row.to_string(&txn);
+            let database_of_row = plain_string(database_of_row);
             if database_of_row != database_id {
                 return Err(Error::Validation(format!(
                     "Database row {row_id} belongs to database {database_of_row}."
@@ -670,9 +666,8 @@ pub fn current_cell_data(doc: &Doc, field_id: &str) -> Option<String> {
     };
     match cells.get(&txn, field_id) {
         Some(Out::YMap(cell)) => match cell.get(&txn, "data") {
-            Some(Out::Any(Any::String(s))) => Some(s.to_string()),
-            Some(other) => Some(other.to_string(&txn)),
-            None => None,
+            Some(Out::Any(any)) => Some(plain_string(Out::Any(any))),
+            _ => None,
         },
         _ => None,
     }
@@ -764,6 +759,9 @@ pub fn set_collab_row_deleted(
 
 #[cfg(test)]
 mod tests {
+    use yrs::updates::decoder::Decode;
+    use yrs::Update;
+
     use super::*;
 
     fn field(id: &str, name: &str, field_type: i64, content: Value) -> CellField {

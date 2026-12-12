@@ -84,6 +84,7 @@ pub struct MarkdownImporter {
     pub warnings: Vec<String>,
     pub errors: Vec<ImportError>,
     progress: Option<ImportProgress>,
+    asset_root: Option<PathBuf>,
 }
 
 struct ImportProgress {
@@ -102,6 +103,7 @@ impl MarkdownImporter {
             warnings: Vec::new(),
             errors: Vec::new(),
             progress: None,
+            asset_root: None,
         }
     }
 
@@ -133,6 +135,11 @@ impl MarkdownImporter {
         title: Option<&str>,
         upload_assets: bool,
     ) -> Result<ImportSummary> {
+        if is_symlink(expand_tilde(file_path)).await {
+            return Err(Error::Validation(format!(
+                "Markdown file is a symbolic link and was not imported: {file_path}"
+            )));
+        }
         let path = resolve_user_path(file_path).await?;
         if !path.is_file() {
             return Err(Error::Validation(format!(
@@ -154,6 +161,7 @@ impl MarkdownImporter {
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_default(),
         };
+        self.asset_root = Some(canonical_dir(path.parent().unwrap_or(&path)).await?);
         let page = self
             .create_markdown_page(
                 &path,
@@ -180,10 +188,19 @@ impl MarkdownImporter {
             )));
         }
 
+        self.asset_root = Some(canonical_dir(&path).await?);
+
         let root = path.clone();
-        let markdown_dirs = tokio::task::spawn_blocking(move || markdown_subtree_dirs(&root))
-            .await
-            .unwrap_or_default();
+        let (markdown_dirs, skipped_symlinks) =
+            tokio::task::spawn_blocking(move || markdown_subtree_dirs(&root))
+                .await
+                .unwrap_or_default();
+        for link in skipped_symlinks {
+            self.warnings.push(format!(
+                "Skipped symbolic link, not imported: {}",
+                link.display()
+            ));
+        }
         if !markdown_dirs.contains(&path) {
             self.warnings.push(format!(
                 "No Markdown files found under {}; nothing was imported.",
@@ -214,10 +231,10 @@ impl MarkdownImporter {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<CreatedPage>> + Send + 'a>> {
         Box::pin(async move {
             let scan_root = directory_path.to_path_buf();
-            let (index_file, markdown_files, child_dirs) =
+            let (index_file, markdown_files, child_dirs, _) =
                 tokio::task::spawn_blocking(move || scan_dir(&scan_root))
                     .await
-                    .unwrap_or_else(|_| (None, Vec::new(), Vec::new()));
+                    .unwrap_or_else(|_| (None, Vec::new(), Vec::new(), Vec::new()));
             let view_id = Uuid::new_v4().to_string();
             let collab_id = view_id.clone();
             let mut blocks: Vec<Block> = Vec::new();
@@ -335,8 +352,10 @@ impl MarkdownImporter {
                 .unwrap_or_default();
             let path = path.clone();
             let semaphore = Arc::clone(&semaphore);
+            let asset_root = self.asset_root.clone();
             tasks.spawn(async move {
                 let mut sub = MarkdownImporter::new(client, workspace_id);
+                sub.asset_root = asset_root;
                 let page = match semaphore.acquire_owned().await {
                     Ok(_permit) => {
                         sub.create_markdown_page(
@@ -574,7 +593,8 @@ impl MarkdownImporter {
                 local_urls.push(url.clone());
             }
         }
-        let resolved = resolve_local_assets(markdown_dir, &local_urls).await?;
+        let resolved =
+            resolve_local_assets(markdown_dir, self.asset_root.clone(), &local_urls).await?;
 
         struct PendingAsset {
             path: PathBuf,
@@ -593,7 +613,7 @@ impl MarkdownImporter {
                 Some(path) => path.clone(),
                 None => {
                     self.warnings.push(format!(
-                        "Image not found: {} in {}",
+                        "Image not found inside the import folder: {} in {}",
                         url,
                         markdown_dir.display()
                     ));
@@ -836,8 +856,30 @@ fn is_remote_url(value: &str) -> bool {
     }
 }
 
+async fn is_symlink(path: PathBuf) -> bool {
+    tokio::task::spawn_blocking(move || {
+        fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.file_type().is_symlink())
+    })
+    .await
+    .unwrap_or(true)
+}
+
+async fn canonical_dir(directory: &Path) -> Result<PathBuf> {
+    let owned = directory.to_path_buf();
+    let canonical = tokio::task::spawn_blocking(move || fs::canonicalize(&owned))
+        .await
+        .map_err(|join_error| {
+            Error::Other(format!(
+                "could not resolve folder {}: {join_error}",
+                directory.display()
+            ))
+        })??;
+    Ok(strip_verbatim_prefix(canonical))
+}
+
 async fn resolve_local_assets(
     markdown_dir: &Path,
+    asset_root: Option<PathBuf>,
     urls: &[String],
 ) -> Result<HashMap<String, PathBuf>> {
     if urls.is_empty() {
@@ -850,7 +892,10 @@ async fn resolve_local_assets(
         blocking_probe::record(&blocking_probe::LOCAL_ASSET);
         let mut resolved = HashMap::with_capacity(urls.len());
         for url in urls {
-            if let Some(path) = resolve_local_asset_blocking(&dir, &url) {
+            let inside_root = asset_root
+                .as_deref()
+                .and_then(|root| resolve_local_asset_blocking(&dir, root, &url));
+            if let Some(path) = inside_root {
                 resolved.insert(url, path);
             }
         }
@@ -865,7 +910,11 @@ async fn resolve_local_assets(
     })
 }
 
-fn resolve_local_asset_blocking(markdown_dir: &Path, image_url: &str) -> Option<PathBuf> {
+fn resolve_local_asset_blocking(
+    markdown_dir: &Path,
+    asset_root: &Path,
+    image_url: &str,
+) -> Option<PathBuf> {
     let without_fragment = image_url.split(['?', '#']).next().unwrap_or_default();
     let decoded = percent_encoding::percent_decode_str(without_fragment)
         .decode_utf8_lossy()
@@ -881,23 +930,34 @@ fn resolve_local_asset_blocking(markdown_dir: &Path, image_url: &str) -> Option<
     };
     let resolved = fs::canonicalize(candidate).ok()?;
     let resolved = strip_verbatim_prefix(resolved);
-    if resolved.is_file() {
+    if resolved.starts_with(asset_root) && resolved.is_file() {
         Some(resolved)
     } else {
         None
     }
 }
 
-fn scan_dir(directory_path: &Path) -> (Option<PathBuf>, Vec<PathBuf>, Vec<PathBuf>) {
+fn is_ignored_directory(path: &Path) -> bool {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    IGNORED_DIRECTORIES.contains(&name.as_str()) || name.starts_with('.')
+}
+
+type DirScan = (Option<PathBuf>, Vec<PathBuf>, Vec<PathBuf>, Vec<PathBuf>);
+
+fn scan_dir(directory_path: &Path) -> DirScan {
     let mut index_file: Option<PathBuf> = None;
     let mut markdown_files: Vec<PathBuf> = Vec::new();
     let mut child_dirs: Vec<PathBuf> = Vec::new();
+    let mut skipped_symlinks: Vec<PathBuf> = Vec::new();
     let mut entries: Vec<PathBuf> = match fs::read_dir(directory_path) {
         Ok(rd) => rd
             .filter_map(std::result::Result::ok)
             .map(|e| e.path())
             .collect(),
-        Err(_) => return (None, Vec::new(), Vec::new()),
+        Err(_) => return (None, Vec::new(), Vec::new(), Vec::new()),
     };
     entries.sort_by_key(|p| {
         p.file_name()
@@ -905,8 +965,18 @@ fn scan_dir(directory_path: &Path) -> (Option<PathBuf>, Vec<PathBuf>, Vec<PathBu
             .unwrap_or_default()
     });
     for item in entries {
-        if item.is_file() {
-            if MARKDOWN_SUFFIXES.contains(&lowercase_suffix(&item).as_str()) {
+        let Ok(metadata) = fs::symlink_metadata(&item) else {
+            continue;
+        };
+        let is_markdown = MARKDOWN_SUFFIXES.contains(&lowercase_suffix(&item).as_str());
+        if metadata.file_type().is_symlink() {
+            if is_markdown || (item.is_dir() && !is_ignored_directory(&item)) {
+                skipped_symlinks.push(item);
+            }
+            continue;
+        }
+        if metadata.is_file() {
+            if is_markdown {
                 let name = item
                     .file_name()
                     .map(|n| n.to_string_lossy().to_lowercase())
@@ -916,41 +986,41 @@ fn scan_dir(directory_path: &Path) -> (Option<PathBuf>, Vec<PathBuf>, Vec<PathBu
                 }
                 markdown_files.push(item);
             }
-        } else if item.is_dir() {
-            let name = item
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            if !IGNORED_DIRECTORIES.contains(&name.as_str()) && !name.starts_with('.') {
-                child_dirs.push(item);
-            }
+        } else if metadata.is_dir() && !is_ignored_directory(&item) {
+            child_dirs.push(item);
         }
     }
-    (index_file, markdown_files, child_dirs)
+    (index_file, markdown_files, child_dirs, skipped_symlinks)
 }
 
-fn markdown_subtree_dirs(root: &Path) -> HashSet<PathBuf> {
+fn markdown_subtree_dirs(root: &Path) -> (HashSet<PathBuf>, Vec<PathBuf>) {
     let mut dirs = HashSet::new();
-    collect_markdown_dirs(root, &mut dirs);
-    dirs
+    let mut skipped_symlinks = Vec::new();
+    collect_markdown_dirs(root, &mut dirs, &mut skipped_symlinks);
+    (dirs, skipped_symlinks)
 }
 
 fn count_markdown_files(root: &Path) -> usize {
     let mut total = 0;
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        let (_, markdown_files, child_dirs) = scan_dir(&dir);
+        let (_, markdown_files, child_dirs, _) = scan_dir(&dir);
         total += markdown_files.len();
         stack.extend(child_dirs);
     }
     total
 }
 
-fn collect_markdown_dirs(directory_path: &Path, dirs: &mut HashSet<PathBuf>) -> bool {
-    let (_, markdown_files, child_dirs) = scan_dir(directory_path);
+fn collect_markdown_dirs(
+    directory_path: &Path,
+    dirs: &mut HashSet<PathBuf>,
+    skipped_symlinks: &mut Vec<PathBuf>,
+) -> bool {
+    let (_, markdown_files, child_dirs, mut symlinks) = scan_dir(directory_path);
+    skipped_symlinks.append(&mut symlinks);
     let mut has_markdown = !markdown_files.is_empty();
     for child in &child_dirs {
-        if collect_markdown_dirs(child, dirs) {
+        if collect_markdown_dirs(child, dirs, skipped_symlinks) {
             has_markdown = true;
         }
     }
@@ -1105,15 +1175,18 @@ mod tests {
         let img = dir.join("assets").join("a b.png");
         fs::write(&img, b"png").unwrap();
 
-        let found = resolve_local_asset_blocking(&dir, "assets/a%20b.png").expect("must resolve");
-        assert!(found.is_file());
+        let root = strip_verbatim_prefix(fs::canonicalize(&dir).unwrap());
 
         let found =
-            resolve_local_asset_blocking(&dir, "assets/a%20b.png?v=2#frag").expect("must resolve");
+            resolve_local_asset_blocking(&dir, &root, "assets/a%20b.png").expect("must resolve");
         assert!(found.is_file());
 
-        assert!(resolve_local_asset_blocking(&dir, "assets/missing.png").is_none());
-        assert!(resolve_local_asset_blocking(&dir, "").is_none());
+        let found = resolve_local_asset_blocking(&dir, &root, "assets/a%20b.png?v=2#frag")
+            .expect("must resolve");
+        assert!(found.is_file());
+
+        assert!(resolve_local_asset_blocking(&dir, &root, "assets/missing.png").is_none());
+        assert!(resolve_local_asset_blocking(&dir, &root, "").is_none());
 
         fs::remove_dir_all(&dir).ok();
     }
@@ -1125,7 +1198,10 @@ mod tests {
 
         let worker_thread = blocking_probe::thread_hash();
         let urls = ["a.png".to_string(), "missing.png".to_string()];
-        let resolved = resolve_local_assets(&dir, &urls).await.unwrap();
+        let root = strip_verbatim_prefix(fs::canonicalize(&dir).unwrap());
+        let resolved = resolve_local_assets(&dir, Some(root), &urls)
+            .await
+            .unwrap();
         assert!(resolved.get("a.png").expect("resolved").is_file());
         assert!(!resolved.contains_key("missing.png"));
         assert_ne!(
@@ -1188,7 +1264,7 @@ mod tests {
     #[test]
     fn scan_dir_sorts_and_classifies_entries() {
         let tree = Tree::build();
-        let (index, markdown_files, child_dirs) = scan_dir(&tree.root);
+        let (index, markdown_files, child_dirs, _) = scan_dir(&tree.root);
         assert_eq!(index.as_deref().unwrap().file_name().unwrap(), "readme.md");
         assert_eq!(names(&markdown_files), vec!["A.MD", "b.md", "readme.md"]);
         assert_eq!(names(&child_dirs), vec!["assets", "container", "sub"]);
@@ -1197,12 +1273,13 @@ mod tests {
     #[test]
     fn markdown_subtree_dirs_skips_asset_only_and_ignored_dirs() {
         let tree = Tree::build();
-        let dirs = markdown_subtree_dirs(&tree.root);
+        let (dirs, _) = markdown_subtree_dirs(&tree.root);
         assert!(dirs.contains(&tree.root));
         assert!(!dirs.contains(&tree.root.join("assets")));
         assert!(dirs.contains(&tree.root.join("sub")));
         assert!(!dirs.contains(&tree.root.join("container")));
         assert!(markdown_subtree_dirs(&tree.root.join("node_modules"))
+            .0
             .contains(&tree.root.join("node_modules")));
     }
 

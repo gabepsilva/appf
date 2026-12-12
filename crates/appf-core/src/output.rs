@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use serde_json::Value;
 
 pub fn print_json(value: &Value) {
@@ -11,16 +13,38 @@ pub fn str_field<'a>(value: &'a Value, key: &str, default: &'a str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or(default)
 }
 
-pub fn print_table(headers: &[&str], rows: &[Vec<String>]) {
+pub fn term_safe(text: &str) -> Cow<'_, str> {
+    let hostile = |ch: char| ch.is_control() && ch != '\n' && ch != '\t';
+    if text.chars().any(hostile) {
+        Cow::Owned(
+            text.chars()
+                .map(|ch| if hostile(ch) { '\u{FFFD}' } else { ch })
+                .collect(),
+        )
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+pub fn term_safe_line(text: &str) -> String {
+    term_safe(text).replace(['\n', '\t'], " ")
+}
+
+pub fn table_lines(headers: &[&str], rows: &[Vec<String>]) -> Vec<String> {
+    let headers: Vec<String> = headers.iter().map(|h| term_safe_line(h)).collect();
+    let rows: Vec<Vec<String>> = rows
+        .iter()
+        .map(|row| row.iter().map(|cell| term_safe_line(cell)).collect())
+        .collect();
     let mut widths: Vec<usize> = headers.iter().map(|h| h.chars().count()).collect();
-    for row in rows {
+    for row in &rows {
         for (i, cell) in row.iter().enumerate() {
             if i < widths.len() {
                 widths[i] = widths[i].max(cell.chars().count());
             }
         }
     }
-    let line = |cells: Vec<&str>| {
+    let line = |cells: &[String]| {
         let mut out = String::new();
         for (i, cell) in cells.iter().enumerate() {
             if i + 1 == cells.len() {
@@ -31,11 +55,16 @@ pub fn print_table(headers: &[&str], rows: &[Vec<String>]) {
                 out.push_str(&" ".repeat(pad));
             }
         }
-        println!("{}", out.trim_end());
+        out.trim_end().to_string()
     };
-    line(headers.to_vec());
-    for row in rows {
-        line(row.iter().map(String::as_str).collect());
+    let mut lines = vec![line(&headers)];
+    lines.extend(rows.iter().map(|row| line(row)));
+    lines
+}
+
+pub fn print_table(headers: &[&str], rows: &[Vec<String>]) {
+    for line in table_lines(headers, rows) {
+        println!("{line}");
     }
 }
 

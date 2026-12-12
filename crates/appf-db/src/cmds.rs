@@ -1,6 +1,9 @@
+use appf_core::client::path_segment;
 use appf_core::collab_edit::{self, CellField};
 use appf_core::ctx::is_uuid;
-use appf_core::output::{layout_name, print_json, print_table, str_field};
+use appf_core::output::{
+    layout_name, print_json, print_table, str_field, term_safe, term_safe_line,
+};
 use appf_core::{Ctx, Error, Method, Result};
 use serde_json::{json, Map, Value};
 use yrs::{ReadTxn, Transact};
@@ -67,6 +70,16 @@ fn read_doc(file: Option<std::path::PathBuf>, text: Option<String>) -> Result<Op
 }
 
 pub async fn resolve_database(ctx: &Ctx, ws: &str, arg: &str) -> Result<String> {
+    let id = find_database(ctx, ws, arg).await?;
+    if !path_segment(&id).is_ok_and(|encoded| encoded == id) {
+        return Err(Error::Other(format!(
+            "The server sent a database id for '{arg}' that cannot go into a request path; appf does not use it."
+        )));
+    }
+    Ok(id)
+}
+
+async fn find_database(ctx: &Ctx, ws: &str, arg: &str) -> Result<String> {
     let list = ctx.get(&format!("/api/workspace/{ws}/database"), &[]).await?;
     let find = |token: &str| -> Option<String> {
         items(&list).iter().find_map(|db| {
@@ -231,14 +244,14 @@ async fn row_get(ctx: &Ctx, ws: &str, db: &str, row_id: &str) -> Result<()> {
         print_json(row);
         return Ok(());
     }
-    println!("row {}", str_field(row, "id", row_id));
+    println!("row {}", term_safe_line(str_field(row, "id", row_id)));
     if let Some(cells) = row.get("cells").and_then(Value::as_object) {
         let table: Vec<Vec<String>> =
             cells.iter().map(|(k, v)| vec![k.clone(), display_cell(v)]).collect();
         print_table(&["FIELD", "VALUE"], &table);
     }
     if let Some(doc) = row.get("doc").and_then(Value::as_str).filter(|d| !d.is_empty()) {
-        println!("\ndocument:\n{doc}");
+        println!("\ndocument:\n{}", term_safe(doc));
     }
     Ok(())
 }
@@ -280,7 +293,11 @@ async fn row_add(
     if ctx.json {
         print_json(&json!({"id": id, "document_initialized": initialized}));
     } else {
-        println!("{} row {id}", if key.is_some() { "Upserted" } else { "Created" });
+        println!(
+            "{} row {}",
+            if key.is_some() { "Upserted" } else { "Created" },
+            term_safe_line(&id)
+        );
     }
     Ok(())
 }
@@ -391,7 +408,10 @@ async fn field_add(ctx: &Ctx, ws: &str, db: &str, name: &str, field_type: &str) 
     if ctx.json {
         print_json(&data);
     } else {
-        println!("Added field {name:?} (type {type_id}) {}", id_text(&data));
+        println!(
+            "Added field {name:?} (type {type_id}) {}",
+            term_safe_line(&id_text(&data))
+        );
     }
     Ok(())
 }

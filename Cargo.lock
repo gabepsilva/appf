@@ -72,9 +72,11 @@ dependencies = [
  "appf-folder",
  "appf-sync",
  "clap",
+ "httpmock",
  "libc",
  "rpassword",
  "serde_json",
+ "tempfile",
  "tokio",
 ]
 

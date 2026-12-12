@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use serde_json::Value;
 
 use crate::collab::{BlockEntry, Document};
@@ -101,6 +103,7 @@ pub fn document_to_markdown(document: &Document, title: Option<&str>) -> String 
     let mut renderer = Renderer {
         document,
         lines: Vec::new(),
+        seen: HashSet::from([document.page_id.as_str()]),
     };
     if let Some(title) = title.filter(|t| !t.is_empty()) {
         renderer.lines.push(format!("# {title}"));
@@ -113,7 +116,7 @@ pub fn document_to_markdown(document: &Document, title: Option<&str>) -> String 
         .and_then(|b| document.children_map.get(b.children.as_str()))
         .map(Vec::as_slice)
         .unwrap_or(&[]);
-    renderer.render(root_children, 0);
+    renderer.render(root_children, 0, 0);
 
     while matches!(renderer.lines.last(), Some(line) if line.is_empty()) {
         renderer.lines.pop();
@@ -123,9 +126,12 @@ pub fn document_to_markdown(document: &Document, title: Option<&str>) -> String 
     out
 }
 
+const MAX_NESTING: usize = 256;
+
 struct Renderer<'a> {
     document: &'a Document,
     lines: Vec<String>,
+    seen: HashSet<&'a str>,
 }
 
 impl<'a> Renderer<'a> {
@@ -151,13 +157,22 @@ impl<'a> Renderer<'a> {
         String::new()
     }
 
-    fn render(&mut self, block_ids: &'a [String], indent: usize) {
+    fn render(&mut self, block_ids: &'a [String], indent: usize, depth: usize) {
         let prefix = "  ".repeat(indent);
+        if depth > MAX_NESTING {
+            self.lines
+                .push(format!("{prefix}<!-- nesting too deep -->"));
+            self.lines.push(String::new());
+            return;
+        }
         let mut number = 0u32;
         for (i, block_id) in block_ids.iter().enumerate() {
             let Some(block) = self.document.blocks.get(block_id) else {
                 continue;
             };
+            if !self.seen.insert(block_id.as_str()) {
+                continue;
+            }
             let ty = block.ty.as_str();
             let data = &block.data;
             let text = self.block_text(block);
@@ -271,7 +286,11 @@ impl<'a> Renderer<'a> {
             let child_ids = self.children_of(block);
             let is_list = matches!(ty, "bulleted_list" | "numbered_list" | "todo_list");
             if !child_ids.is_empty() {
-                self.render(child_ids, if is_list { indent + 1 } else { indent });
+                self.render(
+                    child_ids,
+                    if is_list { indent + 1 } else { indent },
+                    depth + 1,
+                );
             }
             if is_list {
                 let next = block_ids
@@ -359,18 +378,23 @@ fn heading_level(data: &Value) -> usize {
     level.clamp(1, 6) as usize
 }
 
-pub fn sanitize_filename(name: &str, fallback: &str) -> String {
-    let cleaned: String = name
+fn clean_filename(text: &str) -> String {
+    let cleaned: String = text
         .chars()
-        .filter(|ch| *ch as u32 >= 32)
+        .filter(|ch| !ch.is_control())
         .map(|ch| if "/\\:*?\"<>|".contains(ch) { '-' } else { ch })
         .collect();
-    let cleaned = cleaned.trim().trim_matches('.');
-    if cleaned.is_empty() {
-        fallback.to_string()
-    } else {
-        cleaned.to_string()
-    }
+    cleaned
+        .trim_matches(|ch: char| ch == '.' || ch.is_whitespace())
+        .to_string()
+}
+
+pub fn sanitize_filename(name: &str, fallback: &str) -> String {
+    [name, fallback]
+        .into_iter()
+        .map(clean_filename)
+        .find(|cleaned| !cleaned.is_empty())
+        .unwrap_or_else(|| "untitled".to_string())
 }
 
 #[cfg(test)]

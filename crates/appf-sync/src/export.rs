@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::OsStr;
 use std::future::Future;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 
@@ -12,6 +13,7 @@ use tokio::task::JoinSet;
 
 use appf_core::b64::base64_decode;
 use appf_core::collab::decode_document;
+use appf_core::ctx::is_uuid;
 use appf_core::render::{document_to_markdown, sanitize_filename};
 use appf_core::{AppFlowyClient, Error, Result};
 
@@ -207,6 +209,14 @@ pub async fn fetch_collab_markdown(
     object_id: &str,
     title: Option<&str>,
 ) -> (Option<String>, Vec<String>) {
+    if !is_uuid(object_id) {
+        return (
+            None,
+            vec![format!(
+                "raw collab GET not sent: object id {object_id:?} is not a UUID"
+            )],
+        );
+    }
     let path = format!("/api/workspace/v1/{workspace_id}/collab/{object_id}");
     let mut attempts = Vec::new();
     for collab_type in ["0", "Document"] {
@@ -255,6 +265,11 @@ pub async fn fetch_page_markdown(
     retries: u32,
     backoff_secs: f64,
 ) -> Result<String> {
+    if !is_uuid(view_id) {
+        return Err(Error::Other(format!(
+            "view id {view_id:?} is not a UUID; the page was not fetched"
+        )));
+    }
     let mut traces: Vec<String> = Vec::new();
     let mut page_markdown: Option<String> = None;
     let mut page_error: Option<Error> = None;
@@ -439,6 +454,33 @@ fn free_variant(path: &Path, occupancy: &HashSet<PathBuf>) -> PathBuf {
     }
 }
 
+fn fallback_file_name(view: &Value) -> String {
+    let from_view_id: String = view
+        .get("view_id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '-')
+        .take(8)
+        .collect();
+    if from_view_id.is_empty() {
+        "untitled".to_string()
+    } else {
+        from_view_id
+    }
+}
+
+fn planned_path_inside_base(base: &Path, directory: &Path, file_name: &str) -> Option<PathBuf> {
+    let is_one_plain_name = Path::new(file_name).file_name() == Some(OsStr::new(file_name));
+    let path = directory.join(file_name);
+    let is_below_base = path.strip_prefix(base).is_ok_and(|relative| {
+        relative
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
+    });
+    (is_one_plain_name && is_below_base).then_some(path)
+}
+
 fn plan_views<'a>(
     views: &'a [Value],
     directory: &Path,
@@ -455,14 +497,7 @@ fn plan_views<'a>(
             .and_then(Value::as_array)
             .map(Vec::as_slice)
             .unwrap_or(&[]);
-        let fallback: String = view
-            .get("view_id")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .chars()
-            .take(8)
-            .collect();
-        let filename = sanitize_filename(name, &fallback);
+        let filename = sanitize_filename(name, &fallback_file_name(view));
 
         let layout = view.get("layout").and_then(Value::as_i64).unwrap_or(0);
         if layout != 0 {
@@ -482,6 +517,16 @@ fn plan_views<'a>(
             continue;
         }
 
+        let (Some(natural), Some(natural_leaf_file)) = (
+            planned_path_inside_base(base, directory, &filename),
+            planned_path_inside_base(base, directory, &format!("{filename}.md")),
+        ) else {
+            warnings.push(format!(
+                "failed to export '{name}': its file name would leave the export directory"
+            ));
+            continue;
+        };
+
         let is_space = view
             .get("is_space")
             .and_then(Value::as_bool)
@@ -489,7 +534,6 @@ fn plan_views<'a>(
 
         let mut subdir = None;
         if !children.is_empty() {
-            let natural = directory.join(&filename);
             let dir = if occupancy.contains(&natural) || natural.is_file() {
                 free_variant(&natural, occupancy)
             } else {
@@ -508,7 +552,7 @@ fn plan_views<'a>(
             let old = view_id.and_then(|id| manifest.pages.get(id));
             let natural_file = match &subdir {
                 Some(dir) => dir.join("README.md"),
-                None => directory.join(format!("{filename}.md")),
+                None => natural_leaf_file,
             };
             let taken_on_disk = natural_file.exists()
                 && old.is_none_or(|old| base.join(&old.path) != natural_file);
@@ -845,6 +889,97 @@ mod tests {
     }
 
     #[test]
+    fn fallback_file_name_keeps_only_letters_digits_and_dashes_of_the_view_id() {
+        for (view_id, expected) in [
+            ("0a1b2c3d-0000-4000-8000-000000000001", "0a1b2c3d"),
+            ("../../..", "untitled"),
+            ("/", "untitled"),
+            ("", "untitled"),
+            (".hidden", "hidden"),
+            ("../../etc/passwd", "etcpassw"),
+            ("a\\..\\b", "ab"),
+        ] {
+            assert_eq!(
+                fallback_file_name(&json!({"view_id": view_id})),
+                expected,
+                "{view_id}"
+            );
+        }
+        assert_eq!(fallback_file_name(&json!({})), "untitled");
+    }
+
+    #[test]
+    fn planned_path_is_refused_when_the_name_is_not_one_plain_file_name() {
+        let base = Path::new("out");
+        let nested = base.join("Space");
+        for name in [
+            "", ".", "..", "/", "/etc", "../x", "a/../../x", "a/b", "a/.", "a/", "./a",
+        ] {
+            assert_eq!(planned_path_inside_base(base, base, name), None, "{name}");
+            assert_eq!(
+                planned_path_inside_base(base, &nested, name),
+                None,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn planned_path_is_refused_when_the_directory_is_not_below_the_base() {
+        let base = Path::new("out");
+        for directory in ["elsewhere", "out/..", "out/Space/../..", "/", ""] {
+            assert_eq!(
+                planned_path_inside_base(base, Path::new(directory), "Page.md"),
+                None,
+                "{directory}"
+            );
+        }
+    }
+
+    #[test]
+    fn planned_path_is_kept_for_a_plain_name_below_the_base() {
+        let base = Path::new("out");
+        let nested = base.join("Space");
+        assert_eq!(
+            planned_path_inside_base(base, base, "Space"),
+            Some(nested.clone())
+        );
+        assert_eq!(
+            planned_path_inside_base(base, &nested, "Page (2).md"),
+            Some(nested.join("Page (2).md"))
+        );
+        assert_eq!(
+            planned_path_inside_base(base, &nested, "..-..-x"),
+            Some(nested.join("..-..-x"))
+        );
+    }
+
+    #[test]
+    fn plan_drops_a_view_whose_file_name_would_leave_the_base() {
+        let views = json!([
+            {"view_id": "00000000-0000-4000-8000-000000000001", "name": "Kept", "layout": 0},
+        ]);
+        let base = Path::new("out");
+        let manifest = ExportManifest::empty("ws");
+        let mut occupancy = HashSet::new();
+        let mut warnings = Vec::new();
+        let plans = plan_views(
+            views.as_array().unwrap(),
+            Path::new("out/.."),
+            base,
+            &manifest,
+            &mut occupancy,
+            &mut warnings,
+        );
+        assert!(plans.is_empty());
+        assert!(occupancy.is_empty());
+        assert_eq!(
+            warnings,
+            vec!["failed to export 'Kept': its file name would leave the export directory"]
+        );
+    }
+
+    #[test]
     fn collect_document_views_flattens_to_documents() {
         let views = json!([
             {"view_id": "s", "name": "Space", "is_space": true, "layout": 0,
@@ -960,8 +1095,8 @@ mod tests {
     async fn fetch_page_markdown_failure_reports_all_attempts() {
         let server = httpmock::MockServer::start_async().await;
         for path in [
-            "/api/workspace/ws/page-view/p",
-            "/api/workspace/v1/ws/collab/p",
+            "/api/workspace/ws/page-view/00000000-0000-4000-8000-00000000000f",
+            "/api/workspace/v1/ws/collab/00000000-0000-4000-8000-00000000000f",
         ] {
             server
                 .mock_async(|when, then| {
@@ -974,11 +1109,11 @@ mod tests {
         let client = AppFlowyClient::new(Some("e".into()), Some("p".into()), server.base_url());
         client.set_access_token(Some("t".into())).await;
         client.set_refresh_token(Some("r".into())).await;
-        let err = fetch_page_markdown(&client, "ws", "p", Some("T"), 1, 0.0)
+        let err = fetch_page_markdown(&client, "ws", "00000000-0000-4000-8000-00000000000f", Some("T"), 1, 0.0)
             .await
             .unwrap_err();
         let message = err.to_string();
-        assert!(message.contains("Could not fetch page p"), "{message}");
+        assert!(message.contains("Could not fetch page 00000000-0000-4000-8000-00000000000f"), "{message}");
         assert!(message.contains("root cause:"), "{message}");
         assert!(message.contains("page-view GET"), "{message}");
         assert!(message.contains("attempt 1"), "{message}");
@@ -1155,16 +1290,16 @@ mod tests {
     #[tokio::test]
     async fn incremental_export_skips_unchanged_pages_on_second_run() {
         let server = httpmock::MockServer::start_async().await;
-        let pages = [("p1", "body-p1"), ("f1", "body-f1"), ("p2", "body-p2")];
+        let pages = [("00000000-0000-4000-8000-0000000000a1", "body-p1"), ("00000000-0000-4000-8000-0000000000f1", "body-f1"), ("00000000-0000-4000-8000-0000000000a2", "body-p2")];
         let mocks = mock_page_views(&server, &pages).await;
         let client = httpmock_client(&server).await;
 
         let views = json!([
             {"view_id": "s1", "name": "Space", "is_space": true, "layout": 0,
              "last_edited_time": "9001", "children": [
-                {"view_id": "p1", "name": "Page1", "layout": 0, "last_edited_time": "1001", "children": []},
-                {"view_id": "f1", "name": "Folder", "layout": 0, "last_edited_time": "1002", "children": [
-                    {"view_id": "p2", "name": "Page2", "layout": 0, "last_edited_time": "1003", "children": []},
+                {"view_id": "00000000-0000-4000-8000-0000000000a1", "name": "Page1", "layout": 0, "last_edited_time": "1001", "children": []},
+                {"view_id": "00000000-0000-4000-8000-0000000000f1", "name": "Folder", "layout": 0, "last_edited_time": "1002", "children": [
+                    {"view_id": "00000000-0000-4000-8000-0000000000a2", "name": "Page2", "layout": 0, "last_edited_time": "1003", "children": []},
                 ]},
             ]},
         ]);
@@ -1200,17 +1335,17 @@ mod tests {
         assert_eq!(manifest.manifest_version, MANIFEST_VERSION);
         assert_eq!(manifest.workspace_id, "ws");
         assert_eq!(manifest.pages.len(), 3);
-        let p1 = &manifest.pages["p1"];
+        let p1 = &manifest.pages["00000000-0000-4000-8000-0000000000a1"];
         assert_eq!(p1.last_edited_time, "1001");
         assert_eq!(p1.title, "Page1");
         assert_eq!(Path::new(&p1.path), Path::new("Space").join("Page1.md"));
-        let f1 = &manifest.pages["f1"];
+        let f1 = &manifest.pages["00000000-0000-4000-8000-0000000000f1"];
         assert_eq!(f1.last_edited_time, "1002");
         assert_eq!(
             Path::new(&f1.path),
             Path::new("Space").join("Folder").join("README.md")
         );
-        let p2 = &manifest.pages["p2"];
+        let p2 = &manifest.pages["00000000-0000-4000-8000-0000000000a2"];
         assert_eq!(p2.last_edited_time, "1003");
         assert_eq!(
             Path::new(&p2.path),
@@ -1261,9 +1396,9 @@ mod tests {
     async fn incremental_export_refetches_edited_or_renamed_pages() {
         let server = httpmock::MockServer::start_async().await;
         let pages = [
-            ("keep", "body-keep"),
-            ("edit", "body-edit"),
-            ("rename", "body-rename"),
+            ("00000000-0000-4000-8000-0000000000c1", "body-keep"),
+            ("00000000-0000-4000-8000-0000000000c2", "body-edit"),
+            ("00000000-0000-4000-8000-0000000000c3", "body-rename"),
         ];
         let mocks = mock_page_views(&server, &pages).await;
         let client = httpmock_client(&server).await;
@@ -1273,9 +1408,9 @@ mod tests {
                     "children": children}])
         };
         let first_tree = space(json!([
-            {"view_id": "keep", "name": "Keep", "layout": 0, "last_edited_time": "1", "children": []},
-            {"view_id": "edit", "name": "Edit", "layout": 0, "last_edited_time": "10", "children": []},
-            {"view_id": "rename", "name": "Old", "layout": 0, "last_edited_time": "20", "children": []},
+            {"view_id": "00000000-0000-4000-8000-0000000000c1", "name": "Keep", "layout": 0, "last_edited_time": "1", "children": []},
+            {"view_id": "00000000-0000-4000-8000-0000000000c2", "name": "Edit", "layout": 0, "last_edited_time": "10", "children": []},
+            {"view_id": "00000000-0000-4000-8000-0000000000c3", "name": "Old", "layout": 0, "last_edited_time": "20", "children": []},
         ]));
         let dir = temp_export_dir("incremental-refetch");
         std::fs::create_dir_all(&dir).unwrap();
@@ -1298,9 +1433,9 @@ mod tests {
         assert_eq!(exported.len(), 3);
 
         let second_tree = space(json!([
-            {"view_id": "keep", "name": "Keep", "layout": 0, "last_edited_time": "1", "children": []},
-            {"view_id": "edit", "name": "Edit", "layout": 0, "last_edited_time": "11", "children": []},
-            {"view_id": "rename", "name": "New", "layout": 0, "last_edited_time": "20", "children": []},
+            {"view_id": "00000000-0000-4000-8000-0000000000c1", "name": "Keep", "layout": 0, "last_edited_time": "1", "children": []},
+            {"view_id": "00000000-0000-4000-8000-0000000000c2", "name": "Edit", "layout": 0, "last_edited_time": "11", "children": []},
+            {"view_id": "00000000-0000-4000-8000-0000000000c3", "name": "New", "layout": 0, "last_edited_time": "20", "children": []},
         ]));
         let mut exported = Vec::new();
         let mut warnings = Vec::new();
@@ -1320,17 +1455,17 @@ mod tests {
         assert_eq!(exported.len(), 2, "edited and renamed pages re-written");
         assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
         assert_eq!(
-            mocks["keep"].calls_async().await,
+            mocks["00000000-0000-4000-8000-0000000000c1"].calls_async().await,
             1,
             "keep was never refetched"
         );
         assert_eq!(
-            mocks["edit"].calls_async().await,
+            mocks["00000000-0000-4000-8000-0000000000c2"].calls_async().await,
             2,
             "edited page refetched"
         );
         assert_eq!(
-            mocks["rename"].calls_async().await,
+            mocks["00000000-0000-4000-8000-0000000000c3"].calls_async().await,
             2,
             "renamed page refetched"
         );
@@ -1347,11 +1482,11 @@ mod tests {
         let manifest: ExportManifest =
             serde_json::from_str(&std::fs::read_to_string(dir.join(MANIFEST_FILE_NAME)).unwrap())
                 .unwrap();
-        assert_eq!(manifest.pages["keep"].last_edited_time, "1");
-        assert_eq!(manifest.pages["edit"].last_edited_time, "11");
-        assert_eq!(manifest.pages["rename"].title, "New");
+        assert_eq!(manifest.pages["00000000-0000-4000-8000-0000000000c1"].last_edited_time, "1");
+        assert_eq!(manifest.pages["00000000-0000-4000-8000-0000000000c2"].last_edited_time, "11");
+        assert_eq!(manifest.pages["00000000-0000-4000-8000-0000000000c3"].title, "New");
         assert_eq!(
-            Path::new(&manifest.pages["rename"].path),
+            Path::new(&manifest.pages["00000000-0000-4000-8000-0000000000c3"].path),
             Path::new("Space").join("New.md")
         );
         std::fs::remove_dir_all(&dir).unwrap();

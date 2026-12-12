@@ -1,6 +1,6 @@
 use serde_json::{json, Value};
 
-use crate::client::{AppFlowyClient, DEFAULT_BASE_URL};
+use crate::client::{check_base_url, path_segment, same_server, AppFlowyClient, DEFAULT_BASE_URL};
 use crate::config::{self, Credentials};
 use crate::error::{Error, Result};
 use crate::output::str_field;
@@ -11,6 +11,7 @@ pub struct GlobalOpts {
     pub json: bool,
     pub workspace: Option<String>,
     pub base_url: Option<String>,
+    pub allow_http: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,6 +28,26 @@ pub struct Ctx {
     workspace_arg: Option<String>,
     source: SessionSource,
     loaded: Option<Credentials>,
+    saved_elsewhere: Option<Credentials>,
+    allow_http: bool,
+}
+
+fn saved_base_url(saved: &Credentials) -> String {
+    saved
+        .base_url
+        .clone()
+        .unwrap_or_else(|| DEFAULT_BASE_URL.to_string())
+}
+
+fn server_workspace_id(workspace: &Value) -> Result<String> {
+    let id = str_field(workspace, "workspace_id", "");
+    if is_uuid(id) {
+        Ok(id.to_string())
+    } else {
+        Err(Error::Other(
+            "The server sent a workspace id that is not a UUID; appf does not use it.".into(),
+        ))
+    }
 }
 
 fn env(name: &str) -> Option<String> {
@@ -43,18 +64,23 @@ pub fn is_uuid(token: &str) -> bool {
 }
 
 impl Ctx {
-    pub async fn connect(opts: GlobalOpts) -> Ctx {
+    pub async fn connect(opts: GlobalOpts) -> Result<Ctx> {
         let saved = config::load_credentials();
         let base_url = opts
             .base_url
             .clone()
             .or_else(|| env("APPFLOWY_BASE_URL"))
-            .or_else(|| saved.as_ref().and_then(|c| c.base_url.clone()))
+            .or_else(|| saved.as_ref().map(saved_base_url))
             .unwrap_or_else(|| DEFAULT_BASE_URL.to_string());
+        check_base_url(&base_url, opts.allow_http)?;
+        let saved_here = saved
+            .as_ref()
+            .is_some_and(|saved| same_server(&saved_base_url(saved), &base_url));
         let client = AppFlowyClient::new(env("APPFLOWY_EMAIL"), env("APPFLOWY_PASSWORD"), base_url);
 
         let mut source = SessionSource::None;
         let mut loaded = None;
+        let mut saved_elsewhere = None;
         if let Some(token) = env("APPFLOWY_ACCESS_TOKEN") {
             client.set_access_token(Some(token)).await;
             client.set_refresh_token(env("APPFLOWY_REFRESH_TOKEN")).await;
@@ -65,21 +91,41 @@ impl Ctx {
             c.access_token.as_deref().is_some_and(|t| !t.is_empty())
                 || c.refresh_token.as_deref().is_some_and(|t| !t.is_empty())
         }) {
-            if client.email().await.is_none() {
-                client.set_email(creds.email.clone()).await;
+            if saved_here {
+                if client.email().await.is_none() {
+                    client.set_email(creds.email.clone()).await;
+                }
+                client.set_access_token(creds.access_token.clone()).await;
+                client.set_refresh_token(creds.refresh_token.clone()).await;
+                source = SessionSource::File;
+                loaded = Some(creds);
+            } else {
+                saved_elsewhere = Some(creds);
             }
-            client.set_access_token(creds.access_token.clone()).await;
-            client.set_refresh_token(creds.refresh_token.clone()).await;
-            source = SessionSource::File;
-            loaded = Some(creds);
         }
-        Ctx {
+        Ok(Ctx {
             client,
             json: opts.json,
             workspace_arg: opts.workspace,
             source,
             loaded,
-        }
+            saved_elsewhere,
+            allow_http: opts.allow_http,
+        })
+    }
+
+    pub async fn client_for_session_saved_at_another_server(
+        &self,
+    ) -> Result<Option<AppFlowyClient>> {
+        let Some(saved) = &self.saved_elsewhere else {
+            return Ok(None);
+        };
+        let base_url = saved_base_url(saved);
+        check_base_url(&base_url, self.allow_http)?;
+        let client = AppFlowyClient::new(None, None, base_url);
+        client.set_access_token(saved.access_token.clone()).await;
+        client.set_refresh_token(saved.refresh_token.clone()).await;
+        Ok(Some(client))
     }
 
     pub fn for_test(client: AppFlowyClient, json: bool, workspace: Option<String>) -> Ctx {
@@ -89,6 +135,8 @@ impl Ctx {
             workspace_arg: workspace,
             source: SessionSource::EnvToken,
             loaded: None,
+            saved_elsewhere: None,
+            allow_http: false,
         }
     }
 
@@ -98,11 +146,20 @@ impl Ctx {
 
     pub async fn require_auth(&self) -> Result<()> {
         match self.source {
-            SessionSource::None => Err(Error::NotAuthenticated(
-                "Not signed in. Run `appf login`, or set APPFLOWY_ACCESS_TOKEN, or set \
-                 APPFLOWY_EMAIL and APPFLOWY_PASSWORD."
+            SessionSource::None => Err(Error::NotAuthenticated(match &self.saved_elsewhere {
+                Some(saved) => {
+                    let here = self.client.base_url().await;
+                    format!(
+                        "Not signed in at {here}. The saved session is for {}, and appf does \
+                         not send it to another server. Run `appf --base-url {here} login` to \
+                         sign in at {here}.",
+                        saved_base_url(saved)
+                    )
+                }
+                None => "Not signed in. Run `appf login`, or set APPFLOWY_ACCESS_TOKEN, or set \
+                         APPFLOWY_EMAIL and APPFLOWY_PASSWORD."
                     .into(),
-            )),
+            })),
             SessionSource::EnvPassword => {
                 if self.client.access_token().await.is_none() {
                     self.client.login_locked().await?;
@@ -185,11 +242,11 @@ impl Ctx {
                 return Ok(token);
             }
             let workspace = self.resolve_workspace(&token).await?;
-            return Ok(str_field(&workspace, "workspace_id", "").to_string());
+            return server_workspace_id(&workspace);
         }
         let workspaces = self.workspaces().await?;
         if workspaces.len() == 1 {
-            return Ok(str_field(&workspaces[0], "workspace_id", "").to_string());
+            return server_workspace_id(&workspaces[0]);
         }
         Err(Error::Other(
             "No workspace selected. Run `appf use <workspace>` or pass -w <workspace>.".into(),
@@ -197,6 +254,7 @@ impl Ctx {
     }
 
     pub async fn folder(&self, workspace_id: &str, depth: u32) -> Result<Value> {
+        let workspace_id = path_segment(workspace_id)?;
         self.get(
             &format!("/api/workspace/{workspace_id}/folder"),
             &[("depth", depth.to_string())],
@@ -275,7 +333,10 @@ impl Ctx {
         let node = self.resolve_path(workspace_id, Some(path_or_id)).await?;
         match str_field(&node, "view_id", "") {
             "" => Err(Error::Other(format!("'{path_or_id}' has no view id"))),
-            id => Ok(id.to_string()),
+            id if path_segment(id).is_ok_and(|encoded| encoded == id) => Ok(id.to_string()),
+            _ => Err(Error::Other(format!(
+                "The server sent a view id for '{path_or_id}' that cannot go into a request path; appf does not use it."
+            ))),
         }
     }
 }

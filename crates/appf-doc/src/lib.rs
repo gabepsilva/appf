@@ -5,7 +5,7 @@ pub mod slash;
 use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
 
-use appf_core::output::{print_json, print_table};
+use appf_core::output::{print_json, print_table, term_safe, term_safe_line};
 use appf_core::{Ctx, Error, Result};
 use clap::{Args, Subcommand, ValueEnum};
 use serde_json::Value;
@@ -140,7 +140,7 @@ pub async fn run(ctx: &Ctx, cmd: Cmd) -> Result<()> {
                 print_json(&out);
             } else {
                 match out.get("page").and_then(|p| p.get("view_id")) {
-                    Some(Value::String(id)) => println!("{id}"),
+                    Some(Value::String(id)) => println!("{}", term_safe_line(id)),
                     _ => print_json(&out),
                 }
             }
@@ -159,7 +159,12 @@ async fn run_doc(ctx: &Ctx, cmd: DocCmd) -> Result<()> {
                 if ctx.json {
                     print_json(&out);
                 } else {
-                    print!("{}", out.get("markdown").and_then(Value::as_str).unwrap_or(""));
+                    let markdown = out.get("markdown").and_then(Value::as_str).unwrap_or("");
+                    if std::io::stdout().is_terminal() {
+                        print!("{}", term_safe(markdown));
+                    } else {
+                        print!("{markdown}");
+                    }
                 }
             }
         },
@@ -205,7 +210,7 @@ async fn run_doc(ctx: &Ctx, cmd: DocCmd) -> Result<()> {
                 println!(
                     "Added {} block(s) to {}",
                     out.get("block_count").unwrap_or(&Value::Null),
-                    out.get("view_id").and_then(Value::as_str).unwrap_or("")
+                    term_safe_line(out.get("view_id").and_then(Value::as_str).unwrap_or(""))
                 );
             }
         }
@@ -251,5 +256,13 @@ fn print_media(ctx: &Ctx, out: &Value) {
         .and_then(|d| d.get("url"))
         .and_then(Value::as_str)
         .unwrap_or("");
-    println!("Added {} block {} at index {}: {url}", s("type"), s("block_id"), s("index"));
+    println!(
+        "{}",
+        term_safe_line(&format!(
+            "Added {} block {} at index {}: {url}",
+            s("type"),
+            s("block_id"),
+            s("index")
+        ))
+    );
 }

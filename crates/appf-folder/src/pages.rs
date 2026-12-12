@@ -1,4 +1,4 @@
-use appf_core::output::{print_json, print_table, str_field};
+use appf_core::output::{print_json, print_table, str_field, term_safe_line};
 use appf_core::{Ctx, Error, Method, Result};
 use serde_json::{json, Value};
 
@@ -19,7 +19,7 @@ fn print_done(ctx: &Ctx, value: &Value, line: String) {
     if ctx.json {
         print_json(value);
     } else {
-        println!("{line}");
+        println!("{}", term_safe_line(&line));
     }
 }
 
@@ -42,9 +42,12 @@ pub async fn page_create(ctx: &Ctx, parent: &str, name: &str, layout: Layout) ->
         print_json(&data);
         return Ok(());
     }
-    println!("{}", str_field(&data, "view_id", "(no view id returned)"));
+    println!(
+        "{}",
+        term_safe_line(str_field(&data, "view_id", "(no view id returned)"))
+    );
     if let Some(db) = data.get("database_id").and_then(Value::as_str) {
-        println!("database {db}");
+        println!("database {}", term_safe_line(db));
     }
     Ok(())
 }
@@ -68,12 +71,13 @@ pub async fn page_info(ctx: &Ctx, path: &str) -> Result<()> {
         .get("children")
         .and_then(Value::as_array)
         .map_or(0, Vec::len);
-    println!("name:        {}", str_field(&view, "name", ""));
-    println!("view id:     {}", str_field(&view, "view_id", "?"));
+    let field = |key: &str, default: &str| term_safe_line(str_field(&view, key, default));
+    println!("name:        {}", field("name", ""));
+    println!("view id:     {}", field("view_id", "?"));
     println!("type:        {}", layout_word(&view));
-    println!("parent:      {}", str_field(&view, "parent_view_id", "-"));
-    println!("created:     {}", str_field(&view, "created_at", "-"));
-    println!("last edited: {}", str_field(&view, "last_edited_time", "-"));
+    println!("parent:      {}", field("parent_view_id", "-"));
+    println!("created:     {}", field("created_at", "-"));
+    println!("last edited: {}", field("last_edited_time", "-"));
     println!("children:    {kids}");
     println!("private:     {}", flag("is_private"));
     println!("favorite:    {}", flag("is_favorite"));

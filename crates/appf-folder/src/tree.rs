@@ -1,4 +1,4 @@
-use appf_core::output::{print_json, print_table, str_field};
+use appf_core::output::{print_json, print_table, str_field, term_safe_line};
 use appf_core::{Ctx, Result};
 use serde_json::Value;
 
@@ -45,8 +45,8 @@ pub async fn ls(ctx: &Ctx, path: Option<&str>) -> Result<()> {
         println!(
             "{:<8} {}  {}",
             layout_word(kid),
-            str_field(kid, "view_id", "?"),
-            str_field(kid, "name", "")
+            term_safe_line(str_field(kid, "view_id", "?")),
+            term_safe_line(str_field(kid, "name", ""))
         );
     }
     Ok(())
@@ -57,8 +57,8 @@ fn tree_lines(view: &Value, indent: usize, max_depth: Option<usize>, out: &mut V
         "{}[{}] {}  ({})",
         "  ".repeat(indent),
         layout_word(view),
-        str_field(view, "name", ""),
-        str_field(view, "view_id", "?")
+        term_safe_line(str_field(view, "name", "")),
+        term_safe_line(str_field(view, "view_id", "?"))
     ));
     if max_depth.is_some_and(|d| indent >= d) {
         return;
@@ -142,7 +142,11 @@ pub async fn search(ctx: &Ctx, query: &str, limit: u32) -> Result<()> {
             .or_else(|| hit.get("title").and_then(Value::as_str))
             .unwrap_or("");
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        println!("{}  {}", str_field(hit, "object_id", "?"), text);
+        println!(
+            "{}  {}",
+            term_safe_line(str_field(hit, "object_id", "?")),
+            term_safe_line(&text)
+        );
     }
     Ok(())
 }
@@ -185,4 +189,26 @@ pub async fn space_list(ctx: &Ctx) -> Result<()> {
         .collect();
     print_table(&["VIEW ID", "ACCESS", "NAME"], &rows);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::render_tree;
+
+    #[test]
+    fn tree_line_for_a_hostile_name_stays_on_one_line_without_control_characters() {
+        let node = json!({
+            "view_id": "id\u{1b}[2J", "name": "Space\nfake line\u{9b}31m", "layout": 0,
+            "children": [{"view_id": "kid\u{7f}", "name": "Café 😀\ttab", "layout": 0, "children": []}],
+        });
+        let lines = render_tree(&node, None);
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].ends_with("Space fake line\u{fffd}31m  (id\u{fffd}[2J)"), "{:?}", lines[0]);
+        assert!(lines[1].ends_with("Café 😀 tab  (kid\u{fffd})"), "{:?}", lines[1]);
+        for line in &lines {
+            assert!(!line.chars().any(char::is_control), "{line:?}");
+        }
+    }
 }

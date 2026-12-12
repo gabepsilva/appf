@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use appf_core::client::path_segment;
 use appf_core::collab::{decode_document, Document};
 use appf_core::collab_doc::COLLAB_TYPE_DOCUMENT;
 use appf_core::collab_edit::{
@@ -52,6 +53,11 @@ pub async fn resolve_doc(ctx: &Ctx, ws: &str, path: &str) -> Result<(String, Opt
     let id = str_field(&node, "view_id", "");
     if id.is_empty() {
         return Err(Error::Other(format!("'{path}' has no view id.")));
+    }
+    if !path_segment(id).is_ok_and(|encoded| encoded == id) {
+        return Err(Error::Other(format!(
+            "The server sent a view id for '{path}' that cannot go into a request path; appf does not use it."
+        )));
     }
     let name = Some(str_field(&node, "name", "").to_string()).filter(|n| !n.is_empty());
     Ok((id.to_string(), name))
@@ -314,6 +320,13 @@ pub async fn upload(ctx: &Ctx, ws: &str, doc_id: &str, file: &Path) -> Result<(S
         Some(Value::String(s)) if !s.is_empty() => s.clone(),
         _ => return Err(Error::Other("The upload answer has no file_id.".into())),
     };
+    let leaves_its_segment = |ch: char| matches!(ch, '/' | '\\' | '?' | '#' | '%') || ch.is_control();
+    if matches!(file_id.as_str(), "." | "..") || file_id.chars().any(leaves_its_segment) {
+        return Err(Error::Other(
+            "The upload answer has a file_id that cannot go into a URL; appf does not use it."
+                .into(),
+        ));
+    }
     let base = ctx.client.base_url().await;
     let base = base.trim_end_matches('/');
     Ok((

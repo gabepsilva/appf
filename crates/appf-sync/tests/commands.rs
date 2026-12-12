@@ -74,14 +74,14 @@ async fn export_leaf_page_writes_one_markdown_file() {
             when.method(GET).path("/api/workspace/ws/folder");
             then.status(200).json_body(folder(json!([
                 {"view_id": "space", "name": "General", "is_space": true, "layout": 0, "children": [
-                    {"view_id": "p1", "name": "Note", "layout": 0, "children": []}
+                    {"view_id": "00000000-0000-4000-8000-0000000000a1", "name": "Note", "layout": 0, "children": []}
                 ]}
             ])));
         })
         .await;
     let view = server
         .mock_async(|when, then| {
-            when.method(GET).path("/api/workspace/ws/page-view/p1");
+            when.method(GET).path("/api/workspace/ws/page-view/00000000-0000-4000-8000-0000000000a1");
             then.status(200).json_body(page_view(&["Hello there"]));
         })
         .await;
@@ -110,16 +110,19 @@ async fn export_tree_skips_non_documents_and_reports_failures() {
             when.method(GET).path("/api/workspace/ws/folder");
             then.status(200).json_body(folder(json!([
                 {"view_id": "space", "name": "Work", "is_space": true, "layout": 0, "children": [
-                    {"view_id": "a", "name": "Alpha", "layout": 0, "children": [
-                        {"view_id": "c", "name": "Child", "layout": 0, "children": []}
+                    {"view_id": "00000000-0000-4000-8000-00000000000a", "name": "Alpha", "layout": 0, "children": [
+                        {"view_id": "00000000-0000-4000-8000-00000000000c", "name": "Child", "layout": 0, "children": []}
                     ]},
                     {"view_id": "g", "name": "Tasks", "layout": 1, "children": []},
-                    {"view_id": "b", "name": "Broken", "layout": 0, "children": []}
+                    {"view_id": "00000000-0000-4000-8000-00000000000b", "name": "Broken", "layout": 0, "children": []}
                 ]}
             ])));
         })
         .await;
-    for (id, text) in [("a", "alpha body"), ("c", "child body")] {
+    for (id, text) in [
+        ("00000000-0000-4000-8000-00000000000a", "alpha body"),
+        ("00000000-0000-4000-8000-00000000000c", "child body"),
+    ] {
         server
             .mock_async(|when, then| {
                 when.method(GET).path(format!("/api/workspace/ws/page-view/{id}"));
@@ -129,14 +132,14 @@ async fn export_tree_skips_non_documents_and_reports_failures() {
     }
     let broken = server
         .mock_async(|when, then| {
-            when.method(GET).path("/api/workspace/ws/page-view/b");
+            when.method(GET).path("/api/workspace/ws/page-view/00000000-0000-4000-8000-00000000000b");
             then.status(404)
                 .json_body(json!({"code": -2, "message": "Collab not found"}));
         })
         .await;
     server
         .mock_async(|when, then| {
-            when.method(GET).path("/api/workspace/v1/ws/collab/b");
+            when.method(GET).path("/api/workspace/v1/ws/collab/00000000-0000-4000-8000-00000000000b");
             then.status(404)
                 .json_body(json!({"code": -2, "message": "Collab not found"}));
         })

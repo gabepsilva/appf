@@ -1,10 +1,13 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use serde_json::{json, Value};
+use yrs::block::ClientID;
+use yrs::encoding::read::{Cursor, Error as ReadError, Read};
 use yrs::types::text::YChange;
 use yrs::types::Attrs;
-use yrs::updates::decoder::Decode;
-use yrs::{Any, Array, Doc, Map, Number, Out, ReadTxn, Text, Transact, Update};
+use yrs::updates::decoder::{Decode, Decoder, DecoderV1};
+use yrs::{Any, Array, Doc, Map, Number, Out, ReadTxn, Text, Transact, Update, ID};
 
 use crate::delta::DeltaOp;
 use crate::error::{Error, Result};
@@ -25,13 +28,186 @@ pub struct BlockEntry {
     pub external_id: Option<String>,
 }
 
-pub fn decode_document(encoded_collab: &[u8]) -> Result<Document> {
+pub const MAX_DOC_STATE_BYTES: usize = 64 * 1024 * 1024;
+
+pub const MAX_VALUE_NESTING: usize = 128;
+
+const DECODE_STACK_BYTES: usize = 256 * 1024 * 1024;
+
+struct GuardedDecoder<'a> {
+    inner: DecoderV1<'a>,
+}
+
+fn check_value_nesting(bytes: &[u8]) -> std::result::Result<(), ReadError> {
+    let mut cursor = Cursor::new(bytes);
+    let mut open: Vec<(usize, bool)> = Vec::new();
+    loop {
+        if matches!(open.last(), Some((_, true))) && cursor.read_string().is_err() {
+            return Ok(());
+        }
+        let Ok(tag) = cursor.read_u8() else {
+            return Ok(());
+        };
+        let readable = match tag {
+            120 | 121 | 126 | 127 => true,
+            125 => cursor.read_var::<i64>().is_ok(),
+            124 => cursor.read_f32().is_ok(),
+            123 => cursor.read_f64().is_ok(),
+            122 => cursor.read_i64().is_ok(),
+            119 => cursor.read_string().is_ok(),
+            116 => cursor.read_buf().is_ok(),
+            117 | 118 => match cursor.read_var::<usize>() {
+                Ok(0) => true,
+                Ok(len) => {
+                    if open.len() >= MAX_VALUE_NESTING {
+                        return Err(ReadError::Custom(format!(
+                            "a value is nested deeper than {MAX_VALUE_NESTING} levels"
+                        )));
+                    }
+                    open.push((len, tag == 118));
+                    continue;
+                }
+                Err(_) => false,
+            },
+            _ => false,
+        };
+        if !readable {
+            return Ok(());
+        }
+        loop {
+            let Some((left, _)) = open.last_mut() else {
+                return Ok(());
+            };
+            *left -= 1;
+            if *left > 0 {
+                break;
+            }
+            open.pop();
+        }
+    }
+}
+
+impl Read for GuardedDecoder<'_> {
+    fn read_exact(&mut self, len: usize) -> std::result::Result<&[u8], ReadError> {
+        self.inner.read_exact(len)
+    }
+
+    fn read_u8(&mut self) -> std::result::Result<u8, ReadError> {
+        self.inner.read_u8()
+    }
+}
+
+impl Decoder for GuardedDecoder<'_> {
+    fn reset_ds_cur_val(&mut self) {
+        self.inner.reset_ds_cur_val();
+    }
+
+    fn read_ds_clock(&mut self) -> std::result::Result<u32, ReadError> {
+        self.inner.read_ds_clock()
+    }
+
+    fn read_ds_len(&mut self) -> std::result::Result<u32, ReadError> {
+        self.inner.read_ds_len()
+    }
+
+    fn read_left_id(&mut self) -> std::result::Result<ID, ReadError> {
+        self.inner.read_left_id()
+    }
+
+    fn read_right_id(&mut self) -> std::result::Result<ID, ReadError> {
+        self.inner.read_right_id()
+    }
+
+    fn read_client(&mut self) -> std::result::Result<ClientID, ReadError> {
+        self.inner.read_client()
+    }
+
+    fn read_info(&mut self) -> std::result::Result<u8, ReadError> {
+        self.inner.read_info()
+    }
+
+    fn read_parent_info(&mut self) -> std::result::Result<bool, ReadError> {
+        self.inner.read_parent_info()
+    }
+
+    fn read_type_ref(&mut self) -> std::result::Result<u8, ReadError> {
+        self.inner.read_type_ref()
+    }
+
+    fn read_len(&mut self) -> std::result::Result<u32, ReadError> {
+        self.inner.read_len()
+    }
+
+    fn read_any(&mut self) -> std::result::Result<Any, ReadError> {
+        check_value_nesting(self.inner.read_to_end()?)?;
+        self.inner.read_any()
+    }
+
+    fn read_json(&mut self) -> std::result::Result<Any, ReadError> {
+        self.inner.read_json()
+    }
+
+    fn read_key(&mut self) -> std::result::Result<Arc<str>, ReadError> {
+        self.inner.read_key()
+    }
+
+    fn read_to_end(&mut self) -> std::result::Result<&[u8], ReadError> {
+        self.inner.read_to_end()
+    }
+}
+
+pub(crate) fn on_decode_thread<T: Send>(work: impl FnOnce() -> Result<T> + Send) -> Result<T> {
+    std::thread::scope(|scope| {
+        let handle = std::thread::Builder::new()
+            .name("collab-decode".into())
+            .stack_size(DECODE_STACK_BYTES)
+            .spawn_scoped(scope, work)
+            .map_err(|e| {
+                Error::Other(format!(
+                    "could not start the thread that decodes the collab: {e}"
+                ))
+            })?;
+        handle.join().unwrap_or_else(|_| {
+            Err(Error::Other(
+                "the collab from the server could not be decoded.".into(),
+            ))
+        })
+    })
+}
+
+pub(crate) fn doc_from_state(doc_state: &[u8], whose: &str) -> Result<Doc> {
+    if doc_state.len() > MAX_DOC_STATE_BYTES {
+        return Err(Error::Other(format!(
+            "the collab{whose} is {} bytes, more than the {MAX_DOC_STATE_BYTES} bytes appf accepts.",
+            doc_state.len()
+        )));
+    }
+    let mut decoder = GuardedDecoder {
+        inner: DecoderV1::from(doc_state),
+    };
+    let update = Update::decode(&mut decoder)
+        .map_err(|e| Error::Other(format!("invalid yjs update{whose}: {e}")))?;
     let doc = Doc::new();
-    let update = Update::decode_v1(encoded_collab)
-        .map_err(|e| Error::Other(format!("invalid yjs update: {e}")))?;
     doc.transact_mut()
         .apply_update(update)
-        .map_err(|e| Error::Other(format!("failed to apply yjs update: {e}")))?;
+        .map_err(|e| Error::Other(format!("failed to apply yjs update{whose}: {e}")))?;
+    Ok(doc)
+}
+
+pub(crate) fn plain_string(out: Out) -> String {
+    match out {
+        Out::Any(Any::String(s)) => s.to_string(),
+        Out::Any(any) => any.to_string(),
+        _ => String::new(),
+    }
+}
+
+pub fn decode_document(encoded_collab: &[u8]) -> Result<Document> {
+    on_decode_thread(|| read_document(encoded_collab))
+}
+
+fn read_document(encoded_collab: &[u8]) -> Result<Document> {
+    let doc = doc_from_state(encoded_collab, "")?;
     let root = doc.get_or_insert_map("data");
     let txn = doc.transact();
     let document = match root.get(&txn, "document") {
@@ -83,7 +259,7 @@ pub fn decode_document(encoded_collab: &[u8]) -> Result<Document> {
     if let Some(Out::YMap(cm)) = meta.get(&txn, "children_map") {
         for (key, out) in cm.iter(&txn) {
             let ids = match out {
-                Out::YArray(array) => array.iter(&txn).map(|v| v.to_string(&txn)).collect(),
+                Out::YArray(array) => array.iter(&txn).map(plain_string).collect(),
                 Out::Any(Any::Array(vals)) => vals.iter().map(ToString::to_string).collect(),
                 _ => Vec::new(),
             };
@@ -99,10 +275,7 @@ pub fn decode_document(encoded_collab: &[u8]) -> Result<Document> {
                     .diff(&txn, YChange::identity)
                     .into_iter()
                     .map(|d| {
-                        let insert = match d.insert {
-                            Out::Any(Any::String(s)) => s.to_string(),
-                            other => other.to_string(&txn),
-                        };
+                        let insert = plain_string(d.insert);
                         let attributes = d
                             .attributes
                             .filter(|attrs| !attrs.is_empty())
@@ -113,7 +286,7 @@ pub fn decode_document(encoded_collab: &[u8]) -> Result<Document> {
                 Out::Any(Any::String(s)) if !s.is_empty() => vec![DeltaOp::plain(s.as_ref())],
                 Out::Any(Any::Null | Any::Undefined | Any::String(_)) => Vec::new(),
                 Out::Any(any) => vec![DeltaOp::plain(any.to_string())],
-                other => vec![DeltaOp::plain(other.to_string(&txn))],
+                _ => Vec::new(),
             };
             text_map.insert(text_id.to_string(), ops);
         }

@@ -7,7 +7,7 @@ use appf_core::collab_edit::{fetch_collab_doc, push_web_update};
 use appf_core::delta::DeltaOp;
 use appf_core::markdown::parse_rich_text;
 use appf_core::ctx::is_uuid;
-use appf_core::output::{print_json, str_field};
+use appf_core::output::{print_json, str_field, term_safe_line};
 use appf_core::{Ctx, Error, Method, Result};
 use clap::{Args, ValueEnum};
 use serde_json::{json, Map as JsonMap, Value};
@@ -1122,6 +1122,6 @@ pub async fn run(ctx: &Ctx, args: AddArgs) -> Result<()> {
         let what = if args.kind.database().is_some() { "view" } else { "page" };
         line.push_str(&format!(" (new {what} {view})"));
     }
-    println!("{line}");
+    println!("{}", term_safe_line(&line));
     Ok(())
 }

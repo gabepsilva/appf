@@ -3,7 +3,7 @@ use std::process::ExitCode;
 
 use appf_core::config::{self, Credentials};
 use appf_core::output::{print_json, print_table, str_field};
-use appf_core::{Ctx, Error, GlobalOpts, Method, Result};
+use appf_core::{AppFlowyClient, Ctx, Error, GlobalOpts, Method, Result};
 use clap::{Args, Parser, Subcommand};
 use serde_json::{json, Value};
 
@@ -16,6 +16,13 @@ struct Cli {
     workspace: Option<String>,
     #[arg(long, global = true, value_name = "URL", help = "Server address, for a self-hosted AppFlowy")]
     base_url: Option<String>,
+    #[arg(
+        long,
+        global = true,
+        help = "Accept a plain http:// server address on another machine. The password and \
+                the session tokens then cross the network unencrypted"
+    )]
+    allow_http: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -51,14 +58,17 @@ enum Command {
 
 #[derive(Debug, Args)]
 struct LoginArgs {
-    #[arg(long, help = "Email address. Asked for when left out")]
+    #[arg(
+        long,
+        help = "Email address. Asked for when left out. The password is asked for on a \
+                terminal; a script gives it on standard input (`appf login --email \
+                user@example.com < password-file`) or in APPFLOWY_PASSWORD"
+    )]
     email: Option<String>,
-    #[arg(long, help = "Password. Asked for when left out; this way it stays out of the shell history")]
-    password: Option<String>,
     #[arg(
         long,
         value_name = "FILE",
-        conflicts_with_all = ["email", "password"],
+        conflicts_with = "email",
         help = "Sign in with a token instead of a password, for accounts that use \
                 single sign-on. FILE holds either the access token, or the JSON that \
                 the web app keeps under `token` in its local storage. `-` reads it \
@@ -75,25 +85,34 @@ async fn main() -> ExitCode {
     }
     let cli = Cli::parse();
     let json_out = cli.json;
-    let ctx = Ctx::connect(GlobalOpts {
-        json: cli.json,
-        workspace: cli.workspace,
-        base_url: cli.base_url,
-    })
-    .await;
-    let result = dispatch(&ctx, cli.command).await;
-    let saved = ctx.persist().await;
-    match result.and(saved) {
+    match run(cli).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             if json_out {
                 eprintln!("{}", json!({"error": err.to_string()}));
             } else {
-                eprintln!("error: {err}");
+                eprintln!("error: {}", appf_core::output::term_safe(&err.to_string()));
             }
             ExitCode::FAILURE
         }
     }
+}
+
+async fn run(cli: Cli) -> Result<()> {
+    let ctx = Ctx::connect(GlobalOpts {
+        json: cli.json,
+        workspace: cli.workspace,
+        base_url: cli.base_url,
+        allow_http: cli.allow_http,
+    })
+    .await?;
+    let logging_out = matches!(cli.command, Command::Logout);
+    let result = dispatch(&ctx, cli.command).await;
+    if logging_out {
+        return result;
+    }
+    let saved = ctx.persist().await;
+    result.and(saved)
 }
 
 async fn dispatch(ctx: &Ctx, command: Command) -> Result<()> {
@@ -178,7 +197,7 @@ async fn cmd_login(ctx: &Ctx, args: &LoginArgs) -> Result<()> {
             Some(email) => email,
             None => prompt_line("Email: ")?,
         };
-        let password = match args.password.clone().or(client.password().await) {
+        let password = match client.password().await {
             Some(password) => password,
             None if std::io::stdin().is_terminal() => {
                 rpassword::prompt_password_stderr("Password: ")?
@@ -210,17 +229,28 @@ async fn cmd_login(ctx: &Ctx, args: &LoginArgs) -> Result<()> {
     Ok(())
 }
 
+const SESSION_NOT_ENDED: &str = "not ended (the server refused or did not answer)";
+
+async fn end_session(client: &AppFlowyClient) -> &'static str {
+    match client
+        .request_bytes_ext(Method::POST, "/gotrue/logout?scope=local", None, None, &[])
+        .await
+    {
+        Ok(_) => "ended",
+        Err(_) => SESSION_NOT_ENDED,
+    }
+}
+
 async fn cmd_logout(ctx: &Ctx) -> Result<()> {
     let mut server = "no session";
     if ctx.client.access_token().await.is_some() {
-        server = match ctx
-            .client
-            .request_bytes_ext(Method::POST, "/gotrue/logout?scope=local", None, None, &[])
-            .await
-        {
-            Ok(_) => "ended",
-            Err(_) => "not ended (the server refused or did not answer)",
-        };
+        server = end_session(&ctx.client).await;
+    } else {
+        match ctx.client_for_session_saved_at_another_server().await {
+            Ok(Some(client)) => server = end_session(&client).await,
+            Ok(None) => {}
+            Err(_) => server = SESSION_NOT_ENDED,
+        }
     }
     let removed = config::delete_credentials()?;
     if ctx.json {
