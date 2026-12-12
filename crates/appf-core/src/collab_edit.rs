@@ -764,29 +764,11 @@ pub fn set_collab_row_deleted(
     let row_order_arrays: Vec<ArrayRef>;
     {
         let txn = doc.transact();
-        let database = expect_map(
-            root.get(&txn, "database").ok_or_else(|| {
-                Error::Other(format!(
-                    "Database collab {database_id} has no data/database map."
-                ))
-            })?,
-            "root/database",
-        )?;
-        let views = expect_map(
-            database.get(&txn, "views").ok_or_else(|| {
-                Error::Other(format!(
-                    "Database collab {database_id} has no database/views map."
-                ))
-            })?,
-            "database/views",
-        )?;
-        row_order_arrays = views
-            .iter(&txn)
-            .filter_map(|(_, out)| match out {
-                Out::YMap(view) => match view.get(&txn, "row_orders") {
-                    Some(Out::YArray(array)) => Some(array),
-                    _ => None,
-                },
+        let database = database_map(&root, &txn, database_id)?;
+        row_order_arrays = view_maps(&database, &txn, database_id)?
+            .iter()
+            .filter_map(|view| match view.get(&txn, "row_orders") {
+                Some(Out::YArray(array)) => Some(array),
                 _ => None,
             })
             .collect();
@@ -799,12 +781,14 @@ pub fn set_collab_row_deleted(
             .iter(&txn)
             .enumerate()
             .filter_map(|(index, out)| {
-                let Out::Any(any) = out else {
+                let Out::Any(Any::Map(entry)) = out else {
                     return None;
                 };
-                let entry = serde_json::to_value(&any).ok()?;
-                (entry.get("id").and_then(Value::as_str) == Some(row_id))
-                    .then_some((index as u32, entry))
+                if !matches!(entry.get("id"), Some(Any::String(id)) if id.as_ref() == row_id) {
+                    return None;
+                }
+                let entry = serde_json::to_value(Any::Map(entry)).ok()?;
+                Some((index as u32, entry))
             })
             .collect();
         for (index, mut entry) in matches {
@@ -1718,5 +1702,66 @@ mod tests {
 
         let err = set_collab_row_deleted(&doc, "missing", true, "DB").unwrap_err();
         assert!(matches!(err, Error::Validation(_)), "{err:?}");
+    }
+
+    #[test]
+    fn delete_row_skips_entries_whose_id_is_not_that_text_and_leaves_them_as_they_were() {
+        let doc = Doc::new();
+        {
+            let root = doc.get_or_insert_map("data");
+            let mut txn = doc.transact_mut();
+            let database = root.insert(&mut txn, "database", empty_map());
+            let views = database.insert(&mut txn, "views", empty_map());
+            views.insert(&mut txn, "not a view", In::from("R"));
+            let no_orders = views.insert(&mut txn, "v0", empty_map());
+            no_orders.insert(&mut txn, "row_orders", In::from("R"));
+            let view = views.insert(&mut txn, "v1", empty_map());
+            view.insert(
+                &mut txn,
+                "row_orders",
+                yrs::ArrayPrelim::from([
+                    In::from("R"),
+                    any_json(json!({"id": 7, "height": 36.0})),
+                    any_json(json!({"height": 36.0, "name": "R"})),
+                    any_json(json!({"id": "R", "height": 30.0})),
+                    any_json(json!({"id": "RR", "height": 30.0})),
+                ]),
+            );
+            txn.commit();
+        }
+        assert_eq!(set_collab_row_deleted(&doc, "R", true, "DB").unwrap(), 1);
+        let root = doc.get_or_insert_map("data");
+        let txn = doc.transact();
+        let database = database_map(&root, &txn, "DB").unwrap();
+        let views = view_maps(&database, &txn, "DB").unwrap();
+        let orders: Vec<Value> = views
+            .iter()
+            .filter_map(|view| match view.get(&txn, "row_orders") {
+                Some(Out::YArray(orders)) => Some(orders),
+                _ => None,
+            })
+            .flat_map(|orders| orders.iter(&txn).map(|out| out_json(&out)).collect::<Vec<_>>())
+            .collect();
+        assert_eq!(
+            orders,
+            [
+                json!("R"),
+                json!({"id": 7, "height": 36}),
+                json!({"height": 36, "name": "R"}),
+                json!({"id": "R", "height": 30, "is_deleted": true}),
+                json!({"id": "RR", "height": 30}),
+            ]
+        );
+    }
+
+    #[test]
+    fn delete_row_names_the_map_a_database_collab_lacks() {
+        let doc = Doc::new();
+        let root = doc.get_or_insert_map("data");
+        let err = set_collab_row_deleted(&doc, "R", true, "DB").unwrap_err();
+        assert_eq!(err.to_string(), "Database collab DB has no data/database map.");
+        root.insert(&mut doc.transact_mut(), "database", empty_map());
+        let err = set_collab_row_deleted(&doc, "R", true, "DB").unwrap_err();
+        assert_eq!(err.to_string(), "Database collab DB has no database/views map.");
     }
 }
