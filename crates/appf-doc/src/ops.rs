@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::Path;
 
 use appf_core::client::path_segment;
@@ -6,10 +7,10 @@ use appf_core::collab_doc::COLLAB_TYPE_DOCUMENT;
 use appf_core::collab_edit::{
     decode_doc_state, fetch_collab_doc, push_web_update, COLLAB_TYPE_DATABASE_ROW,
 };
-use appf_core::ctx::is_uuid;
+use appf_core::ctx::{is_uuid, view_names};
 use appf_core::markdown::{parse_content_to_blocks, Block};
 use appf_core::output::str_field;
-use appf_core::render::document_to_markdown;
+use appf_core::render::{document_to_markdown_with_names, names_other_views};
 use appf_core::{Ctx, Error, Method, Result};
 use serde_json::{json, Value};
 use yrs::{Any, In, Map, MapPrelim, MapRef, Out, ReadTxn, Transact};
@@ -190,7 +191,12 @@ pub async fn get_markdown(ctx: &Ctx, path: &str) -> Result<Value> {
     let ws = ctx.workspace_id().await?;
     let (id, name) = resolve_doc(ctx, &ws, path).await?;
     let document = fetch_document(ctx, &ws, &id).await?;
-    let markdown = document_to_markdown(&document, name.as_deref());
+    let names = if names_other_views(&document) {
+        ctx.folder(&ws, 10).await.map(|tree| view_names(&tree)).unwrap_or_default()
+    } else {
+        HashMap::new()
+    };
+    let markdown = document_to_markdown_with_names(&document, name.as_deref(), &names);
     Ok(json!({"view_id": id, "name": name, "markdown": markdown}))
 }
 
