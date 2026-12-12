@@ -35,9 +35,15 @@ Markdown cannot hold everything AppFlowy can. Think of this before you use an ex
 an export followed by an import does not bring back
 
 - the kind of toggles, callouts and columns (their text stays, as plain blocks);
+- the kind of videos, files, link previews, photo galleries, sub-pages and embedded databases (they
+  become links or images);
 - mentions and inline formulas (they become links or text);
-- colours;
-- a table without a header row (its first row becomes the header).
+- colours, fonts, text sizes, alignment, and comments on text;
+- the size, alignment and link of an image, and the captions of other blocks;
+- a table without a header row (its first row becomes the header);
+- a table's header column, column widths, and bold rows and columns;
+- blocks indented under a paragraph or heading, and blocks inside a quote, callout or table cell
+  (their text stays, in another place).
 
 When a page written in this run lost something, one `note:` line on standard error says what and
 in how many pages. With `--json` the same is under `losses`: `total` has the counts by kind, and
@@ -53,9 +59,9 @@ Example:
 ```bash
 appf export General -o ./general-backup
 # warning: skipped non-document view 'Tasks' (layout 1)
-# note: Markdown cannot hold 3 callouts (in 2 of 12 pages written). The export has plain text or
-#   links in their place, and an import will not bring them back. Keep the originals in AppFlowy
-#   if you need them as they are.
+# note: Markdown cannot hold everything, so an import of this export will not bring back:
+#   3 callouts (in 2 of 12 pages written). Keep the originals in AppFlowy if you need them as
+#   they are.
 # Wrote 12 pages to ./general-backup (1 skipped, 0 failed)
 
 appf --json export General -o ./new-folder | jq '.losses'

@@ -145,7 +145,7 @@ async fn a_folder_export_counts_the_losses_of_every_file() {
     assert_eq!(json["losses"]["total"]["callout"], 2);
     assert_eq!(json["losses"]["files"], json!([{"path": plan, "counts": {"callout": 2}}]));
     let note = summary.loss_note().unwrap();
-    assert!(note.starts_with("note: Markdown cannot hold 2 "), "{note}");
+    assert!(note.contains("will not bring back: 2 "), "{note}");
     assert!(note.contains("(in 1 of 2 pages written)"), "{note}");
     assert!(!note.contains("Unchanged"), "{note}");
     assert!(!note.contains('\n'), "{note}");
@@ -164,7 +164,7 @@ async fn a_single_page_export_counts_its_losses() {
     assert_eq!(callouts(&summary), [(plan.as_str(), 1)]);
     assert_eq!(summary.to_json()["losses"]["total"]["callout"], 1);
     let note = summary.loss_note().unwrap();
-    assert!(note.contains(" of this page."), "{note}");
+    assert!(note.contains("will not bring back: 1 callout. Keep"), "{note}");
 }
 
 #[tokio::test]

@@ -22,9 +22,15 @@ use crate::progress::Progress;
 const EXPORT_LIMITS_HELP: &str = "\
 Markdown cannot hold everything AppFlowy can. An export followed by an import does not bring back:
   - the kind of toggles, callouts and columns: their text stays, as plain blocks;
+  - the kind of videos, files, link previews, photo galleries, sub-pages and embedded databases:
+    they become links or images;
   - mentions and inline formulas: they become links or text;
-  - colours;
-  - a table without a header row: its first row becomes the header.
+  - colours, fonts, text sizes, alignment, and comments on text;
+  - the size, alignment and link of an image, and the captions of other blocks;
+  - a table without a header row: its first row becomes the header;
+  - a table's header column, column widths, and bold rows and columns;
+  - blocks indented under a paragraph or heading, and blocks inside a quote, callout or table cell:
+    their text stays, in another place.
 Grids, boards, calendars and chats are skipped. Do not delete pages in AppFlowy because you have
 an export of them, unless you can do without these. The export reports what it could not hold.";
 
@@ -105,12 +111,11 @@ impl ExportSummary {
             let noun = if written == 1 { "page" } else { "pages" };
             format!(" (in {} of {written} {noun} written)", self.losses.len())
         } else {
-            " of this page".to_string()
+            String::new()
         };
         let mut note = format!(
-            "note: Markdown cannot hold {total}{place}. The export has plain text or links in \
-             their place, and an import will not bring them back. Keep the originals in AppFlowy \
-             if you need them as they are."
+            "note: Markdown cannot hold everything, so an import of this export will not bring \
+             back: {total}{place}. Keep the originals in AppFlowy if you need them as they are."
         );
         if self.unchanged > 0 {
             note.push_str(&format!(" Unchanged pages were not checked ({}).", self.unchanged));
