@@ -1,4 +1,5 @@
 use std::cell::OnceCell;
+use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use regex::Regex;
@@ -151,7 +152,26 @@ struct InlineScan<'a> {
     star_counts: OnceCell<Vec<usize>>,
 }
 
-fn star_counts(bytes: &[u8]) -> Vec<usize> {
+fn touches_text_before(text: &str, at: usize) -> bool {
+    text[..at]
+        .chars()
+        .next_back()
+        .is_some_and(|ch| !ch.is_whitespace())
+}
+
+fn touches_text_after(text: &str, at: usize) -> bool {
+    text[at..]
+        .chars()
+        .next()
+        .is_some_and(|ch| !ch.is_whitespace())
+}
+
+fn is_spaced_star(text: &str, at: usize) -> bool {
+    !touches_text_before(text, at) && !touches_text_after(text, at + 1)
+}
+
+fn star_counts(text: &str) -> Vec<usize> {
+    let bytes = text.as_bytes();
     let mut counts = vec![0; bytes.len() + 1];
     let mut total = 0;
     let mut at = 0;
@@ -162,7 +182,7 @@ fn star_counts(bytes: &[u8]) -> Vec<usize> {
             at += 2;
             continue;
         }
-        if bytes[at] == b'*' {
+        if bytes[at] == b'*' && !is_spaced_star(text, at) {
             total += 1;
         }
         counts[at + 1] = total;
@@ -171,12 +191,12 @@ fn star_counts(bytes: &[u8]) -> Vec<usize> {
     counts
 }
 
-fn unescaped_table(bytes: &[u8], marker: u8, pair: bool) -> Vec<usize> {
+fn unescaped_table(bytes: &[u8], hit: impl Fn(usize) -> bool) -> Vec<usize> {
     let mut table = vec![NO_MATCH; bytes.len() + 1];
     for at in (0..bytes.len()).rev() {
         table[at] = if bytes[at] == b'\\' && at + 1 < bytes.len() && is_escapable(bytes[at + 1]) {
             table[at + 2]
-        } else if bytes[at] == marker && (!pair || bytes.get(at + 1) == Some(&marker)) {
+        } else if hit(at) {
             at
         } else {
             table[at + 1]
@@ -213,15 +233,34 @@ impl<'a> InlineScan<'a> {
         }
     }
 
-    fn unescaped(&self, from: usize, end: usize, marker: u8, pair: bool) -> Option<usize> {
-        let cell = match (marker, pair) {
-            (b']', _) => &self.bracket,
-            (b'*', false) => &self.star,
-            (b'*', true) => &self.star_pair,
-            _ => &self.tilde_pair,
+    fn unescaped_bracket(&self, from: usize, end: usize) -> Option<usize> {
+        let bytes = self.text.as_bytes();
+        let table = self
+            .bracket
+            .get_or_init(|| unescaped_table(bytes, |at| bytes[at] == b']'));
+        before(table[from], end)
+    }
+
+    fn italic_star(&self, from: usize, end: usize) -> Option<usize> {
+        let bytes = self.text.as_bytes();
+        let table = self.star.get_or_init(|| {
+            unescaped_table(bytes, |at| {
+                bytes[at] == b'*' && !is_spaced_star(self.text, at)
+            })
+        });
+        before(table[from], end)
+    }
+
+    fn unescaped_pair(&self, from: usize, end: usize, marker: u8) -> Option<usize> {
+        let cell = if marker == b'*' {
+            &self.star_pair
+        } else {
+            &self.tilde_pair
         };
-        let table = cell.get_or_init(|| unescaped_table(self.text.as_bytes(), marker, pair));
-        before(table[from], end.saturating_sub(usize::from(pair)))
+        let bytes = self.text.as_bytes();
+        let table =
+            cell.get_or_init(|| unescaped_table(bytes, |at| bytes[at..].starts_with(&[marker; 2])));
+        before(table[from], end.saturating_sub(1))
     }
 
     fn escaped_bracket(&self, from: usize, end: usize) -> Option<usize> {
@@ -257,9 +296,7 @@ impl<'a> InlineScan<'a> {
     }
 
     fn stars_between(&self, from: usize, to: usize) -> usize {
-        let counts = self
-            .star_counts
-            .get_or_init(|| star_counts(self.text.as_bytes()));
+        let counts = self.star_counts.get_or_init(|| star_counts(self.text));
         counts[to] - counts[from]
     }
 }
@@ -279,6 +316,7 @@ fn parse_inline_range(
     let text = scan.text;
     let bytes = &text.as_bytes()[..end];
     let mut i = from;
+    let mut unclosed_runs = HashSet::new();
 
     let flush = |events: &mut Vec<RichEvent>, plain: &mut String| {
         if !plain.is_empty() {
@@ -350,10 +388,12 @@ fn parse_inline_range(
                 }
             },
             b'*' => {
-                let pair = bytes.get(i + 1) == Some(&b'*');
-                let (width, key) = if pair { (2, "bold") } else { (1, "italic") };
-                match try_container(scan, i, end, b'*', width) {
-                    Some(close) => {
+                let bold = try_pair(scan, i, end, b'*').map(|close| (close, 2, "bold"));
+                let found = bold.or_else(|| {
+                    try_italic(scan, i, end, &mut unclosed_runs).map(|close| (close, 1, "italic"))
+                });
+                match found {
+                    Some((close, width, key)) => {
                         flush(&mut events, &mut plain);
                         let mut attrs = extra.clone();
                         attrs.insert(key.to_string(), json!(true));
@@ -367,7 +407,7 @@ fn parse_inline_range(
                     }
                 }
             }
-            b'~' if bytes.get(i + 1) == Some(&b'~') => match try_container(scan, i, end, b'~', 2) {
+            b'~' if bytes.get(i + 1) == Some(&b'~') => match try_pair(scan, i, end, b'~') {
                 Some(close) => {
                     flush(&mut events, &mut plain);
                     let mut attrs = extra.clone();
@@ -441,7 +481,7 @@ fn url_end_after(scan: &InlineScan<'_>, close: usize, end: usize) -> Option<usiz
 
 fn try_link(scan: &InlineScan<'_>, start: usize, end: usize) -> Option<(usize, usize)> {
     let bytes = &scan.text.as_bytes()[..end];
-    let close = match scan.unescaped(start + 1, end, b']', false) {
+    let close = match scan.unescaped_bracket(start + 1, end) {
         Some(close) if bytes.get(close + 1) == Some(&b'(') => close,
         Some(_) => return None,
         None => scan.escaped_bracket(start + 1, end)?,
@@ -455,30 +495,27 @@ fn try_link(scan: &InlineScan<'_>, start: usize, end: usize) -> Option<(usize, u
 fn try_image(scan: &InlineScan<'_>, start: usize, end: usize) -> Option<(usize, usize)> {
     let bytes = &scan.text.as_bytes()[..end];
     debug_assert!(bytes[start] == b'!' && bytes.get(start + 1) == Some(&b'['));
-    let close = scan.unescaped(start + 2, end, b']', false)?;
+    let close = scan.unescaped_bracket(start + 2, end)?;
     if bytes.get(close + 1) != Some(&b'(') {
         return None;
     }
     Some((close, url_end_after(scan, close, end)?))
 }
 
-fn try_container(
-    scan: &InlineScan<'_>,
-    start: usize,
-    end: usize,
-    marker: u8,
-    width: usize,
-) -> Option<usize> {
+fn try_pair(scan: &InlineScan<'_>, start: usize, end: usize, marker: u8) -> Option<usize> {
     let bytes = &scan.text.as_bytes()[..end];
-    let content_start = start + width;
+    if bytes.get(start + 1) != Some(&marker) {
+        return None;
+    }
+    let content_start = start + 2;
     let first = *bytes.get(content_start)?;
-    let bold = marker == b'*' && width == 2;
+    let bold = marker == b'*';
     if first == marker && (!bold || bytes.get(content_start + 1) == Some(&marker)) {
         return None;
     }
     let escaped = first == b'\\' && bytes.get(content_start + 1).is_some_and(|b| is_escapable(*b));
     let search_from = content_start + if escaped { 2 } else { 1 };
-    let close = scan.unescaped(search_from, end, marker, width == 2)?;
+    let close = scan.unescaped_pair(search_from, end, marker)?;
     if !bold {
         return Some(close);
     }
@@ -488,6 +525,51 @@ fn try_container(
         return None;
     }
     Some(if third && stars % 2 == 1 { close + 1 } else { close })
+}
+
+fn star_run(bytes: &[u8], start: usize) -> usize {
+    bytes[start..].iter().take_while(|b| **b == b'*').count()
+}
+
+fn try_italic(
+    scan: &InlineScan<'_>,
+    start: usize,
+    end: usize,
+    unclosed_runs: &mut HashSet<(usize, bool)>,
+) -> Option<usize> {
+    let text = &scan.text[..end];
+    let bytes = text.as_bytes();
+    let content_start = start + 1;
+    let mut search_from = match &bytes[content_start..] {
+        [b'*', b'*', b'*', ..] => return None,
+        [b'*', b'*', ..] => try_pair(scan, content_start, end, b'*')? + 2,
+        [b'*', ..] => return None,
+        _ if is_spaced_star(scan.text, start) => return None,
+        _ => content_start,
+    };
+    let starts_with_bold = search_from != content_start;
+    let mut passed = Vec::new();
+    while let Some(run) = scan
+        .italic_star(search_from, end)
+        .filter(|run| !unclosed_runs.contains(&(*run, starts_with_bold)))
+    {
+        passed.push((run, starts_with_bold));
+        let after = run + star_run(bytes, run);
+        let closes = touches_text_before(text, run);
+        let opens = touches_text_after(text, after);
+        let width = after - run;
+        let lone_star_closes = width == 1 && (closes || !starts_with_bold);
+        if lone_star_closes || (closes && (!opens || width > 2)) {
+            return Some(run);
+        }
+        search_from = match try_pair(scan, run, end, b'*') {
+            Some(close) => close + 2,
+            None if width == 1 || (opens && !closes) => break,
+            None => after,
+        };
+    }
+    unclosed_runs.extend(passed);
+    None
 }
 
 fn delta_data(ops: Vec<DeltaOp>) -> Value {

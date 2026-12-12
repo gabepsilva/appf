@@ -392,7 +392,7 @@ fn normal_inline_samples_parse_exactly_as_before() {
         rich("*a **b** c*"),
         json!([
             {"insert": "a ", "attributes": {"italic": true}},
-            {"insert": "b", "attributes": {"italic": true}},
+            {"insert": "b", "attributes": {"bold": true, "italic": true}},
             {"insert": " c", "attributes": {"italic": true}}
         ])
     );
