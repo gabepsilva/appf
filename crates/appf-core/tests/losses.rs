@@ -259,6 +259,11 @@ fn lossy_samples() -> Vec<(&'static str, Vec<Node>)> {
         ("1 colour", vec![marked(json!({ "bg_color": "0xff00ff00" }))]),
         ("1 font", vec![marked(json!({ "font_family": "Roboto" }))]),
         ("1 text size", vec![marked(json!({ "font_size": 24 }))]),
+        ("1 other text style", vec![marked(json!({ "superscript": true }))]),
+        (
+            "1 text direction",
+            vec![rich("paragraph", json!({ "textDirection": "rtl" }), json!([{ "insert": "x" }]), vec![])],
+        ),
         ("1 comment on text", vec![marked(json!({ "comment-ids": ["c1"] }))]),
         ("1 block reference", vec![marked(json!({ "reference": { "id": "b1" } }))]),
         (

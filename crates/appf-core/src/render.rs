@@ -578,7 +578,47 @@ fn mention_kind(mention: &Value) -> &'static str {
     }
 }
 
+const KNOWN_ATTRIBUTES: [&str; 18] = [
+    "bold",
+    "italic",
+    "underline",
+    "strikethrough",
+    "code",
+    "href",
+    "mention",
+    "formula",
+    "reference",
+    "af_text_color",
+    "font_color",
+    "af_background_color",
+    "bg_color",
+    "font_family",
+    "font_size",
+    "comment-ids",
+    "autoComplete",
+    "transparent",
+];
+
+fn unknown_attribute(op: &DeltaOp) -> Option<&str> {
+    op.attributes
+        .as_ref()?
+        .iter()
+        .find(|(key, value)| py_truthy(value) && !KNOWN_ATTRIBUTES.contains(&key.as_str()))
+        .map(|(key, _)| key.as_str())
+}
+
 fn record_inline_losses(losses: &mut Losses, delta: &[DeltaOp]) {
+    record_inline_objects(losses, delta);
+    record_unwritten_styles(losses, delta);
+}
+
+pub fn inline_objects(delta: &[DeltaOp]) -> Losses {
+    let mut found = Losses::default();
+    record_inline_objects(&mut found, delta);
+    found
+}
+
+fn record_inline_objects(losses: &mut Losses, delta: &[DeltaOp]) {
     let mention = |op| attribute(op, "mention").filter(|mention| mention.is_object());
     for mention in runs(delta, mention) {
         losses.record(mention_kind(mention));
@@ -590,6 +630,9 @@ fn record_inline_losses(losses: &mut Losses, delta: &[DeltaOp]) {
     for _ in runs(delta, |op| attribute(op, "reference")) {
         losses.record("block reference");
     }
+}
+
+fn record_unwritten_styles(losses: &mut Losses, delta: &[DeltaOp]) {
     let colours = |op| {
         let text = colour_of(op, ["af_text_color", "font_color"]);
         let background = colour_of(op, ["af_background_color", "bg_color"]);
@@ -603,6 +646,9 @@ fn record_inline_losses(losses: &mut Losses, delta: &[DeltaOp]) {
     }
     for _ in runs(delta, |op| attribute(op, "font_size")) {
         losses.record("text size");
+    }
+    for _ in runs(delta, unknown_attribute) {
+        losses.record("other text style");
     }
 }
 
@@ -667,7 +713,7 @@ pub fn render_with_losses(
 
 pub fn names_other_views(document: &Document) -> bool {
     let is_view_block = |ty: &str| {
-        matches!(ty, "sub_page" | "linked_page") || database_label(ty).is_some()
+        matches!(ty, "sub_page" | "linked_page") || is_database_block(ty)
     };
     let mentions_a_page = |op: &DeltaOp| {
         op.attributes
@@ -729,6 +775,10 @@ fn marked(marker: &str, text: &str) -> String {
     }
 }
 
+pub fn is_database_block(ty: &str) -> bool {
+    database_label(ty).is_some()
+}
+
 fn database_label(ty: &str) -> Option<&'static str> {
     Some(match ty {
         "grid" => "Grid database",
@@ -766,7 +816,7 @@ fn lost_kind(ty: &str) -> Option<&'static str> {
         "outline" => "table of contents",
         "sub_page" => "sub-page link",
         "linked_page" => "page link",
-        _ if database_label(ty).is_some() => "embedded database",
+        _ if is_database_block(ty) => "embedded database",
         _ => "unsupported block",
     })
 }
@@ -822,23 +872,28 @@ fn has_block_colour(data: &Value) -> bool {
         )
 }
 
-fn aligned_away_from(default: &str, value: &Value) -> bool {
+fn set_away_from(default: &str, value: &Value) -> bool {
     value
         .as_str()
-        .is_some_and(|align| !align.is_empty() && !align.eq_ignore_ascii_case(default))
+        .is_some_and(|chosen| !chosen.is_empty() && !chosen.eq_ignore_ascii_case(default))
 }
 
 fn has_text_alignment(ty: &str, data: &Value) -> bool {
     match ty {
         "simple_table" => any_entry(data, &["row_aligns", "column_aligns"], |align| {
-            aligned_away_from("left", align)
+            set_away_from("left", align)
         }),
         "paragraph" | "heading" | "bulleted_list" | "numbered_list" | "todo_list"
         | "toggle_list" | "quote" | "callout" => data
             .get("align")
-            .is_some_and(|align| aligned_away_from("left", align)),
+            .is_some_and(|align| set_away_from("left", align)),
         _ => false,
     }
+}
+
+fn has_text_direction(data: &Value) -> bool {
+    data.get("textDirection")
+        .is_some_and(|direction| set_away_from("ltr", direction))
 }
 
 fn has_text(data: &Value, key: &str) -> bool {
@@ -882,7 +937,7 @@ fn image_losses(data: &Value) -> Vec<&'static str> {
     if sized("width") || sized("height") {
         lost.push("image size");
     }
-    if data.get("align").is_some_and(|align| aligned_away_from("center", align)) {
+    if data.get("align").is_some_and(|align| set_away_from("center", align)) {
         lost.push("image alignment");
     }
     if has_text(data, "link") {
@@ -1032,6 +1087,9 @@ impl<'a> Renderer<'a> {
         }
         if has_text_alignment(ty, data) {
             self.losses.record("text alignment");
+        }
+        if has_text_direction(data) {
+            self.losses.record("text direction");
         }
         if drops_caption(ty) && has_text(data, "caption") {
             self.losses.record("caption");
