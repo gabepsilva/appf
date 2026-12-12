@@ -46,3 +46,6 @@ A file id can start with `-` and needs no `--`. Put a space after `-o` and `-w`:
 `appf file rm <PATH> <FILE_ID> --yes` deletes the stored file for good, and every block
 that shows it breaks. The same file uploaded twice to a page is stored once, so two blocks can share
 it. Removing the block (`doc rm-block`) leaves the file in storage.
+
+Deleting a page (`page delete`) can leave its files in storage too. When they must go, list them with
+`appf file ls` and remove them before you delete the page.
