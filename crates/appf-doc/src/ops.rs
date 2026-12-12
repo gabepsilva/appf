@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use yrs::{Any, In, Map, MapPrelim, MapRef, Out, ReadTxn, Transact};
 
 use crate::edit;
+use crate::slash::BlankState;
 
 pub const MULTIPART_THRESHOLD: usize = 5 * 1024 * 1024;
 
@@ -296,9 +297,52 @@ pub async fn append(ctx: &Ctx, path: &str, content: &str) -> Result<Value> {
     let blocks = parse_markdown(content)?;
     let ws = ctx.workspace_id().await?;
     let (id, _) = resolve_doc_for_write(ctx, &ws, path).await?;
+    let first_read = lone_blank_paragraph(ctx, &ws, &id).await;
     let count = append_blocks(ctx, &ws, &id, blocks).await?;
     mark_row_body_filled(ctx, &ws, path).await?;
-    Ok(json!({"view_id": id, "block_count": count}))
+    let mut out = json!({"view_id": id, "block_count": count});
+    if count == 0 {
+        return Ok(out);
+    }
+    let (key, value) = match first_read {
+        Ok(None) => return Ok(out),
+        Ok(Some(blank)) => match remove_blank_above_content(ctx, &ws, &id, &blank).await {
+            Ok(true) => ("replaced_empty_paragraph", blank),
+            Ok(false) => return Ok(out),
+            Err(e) => ("note", format!(
+                "The text was added, but the empty first paragraph (block {blank}) may still be above it. `appf doc rm-block` removes it. ({e})"
+            )),
+        },
+        Err(e) => ("note", format!(
+            "The text was added, but the document could not be read first. If it held only an empty paragraph, that one is still above the text. ({e})"
+        )),
+    };
+    if let Some(map) = out.as_object_mut() {
+        map.insert(key.into(), json!(value));
+    }
+    Ok(out)
+}
+
+async fn lone_blank_paragraph(ctx: &Ctx, ws: &str, id: &str) -> Result<Option<String>> {
+    let doc = fetch_collab_doc(&ctx.client, ws, id, COLLAB_TYPE_DOCUMENT).await?;
+    crate::slash::blank_start(&doc)
+}
+
+async fn remove_blank_above_content(ctx: &Ctx, ws: &str, id: &str, blank: &str) -> Result<bool> {
+    let doc = fetch_collab_doc(&ctx.client, ws, id, COLLAB_TYPE_DOCUMENT).await?;
+    match crate::slash::blank_state(&doc, blank)? {
+        BlankState::NoLongerBlankOnTop => return Ok(false),
+        BlankState::Alone => {
+            return Err(Error::Other(
+                "The server does not show the added blocks in the document yet.".into(),
+            ))
+        }
+        BlankState::AboveOtherBlocks => {}
+    }
+    let before = doc.transact().state_vector();
+    edit::remove_blocks(&doc, &[blank.to_string()])?;
+    push_web_update(&ctx.client, ws, id, COLLAB_TYPE_DOCUMENT, &doc, &before).await?;
+    Ok(true)
 }
 
 pub async fn save(ctx: &Ctx, parent: &str, title: &str, content: &str) -> Result<Value> {

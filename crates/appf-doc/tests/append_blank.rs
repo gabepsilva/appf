@@ -1,0 +1,340 @@
+use std::sync::{Arc, Mutex};
+
+use appf_core::collab::{decode_document, Document};
+use appf_core::delta::DeltaOp;
+use appf_core::{AppFlowyClient, Ctx};
+use appf_doc::edit::dangling_ids;
+use appf_doc::ops;
+use appf_doc::slash::{self, BlankState};
+use httpmock::prelude::*;
+use httpmock::{HttpMockRequest, HttpMockResponse};
+use serde_json::{json, Value};
+use yrs::types::text::TextPrelim;
+use yrs::updates::decoder::Decode;
+use yrs::{ArrayPrelim, Doc, In, Map, MapPrelim, ReadTxn, StateVector, Transact, Update};
+
+const WS: &str = "11111111-1111-1111-1111-111111111111";
+const DOC: &str = "22222222-2222-2222-2222-222222222222";
+const ROW: &str = "a0000009-0000-4000-8000-000000000009";
+const ROW_DOC: &str = "4ea24bab-0bdd-5d29-a40a-9232816861de";
+
+type Paragraph = (&'static str, &'static str);
+
+const BLANK: Paragraph = ("first", "");
+const ADDED: Paragraph = ("added", "New text");
+
+fn empty_map() -> MapPrelim {
+    MapPrelim::from_iter(Vec::<(&str, In)>::new())
+}
+
+fn page_of(paragraphs: &[Paragraph]) -> Doc {
+    let doc = Doc::new();
+    let root = doc.get_or_insert_map("data");
+    let mut txn = doc.transact_mut();
+    let document = root.insert(&mut txn, "document", empty_map());
+    document.insert(&mut txn, "page_id", "page");
+    let blocks = document.insert(&mut txn, "blocks", empty_map());
+    let meta = document.insert(&mut txn, "meta", empty_map());
+    let children = meta.insert(&mut txn, "children_map", empty_map());
+    let texts = meta.insert(&mut txn, "text_map", empty_map());
+    let block = |id: &str, ty: &str, parent: &str| {
+        MapPrelim::from_iter(vec![
+            ("id", In::from(id)),
+            ("ty", In::from(ty)),
+            ("parent", In::from(parent)),
+            ("children", In::from(id)),
+            ("data", In::from("{}")),
+            ("external_id", In::from(id)),
+            ("external_type", In::from("text")),
+        ])
+    };
+    blocks.insert(&mut txn, "page", block("page", "page", ""));
+    for (id, text) in paragraphs {
+        blocks.insert(&mut txn, *id, block(id, "paragraph", "page"));
+        texts.insert(&mut txn, *id, TextPrelim::new(*text));
+        children.insert(&mut txn, *id, ArrayPrelim::from(Vec::<In>::new()));
+    }
+    let ids: Vec<In> = paragraphs.iter().map(|(id, _)| In::from(*id)).collect();
+    children.insert(&mut txn, "page", ArrayPrelim::from(ids));
+    drop(txn);
+    doc
+}
+
+fn full_state(doc: &Doc) -> Vec<u8> {
+    doc.transact().encode_state_as_update_v1(&StateVector::default())
+}
+
+fn ok(data: Value) -> Value {
+    json!({"code": 0, "message": "ok", "data": data})
+}
+
+fn answer(status: u16, body: &Value) -> HttpMockResponse {
+    HttpMockResponse::builder()
+        .status(status)
+        .header("content-type", "application/json")
+        .body(body.to_string())
+        .build()
+}
+
+fn shows(paragraphs: &[Paragraph]) -> Value {
+    ok(json!({"doc_state": full_state(&page_of(paragraphs)), "state_vector": []}))
+}
+
+fn refused() -> (u16, Value) {
+    (403, json!({"code": 1012, "message": "not allowed"}))
+}
+
+#[derive(Clone)]
+struct Answers {
+    read_before_append: (u16, Value),
+    read_after_append: (u16, Value),
+    append: (u16, Value),
+    push: (u16, Value),
+}
+
+fn page_changes(before: &[Paragraph], after: &[Paragraph]) -> Answers {
+    Answers {
+        read_before_append: (200, shows(before)),
+        read_after_append: (200, shows(after)),
+        append: (200, ok(Value::Null)),
+        push: (200, ok(Value::Null)),
+    }
+}
+
+type Calls = Arc<Mutex<Vec<(&'static str, Value)>>>;
+
+fn names(calls: &Calls) -> Vec<&'static str> {
+    calls.lock().unwrap().iter().map(|(name, _)| *name).collect()
+}
+
+async fn serve(server: &MockServer, doc_id: &str, answers: Answers) -> Calls {
+    let calls: Calls = Arc::default();
+    let record = |name: &'static str| {
+        let calls = calls.clone();
+        move |req: &HttpMockRequest| {
+            let body = serde_json::from_slice(req.body().as_ref()).unwrap_or(Value::Null);
+            calls.lock().unwrap().push((name, body));
+        }
+    };
+    let (seen, note_read) = (calls.clone(), record("read"));
+    let (first, later) = (answers.read_before_append, answers.read_after_append);
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/v1/{WS}/collab/{doc_id}"))
+                .query_param("collab_type", "0");
+            then.respond_with(move |req| {
+                note_read(req);
+                let (status, body) = if names(&seen).contains(&"append") { &later } else { &first };
+                answer(*status, body)
+            });
+        })
+        .await;
+    let (note_append, append) = (record("append"), answers.append);
+    server
+        .mock_async(|when, then| {
+            when.method(POST)
+                .path(format!("/api/workspace/{WS}/page-view/{doc_id}/append-block"));
+            then.respond_with(move |req| {
+                note_append(req);
+                answer(append.0, &append.1)
+            });
+        })
+        .await;
+    let (note_push, push) = (record("push"), answers.push);
+    server
+        .mock_async(|when, then| {
+            when.method(POST)
+                .path(format!("/api/workspace/v1/{WS}/collab/{doc_id}/web-update"));
+            then.respond_with(move |req| {
+                note_push(req);
+                answer(push.0, &push.1)
+            });
+        })
+        .await;
+    calls
+}
+
+async fn ctx_for(server: &MockServer) -> Ctx {
+    let client = AppFlowyClient::new(None, None, server.base_url());
+    client.set_access_token(Some("t".into())).await;
+    Ctx::for_test(client, true, Some(WS.into()))
+}
+
+fn bytes_in(data: &Value) -> Vec<u8> {
+    serde_json::from_value(data["doc_state"].clone()).expect("doc_state bytes")
+}
+
+fn after_push(answers: &Answers, calls: &Calls) -> Document {
+    let calls = calls.lock().unwrap();
+    let pushes: Vec<&Value> =
+        calls.iter().filter(|(name, _)| *name == "push").map(|(_, body)| body).collect();
+    assert_eq!(pushes.len(), 1, "one web-update");
+    assert_eq!(pushes[0]["collab_type"], 0);
+    let after = Doc::new();
+    let mut txn = after.transact_mut();
+    for update in [bytes_in(&answers.read_after_append.1["data"]), bytes_in(pushes[0])] {
+        txn.apply_update(Update::decode_v1(&update).unwrap()).unwrap();
+    }
+    drop(txn);
+    decode_document(&full_state(&after)).expect("decode")
+}
+
+fn assert_blank_is_gone(document: &Document) {
+    assert_eq!(document.children_map["page"], vec!["added".to_string()]);
+    assert!(!document.blocks.contains_key("first"));
+    assert!(!document.children_map.contains_key("first"));
+    assert!(!document.text_map.contains_key("first"));
+    assert_eq!(document.text_map["added"], vec![DeltaOp::plain("New text")]);
+    assert!(dangling_ids(document).is_empty());
+}
+
+#[test]
+fn a_blank_counts_as_above_content_only_while_it_is_empty_first_and_followed() {
+    let state = |paragraphs: &[Paragraph]| slash::blank_state(&page_of(paragraphs), "first").unwrap();
+    assert_eq!(state(&[BLANK, ADDED]), BlankState::AboveOtherBlocks);
+    assert_eq!(state(&[BLANK]), BlankState::Alone);
+    assert_eq!(state(&[("first", "typed"), ADDED]), BlankState::NoLongerBlankOnTop);
+    assert_eq!(state(&[ADDED, BLANK]), BlankState::NoLongerBlankOnTop);
+    assert_eq!(state(&[("other", ""), ADDED]), BlankState::NoLongerBlankOnTop);
+    assert_eq!(state(&[]), BlankState::NoLongerBlankOnTop);
+}
+
+#[tokio::test]
+async fn append_on_a_blank_page_takes_the_place_of_the_empty_paragraph() {
+    let server = MockServer::start_async().await;
+    let answers = page_changes(&[BLANK], &[BLANK, ADDED]);
+    let calls = serve(&server, DOC, answers.clone()).await;
+    let ctx = ctx_for(&server).await;
+    let out = ops::append(&ctx, DOC, "New text").await.expect("append");
+    assert_eq!(
+        out,
+        json!({"view_id": DOC, "block_count": 1, "replaced_empty_paragraph": "first"})
+    );
+    assert_eq!(names(&calls), ["read", "append", "read", "push"]);
+    assert_blank_is_gone(&after_push(&answers, &calls));
+}
+
+#[tokio::test]
+async fn several_blocks_are_all_appended_before_the_one_removal() {
+    let server = MockServer::start_async().await;
+    let calls = serve(&server, DOC, page_changes(&[BLANK], &[BLANK, ADDED])).await;
+    let ctx = ctx_for(&server).await;
+    let out = ops::append(&ctx, DOC, "# Title\n\nNew text\n").await.expect("append");
+    assert_eq!(out["block_count"], 2);
+    assert_eq!(names(&calls), ["read", "append", "append", "read", "push"]);
+}
+
+#[tokio::test]
+async fn append_to_a_page_with_content_reads_once_and_pushes_nothing() {
+    for before in [vec![("first", "Keep me")], vec![BLANK, ("second", "")], vec![]] {
+        let server = MockServer::start_async().await;
+        let calls = serve(&server, DOC, page_changes(&before, &[BLANK, ADDED])).await;
+        let ctx = ctx_for(&server).await;
+        let out = ops::append(&ctx, DOC, "New text").await.expect("append");
+        assert_eq!(out, json!({"view_id": DOC, "block_count": 1}), "{before:?}");
+        assert_eq!(names(&calls), ["read", "append"], "{before:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_paragraph_that_was_filled_moved_or_removed_meanwhile_is_left_alone() {
+    for after in [vec![("first", "typed"), ADDED], vec![ADDED, BLANK], vec![ADDED]] {
+        let server = MockServer::start_async().await;
+        let calls = serve(&server, DOC, page_changes(&[BLANK], &after)).await;
+        let ctx = ctx_for(&server).await;
+        let out = ops::append(&ctx, DOC, "New text").await.expect("append");
+        assert_eq!(out, json!({"view_id": DOC, "block_count": 1}), "{after:?}");
+        assert_eq!(names(&calls), ["read", "append", "read"], "{after:?}");
+    }
+}
+
+#[tokio::test]
+async fn append_succeeds_once_with_a_note_when_the_clean_up_fails() {
+    let good = page_changes(&[BLANK], &[BLANK, ADDED]);
+    let cases = [
+        (Answers { push: refused(), ..good.clone() }, vec!["read", "append", "read", "push"]),
+        (Answers { read_after_append: refused(), ..good }, vec!["read", "append", "read"]),
+        (page_changes(&[BLANK], &[BLANK]), vec!["read", "append", "read"]),
+    ];
+    for (answers, expected) in cases {
+        let server = MockServer::start_async().await;
+        let calls = serve(&server, DOC, answers).await;
+        let ctx = ctx_for(&server).await;
+        let out = ops::append(&ctx, DOC, "New text").await.expect("append");
+        assert_eq!(out["block_count"], 1);
+        assert_eq!(out.get("replaced_empty_paragraph"), None);
+        let note = out["note"].as_str().expect("a note");
+        assert!(note.contains("The text was added") && note.contains("first"), "{note}");
+        assert_eq!(names(&calls), expected);
+    }
+}
+
+#[tokio::test]
+async fn append_still_works_when_the_document_cannot_be_read_first() {
+    let unreadable = (200, ok(json!({"doc_state": [255, 255, 255], "state_vector": []})));
+    for first_read in [refused(), unreadable] {
+        let server = MockServer::start_async().await;
+        let answers = Answers {
+            read_before_append: first_read,
+            ..page_changes(&[BLANK], &[BLANK, ADDED])
+        };
+        let calls = serve(&server, DOC, answers).await;
+        let ctx = ctx_for(&server).await;
+        let out = ops::append(&ctx, DOC, "New text").await.expect("append");
+        assert_eq!(out["block_count"], 1);
+        assert_eq!(out.get("replaced_empty_paragraph"), None);
+        assert!(out["note"].as_str().expect("a note").contains("could not be read first"));
+        assert_eq!(names(&calls), ["read", "append"]);
+    }
+}
+
+#[tokio::test]
+async fn a_failed_append_is_an_error_and_keeps_the_empty_paragraph() {
+    let server = MockServer::start_async().await;
+    let answers = Answers { append: refused(), ..page_changes(&[BLANK], &[BLANK, ADDED]) };
+    let calls = serve(&server, DOC, answers).await;
+    let ctx = ctx_for(&server).await;
+    let error = ops::append(&ctx, DOC, "New text").await.expect_err("the append fails");
+    assert!(error.to_string().contains("Append stopped after 0 of 1 block(s)"), "{error}");
+    assert_eq!(names(&calls), ["read", "append"]);
+}
+
+#[tokio::test]
+async fn append_to_a_new_row_body_takes_the_place_of_its_empty_paragraph() {
+    let server = MockServer::start_async().await;
+    let answers = page_changes(&[BLANK], &[BLANK, ADDED]);
+    let calls = serve(&server, ROW_DOC, answers.clone()).await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/collab/{ROW_DOC}/collab-exists"));
+            then.status(200).json_body(ok(json!({"exists": true})));
+        })
+        .await;
+    let row = Doc::new();
+    row.get_or_insert_map("data").insert(&mut row.transact_mut(), "data", empty_map());
+    let row_state = full_state(&row);
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/v1/{WS}/collab/{ROW}"))
+                .query_param("collab_type", "4");
+            then.status(200).json_body(ok(json!({"doc_state": row_state, "state_vector": []})));
+        })
+        .await;
+    let marked = server
+        .mock_async(|when, then| {
+            when.method(POST)
+                .path(format!("/api/workspace/v1/{WS}/collab/{ROW}/web-update"));
+            then.status(200).json_body(ok(Value::Null));
+        })
+        .await;
+    let ctx = ctx_for(&server).await;
+    let out = ops::append(&ctx, &format!("row:{ROW}"), "New text").await.expect("append");
+    assert_eq!(out["view_id"], ROW_DOC);
+    assert_eq!(out["replaced_empty_paragraph"], "first");
+    assert_eq!(names(&calls), ["read", "append", "read", "push"]);
+    assert_blank_is_gone(&after_push(&answers, &calls));
+    marked.assert_async().await;
+}

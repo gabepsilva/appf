@@ -42,6 +42,14 @@ Add Markdown at the end of a document. The text comes from `--file`,
 
     echo "- one more point" | appf doc append "General/Notes/Meeting"
 
+- When the document holds only an empty paragraph (a new page, a new row body), the text takes its
+  place. `--json` then also prints `replaced_empty_paragraph`, the id of the removed block. The
+  paragraph is removed after the text is in, and only if it is still empty and still first.
+- When the document cannot be read, or the paragraph cannot be removed, the text is added all the
+  same and the command succeeds. A note on standard error says that the empty paragraph may still be
+  there; `--json` also has it as `note`. Do not run the command again: that adds the text twice.
+  Use `doc rm-block` for the paragraph.
+
 ## save
 
 Make a new page under PARENT_PATH with Markdown as its content, and print the
@@ -185,8 +193,8 @@ create a page first; they do not work on a row body (`row:<ROW_ID>`).
 - **Columns.** The default is 2 columns, or one column per `--text`. A `--text` can hold several
   Markdown blocks (a heading, a list, ...). More `--text` than columns is refused.
 - **Empty first paragraph.** A new page, and a new row body, holds one empty paragraph. When that
-  is all the page holds, `doc add`, `doc image` and `doc video` put the new block in its place, as
-  the apps' "/" menu does. `--json` then also prints `replaced_empty_paragraph`.
+  is all the page holds, `doc add`, `doc append`, `doc image` and `doc video` put the new content in
+  its place, as the apps' "/" menu does. `--json` then also prints `replaced_empty_paragraph`.
 
     appf doc add "General/Notes/Meeting" heading2 "Decisions"
     appf doc add "General/Notes/Meeting" todo "Send the **minutes**" --index 0

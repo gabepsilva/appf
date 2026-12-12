@@ -741,35 +741,63 @@ pub fn blank_start(doc: &Doc) -> Result<Option<String>> {
     let Some(Out::Any(Any::String(id))) = p.root.get(&txn, 0) else {
         return Ok(None);
     };
-    let Some(Out::YMap(block)) = p.blocks.get(&txn, &id) else {
-        return Ok(None);
-    };
-    if map_str(&block, &txn, "ty").as_deref() != Some("paragraph") {
-        return Ok(None);
+    Ok(is_empty_paragraph(&p, &txn, &id).then(|| id.to_string()))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlankState {
+    Alone,
+    AboveOtherBlocks,
+    NoLongerBlankOnTop,
+}
+
+pub fn blank_state(doc: &Doc, blank: &str) -> Result<BlankState> {
+    let p = parts(doc)?;
+    let txn = doc.transact();
+    let on_top = p.root.get(&txn, 0).and_then(edit::block_id).as_deref() == Some(blank);
+    if !on_top || !is_empty_paragraph(&p, &txn, blank) {
+        return Ok(BlankState::NoLongerBlankOnTop);
     }
-    let data = map_str(&block, &txn, "data").unwrap_or_default();
+    let holds_other_blocks = p.root.iter(&txn).filter_map(edit::block_id).any(|id| {
+        id != blank && matches!(p.blocks.get(&txn, &id), Some(Out::YMap(_)))
+    });
+    Ok(if holds_other_blocks {
+        BlankState::AboveOtherBlocks
+    } else {
+        BlankState::Alone
+    })
+}
+
+fn is_empty_paragraph(p: &Parts, txn: &impl ReadTxn, id: &str) -> bool {
+    let Some(Out::YMap(block)) = p.blocks.get(txn, id) else {
+        return false;
+    };
+    if map_str(&block, txn, "ty").as_deref() != Some("paragraph") {
+        return false;
+    }
+    let data = map_str(&block, txn, "data").unwrap_or_default();
     let holds_delta = match serde_json::from_str::<Value>(&data) {
         Ok(Value::Object(map)) => map
             .get("delta")
             .is_some_and(|delta| delta.as_array().is_none_or(|ops| !ops.is_empty())),
         Ok(_) | Err(_) => !data.is_empty(),
     };
-    let child_list = map_str(&block, &txn, "children").and_then(|key| p.children_map.get(&txn, &key));
+    let child_list = map_str(&block, txn, "children").and_then(|key| p.children_map.get(txn, &key));
     let holds_children = match child_list {
-        Some(Out::YArray(kids)) => kids.len(&txn) > 0,
+        Some(Out::YArray(kids)) => kids.len(txn) > 0,
         Some(_) => true,
         None => false,
     };
-    let text = match (&p.text_map, map_str(&block, &txn, "external_id")) {
-        (Some(texts), Some(key)) => texts.get(&txn, &key),
+    let text = match (&p.text_map, map_str(&block, txn, "external_id")) {
+        (Some(texts), Some(key)) => texts.get(txn, &key),
         _ => None,
     };
     let holds_text = match text {
-        Some(Out::YText(text)) => text.len(&txn) > 0,
+        Some(Out::YText(text)) => text.len(txn) > 0,
         Some(_) => true,
         None => false,
     };
-    Ok((!holds_delta && !holds_children && !holds_text).then(|| id.to_string()))
+    !holds_delta && !holds_children && !holds_text
 }
 
 pub fn drop_blank_start(doc: &Doc, blank: Option<&str>, at: u32) -> Result<u32> {

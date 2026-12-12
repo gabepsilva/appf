@@ -215,11 +215,19 @@ async fn run_doc(ctx: &Ctx, cmd: DocCmd) -> Result<()> {
             if ctx.json {
                 print_json(&out);
             } else {
+                let replaced = if out.get("replaced_empty_paragraph").is_some() {
+                    " (in place of the page's empty first paragraph)"
+                } else {
+                    ""
+                };
                 println!(
-                    "Added {} block(s) to {}",
+                    "Added {} block(s) to {}{replaced}",
                     out.get("block_count").unwrap_or(&Value::Null),
                     term_safe_line(out.get("view_id").and_then(Value::as_str).unwrap_or(""))
                 );
+            }
+            if let Some(note) = out.get("note").and_then(Value::as_str) {
+                eprintln!("note: {}", term_safe_line(note));
             }
         }
         DocCmd::Video { path, media, name } => {
