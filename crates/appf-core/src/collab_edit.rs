@@ -73,6 +73,7 @@ pub async fn fetch_collab_doc(
         .request(Method::GET, &path, Some(&params), None)
         .await?;
     let bytes = decode_doc_state(&data)?;
+    drop(data);
     let whose = format!(" for collab {object_id}");
     on_decode_thread(|| doc_from_state(&bytes, &whose))
 }
