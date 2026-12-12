@@ -368,13 +368,13 @@ async fn cmd_workspaces(ctx: &Ctx) -> Result<()> {
 
 async fn cmd_health(ctx: &Ctx) -> Result<()> {
     let base_url = ctx.client.base_url().await;
-    let api = ctx
-        .client
-        .request_bytes_ext(Method::GET, "/api/health", None, None, &[])
-        .await
-        .map(|r| r.status == 200);
-    let auth = ctx.get("/gotrue/health", &[]).await;
-    let info = ctx.get("/api/server-info", &[]).await.ok();
+    let (api, auth, info) = tokio::join!(
+        ctx.client.request_bytes_ext(Method::GET, "/api/health", None, None, &[]),
+        ctx.get("/gotrue/health", &[]),
+        ctx.get("/api/server-info", &[]),
+    );
+    let api = api.map(|r| r.status == 200);
+    let info = info.ok();
     let version = info
         .as_ref()
         .map(|i| str_field(i, "version", "").to_string())
@@ -408,6 +408,38 @@ async fn cmd_health(ctx: &Ctx) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn health_is_ok_when_the_api_and_the_sign_in_service_answer_and_fails_when_one_does_not() {
+        use httpmock::prelude::*;
+
+        let server = MockServer::start_async().await;
+        let api = server
+            .mock_async(|when, then| {
+                when.method(GET).path("/api/health");
+                then.status(200).body("ok");
+            })
+            .await;
+        server
+            .mock_async(|when, then| {
+                when.method(GET).path("/gotrue/health");
+                then.status(200).json_body(json!({"name": "GoTrue"}));
+            })
+            .await;
+        server
+            .mock_async(|when, then| {
+                when.method(GET).path("/api/server-info");
+                then.status(200).json_body(json!({"code": 0, "data": {"version": "1.2.3"}}));
+            })
+            .await;
+        let client = appf_core::AppFlowyClient::new(None, None, server.base_url());
+        client.set_access_token(Some("t".into())).await;
+        let ctx = Ctx::for_test(client, true, None);
+        cmd_health(&ctx).await.unwrap();
+        api.delete_async().await;
+        let err = cmd_health(&ctx).await.unwrap_err();
+        assert!(err.to_string().contains("is not healthy"), "{err}");
+    }
 
     #[test]
     fn token_input_bare_jwt() {
