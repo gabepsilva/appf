@@ -2,6 +2,7 @@
 
 pub mod edit;
 pub mod ops;
+pub mod slash;
 
 use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
@@ -76,6 +77,8 @@ pub enum DocCmd {
         #[arg(required = true)]
         block_ids: Vec<String>,
     },
+    /// Add one block of the kind a "/" menu item of the AppFlowy apps makes.
+    Add(slash::AddArgs),
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -245,6 +248,7 @@ async fn run_doc(ctx: &Ctx, cmd: DocCmd) -> Result<()> {
                 println!("Removed {n} block(s), counting the ones inside them.");
             }
         }
+        DocCmd::Add(args) => slash::run(ctx, args).await?,
     }
     Ok(())
 }

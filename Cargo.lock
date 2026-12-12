@@ -118,6 +118,7 @@ dependencies = [
  "appf-core",
  "clap",
  "httpmock",
+ "libc",
  "mime_guess",
  "serde",
  "serde_json",

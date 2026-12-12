@@ -84,6 +84,7 @@ A command that fails exits with a code other than 0 and prints `error: ...` on s
 | `trash list`, `space list` | Read only. | [folder](crates/appf-folder/COMMANDS.md) |
 | `doc get/blocks/append/rm-block` | Read and change a document. | [doc](crates/appf-doc/COMMANDS.md) |
 | `doc video`, `doc image` | Add a video or image block, from a link or an uploaded file. | [doc](crates/appf-doc/COMMANDS.md) |
+| `doc add <KIND>` | Add a block of the kind a "/" menu item of the apps makes (36 kinds). | [doc](crates/appf-doc/COMMANDS.md), [kinds](crates/appf-doc/SLASH.md) |
 | `save` | Make a new page from Markdown. | [doc](crates/appf-doc/COMMANDS.md) |
 | `db list/fields/rows` | Read databases. | [db](crates/appf-db/COMMANDS.md) |
 | `db row get/add/upsert/set/rm`, `db field add` | Change rows and fields. | [db](crates/appf-db/COMMANDS.md) |

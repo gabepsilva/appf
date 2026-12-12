@@ -15,6 +15,9 @@ yrs.workspace = true
 uuid.workspace = true
 mime_guess.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
 [dev-dependencies]
 httpmock.workspace = true
 tempfile.workspace = true
