@@ -46,9 +46,9 @@ blocks.
 Name a new database or view with TEXT or with `--name "Bugs"`, not both.
 
 `--json` gives the new page as `created_view_id` and the database as `database_id`. For a new
-database, `created_view_id` is the view inside it, always called `Grid`, `Board` or `Calendar`. Use
-it for `db` commands. To rename or trash the database, take the id of the page with your name from
-`appf ls <PATH>`.
+database, `created_view_id` is the view inside it, always called `Grid`, `Board` or `Calendar`. To
+rename or trash the database, take the id of the page with your name from `appf ls <PATH>`. The `db`
+commands take both.
 
 The first three rows of the table do not work on a row body (`row:<ROW_ID>`).
 

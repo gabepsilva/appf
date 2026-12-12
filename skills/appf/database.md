@@ -1,8 +1,7 @@
 # Databases
 
-`<DB>` is the PATH of a grid, board or calendar, a view id from `appf db list`, or a database id.
-When `appf ls` or `appf tree` gives an id for a new database and `db` answers `permission target was
-not found`, use the PATH: that id is the page around the database.
+`<DB>` is the PATH or view id of a grid, board or calendar, or a database id. `appf db list` shows
+them all.
 
 ## Look first
 
@@ -63,7 +62,8 @@ deleted row brings that row back with its old body and its old values in the cel
   `db row set` command from the message. A second `add` makes a second row.
 - **Change a checklist:**
   `db row set ... --cell 'Steps={"check":["first task"],"add":["third task"]}'`, also `uncheck` and
-  `remove`. Only `db row set` does this. A plain list replaces every task and clears the ticks.
+  `remove`. `db row upsert` takes this too, for a row that exists. A plain list replaces every task
+  and clears the ticks.
 - **Empty a cell:** `--cell 'Due='`. A checkbox becomes `false`.
 
 An unknown select option is refused and nothing is written. Use one of the names in the error. Add
