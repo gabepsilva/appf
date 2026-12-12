@@ -13,7 +13,11 @@ Writes pages as Markdown files.
   becomes a folder, and its own text goes into `README.md` inside it.
 - A page without children: one `.md` file. If DEST is a folder, the file goes inside it.
   `.md` is added to DEST when it has no `.md` or `.markdown` ending. An existing file is never
-  overwritten: a ` (2)` name is used instead.
+  overwritten: a ` (2)` name is used instead. The file is always a new file: appf does not write
+  through a symbolic link that waits at that name, and it stops with an error instead.
+- In a folder export, a page file or `.appflowy-export-manifest.json` that is a symbolic link is
+  replaced by a plain file. The file the link pointed to is left as it was. A linked folder inside
+  DEST is still followed, so export into a folder that only you can write to.
 
 Inline formatting (bold, italic, code, links), tables, nested lists, to-dos and math come through.
 Grids, boards, calendars and chats are skipped and reported. A page that cannot be fetched is
@@ -51,6 +55,18 @@ Only images inside the folder you import are uploaded (for one file: the folder 
 image link that leads outside it, by an absolute path, by `..` or through a symbolic link, is a
 warning and nothing is uploaded. Symbolic links to Markdown files and to folders are skipped with
 a warning, and a single Markdown file that is a symbolic link is refused.
+
+Each file is opened first and checked after that, so the file that was checked is the file that
+is read. On Linux and macOS a Markdown file or an image with more than one hard link is not
+read: it may be a second name of a file kept outside the folder. A Markdown file like that is
+skipped with a warning (one single file: refused), an image is reported as an error and not
+uploaded. To import such a file, make a plain copy of it first (`cp linked.md copy.md`).
+On Windows the hard-link check is not made.
+
+```bash
+appf import General/Notes ./notes
+# warning: Skipped Markdown file, not imported: ./notes/linked.md (it has more than one hard link, ...)
+```
 
 PATH must be a space or a page, not the workspace root.
 

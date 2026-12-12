@@ -10,6 +10,8 @@ use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use uuid::Uuid;
 
+use appf_core::client::path_segment;
+use appf_core::local_file::{check_untrusted_file, read_untrusted_file, Refused};
 use appf_core::markdown::{parse_markdown_to_blocks, Block};
 use appf_core::{AppFlowyClient, Error, Result};
 
@@ -107,6 +109,21 @@ impl MarkdownImporter {
         }
     }
 
+    async fn workspace_request(
+        &self,
+        method: Method,
+        rest: &[&str],
+        params: Option<&[(&str, String)]>,
+        payload: Option<Value>,
+    ) -> Result<Value> {
+        let mut path = format!("/api/workspace/{}", path_segment(&self.workspace_id)?);
+        for part in rest {
+            path.push('/');
+            path.push_str(&path_segment(part)?);
+        }
+        self.client.request(method, &path, params, payload).await
+    }
+
     pub fn set_progress(&mut self, reporter: Progress) {
         if reporter.is_active() {
             self.progress = Some(ImportProgress {
@@ -162,6 +179,19 @@ impl MarkdownImporter {
                 .unwrap_or_default(),
         };
         self.asset_root = Some(canonical_dir(path.parent().unwrap_or(&path)).await?);
+        let (checked, folder) = (path.clone(), self.asset_root.clone());
+        let check = tokio::task::spawn_blocking(move || {
+            check_untrusted_file(&checked, folder.as_deref())
+        })
+        .await;
+        if let Ok(Err(refused)) = check {
+            if !refused.is_read_failure() {
+                return Err(Error::Validation(format!(
+                    "Markdown file was not imported: {} ({refused})",
+                    path.display()
+                )));
+            }
+        }
         let page = self
             .create_markdown_page(
                 &path,
@@ -301,7 +331,7 @@ impl MarkdownImporter {
     ) -> Option<CreatedPage> {
         let view_id = Uuid::new_v4().to_string();
         let collab_id = view_id.clone();
-        let content = self.read_markdown(markdown_path).await;
+        let content = self.read_markdown_checked(markdown_path).await?;
         let before = self.uploaded_assets.len();
         let markdown_dir = markdown_path.parent().unwrap_or(markdown_path);
         let blocks = self
@@ -432,13 +462,7 @@ impl MarkdownImporter {
             ("root_view_id", parent_view_id.to_string()),
         ];
         let data = match self
-            .client
-            .request(
-                Method::GET,
-                &format!("/api/workspace/{}/folder", self.workspace_id),
-                Some(&params),
-                None,
-            )
+            .workspace_request(Method::GET, &["folder"], Some(&params), None)
             .await
         {
             Ok(data) => data,
@@ -465,17 +489,17 @@ impl MarkdownImporter {
             .unwrap_or_default();
 
         for action in plan_order_correction(&actual, desired) {
-            let path = format!(
-                "/api/workspace/{}/page-view/{}/move",
-                self.workspace_id, action.view_id
-            );
             let payload = json!({
                 "new_parent_view_id": parent_view_id,
                 "prev_view_id": action.prev_view_id,
             });
             if let Err(e) = self
-                .client
-                .request(Method::POST, &path, None, Some(payload))
+                .workspace_request(
+                    Method::POST,
+                    &["page-view", &action.view_id, "move"],
+                    None,
+                    Some(payload),
+                )
                 .await
             {
                 self.errors.push(ImportError {
@@ -514,13 +538,7 @@ impl MarkdownImporter {
             "collab_id": collab_id,
         });
         let body = match self
-            .client
-            .request(
-                Method::POST,
-                &format!("/api/workspace/{}/page-view", self.workspace_id),
-                None,
-                Some(payload),
-            )
+            .workspace_request(Method::POST, &["page-view"], None, Some(payload))
             .await
         {
             Ok(body) => body,
@@ -651,6 +669,7 @@ impl MarkdownImporter {
             let workspace_id = self.workspace_id.clone();
             let parent_dir = page_view_id.to_string();
             let path = asset.path.clone();
+            let folder = self.asset_root.clone();
             let semaphore = Arc::clone(&semaphore);
             tasks.spawn(async move {
                 let result = async {
@@ -658,7 +677,7 @@ impl MarkdownImporter {
                         .acquire_owned()
                         .await
                         .map_err(|e| Error::Other(format!("upload semaphore closed: {e}")))?;
-                    let content = tokio::fs::read(&path).await?;
+                    let content = read_image(path.clone(), folder).await?;
                     let content_type = mime_guess::from_path(&path)
                         .first()
                         .map(|m| m.essence_str().to_string())
@@ -731,29 +750,46 @@ impl MarkdownImporter {
     }
 
     async fn read_markdown(&mut self, path: &Path) -> String {
+        self.read_markdown_checked(path).await.unwrap_or_default()
+    }
+
+    async fn read_markdown_checked(&mut self, path: &Path) -> Option<String> {
         let owned = path.to_path_buf();
-        let read = tokio::task::spawn_blocking(move || fs::read(&owned)).await;
-        let read = read.unwrap_or_else(|join_error| Err(std::io::Error::other(join_error)));
+        let folder = self.asset_root.clone();
+        let read = tokio::task::spawn_blocking(move || {
+            read_untrusted_file(&owned, folder.as_deref())
+        })
+        .await;
+        let read = read.unwrap_or_else(|join_error| {
+            Err(Refused::Unreadable(std::io::Error::other(join_error)))
+        });
         let bytes = match read {
             Ok(bytes) => bytes,
-            Err(e) => {
+            Err(Refused::Unreadable(e)) => {
                 self.warnings.push(format!(
                     "Failed to read Markdown file, imported as empty: {} ({})",
                     path.display(),
                     e
                 ));
-                return String::new();
+                return Some(String::new());
+            }
+            Err(refused) => {
+                self.warnings.push(format!(
+                    "Skipped Markdown file, not imported: {} ({refused})",
+                    path.display()
+                ));
+                return None;
             }
         };
         let bytes = strip_bom(&bytes);
         match String::from_utf8(bytes.to_vec()) {
-            Ok(text) => text,
+            Ok(text) => Some(text),
             Err(_) => {
                 self.warnings.push(format!(
                     "File is not valid UTF-8, decoded with replacement: {}",
                     path.display()
                 ));
-                String::from_utf8_lossy(bytes).into_owned()
+                Some(String::from_utf8_lossy(bytes).into_owned())
             }
         }
     }
@@ -854,6 +890,16 @@ fn is_remote_url(value: &str) -> bool {
         Ok(parsed) => matches!(parsed.scheme(), "http" | "https" | "data" | "mailto"),
         Err(_) => false,
     }
+}
+
+async fn read_image(path: PathBuf, folder: Option<PathBuf>) -> Result<Vec<u8>> {
+    let read = tokio::task::spawn_blocking(move || read_untrusted_file(&path, folder.as_deref()))
+        .await
+        .map_err(|join_error| Error::Other(format!("could not read an image: {join_error}")))?;
+    read.map_err(|refused| match refused {
+        Refused::Unreadable(error) => Error::Io(error),
+        refused => Error::Validation(format!("The image was not uploaded: {refused}.")),
+    })
 }
 
 async fn is_symlink(path: PathBuf) -> bool {

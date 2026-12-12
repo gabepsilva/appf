@@ -13,8 +13,25 @@ pub fn str_field<'a>(value: &'a Value, key: &str, default: &'a str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or(default)
 }
 
+pub fn reorders_or_hides_text(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{061C}'
+            | '\u{180E}'
+            | '\u{200E}'
+            | '\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{FEFF}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{1D173}'..='\u{1D17A}'
+            | '\u{E0000}'..='\u{E007F}'
+    )
+}
+
 pub fn term_safe(text: &str) -> Cow<'_, str> {
-    let hostile = |ch: char| ch.is_control() && ch != '\n' && ch != '\t';
+    let hostile =
+        |ch: char| (ch.is_control() && ch != '\n' && ch != '\t') || reorders_or_hides_text(ch);
     if text.chars().any(hostile) {
         Cow::Owned(
             text.chars()

@@ -2,14 +2,15 @@ pub mod export;
 pub mod importer;
 pub mod progress;
 
-use std::path::PathBuf;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
 
-use appf_core::output::{layout_name, print_json, str_field};
+use appf_core::output::{layout_name, print_json, str_field, term_safe, term_safe_line};
 use appf_core::{Ctx, Error, Result};
 use serde_json::{json, Value};
 
 use crate::export::{
-    expand_tilde, export_views_to_directory_stats, fetch_page_markdown,
+    expand_tilde, export_views_to_directory_stats, fetch_page_markdown, planned_path_inside_base,
     prepare_destination_directory, unique_path, DEFAULT_PAGE_BACKOFF_SECS, DEFAULT_PAGE_RETRIES,
 };
 use crate::importer::{ImportSummary, MarkdownImporter};
@@ -170,12 +171,12 @@ pub async fn cmd_export(
         DEFAULT_PAGE_BACKOFF_SECS,
     )
     .await?;
-    let file = leaf_file_path(output_path, &name);
+    let file = leaf_file_path(output_path, &name)?;
     if let Some(parent) = file.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
     }
     let file = unique_path(&file);
-    std::fs::write(&file, &markdown)?;
+    write_new_file(&file, &markdown)?;
     Ok(ExportSummary {
         path: file.clone(),
         tree: false,
@@ -187,14 +188,37 @@ pub async fn cmd_export(
     })
 }
 
-pub fn leaf_file_path(mut path: PathBuf, name: &str) -> PathBuf {
+fn write_new_file(file: &Path, text: &str) -> Result<()> {
+    let mut created = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(file)
+        .map_err(|e| {
+            Error::Other(format!(
+                "Failed to write {}: {e}. appf does not write over a file or through a link here.",
+                file.display()
+            ))
+        })?;
+    created.write_all(text.as_bytes())?;
+    Ok(())
+}
+
+pub fn file_inside_directory(directory: &Path, file_name: &str) -> Result<PathBuf> {
+    planned_path_inside_base(directory, directory, file_name).ok_or_else(|| {
+        Error::Validation(
+            "The page was not exported: its file name would leave the export directory.".into(),
+        )
+    })
+}
+
+pub fn leaf_file_path(mut path: PathBuf, name: &str) -> Result<PathBuf> {
     if path.is_dir() {
         let fallback = "page";
-        path.push(format!(
+        let file_name = format!(
             "{}.md",
             appf_core::render::sanitize_filename(name, fallback)
-        ));
-        return path;
+        );
+        return file_inside_directory(&path, &file_name);
     }
     let is_markdown = path.extension().is_some_and(|ext| {
         let ext = ext.to_string_lossy().to_lowercase();
@@ -209,7 +233,7 @@ pub fn leaf_file_path(mut path: PathBuf, name: &str) -> PathBuf {
             path.push("page.md");
         }
     }
-    path
+    Ok(path)
 }
 
 fn split_warnings(warnings: Vec<String>) -> (Vec<String>, Vec<String>, Vec<String>) {
@@ -236,16 +260,18 @@ fn print_export(ctx: &Ctx, summary: &ExportSummary) {
         return;
     }
     for line in summary.skipped.iter().chain(&summary.failed).chain(&summary.warnings) {
-        eprintln!("warning: {line}");
+        eprintln!("warning: {}", term_safe(line));
     }
+    let destination = summary.path.display().to_string();
+    let destination = term_safe(&destination);
     if !summary.tree {
-        println!("Wrote {}", summary.path.display());
+        println!("Wrote {destination}");
         return;
     }
     let mut line = format!(
         "Wrote {} pages to {} ({} skipped, {} failed",
         summary.written.len(),
-        summary.path.display(),
+        destination,
         summary.skipped.len(),
         summary.failed.len()
     );
@@ -300,13 +326,21 @@ fn print_import(ctx: &Ctx, summary: &ImportSummary) -> Result<()> {
         print_json(&serde_json::to_value(summary)?);
     } else {
         for page in &summary.created_pages {
-            println!("{}  {}", page.view_id, page.title);
+            println!(
+                "{}  {}",
+                term_safe_line(&page.view_id),
+                term_safe_line(&page.title)
+            );
         }
         for warning in &summary.warnings {
-            eprintln!("warning: {warning}");
+            eprintln!("warning: {}", term_safe(warning));
         }
         for error in &summary.errors {
-            eprintln!("error: {}: {}", error.path, error.error);
+            eprintln!(
+                "error: {}: {}",
+                term_safe(&error.path),
+                term_safe(&error.error)
+            );
         }
         println!(
             "{} pages imported, {} images uploaded, {} warnings, {} errors",

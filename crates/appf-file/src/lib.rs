@@ -2,7 +2,8 @@ use std::path::{Path, PathBuf};
 
 use appf_core::client::{path_segment, Download, MULTIPART_CHUNK_SIZE_BYTES};
 use appf_core::config::temporary_sibling;
-use appf_core::output::{print_json, str_field};
+use appf_core::local_file::read_regular_file;
+use appf_core::output::{print_json, print_table, str_field, term_safe_line};
 use appf_core::{Ctx, Error, Method, Result};
 use percent_encoding::percent_decode_str;
 use serde_json::{json, Value};
@@ -16,6 +17,10 @@ pub enum Cmd {
     },
 }
 
+const FILE_ID_HELP: &str = "The file id may be given without its ending: `abc=` finds `abc=.pdf` \
+when the page holds one such file. `appf file ls` shows the full ids. A file id may start with \
+`-`; when appf takes it for an option, put `--` before it.";
+
 #[derive(Debug, clap::Subcommand)]
 pub enum FileCmd {
     #[command(about = "Upload a local file; it is stored under the page's view id")]
@@ -27,36 +32,53 @@ pub enum FileCmd {
         #[arg(long, help = "MIME type (guessed from the file name when left out)")]
         content_type: Option<String>,
     },
-    #[command(about = "Print the URL of a stored file")]
+    #[command(about = "List the stored files of a page, with their full file ids")]
+    Ls {
+        #[arg(help = "Page the files belong to (PATH or view id)")]
+        path: String,
+    },
+    #[command(
+        about = "Print the URL of a stored file",
+        after_help = FILE_ID_HELP
+    )]
     Url {
         #[arg(help = "Page the file belongs to (PATH or view id)")]
         path: String,
-        #[arg(help = "File id, as printed by `file upload`")]
+        #[arg(allow_hyphen_values = true, help = "File id, as printed by `file upload` or `file ls`")]
         file_id: String,
     },
-    #[command(about = "Download a stored file to disk")]
+    #[command(
+        about = "Download a stored file to disk",
+        after_help = FILE_ID_HELP
+    )]
     Download {
         #[arg(help = "Page the file belongs to (PATH or view id), or one full file URL")]
         path: String,
-        #[arg(help = "File id (leave out when the first argument is a full file URL)")]
+        #[arg(allow_hyphen_values = true, help = "File id (leave out when the first argument is a full file URL)")]
         file_id: Option<String>,
         #[arg(short, long, help = "Local file to write")]
         output: PathBuf,
         #[arg(long, help = "Overwrite the local file when it exists")]
         force: bool,
     },
-    #[command(about = "Show size, type and last change time of a stored file")]
+    #[command(
+        about = "Show size, type and last change time of a stored file",
+        after_help = FILE_ID_HELP
+    )]
     Info {
         #[arg(help = "Page the file belongs to (PATH or view id)")]
         path: String,
-        #[arg(help = "File id")]
+        #[arg(allow_hyphen_values = true, help = "File id")]
         file_id: String,
     },
-    #[command(about = "Delete a stored file for good")]
+    #[command(
+        about = "Delete a stored file for good",
+        after_help = FILE_ID_HELP
+    )]
     Rm {
         #[arg(help = "Page the file belongs to (PATH or view id)")]
         path: String,
-        #[arg(help = "File id")]
+        #[arg(allow_hyphen_values = true, help = "File id")]
         file_id: String,
         #[arg(long, help = "Confirm the deletion")]
         yes: bool,
@@ -73,6 +95,7 @@ pub async fn run(ctx: &Ctx, cmd: Cmd) -> Result<()> {
             to,
             content_type,
         } => upload(ctx, &local_file, &to, content_type.as_deref()).await,
+        FileCmd::Ls { path } => ls(ctx, &path).await,
         FileCmd::Url { path, file_id } => url(ctx, &path, &file_id).await,
         FileCmd::Download {
             path,
@@ -116,6 +139,106 @@ pub fn parse_file_url(url: &str) -> Option<(String, String, String)> {
     Some((ws, parent, file_id))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredFile {
+    pub file_id: String,
+    pub file_type: String,
+    pub file_size: Option<u64>,
+    pub modified_at: String,
+}
+
+async fn files_of_page(ctx: &Ctx, ws: &str, parent: &str) -> Result<Vec<StoredFile>> {
+    let listed = ctx
+        .get(&format!("/api/file_storage/{}/blobs", path_segment(ws)?), &[])
+        .await?;
+    let Some(entries) = listed.as_array() else {
+        return Err(Error::Other("The server sent no list of stored files.".into()));
+    };
+    let of_this_page = format!("{parent}_");
+    let files = entries.iter().filter_map(|entry| {
+        let file_id = str_field(entry, "file_id", "").strip_prefix(&of_this_page)?;
+        (!file_id.is_empty()).then(|| StoredFile {
+            file_id: file_id.to_string(),
+            file_type: str_field(entry, "file_type", "?").to_string(),
+            file_size: entry.get("file_size").and_then(Value::as_u64),
+            modified_at: str_field(entry, "modified_at", "?").to_string(),
+        })
+    });
+    Ok(files.collect())
+}
+
+pub fn match_file_id<'a>(files: &'a [StoredFile], given: &str) -> Result<Option<&'a str>> {
+    if let Some(exact) = files.iter().find(|file| file.file_id == given) {
+        return Ok(Some(&exact.file_id));
+    }
+    let without_ending = format!("{given}.");
+    let found: Vec<&str> = files
+        .iter()
+        .map(|file| file.file_id.as_str())
+        .filter(|file_id| file_id.starts_with(&without_ending))
+        .collect();
+    match found.as_slice() {
+        [] => Ok(None),
+        [one] => Ok(Some(one)),
+        several => Err(Error::Validation(format!(
+            "{} stored files of this page match '{given}': {}. Give the full file id.",
+            several.len(),
+            several.join(", ")
+        ))),
+    }
+}
+
+fn is_server_refusal(err: &Error) -> bool {
+    matches!(err, Error::Api { .. } | Error::NonJsonBody { .. })
+}
+
+async fn longer_file_id(ctx: &Ctx, ws: &str, parent: &str, given: &str) -> Result<Option<String>> {
+    let Ok(files) = files_of_page(ctx, ws, parent).await else {
+        return Ok(None);
+    };
+    let found = match_file_id(&files, given)?;
+    Ok(found.filter(|full| *full != given).map(str::to_string))
+}
+
+pub async fn ls(ctx: &Ctx, path: &str) -> Result<()> {
+    let ws = ctx.workspace_id().await?;
+    let parent = ctx.resolve_view_id(&ws, path).await?;
+    let files = files_of_page(ctx, &ws, &parent).await?;
+    if ctx.json {
+        let files: Vec<Value> = files
+            .iter()
+            .map(|file| {
+                json!({
+                    "parent_dir": parent,
+                    "file_id": file.file_id,
+                    "file_type": file.file_type,
+                    "file_size": file.file_size,
+                    "modified_at": file.modified_at,
+                })
+            })
+            .collect();
+        print_json(&Value::Array(files));
+        return Ok(());
+    }
+    if files.is_empty() {
+        println!("No stored files belong to this page.");
+        return Ok(());
+    }
+    let rows: Vec<Vec<String>> = files
+        .iter()
+        .map(|file| {
+            vec![
+                file.file_id.clone(),
+                file.file_type.clone(),
+                file.file_size.map_or_else(|| "?".to_string(), |size| size.to_string()),
+                file.modified_at.clone(),
+            ]
+        })
+        .collect();
+    print_table(&["FILE ID", "TYPE", "BYTES", "MODIFIED"], &rows);
+    Ok(())
+}
+
 pub fn pick_content_type(given: Option<&str>, file: &Path) -> String {
     given
         .filter(|c| !c.is_empty())
@@ -124,8 +247,16 @@ pub fn pick_content_type(given: Option<&str>, file: &Path) -> String {
         .unwrap_or_else(|| "application/octet-stream".to_string())
 }
 
+async fn read_local_file(local_file: &Path) -> std::result::Result<Vec<u8>, String> {
+    let path = local_file.to_path_buf();
+    match tokio::task::spawn_blocking(move || read_regular_file(&path)).await {
+        Ok(read) => read.map_err(|refused| refused.to_string()),
+        Err(join_error) => Err(join_error.to_string()),
+    }
+}
+
 pub async fn upload(ctx: &Ctx, local_file: &Path, to: &str, content_type: Option<&str>) -> Result<()> {
-    let content = tokio::fs::read(local_file).await.map_err(|err| {
+    let content = read_local_file(local_file).await.map_err(|err| {
         Error::Validation(format!(
             "Cannot read the local file '{}': {err}. Check the path.",
             local_file.display()
@@ -139,11 +270,17 @@ pub async fn upload(ctx: &Ctx, local_file: &Path, to: &str, content_type: Option
     } else {
         ctx.client.upload_file_blob_v1(&ws, &parent, &content, &content_type).await?
     };
+    if matches!(str_field(&data, "file_id", ""), "." | "..") {
+        return Err(Error::Other(
+            "The upload answer has a file id that cannot go into a URL; appf does not use it."
+                .into(),
+        ));
+    }
     if ctx.json {
         print_json(&data);
     } else {
-        println!("file id: {}", str_field(&data, "file_id", ""));
-        println!("url: {}", str_field(&data, "url", ""));
+        println!("file id: {}", term_safe_line(str_field(&data, "file_id", "")));
+        println!("url: {}", term_safe_line(str_field(&data, "url", "")));
     }
     Ok(())
 }
@@ -151,6 +288,8 @@ pub async fn upload(ctx: &Ctx, local_file: &Path, to: &str, content_type: Option
 pub async fn url(ctx: &Ctx, path: &str, file_id: &str) -> Result<()> {
     let ws = ctx.workspace_id().await?;
     let parent = ctx.resolve_view_id(&ws, path).await?;
+    let longer = longer_file_id(ctx, &ws, &parent, file_id).await?;
+    let file_id = longer.as_deref().unwrap_or(file_id);
     let url = ctx.client.file_blob_url_v1(&ws, &parent, file_id).await;
     if ctx.json {
         print_json(&json!({"url": url, "parent_dir": parent, "file_id": file_id}));
@@ -167,7 +306,8 @@ pub async fn download(
     output: &Path,
     force: bool,
 ) -> Result<()> {
-    let (ws, parent, file_id) = match file_id {
+    let named_by_page = file_id.is_some();
+    let (ws, parent, mut file_id) = match file_id {
         Some(file_id) => {
             let ws = ctx.workspace_id().await?;
             let parent = ctx.resolve_view_id(&ws, path).await?;
@@ -185,21 +325,20 @@ pub async fn download(
             output.display()
         )));
     }
-    let source = blob_path(&ws, &parent, &file_id)?;
-    let partial = temporary_sibling(output);
-    let saved = match save_stream(ctx, &source, &partial, output).await {
-        Ok(saved) => saved,
-        Err(err) => {
-            let _ = tokio::fs::remove_file(&partial).await;
-            return Err(match err {
-                Error::Io(err) => Error::Other(format!("Cannot write '{}': {err}", output.display())),
-                other => other,
-            });
+    let saved = match save_file(ctx, &ws, &parent, &file_id, output).await {
+        Err(err) if named_by_page && is_server_refusal(&err) => {
+            let Some(longer) = longer_file_id(ctx, &ws, &parent, &file_id).await? else {
+                return Err(err);
+            };
+            file_id = longer;
+            save_file(ctx, &ws, &parent, &file_id, output).await?
         }
+        other => other?,
     };
     if ctx.json {
         print_json(&json!({
             "file": output.display().to_string(),
+            "file_id": file_id,
             "bytes": saved.bytes,
             "content_type": saved.content_type,
         }));
@@ -207,6 +346,27 @@ pub async fn download(
         println!("saved {} bytes to {}", saved.bytes, output.display());
     }
     Ok(())
+}
+
+async fn save_file(
+    ctx: &Ctx,
+    ws: &str,
+    parent: &str,
+    file_id: &str,
+    output: &Path,
+) -> Result<Download> {
+    let source = blob_path(ws, parent, file_id)?;
+    let partial = temporary_sibling(output);
+    match save_stream(ctx, &source, &partial, output).await {
+        Ok(saved) => Ok(saved),
+        Err(err) => {
+            let _ = tokio::fs::remove_file(&partial).await;
+            Err(match err {
+                Error::Io(err) => Error::Other(format!("Cannot write '{}': {err}", output.display())),
+                other => other,
+            })
+        }
+    }
 }
 
 async fn save_stream(ctx: &Ctx, source: &str, partial: &Path, output: &Path) -> Result<Download> {
@@ -224,17 +384,25 @@ async fn save_stream(ctx: &Ctx, source: &str, partial: &Path, output: &Path) -> 
 pub async fn info(ctx: &Ctx, path: &str, file_id: &str) -> Result<()> {
     let ws = ctx.workspace_id().await?;
     let parent = ctx.resolve_view_id(&ws, path).await?;
-    let data = ctx.get(&meta_path(&ws, &parent, file_id)?, &[]).await?;
+    let data = match ctx.get(&meta_path(&ws, &parent, file_id)?, &[]).await {
+        Err(err) if is_server_refusal(&err) => {
+            let Some(longer) = longer_file_id(ctx, &ws, &parent, file_id).await? else {
+                return Err(err);
+            };
+            ctx.get(&meta_path(&ws, &parent, &longer)?, &[]).await?
+        }
+        other => other?,
+    };
     if ctx.json {
         print_json(&data);
     } else {
-        println!("file id: {}", str_field(&data, "file_id", file_id));
-        println!("type: {}", str_field(&data, "file_type", "?"));
+        println!("file id: {}", term_safe_line(str_field(&data, "file_id", file_id)));
+        println!("type: {}", term_safe_line(str_field(&data, "file_type", "?")));
         match data.get("file_size").and_then(Value::as_u64) {
             Some(size) => println!("size: {size} bytes"),
             None => println!("size: ?"),
         }
-        println!("modified: {}", str_field(&data, "modified_at", "?"));
+        println!("modified: {}", term_safe_line(str_field(&data, "modified_at", "?")));
     }
     Ok(())
 }
@@ -247,11 +415,23 @@ pub async fn rm(ctx: &Ctx, path: &str, file_id: &str, yes: bool) -> Result<()> {
     }
     let ws = ctx.workspace_id().await?;
     let parent = ctx.resolve_view_id(&ws, path).await?;
-    ctx.send(Method::DELETE, &blob_path(&ws, &parent, file_id)?, None).await?;
+    let stored = match files_of_page(ctx, &ws, &parent).await {
+        Ok(files) => match match_file_id(&files, file_id)? {
+            Some(stored) => stored.to_string(),
+            None => {
+                return Err(Error::Validation(format!(
+                    "This page holds no stored file '{file_id}'. Nothing was deleted. \
+                     `appf file ls` shows the file ids."
+                )));
+            }
+        },
+        Err(_) => file_id.to_string(),
+    };
+    ctx.send(Method::DELETE, &blob_path(&ws, &parent, &stored)?, None).await?;
     if ctx.json {
-        print_json(&json!({"deleted": true, "parent_dir": parent, "file_id": file_id}));
+        print_json(&json!({"deleted": true, "parent_dir": parent, "file_id": stored}));
     } else {
-        println!("deleted {file_id}");
+        println!("deleted {}", term_safe_line(&stored));
     }
     Ok(())
 }
@@ -268,7 +448,10 @@ pub async fn usage(ctx: &Ctx) -> Result<()> {
             Some(bytes) => println!("used: {bytes} bytes"),
             None => println!("used: ?"),
         }
-        println!("accounting: {}", str_field(&data, "accounting_state", "?"));
+        println!(
+            "accounting: {}",
+            term_safe_line(str_field(&data, "accounting_state", "?"))
+        );
     }
     Ok(())
 }

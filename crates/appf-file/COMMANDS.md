@@ -4,14 +4,34 @@ Files live in file storage under a parent directory. The parent is the
 view id of the page the file belongs to. A file is found by page plus file id.
 Every command takes `--json` (before the command name) for raw JSON.
 
+A stored file id ends with a dot and the file ending, for example `abc123=.pdf`.
+`file url`, `file download`, `file info` and `file rm` also take the id without
+that ending (`abc123=`): appf looks the file up among the files of the page.
+When two files of the page match, appf stops and names both; give the full id then.
+A file id may start with `-`. When appf takes it for an option (an id that starts
+with `-o`, for example), put `--` before it.
+
 ## file upload
 
 `appf file upload <LOCAL_FILE> --to <PATH> [--content-type MIME]`
 
 Uploads a local file. Under 5 MB it is one request; 5 MB and more use the
-multipart upload. Prints the file id and the URL.
+multipart upload. Prints the file id and the URL. LOCAL_FILE must be a regular
+file: a folder, a named pipe or a device is refused. A symbolic link is followed.
 
     appf file upload report.pdf --to "General/Notes"
+
+## file ls
+
+`appf file ls <PATH>`
+
+Lists the stored files of a page: full file id, type, size in bytes and last
+change time. It asks the server for the file list of the whole workspace and
+shows the files of this page.
+
+    appf file ls "General/Notes"
+    # FILE ID      TYPE             BYTES  MODIFIED
+    # abc123=.pdf  application/pdf  48213  2026-01-02T03:04:05Z
 
 ## file url
 
@@ -27,8 +47,10 @@ Prints the file's URL (the file id is percent-encoded).
 `appf file download <FILE_URL> -o <LOCAL_FILE> [--force]`
 
 Saves the file. Refuses to overwrite an existing file unless `--force`.
+With a full file URL the id is used as written.
 
     appf file download "General/Notes" abc123=.pdf -o report.pdf
+    appf file download "General/Notes" abc123= -o report.pdf
 
 ## file info
 
@@ -42,8 +64,9 @@ Shows type, size and last change time.
 
 `appf file rm <PATH> <FILE_ID> --yes`
 
-Deletes the stored file for good. Refuses without `--yes`. Deleting a file that is
-already gone is not an error on the server.
+Deletes the stored file for good. Refuses without `--yes`. appf first reads the
+file list of the page: when the page holds no such file, it says so and deletes
+nothing. (The server itself answers "ok" for a file that does not exist.)
 
     appf file rm "General/Notes" abc123=.pdf --yes
 

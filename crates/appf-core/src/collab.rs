@@ -220,11 +220,16 @@ fn branch_within(out: &Out) -> Option<BranchPtr> {
     }
 }
 
-fn reads_its_list_as_text(branch: BranchPtr) -> bool {
-    matches!(
-        branch.type_ref(),
-        TypeRef::Text | TypeRef::XmlText | TypeRef::Undefined
-    )
+fn reads_its_list_as_text(branch: BranchPtr, txn: &impl ReadTxn) -> bool {
+    match branch.type_ref() {
+        TypeRef::Text | TypeRef::XmlText => true,
+        TypeRef::Undefined => MapRef::from(branch).len(txn) == 0,
+        _ => false,
+    }
+}
+
+fn list_holds_text_outside_ascii(branch: BranchPtr, txn: &impl ReadTxn) -> bool {
+    !TextRef::from(branch).get_string(txn).is_ascii()
 }
 
 fn refuse_text_content_no_list_can_iterate(doc: &Doc, whose: &str) -> Result<()> {
@@ -234,7 +239,7 @@ fn refuse_text_content_no_list_can_iterate(doc: &Doc, whose: &str) -> Result<()>
         .filter_map(|(_, root)| branch_within(&root))
         .collect();
     while let Some(branch) = open.pop() {
-        if reads_its_list_as_text(branch) {
+        if reads_its_list_as_text(branch, &txn) {
             let pieces = TextRef::from(branch).diff(&txn, YChange::identity);
             open.extend(
                 pieces
@@ -242,8 +247,8 @@ fn refuse_text_content_no_list_can_iterate(doc: &Doc, whose: &str) -> Result<()>
                     .filter_map(|piece| branch_within(&piece.insert)),
             );
         } else {
-            if !TextRef::from(branch).get_string(&txn).is_ascii() {
-                return Err(Error::Other(format!(
+            if list_holds_text_outside_ascii(branch, &txn) {
+                return Err(Error::Validation(format!(
                     "the collab{whose} holds text content where list values belong, with characters outside ASCII, and appf refuses it because reading such a list would never end."
                 )));
             }
@@ -306,20 +311,24 @@ fn branch_of(shared: &impl AsRef<Branch>) -> BranchPtr {
     BranchPtr::from(shared.as_ref())
 }
 
+fn list_holds_more_than_plain_values(branch: BranchPtr, txn: &impl ReadTxn) -> bool {
+    list_holds_text_outside_ascii(branch, txn)
+        || ArrayRef::from(branch)
+            .iter(txn)
+            .any(|item| is_shared_type(&item))
+}
+
 pub fn holds_shared_type(out: &Out, txn: &impl ReadTxn) -> bool {
     let (branch, listed) = match out {
         Out::Any(_) => return false,
         Out::YMap(map) => {
             let branch = branch_of(map);
-            let listed = ArrayRef::from(branch)
-                .iter(txn)
-                .any(|item| is_shared_type(&item));
-            (branch, listed)
+            (branch, list_holds_more_than_plain_values(branch, txn))
         }
-        Out::YArray(array) => (
-            branch_of(array),
-            array.iter(txn).any(|item| is_shared_type(&item)),
-        ),
+        Out::YArray(array) => {
+            let branch = branch_of(array);
+            (branch, list_holds_more_than_plain_values(branch, txn))
+        }
         Out::YText(text) => (
             branch_of(text),
             text.diff(txn, YChange::identity)

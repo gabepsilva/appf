@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsStr;
 use std::future::Future;
+use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
@@ -12,7 +13,9 @@ use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
 use appf_core::b64::base64_decode;
+use appf_core::client::path_segment;
 use appf_core::collab::decode_document;
+use appf_core::config::temporary_sibling;
 use appf_core::ctx::is_uuid;
 use appf_core::render::{document_to_markdown, sanitize_filename};
 use appf_core::{AppFlowyClient, Error, Result};
@@ -98,7 +101,21 @@ fn save_manifest(
         pages,
     };
     let json = serde_json::to_string_pretty(&manifest).map_err(std::io::Error::other)?;
-    std::fs::write(directory.join(MANIFEST_FILE_NAME), json)
+    write_in_place_of(&directory.join(MANIFEST_FILE_NAME), &json)
+}
+
+pub fn write_in_place_of(file: &Path, text: &str) -> std::io::Result<()> {
+    let partial = temporary_sibling(file);
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&partial)
+        .and_then(|mut created| created.write_all(text.as_bytes()))
+        .and_then(|()| std::fs::rename(&partial, file));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&partial);
+    }
+    written
 }
 
 fn directory_has_export_manifest(directory: &Path, workspace_id: &str) -> bool {
@@ -186,7 +203,11 @@ async fn fetch_page_view_markdown(
     let data = client
         .request(
             Method::GET,
-            &format!("/api/workspace/{workspace_id}/page-view/{view_id}"),
+            &format!(
+                "/api/workspace/{}/page-view/{}",
+                path_segment(workspace_id)?,
+                path_segment(view_id)?
+            ),
             None,
             None,
         )
@@ -217,7 +238,11 @@ pub async fn fetch_collab_markdown(
             )],
         );
     }
-    let path = format!("/api/workspace/v1/{workspace_id}/collab/{object_id}");
+    let workspace = match path_segment(workspace_id) {
+        Ok(workspace) => workspace,
+        Err(e) => return (None, vec![format!("raw collab GET not sent: {e}")]),
+    };
+    let path = format!("/api/workspace/v1/{workspace}/collab/{object_id}");
     let mut attempts = Vec::new();
     for collab_type in ["0", "Document"] {
         let params = [("collab_type", collab_type.to_string())];
@@ -470,7 +495,11 @@ fn fallback_file_name(view: &Value) -> String {
     }
 }
 
-fn planned_path_inside_base(base: &Path, directory: &Path, file_name: &str) -> Option<PathBuf> {
+pub(crate) fn planned_path_inside_base(
+    base: &Path,
+    directory: &Path,
+    file_name: &str,
+) -> Option<PathBuf> {
     let is_one_plain_name = Path::new(file_name).file_name() == Some(OsStr::new(file_name));
     let path = directory.join(file_name);
     let is_below_base = path.strip_prefix(base).is_ok_and(|relative| {
@@ -690,7 +719,7 @@ fn execute_page_plans<'a>(
                                 },
                             };
                             if let (Some(md), Some(file)) = (markdown, &plan.file) {
-                                match std::fs::write(file, md) {
+                                match write_in_place_of(file, &md) {
                                     Ok(()) => {
                                         exported.push(file.display().to_string());
                                         if let Some(record) = &plan.record {
