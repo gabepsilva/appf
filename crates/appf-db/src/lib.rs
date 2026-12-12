@@ -50,8 +50,9 @@ pub struct CellArgs {
         long = "cell",
         value_name = "FIELD=VALUE",
         help = "A cell as 'Field name=value' (or 'field id=value'); repeat for more cells. \
-                Multi select: a,b. Checkbox: true or false. Date: 2026-12-24 or 2026-12-24T10:00:00Z. \
-                Checklist: a,b or a JSON list"
+                Multi select: a,b. Checkbox: true or false. Number: 42, -3.5 or 1.5e3. \
+                Date: 2026-12-24, or 2026-12-24T10:00:00Z to show the time. \
+                Checklist: a,b or a JSON list. An empty value clears the cell"
     )]
     pub cell: Vec<String>,
 }

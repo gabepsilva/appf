@@ -27,10 +27,16 @@ Shows one row with all cells and its document text.
 ## appf db row add
 Creates a row. Give cells as `--cell 'Field name=value'` (a field id works too).
 Values: multi select `a,b`; checkbox `true` or `false`; date `2026-12-24` or
-`2026-12-24T10:00:00Z`; checklist `a,b`. `--doc TEXT` or `--doc-file F` sets the row's document (Markdown).
+`2026-12-24T10:00:00Z`; checklist `a,b`, or a JSON list to tick tasks:
+`Tasks=["a", {"name": "b", "done": true}]`. `--doc TEXT` or `--doc-file F` sets the row's document (Markdown).
 A number is digits such as `42`, `-3.5` or `1.5e3`, at most 28 digits long. Text, a currency sign, a percent sign
 or a thousands separator is refused and nothing is written. appf stores the number as plain digits (`1.5e3` as `1500`).
-An empty value (`Count=`) means no number.
+An empty value (`Count=`, `Due=`) means no number or no date.
+A date with a time shows the time, a date alone hides it. A time without a zone is UTC.
+Every value is checked before the row is made. What `db row set` refuses is refused here too.
+appf makes the row first and then writes its checklist and date cells through the collab, as `db row set` does.
+When that second step fails, the row exists: the error gives its id, the cells that are not set and the
+`appf db row set` command that sets them. Run that command, not `db row add`, which would make a second row.
 A select value must be an option the field has. If not, nothing is written; add it with `db field option add`.
 
     appf db row add QA/Bugs --cell 'Title=Crash on start' --cell 'Done=false' --doc-file notes.md
@@ -47,6 +53,9 @@ The ending starts with the character U+001F, so a key must not hold that charact
 When the web app may not show that row, appf adds a note. Without `--raw-key` appf picks a key form
 that shows, which addresses a different row.
 A key must not be empty.
+Cells take the values of `db row add`. An empty date (`Due=`) clears the date of the row.
+When the checklist or date cells cannot be written after the row, the error gives the row id, the cells that
+are not set and the `appf db row set` command. Running the same upsert again also works.
 Notes go to standard error, or into the `notes` list with `--json`.
 When an older row exists under the plain key, appf says so and names the command that deletes it.
 When the row was deleted before, the upsert shows it again in every view.
