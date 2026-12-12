@@ -2,7 +2,7 @@ use std::io::{IsTerminal as _, Read as _, Write as _};
 use std::process::ExitCode;
 
 use appf_core::config::{self, Credentials};
-use appf_core::output::{print_json, print_table, str_field};
+use appf_core::output::{print_json, print_table, str_field, term_safe_line};
 use appf_core::{AppFlowyClient, Ctx, Error, GlobalOpts, Method, Result};
 use clap::{Args, Parser, Subcommand};
 use serde_json::{json, Value};
@@ -226,7 +226,7 @@ async fn cmd_login(ctx: &Ctx, args: &LoginArgs) -> Result<()> {
             "credentials_file": config::credentials_path(),
         }));
     } else {
-        println!("Signed in as {email} at {base_url}");
+        println!("Signed in as {} at {base_url}", term_safe_line(&email));
         println!("Session saved to {}", config::credentials_path().display());
     }
     Ok(())
@@ -281,11 +281,11 @@ async fn cmd_whoami(ctx: &Ctx) -> Result<()> {
         print_json(&profile);
         return Ok(());
     }
-    println!("{}", str_field(&profile, "email", "?"));
+    println!("{}", term_safe_line(str_field(&profile, "email", "?")));
     if has_profile {
-        println!("name: {}", str_field(&profile, "name", ""));
+        println!("name: {}", term_safe_line(str_field(&profile, "name", "")));
         if let Some(uid) = profile.get("uid") {
-            println!("uid: {uid}");
+            println!("uid: {}", term_safe_line(&uid.to_string()));
         }
     } else {
         println!("This account has no AppFlowy profile yet.");
@@ -298,7 +298,7 @@ async fn cmd_use(ctx: &Ctx, target: Option<&str>) -> Result<()> {
     let mut saved = config::load_config();
     let Some(target) = target else {
         match saved.workspace.as_deref().filter(|w| !w.is_empty()) {
-            Some(current) => println!("{current}"),
+            Some(current) => println!("{}", term_safe_line(current)),
             None => println!("(no default workspace)"),
         }
         return Ok(());
@@ -311,7 +311,11 @@ async fn cmd_use(ctx: &Ctx, target: Option<&str>) -> Result<()> {
     if ctx.json {
         print_json(&json!({"workspace_id": id, "workspace_name": name}));
     } else {
-        println!("Default workspace: {name} ({id})");
+        println!(
+            "Default workspace: {} ({})",
+            term_safe_line(&name),
+            term_safe_line(&id)
+        );
     }
     Ok(())
 }
@@ -373,7 +377,7 @@ async fn cmd_health(ctx: &Ctx) -> Result<()> {
         println!("api:     {}", if api_ok { "ok" } else { "FAILED" });
         println!("sign-in: {}", if auth_ok { "ok" } else { "FAILED" });
         if !version.is_empty() {
-            println!("version: {version}");
+            println!("version: {}", term_safe_line(&version));
         }
     }
     if api_ok && auth_ok {
