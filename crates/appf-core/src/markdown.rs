@@ -454,6 +454,10 @@ fn starts_inline_markup(b: u8) -> bool {
     matches!(b, b'\\' | b'`' | b'!' | b'[' | b'*' | b'~' | b'<')
 }
 
+pub(crate) fn has_no_inline_markup(text: &str) -> bool {
+    !text.bytes().any(starts_inline_markup)
+}
+
 fn is_escapable(b: u8) -> bool {
     matches!(
         b,

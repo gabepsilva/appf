@@ -6,7 +6,7 @@ use serde_json::Value;
 use crate::collab::{BlockEntry, Document};
 use crate::delta::DeltaOp;
 use crate::losses::Losses;
-use crate::markdown::parse_rich_text;
+use crate::markdown::{has_no_inline_markup, parse_rich_text};
 
 fn escape_inline(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -522,8 +522,8 @@ fn link_numbers<'s>(segments: &'s [Segment], known: &mut HashMap<&'s str, usize>
 fn glyphs<'s>(segments: &'s [Segment], links: &'s [usize]) -> impl Iterator<Item = Glyph> + 's {
     segments.iter().zip(links).flat_map(|(segment, link)| {
         let visible_marks = [segment.strike, segment.underline, segment.bold, segment.italic];
-        segment.text.chars().filter(|ch| *ch != '\r').map(move |ch| Glyph {
-            ch: if ch == '\t' { ' ' } else { ch },
+        shown_chars(&segment.text).map(move |ch| Glyph {
+            ch,
             link: *link,
             code: segment.code,
             marks: if ch.is_whitespace() { [false; 4] } else { visible_marks },
@@ -531,7 +531,20 @@ fn glyphs<'s>(segments: &'s [Segment], links: &'s [usize]) -> impl Iterator<Item
     })
 }
 
+fn shown_chars(text: &str) -> impl Iterator<Item = char> + '_ {
+    text.chars()
+        .filter(|ch| *ch != '\r')
+        .map(|ch| if ch == '\t' { ' ' } else { ch })
+}
+
 fn style_comes_back(segments: &[Segment], markdown: &str) -> bool {
+    let unstyled = |segment: &Segment| {
+        segment.plain() && !MARK_ORDER.iter().any(|mark| mark.on(segment))
+    };
+    if has_no_inline_markup(markdown) && segments.iter().all(unstyled) {
+        let written = segments.iter().flat_map(|segment| shown_chars(&segment.text));
+        return written.eq(shown_chars(markdown));
+    }
     let expected = expected_segments(segments);
     let parsed = parsed_segments(markdown);
     let mut known = HashMap::new();
