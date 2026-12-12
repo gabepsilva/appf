@@ -27,6 +27,8 @@ pub const JSON_RESPONSE_LIMIT_BYTES: usize = 64 * MEGABYTE;
 
 pub const RAW_RESPONSE_LIMIT_BYTES: usize = 256 * MEGABYTE;
 
+pub const ANSWER_TOO_LARGE: &str = "The server sent more than";
+
 const ERROR_ENVELOPE_LIMIT_BYTES: usize = MEGABYTE;
 
 const PATH_ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
@@ -100,7 +102,7 @@ fn is_token_grant(path: &str) -> bool {
 
 fn response_too_large(limit: usize) -> Error {
     Error::Other(format!(
-        "The server sent more than {} MB in one answer; appf stopped reading it.",
+        "{ANSWER_TOO_LARGE} {} MB in one answer; appf stopped reading it.",
         limit / MEGABYTE
     ))
 }

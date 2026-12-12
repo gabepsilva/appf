@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use appf_core::client::path_segment;
-use appf_core::collab::{decode_document, refuse_nested_value, Document, IN_THE_APP};
+use appf_core::client::{path_segment, ANSWER_TOO_LARGE};
+use appf_core::collab::{decode_document, holds_shared_type, Document, IN_THE_APP};
 use appf_core::collab_doc::COLLAB_TYPE_DOCUMENT;
 use appf_core::collab_edit::{
     decode_doc_state, fetch_collab_doc, push_web_update, COLLAB_TYPE_DATABASE_ROW,
@@ -23,8 +23,6 @@ pub const MULTIPART_THRESHOLD: usize = 5 * 1024 * 1024;
 pub const ROW_PREFIX: &str = "row:";
 
 const ORIGINAL_RESTORE_ID: &str = "00000000-0000-0000-0000-000000000000";
-
-const ANSWER_TOO_LARGE: &str = "The server sent more than";
 
 pub fn row_id_of(path: &str) -> Result<Option<&str>> {
     let Some(row) = path.trim().strip_prefix(ROW_PREFIX) else {
@@ -150,6 +148,14 @@ pub async fn mark_row_body_filled(ctx: &Ctx, ws: &str, path: &str) -> Result<()>
     let Some(row_id) = row_id_of(path)? else {
         return Ok(());
     };
+    write_filled_flag(ctx, ws, row_id).await.map_err(|e| {
+        Error::Other(format!(
+            "The change to the body of row {row_id} was made, but the row could not be marked as having text, so the apps may show it without a body. Do not run the command again: that could make the change twice. ({e})"
+        ))
+    })
+}
+
+async fn write_filled_flag(ctx: &Ctx, ws: &str, row_id: &str) -> Result<()> {
     let row = uuid::Uuid::parse_str(row_id)
         .map_err(|e| Error::Validation(format!("'{row_id}' is not a row id: {e}")))?;
     let key = uuid::Uuid::new_v5(&row, b"is_document_empty").to_string();
@@ -161,13 +167,11 @@ pub async fn mark_row_body_filled(ctx: &Ctx, ws: &str, path: &str) -> Result<()>
         match root.get(&txn, "meta") {
             Some(Out::YMap(meta)) => {
                 if let Some(flag) = meta.get(&txn, &key) {
-                    let what = format!("The filled flag of row {row_id}");
-                    refuse_nested_value(&flag, &txn, &what)?;
+                    refuse_unknown_form(&flag, &txn, "mark")?;
                 }
             }
             Some(other) => {
-                let what = format!("The meta entry of row {row_id}");
-                refuse_nested_value(&other, &txn, &what)?;
+                refuse_unknown_form(&other, &txn, "meta entry")?;
             }
             None => {}
         }
@@ -183,6 +187,15 @@ pub async fn mark_row_body_filled(ctx: &Ctx, ws: &str, path: &str) -> Result<()>
     meta.insert(&mut txn, key, false);
     drop(txn);
     push_web_update(&ctx.client, ws, row_id, COLLAB_TYPE_DATABASE_ROW, &doc, &since).await?;
+    Ok(())
+}
+
+fn refuse_unknown_form(found: &Out, txn: &impl ReadTxn, what: &str) -> Result<()> {
+    if holds_shared_type(found, txn) {
+        return Err(Error::Validation(format!(
+            "the {what} of the row is stored in a form that appf does not overwrite"
+        )));
+    }
     Ok(())
 }
 

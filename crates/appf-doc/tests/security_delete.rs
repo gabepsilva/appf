@@ -515,12 +515,10 @@ fn row_doc(spoil: impl FnOnce(&MapRef, &mut TransactionMut)) -> Vec<u8> {
 fn refused_without_a_push(outcome: appf_core::Result<()>, pushes: usize) {
     let err = outcome.expect_err("refused");
     let message = err.to_string();
-    assert!(
-        matches!(err, appf_core::Error::Validation(_)),
-        "{message}"
-    );
-    assert!(message.contains(NESTED), "{message}");
-    assert!(message.contains(UNCHANGED), "{message}");
+    assert!(message.contains("a form that appf does not overwrite"), "{message}");
+    assert!(message.contains("The change to the body of row"), "{message}");
+    assert!(message.contains("Do not run the command again"), "{message}");
+    assert!(!message.contains(UNCHANGED), "{message}");
     assert_eq!(pushes, 0);
 }
 
