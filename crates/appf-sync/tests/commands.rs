@@ -1,22 +1,15 @@
 use std::path::Path;
 
-use appf_core::{AppFlowyClient, Ctx};
 use appf_sync::{cmd_export, cmd_import};
 use httpmock::prelude::*;
 use serde_json::{json, Value};
 use yrs::{Array, ArrayPrelim, Doc, Map, MapPrelim, ReadTxn, StateVector, TextPrelim, Transact};
 
+mod common;
+
+use common::{ctx, ok};
+
 const PARENT: &str = "11111111-2222-3333-4444-555555555555";
-
-async fn ctx(server: &MockServer) -> Ctx {
-    let client = AppFlowyClient::new(None, None, server.base_url());
-    client.set_access_token(Some("token".into())).await;
-    Ctx::for_test(client, true, Some("ws".into()))
-}
-
-fn ok(data: Value) -> Value {
-    json!({"code": 0, "message": "", "data": data})
-}
 
 fn collab_update(texts: &[&str]) -> Vec<u8> {
     let doc = Doc::new();

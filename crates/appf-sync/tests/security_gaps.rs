@@ -1,26 +1,19 @@
 use std::path::{Path, PathBuf};
 
-use appf_core::{AppFlowyClient, Ctx};
+use appf_core::AppFlowyClient;
 use appf_sync::export::{fetch_collab_markdown, fetch_page_markdown, write_in_place_of};
 use appf_sync::importer::{ImportSummary, MarkdownImporter};
 use appf_sync::{cmd_export, cmd_import, file_inside_directory, leaf_file_path};
 use httpmock::prelude::*;
-use serde_json::{json, Value};
-use yrs::{Array, ArrayPrelim, Doc, Map, MapPrelim, ReadTxn, StateVector, TextPrelim, Transact};
+use serde_json::json;
+
+mod common;
+
+use common::{ctx, ok, paragraph_update};
 
 const PARENT: &str = "11111111-2222-3333-4444-555555555555";
 const PAGE: &str = "00000000-0000-4000-8000-000000000001";
 const SECRET_MARKER: &str = "MADE-UP-SECRET";
-
-async fn ctx(server: &MockServer) -> Ctx {
-    let client = AppFlowyClient::new(None, None, server.base_url());
-    client.set_access_token(Some("token".into())).await;
-    Ctx::for_test(client, true, Some("ws".into()))
-}
-
-fn ok(data: Value) -> Value {
-    json!({"code": 0, "message": "", "data": data})
-}
 
 fn write(path: &Path, text: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -299,36 +292,6 @@ fn a_page_exported_into_a_directory_stays_in_it_whatever_the_server_names_the_pa
         assert_eq!(file.parent(), Some(dir.path()), "{name}: {}", file.display());
         assert_eq!(file.extension().and_then(|e| e.to_str()), Some("md"), "{name}");
     }
-}
-
-fn paragraph_update(text: &str) -> Vec<u8> {
-    let doc = Doc::new();
-    let data = doc.get_or_insert_map("data");
-    let mut txn = doc.transact_mut();
-    let document = data.insert(&mut txn, "document", MapPrelim::default());
-    document.insert(&mut txn, "page_id", "root");
-    let blocks = document.insert(&mut txn, "blocks", MapPrelim::default());
-    let root = blocks.insert(&mut txn, "root", MapPrelim::default());
-    root.insert(&mut txn, "ty", "page");
-    root.insert(&mut txn, "data", "{}");
-    root.insert(&mut txn, "children", "c_root");
-    let paragraph = blocks.insert(&mut txn, "b0", MapPrelim::default());
-    paragraph.insert(&mut txn, "ty", "paragraph");
-    paragraph.insert(&mut txn, "data", "{}");
-    paragraph.insert(&mut txn, "children", "c_b0");
-    paragraph.insert(&mut txn, "external_id", "t_b0");
-    let meta = document.insert(&mut txn, "meta", MapPrelim::default());
-    let children = meta.insert(&mut txn, "children_map", MapPrelim::default());
-    let root_children = children.insert(&mut txn, "c_root", ArrayPrelim::default());
-    root_children.push_back(&mut txn, "b0");
-    children.insert(&mut txn, "c_b0", ArrayPrelim::default());
-    let text_map = meta.insert(&mut txn, "text_map", MapPrelim::default());
-    text_map.insert(&mut txn, "t_b0", TextPrelim::new(text));
-    drop(txn);
-    let update = doc
-        .transact()
-        .encode_state_as_update_v1(&StateVector::default());
-    update
 }
 
 async fn server_with_one_page(name: &str) -> MockServer {

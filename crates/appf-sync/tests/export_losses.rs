@@ -1,6 +1,5 @@
 use std::path::Path;
 
-use appf_core::{AppFlowyClient, Ctx};
 use appf_sync::{cmd_export, Cmd, ExportSummary};
 use clap::Subcommand;
 use httpmock::prelude::*;
@@ -21,15 +20,9 @@ enum Block {
 
 use Block::{Callout, PageMention, Paragraph};
 
-async fn ctx(server: &MockServer) -> Ctx {
-    let client = AppFlowyClient::new(None, None, server.base_url());
-    client.set_access_token(Some("token".into())).await;
-    Ctx::for_test(client, true, Some("ws".into()))
-}
+mod common;
 
-fn ok(data: Value) -> Value {
-    json!({"code": 0, "message": "", "data": data})
-}
+use common::{ctx, ok};
 
 fn page_view(content: &[Block]) -> Value {
     let doc = Doc::new();

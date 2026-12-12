@@ -1,6 +1,6 @@
 use std::path::{Component, Path, PathBuf};
 
-use appf_core::{AppFlowyClient, Ctx};
+use appf_core::AppFlowyClient;
 use appf_sync::export::{fetch_collab_markdown, fetch_page_markdown};
 use appf_sync::importer::ImportSummary;
 use appf_sync::{cmd_export, cmd_import};
@@ -8,18 +8,12 @@ use httpmock::prelude::*;
 use serde_json::{json, Value};
 use yrs::{Array, ArrayPrelim, Doc, Map, MapPrelim, ReadTxn, StateVector, TextPrelim, Transact};
 
+mod common;
+
+use common::{ctx, ok};
+
 const PARENT: &str = "11111111-2222-3333-4444-555555555555";
 const SECRET_MARKER: &str = "MADE-UP-SECRET";
-
-async fn ctx(server: &MockServer) -> Ctx {
-    let client = AppFlowyClient::new(None, None, server.base_url());
-    client.set_access_token(Some("token".into())).await;
-    Ctx::for_test(client, true, Some("ws".into()))
-}
-
-fn ok(data: Value) -> Value {
-    json!({"code": 0, "message": "", "data": data})
-}
 
 fn write(path: &Path, text: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
