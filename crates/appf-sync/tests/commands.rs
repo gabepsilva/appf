@@ -1,0 +1,346 @@
+//! Offline tests of `appf export` and `appf import` against an httpmock
+//! server: which requests go out, and what lands on disk.
+
+use std::path::Path;
+
+use appf_core::{AppFlowyClient, Ctx};
+use appf_sync::{cmd_export, cmd_import};
+use httpmock::prelude::*;
+use serde_json::{json, Value};
+use yrs::{Array, ArrayPrelim, Doc, Map, MapPrelim, ReadTxn, StateVector, TextPrelim, Transact};
+
+const PARENT: &str = "11111111-2222-3333-4444-555555555555";
+
+async fn ctx(server: &MockServer) -> Ctx {
+    let client = AppFlowyClient::new(None, None, server.base_url());
+    client.set_access_token(Some("token".into())).await;
+    Ctx::for_test(client, true, Some("ws".into()))
+}
+
+fn ok(data: Value) -> Value {
+    json!({"code": 0, "message": "", "data": data})
+}
+
+/// A document collab with one paragraph per string, as a yjs update.
+fn collab_update(texts: &[&str]) -> Vec<u8> {
+    let doc = Doc::new();
+    let data = doc.get_or_insert_map("data");
+    let mut txn = doc.transact_mut();
+    let document = data.insert(&mut txn, "document", MapPrelim::default());
+    document.insert(&mut txn, "page_id", "root");
+    let blocks = document.insert(&mut txn, "blocks", MapPrelim::default());
+    let block = |txn: &mut yrs::TransactionMut, id: &str, ty: &str, text: Option<&str>| {
+        let b = blocks.insert(txn, id, MapPrelim::default());
+        b.insert(txn, "ty", ty);
+        b.insert(txn, "data", "{}");
+        b.insert(txn, "children", format!("c_{id}"));
+        if let Some(t) = text {
+            b.insert(txn, "external_id", t);
+        }
+    };
+    block(&mut txn, "root", "page", None);
+    let ids: Vec<String> = (0..texts.len()).map(|i| format!("b{i}")).collect();
+    for id in &ids {
+        block(&mut txn, id, "paragraph", Some(&format!("t_{id}")));
+    }
+    let meta = document.insert(&mut txn, "meta", MapPrelim::default());
+    let children = meta.insert(&mut txn, "children_map", MapPrelim::default());
+    let root_children = children.insert(&mut txn, "c_root", ArrayPrelim::default());
+    for id in &ids {
+        root_children.push_back(&mut txn, id.as_str());
+        children.insert(&mut txn, format!("c_{id}"), ArrayPrelim::default());
+    }
+    let text_map = meta.insert(&mut txn, "text_map", MapPrelim::default());
+    for (id, text) in ids.iter().zip(texts) {
+        text_map.insert(&mut txn, format!("t_{id}"), TextPrelim::new(*text));
+    }
+    drop(txn);
+    let update = doc
+        .transact()
+        .encode_state_as_update_v1(&StateVector::default());
+    update
+}
+
+fn page_view(texts: &[&str]) -> Value {
+    let bytes: Vec<u64> = collab_update(texts).iter().map(|b| u64::from(*b)).collect();
+    ok(json!({"data": {"encoded_collab": bytes}}))
+}
+
+fn folder(children: Value) -> Value {
+    ok(json!({"view_id": "ws", "name": "", "children": children}))
+}
+
+#[tokio::test]
+async fn export_leaf_page_writes_one_markdown_file() {
+    let server = MockServer::start_async().await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path("/api/workspace/ws/folder");
+            then.status(200).json_body(folder(json!([
+                {"view_id": "space", "name": "General", "is_space": true, "layout": 0, "children": [
+                    {"view_id": "p1", "name": "Note", "layout": 0, "children": []}
+                ]}
+            ])));
+        })
+        .await;
+    let view = server
+        .mock_async(|when, then| {
+            when.method(GET).path("/api/workspace/ws/page-view/p1");
+            then.status(200).json_body(page_view(&["Hello there"]));
+        })
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("note");
+    let ctx = ctx(&server).await;
+    let summary = cmd_export(&ctx, "ws", Some("general/note"), out.to_str().unwrap())
+        .await
+        .unwrap();
+
+    view.assert_async().await;
+    assert!(!summary.tree);
+    assert_eq!(summary.path, dir.path().join("note.md"));
+    let text = std::fs::read_to_string(&summary.path).unwrap();
+    assert!(text.starts_with("# Note"), "{text}");
+    assert!(text.contains("Hello there"), "{text}");
+    assert_eq!(summary.to_json()["written"], 1);
+}
+
+#[tokio::test]
+async fn export_tree_skips_non_documents_and_reports_failures() {
+    let server = MockServer::start_async().await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path("/api/workspace/ws/folder");
+            then.status(200).json_body(folder(json!([
+                {"view_id": "space", "name": "Work", "is_space": true, "layout": 0, "children": [
+                    {"view_id": "a", "name": "Alpha", "layout": 0, "children": [
+                        {"view_id": "c", "name": "Child", "layout": 0, "children": []}
+                    ]},
+                    {"view_id": "g", "name": "Tasks", "layout": 1, "children": []},
+                    {"view_id": "b", "name": "Broken", "layout": 0, "children": []}
+                ]}
+            ])));
+        })
+        .await;
+    for (id, text) in [("a", "alpha body"), ("c", "child body")] {
+        server
+            .mock_async(|when, then| {
+                when.method(GET).path(format!("/api/workspace/ws/page-view/{id}"));
+                then.status(200).json_body(page_view(&[text]));
+            })
+            .await;
+    }
+    let broken = server
+        .mock_async(|when, then| {
+            when.method(GET).path("/api/workspace/ws/page-view/b");
+            then.status(404)
+                .json_body(json!({"code": -2, "message": "Collab not found"}));
+        })
+        .await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path("/api/workspace/v1/ws/collab/b");
+            then.status(404)
+                .json_body(json!({"code": -2, "message": "Collab not found"}));
+        })
+        .await;
+    let grid = server
+        .mock_async(|when, then| {
+            when.method(GET).path("/api/workspace/ws/page-view/g");
+            then.status(500);
+        })
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("backup");
+    let ctx = ctx(&server).await;
+    let summary = cmd_export(&ctx, "ws", Some("Work"), out.to_str().unwrap())
+        .await
+        .unwrap();
+
+    assert!(summary.tree);
+    assert_eq!(summary.written.len(), 2, "{summary:?}");
+    assert_eq!(summary.skipped.len(), 1, "{summary:?}");
+    assert_eq!(summary.failed.len(), 1, "{summary:?}");
+    assert!(summary.failed[0].contains("Broken"));
+    assert_eq!(grid.calls_async().await, 0, "a grid is never fetched");
+    assert!(broken.calls_async().await >= 1);
+    let readme = std::fs::read_to_string(out.join("Work/Alpha/README.md")).unwrap();
+    assert!(readme.contains("alpha body"));
+    let child = std::fs::read_to_string(out.join("Work/Alpha/Child.md")).unwrap();
+    assert!(child.contains("child body"));
+    let json = summary.to_json();
+    assert_eq!(json["written"], 2);
+    assert_eq!(json["skipped"], 1);
+    assert_eq!(json["failed"], 1);
+}
+
+#[tokio::test]
+async fn export_tree_refuses_a_non_empty_destination() {
+    let server = MockServer::start_async().await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path("/api/workspace/ws/folder");
+            then.status(200).json_body(folder(json!([
+                {"view_id": "space", "name": "Work", "is_space": true, "children": [
+                    {"view_id": "a", "name": "Alpha", "layout": 0, "children": []}
+                ]}
+            ])));
+        })
+        .await;
+    let pages = server
+        .mock_async(|when, then| {
+            when.method(GET).path_includes("/page-view/");
+            then.status(200).json_body(page_view(&["x"]));
+        })
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("keep.txt"), "mine").unwrap();
+    let ctx = ctx(&server).await;
+    let err = cmd_export(&ctx, "ws", None, dir.path().to_str().unwrap())
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("not empty"), "{err}");
+    assert_eq!(pages.calls_async().await, 0);
+    assert_eq!(std::fs::read_to_string(dir.path().join("keep.txt")).unwrap(), "mine");
+}
+
+#[tokio::test]
+async fn export_leaf_refuses_a_grid() {
+    let server = MockServer::start_async().await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path("/api/workspace/ws/folder");
+            then.status(200).json_body(folder(json!([
+                {"view_id": "g", "name": "Tasks", "layout": 1, "children": []}
+            ])));
+        })
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx(&server).await;
+    let err = cmd_export(&ctx, "ws", Some("Tasks"), dir.path().join("t.md").to_str().unwrap())
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("grid"), "{err}");
+}
+
+#[tokio::test]
+async fn import_refuses_the_workspace_root() {
+    let server = MockServer::start_async().await;
+    let any = server
+        .mock_async(|when, then| {
+            when.path_includes("/");
+            then.status(200).json_body(ok(json!({})));
+        })
+        .await;
+    let ctx = ctx(&server).await;
+    let err = cmd_import(&ctx, "ws", "/", ".", false, None).await.unwrap_err();
+    assert!(err.to_string().contains("appf ls"), "{err}");
+    assert_eq!(any.calls_async().await, 0);
+}
+
+fn write(path: &Path, text: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+#[tokio::test]
+async fn import_directory_creates_pages_and_uploads_images() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("notes");
+    write(&root.join("README.md"), "Intro text for the folder.\n");
+    write(&root.join("alpha.md"), "# Alpha\n\n![pic](img/dot.png)\n\n![remote](https://example.com/x.png)\n\n![gone](missing.png)\n");
+    write(&root.join("sub/beta.md"), "Beta **bold** text.\n");
+    std::fs::create_dir_all(root.join("img")).unwrap();
+    std::fs::write(root.join("img/dot.png"), [0x89, b'P', b'N', b'G']).unwrap();
+
+    let server = MockServer::start_async().await;
+    let folder_page = server
+        .mock_async(|when, then| {
+            when.method(POST)
+                .path("/api/workspace/ws/page-view")
+                .body_includes("\"name\":\"notes\"")
+                .body_includes(format!("\"parent_view_id\":\"{PARENT}\""))
+                .body_includes("Intro text for the folder.");
+            then.status(200).json_body(ok(json!({"view_id": "x"})));
+        })
+        .await;
+    let alpha = server
+        .mock_async(|when, then| {
+            when.method(POST)
+                .path("/api/workspace/ws/page-view")
+                .body_includes("\"name\":\"alpha\"")
+                .body_includes("/api/file_storage/ws/v1/blob/")
+                .body_includes("https://example.com/x.png");
+            then.status(200).json_body(ok(json!({"view_id": "x"})));
+        })
+        .await;
+    let other_pages = server
+        .mock_async(|when, then| {
+            when.method(POST).path("/api/workspace/ws/page-view");
+            then.status(200).json_body(ok(json!({"view_id": "x"})));
+        })
+        .await;
+    let upload = server
+        .mock_async(|when, then| {
+            when.method(PUT)
+                .path_includes("/api/file_storage/ws/v1/blob/")
+                .header("content-type", "image/png");
+            then.status(200).json_body(ok(json!({"file_id": "f1.png"})));
+        })
+        .await;
+
+    let ctx = ctx(&server).await;
+    let summary = cmd_import(&ctx, "ws", PARENT, root.to_str().unwrap(), false, None)
+        .await
+        .unwrap();
+
+    folder_page.assert_async().await;
+    alpha.assert_async().await;
+    upload.assert_async().await;
+    // `sub` folder page and `beta` page.
+    assert_eq!(other_pages.calls_async().await, 2);
+    assert_eq!(summary.created_page_count, 4, "{:?}", summary.errors);
+    assert_eq!(summary.uploaded_asset_count, 1);
+    assert_eq!(summary.error_count, 0, "{:?}", summary.errors);
+    assert_eq!(summary.warning_count, 1);
+    assert!(summary.warnings[0].contains("missing.png"));
+    let titles: Vec<&str> = summary.created_pages.iter().map(|p| p.title.as_str()).collect();
+    assert_eq!(titles, ["notes", "alpha", "sub", "beta"]);
+    // README.md is folded into the folder page, not a page of its own.
+    assert!(!titles.contains(&"README"));
+}
+
+#[tokio::test]
+async fn import_file_with_no_assets_and_a_title() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("one.md");
+    write(&file, "Text ![pic](dot.png)\n");
+    std::fs::write(dir.path().join("dot.png"), [1, 2, 3]).unwrap();
+
+    let server = MockServer::start_async().await;
+    let page = server
+        .mock_async(|when, then| {
+            when.method(POST)
+                .path("/api/workspace/ws/page-view")
+                .body_includes("\"name\":\"My title\"")
+                .body_includes("dot.png");
+            then.status(200).json_body(ok(json!({"view_id": "x"})));
+        })
+        .await;
+    let upload = server
+        .mock_async(|when, then| {
+            when.method(PUT).path_includes("/api/file_storage/");
+            then.status(200).json_body(ok(json!({"file_id": "f"})));
+        })
+        .await;
+    let ctx = ctx(&server).await;
+    let summary = cmd_import(&ctx, "ws", PARENT, file.to_str().unwrap(), true, Some("My title"))
+        .await
+        .unwrap();
+    page.assert_async().await;
+    assert_eq!(upload.calls_async().await, 0);
+    assert_eq!(summary.created_page_count, 1);
+    assert_eq!(summary.uploaded_asset_count, 0);
+}

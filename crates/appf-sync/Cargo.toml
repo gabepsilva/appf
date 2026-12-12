@@ -11,13 +11,13 @@ clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
-futures.workspace = true
 uuid.workspace = true
-regex.workspace = true
 mime_guess.workspace = true
-sha2.workspace = true
+url.workspace = true
+percent-encoding.workspace = true
 
 [dev-dependencies]
 httpmock.workspace = true
 tempfile.workspace = true
+yrs.workspace = true
 tokio = { workspace = true, features = ["full"] }
