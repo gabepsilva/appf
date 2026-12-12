@@ -652,3 +652,61 @@ async fn workspace_id_from_the_server_that_is_not_a_uuid_is_refused() {
     assert_eq!(moved.calls_async().await, 0);
     assert_eq!(folder.calls_async().await, 0);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn text_from_the_server_cannot_steer_the_terminal() {
+    let server = MockServer::start_async().await;
+    let hostile = "user@example.com\u{1b}[2J\nerror: fake";
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path("/api/user/profile");
+            then.status(200).json_body(ok(json!({"email": hostile, "name": hostile, "uid": hostile})));
+        })
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = dir.path().join("cfg");
+    write_credentials(&cfg, &server.base_url(), 0o600);
+
+    let run = appf(&cfg, &[], &["whoami"], None).await;
+
+    assert!(run.success, "{}", run.stderr);
+    assert!(run.stdout.contains("name: user@example.com"), "{}", run.stdout);
+    assert!(!run.stdout.contains('\u{1b}'), "{}", run.stdout);
+    assert!(!run.stdout.contains("\nerror:"), "{}", run.stdout);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_export_that_left_a_page_out_ends_with_an_error_after_its_summary() {
+    let server = MockServer::start_async().await;
+    let workspace = "00000000-0000-4000-8000-000000000001";
+    let page = "00000000-0000-4000-8000-000000000002";
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path(format!("/api/workspace/{workspace}/folder"));
+            then.status(200).json_body(ok(json!({"view_id": workspace, "name": "", "children": [
+                {"view_id": "s", "name": "General", "is_space": true, "layout": 0, "children": [
+                    {"view_id": page, "name": "Page\nerror: fake", "layout": 0, "children": []},
+                ]},
+            ]})));
+        })
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = dir.path().join("cfg");
+    write_credentials(&cfg, &server.base_url(), 0o600);
+    let destination = dir.path().join("out").display().to_string();
+    let export = ["-w", workspace, "export", "-o", destination.as_str()];
+
+    let run = appf(&cfg, &[], &export, None).await;
+
+    assert!(!run.success, "{}", run.stdout);
+    assert!(run.stdout.contains("Wrote 0 pages to"), "{}", run.stdout);
+    assert!(run.stdout.contains("1 failed"), "{}", run.stdout);
+    assert!(run.stderr.contains("error: 1 page was not exported."), "{}", run.stderr);
+    assert!(!run.stderr.contains("\nerror: fake"), "{}", run.stderr);
+
+    let run = appf(&cfg, &[], &[&["--json"], &export[..]].concat(), None).await;
+
+    assert!(!run.success, "{}", run.stdout);
+    let summary: Value = serde_json::from_str(&run.stdout).unwrap();
+    assert_eq!(summary["failed"], 1);
+}

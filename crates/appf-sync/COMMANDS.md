@@ -27,9 +27,12 @@ reported, and the rest of the export goes on. Up to 8 pages are fetched at once.
 
 The DEST folder must be new or empty. The one exception: a folder that holds an earlier
 export of the same workspace (its `.appflowy-export-manifest.json`). Then only pages that
-changed since are written again.
+changed since are written again, each over its own earlier file. You can export different pages into
+the same folder one after the other. Two pages whose names differ only in capital letters get
+different file names, so the folder can be copied to any disk.
 
-The summary says how many pages were written, skipped and failed.
+The summary says how many pages were written, skipped and failed. When a page failed, the command
+ends with an error, also when other pages were written. Run it again when the cause is gone.
 
 Markdown cannot hold everything AppFlowy can. Think of this before you use an export as a backup:
 an export followed by an import does not bring back

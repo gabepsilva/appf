@@ -198,10 +198,15 @@ fn names(expected: &[&str]) -> BTreeSet<String> {
     expected.iter().map(|name| name.to_string()).collect()
 }
 
-fn pages_in_manifest(destination: &Path) -> BTreeSet<String> {
+fn up_to_date_pages_in_manifest(destination: &Path) -> BTreeSet<String> {
     let text = std::fs::read_to_string(destination.join(MANIFEST_FILE_NAME)).unwrap();
     let manifest: ExportManifest = serde_json::from_str(&text).unwrap();
-    manifest.pages.into_keys().collect()
+    manifest
+        .pages
+        .into_iter()
+        .filter(|(_, page)| !page.last_edited_time.is_empty())
+        .map(|(view_id, _)| view_id)
+        .collect()
 }
 
 fn assert_link_is_the_one_failure(run: &Run, link: &Path) {
@@ -221,7 +226,7 @@ fn assert_link_is_the_one_failure(run: &Run, link: &Path) {
 fn assert_only_pages_outside_folder_were_written(run: &Run, destination: &Path) {
     assert_eq!(written_names(run, destination), names(&FILES_OUTSIDE_FOLDER));
     assert_eq!(run.summary.unchanged, 0);
-    assert_eq!(pages_in_manifest(destination), names(&PAGES_OUTSIDE_FOLDER));
+    assert_eq!(up_to_date_pages_in_manifest(destination), names(&PAGES_OUTSIDE_FOLDER));
 }
 
 #[tokio::test]
@@ -251,8 +256,10 @@ async fn a_linked_space_folder_keeps_every_page_below_it_unwritten() {
 
     assert!(files_with_text(&sandbox.outside).is_empty());
     assert_link_is_the_one_failure(&run, &link);
+    assert_eq!(run.summary.failed_pages, 6);
+    assert_eq!(run.summary.to_json()["failed"], 6);
     assert_eq!(written_names(&run, &sandbox.export), names(&["Other/Note.md"]));
-    assert_eq!(pages_in_manifest(&sandbox.export), names(&[NOTE]));
+    assert_eq!(up_to_date_pages_in_manifest(&sandbox.export), names(&[NOTE]));
 }
 
 #[tokio::test]
@@ -305,7 +312,7 @@ async fn a_link_to_a_folder_inside_the_destination_is_not_followed() {
 }
 
 #[tokio::test]
-async fn unchanged_pages_below_a_link_are_a_failure_and_leave_the_manifest() {
+async fn unchanged_pages_below_a_link_are_a_failure_and_keep_their_files_once_it_is_gone() {
     let sandbox = exported_sandbox().await;
     let link = sandbox.export.join("General/Folder");
     let moved = sandbox.outside.join("moved");
@@ -319,7 +326,7 @@ async fn unchanged_pages_below_a_link_are_a_failure_and_leave_the_manifest() {
     assert_link_is_the_one_failure(&run, &link);
     assert!(run.summary.written.is_empty(), "{:?}", run.summary.written);
     assert_eq!(run.summary.unchanged, PAGES_OUTSIDE_FOLDER.len());
-    assert_eq!(pages_in_manifest(&sandbox.export), names(&PAGES_OUTSIDE_FOLDER));
+    assert_eq!(up_to_date_pages_in_manifest(&sandbox.export), names(&PAGES_OUTSIDE_FOLDER));
 
     std::fs::remove_file(&link).unwrap();
     let after_the_link_is_gone = export(&sandbox.export, "t1").await;
@@ -327,10 +334,12 @@ async fn unchanged_pages_below_a_link_are_a_failure_and_leave_the_manifest() {
     assert!(after_the_link_is_gone.summary.failed.is_empty());
     assert_eq!(after_the_link_is_gone.summary.written.len(), 4);
     assert_eq!(after_the_link_is_gone.summary.unchanged, 3);
-    let files = files_with_text(&sandbox.export);
-    for name in ALL_FILES {
-        assert!(files.iter().any(|(file, _)| file == name), "{name}");
-    }
+    let mut files: Vec<String> = files_with_text(&sandbox.export)
+        .into_iter()
+        .map(|(file, _)| file)
+        .collect();
+    files.retain(|file| file != MANIFEST_FILE_NAME);
+    assert_eq!(files, ALL_FILES);
 }
 
 #[tokio::test]
@@ -380,7 +389,7 @@ async fn an_unchanged_page_in_a_folder_swapped_for_a_link_during_the_run_is_not_
     assert_eq!(run.page_fetches, 1);
     assert_link_is_the_one_failure(&run, &link);
     assert_eq!(run.summary.unchanged, 0);
-    assert_eq!(pages_in_manifest(&sandbox.export), names(&[NOTE]));
+    assert_eq!(up_to_date_pages_in_manifest(&sandbox.export), names(&[NOTE]));
 }
 
 #[tokio::test]

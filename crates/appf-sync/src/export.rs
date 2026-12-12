@@ -508,23 +508,61 @@ struct PagePlan<'a> {
     children: Vec<PagePlan<'a>>,
 }
 
-fn free_variant(path: &Path, occupancy: &HashSet<PathBuf>) -> PathBuf {
+#[derive(Default)]
+struct TakenPaths(HashSet<String>);
+
+impl TakenPaths {
+    fn key(path: &Path) -> String {
+        path.to_string_lossy().to_lowercase()
+    }
+
+    fn contains(&self, path: &Path) -> bool {
+        self.0.contains(&Self::key(path))
+    }
+
+    fn take(&mut self, path: &Path) {
+        self.0.insert(Self::key(path));
+    }
+}
+
+fn stem_and_ending(path: &Path) -> (String, String) {
     let stem = path
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let suffix = path
+    let ending = path
         .extension()
         .map(|e| format!(".{}", e.to_string_lossy()))
         .unwrap_or_default();
+    (stem, ending)
+}
+
+fn free_variant(path: &Path, taken: &TakenPaths) -> PathBuf {
+    let (stem, ending) = stem_and_ending(path);
     let mut counter = 2u32;
     loop {
-        let candidate = path.with_file_name(format!("{stem} ({counter}){suffix}"));
-        if !occupancy.contains(&candidate) && !candidate.exists() {
+        let candidate = path.with_file_name(format!("{stem} ({counter}){ending}"));
+        if !taken.contains(&candidate) && !candidate.exists() {
             return candidate;
         }
         counter += 1;
     }
+}
+
+fn is_this_path_or_a_numbered_variant(natural: &Path, earlier: &Path) -> bool {
+    if earlier == natural {
+        return true;
+    }
+    let (stem, ending) = stem_and_ending(natural);
+    let number = earlier
+        .file_name()
+        .and_then(OsStr::to_str)
+        .and_then(|name| name.strip_prefix(&format!("{stem} (")))
+        .and_then(|rest| rest.strip_suffix(&format!("){ending}")));
+    earlier.parent() == natural.parent()
+        && number.is_some_and(|number| {
+            !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+        })
 }
 
 fn fallback_file_name(view: &Value) -> String {
@@ -558,26 +596,109 @@ pub(crate) fn planned_path_inside_base(
     (is_one_plain_name && is_below_base).then_some(path)
 }
 
+fn children_of(view: &Value) -> &[Value] {
+    view.get("children")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+}
+
+fn is_document(view: &Value) -> bool {
+    view.get("layout").and_then(Value::as_i64).unwrap_or(0) == 0
+}
+
+fn is_space(view: &Value) -> bool {
+    view.get("is_space")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+pub fn count_pages(views: &[Value]) -> usize {
+    views
+        .iter()
+        .map(|view| usize::from(is_document(view) && !is_space(view)) + count_pages(children_of(view)))
+        .sum()
+}
+
+struct EarlierExport<'m> {
+    base: &'m Path,
+    pages: &'m BTreeMap<String, ManifestPage>,
+}
+
+impl EarlierExport<'_> {
+    fn record(&self, view: &Value) -> Option<&ManifestPage> {
+        self.pages.get(view.get("view_id")?.as_str()?)
+    }
+
+    fn file(&self, view: &Value) -> Option<PathBuf> {
+        Some(self.base.join(&self.record(view)?.path))
+    }
+
+    fn folder(&self, view: &Value) -> Option<PathBuf> {
+        if self.pages.is_empty() || children_of(view).is_empty() {
+            return None;
+        }
+        match self.file(view) {
+            Some(file) => Some(file.parent()?.to_path_buf()),
+            None => self.folder_holding(children_of(view)),
+        }
+    }
+
+    fn folder_holding(&self, siblings: &[Value]) -> Option<PathBuf> {
+        siblings.iter().find_map(|view| {
+            if !is_document(view) {
+                return self.folder_holding(children_of(view));
+            }
+            let place = match children_of(view) {
+                [] => self.file(view),
+                _ => self.folder(view),
+            };
+            Some(place?.parent()?.to_path_buf())
+        })
+    }
+
+    fn folders(&self, views: &[Value], found: &mut TakenPaths) {
+        for view in views {
+            if let Some(folder) = self.folder(view) {
+                found.take(&folder);
+            }
+            self.folders(children_of(view), found);
+        }
+    }
+}
+
+fn plan_export<'a>(
+    views: &'a [Value],
+    base: &Path,
+    manifest: &ExportManifest,
+    warnings: &mut Vec<String>,
+) -> Vec<PagePlan<'a>> {
+    let earlier = EarlierExport {
+        base,
+        pages: &manifest.pages,
+    };
+    let mut earlier_folders = TakenPaths::default();
+    earlier.folders(views, &mut earlier_folders);
+    let mut taken = TakenPaths::default();
+    plan_views(views, base, &earlier, &earlier_folders, &mut taken, warnings)
+}
+
 fn plan_views<'a>(
     views: &'a [Value],
     directory: &Path,
-    base: &Path,
-    manifest: &ExportManifest,
-    occupancy: &mut HashSet<PathBuf>,
+    earlier: &EarlierExport<'_>,
+    earlier_folders: &TakenPaths,
+    taken: &mut TakenPaths,
     warnings: &mut Vec<String>,
 ) -> Vec<PagePlan<'a>> {
+    let base = earlier.base;
     let mut plans = Vec::new();
     for view in views {
         let name = view.get("name").and_then(Value::as_str).unwrap_or_default();
-        let children: &[Value] = view
-            .get("children")
-            .and_then(Value::as_array)
-            .map(Vec::as_slice)
-            .unwrap_or(&[]);
+        let children = children_of(view);
         let filename = sanitize_filename(name, &fallback_file_name(view));
 
-        let layout = view.get("layout").and_then(Value::as_i64).unwrap_or(0);
-        if layout != 0 {
+        if !is_document(view) {
             let layout_display = view
                 .get("layout")
                 .map(|v| match v {
@@ -589,7 +710,7 @@ fn plan_views<'a>(
                 "skipped non-document view '{name}' (layout {layout_display})"
             ));
             plans.extend(plan_views(
-                children, directory, base, manifest, occupancy, warnings,
+                children, directory, earlier, earlier_folders, taken, warnings,
             ));
             continue;
         }
@@ -604,19 +725,27 @@ fn plan_views<'a>(
             continue;
         };
 
-        let is_space = view
-            .get("is_space")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+        let reusable = |natural: &Path, earlier: Option<PathBuf>, taken: &TakenPaths| {
+            earlier
+                .filter(|path| is_this_path_or_a_numbered_variant(natural, path))
+                .filter(|path| !taken.contains(path))
+        };
 
         let mut subdir = None;
         if !children.is_empty() {
-            let dir = if occupancy.contains(&natural) || natural.is_file() {
-                free_variant(&natural, occupancy)
-            } else {
-                natural
-            };
-            occupancy.insert(dir.clone());
+            let dir = reusable(&natural, earlier.folder(view), taken)
+                .filter(|path| !path.is_file())
+                .unwrap_or_else(|| {
+                    let is_free = !taken.contains(&natural)
+                        && !earlier_folders.contains(&natural)
+                        && !natural.is_file();
+                    if is_free {
+                        natural
+                    } else {
+                        free_variant(&natural, taken)
+                    }
+                });
+            taken.take(&dir);
             if let Some(link) = linked_folder_below(base, &dir) {
                 warn_once(warnings, linked_folder_failure(&link));
                 continue;
@@ -627,29 +756,30 @@ fn plan_views<'a>(
         let mut file = None;
         let mut skip = false;
         let mut record = None;
-        if !is_space {
-            let view_id = view.get("view_id").and_then(Value::as_str);
+        if !is_space(view) {
             let timestamp = view_last_edited_time(view);
-            let old = view_id.and_then(|id| manifest.pages.get(id));
+            let old = earlier.record(view);
             let natural_file = match &subdir {
                 Some(dir) => dir.join("README.md"),
                 None => natural_leaf_file,
             };
-            let taken_on_disk = natural_file.exists()
-                && old.is_none_or(|old| base.join(&old.path) != natural_file);
-            let target = if occupancy.contains(&natural_file) || taken_on_disk {
-                free_variant(&natural_file, occupancy)
-            } else {
-                natural_file
-            };
-            occupancy.insert(target.clone());
+            let target = reusable(&natural_file, earlier.file(view), taken)
+                .filter(|path| !path.is_dir())
+                .unwrap_or_else(|| {
+                    if taken.contains(&natural_file) || natural_file.exists() {
+                        free_variant(&natural_file, taken)
+                    } else {
+                        natural_file
+                    }
+                });
+            taken.take(&target);
             skip = old.is_some_and(|old| {
                 !old.last_edited_time.is_empty()
                     && timestamp.as_deref() == Some(old.last_edited_time.as_str())
                     && base.join(&old.path) == target
                     && target.is_file()
             });
-            if view_id.is_some() {
+            if view.get("view_id").is_some_and(Value::is_string) {
                 record = Some(ManifestPage {
                     last_edited_time: timestamp.unwrap_or_default(),
                     path: target
@@ -664,7 +794,7 @@ fn plan_views<'a>(
         }
 
         let child_plans = match &subdir {
-            Some(dir) => plan_views(children, dir, base, manifest, occupancy, warnings),
+            Some(dir) => plan_views(children, dir, earlier, earlier_folders, taken, warnings),
             None => Vec::new(),
         };
         plans.push(PagePlan {
@@ -679,15 +809,39 @@ fn plan_views<'a>(
     plans
 }
 
+fn view_ids<'v>(views: &'v [Value], found: &mut HashSet<&'v str>) {
+    for view in views {
+        found.extend(view.get("view_id").and_then(Value::as_str));
+        view_ids(children_of(view), found);
+    }
+}
+
+fn keep_earlier_records(
+    views: &[Value],
+    earlier: ExportManifest,
+    pages: &mut BTreeMap<String, ManifestPage>,
+) {
+    let mut in_this_run = HashSet::new();
+    view_ids(views, &mut in_this_run);
+    let mut recorded = TakenPaths::default();
+    for page in pages.values() {
+        recorded.take(Path::new(&page.path));
+    }
+    for (view_id, mut page) in earlier.pages {
+        if pages.contains_key(&view_id) || recorded.contains(Path::new(&page.path)) {
+            continue;
+        }
+        if in_this_run.contains(view_id.as_str()) {
+            page.last_edited_time.clear();
+        }
+        pages.insert(view_id, page);
+    }
+}
+
 fn collect_planned_fetches(plans: &[PagePlan<'_>]) -> Vec<(String, String)> {
     fn walk(plans: &[PagePlan<'_>], out: &mut Vec<(String, String)>) {
         for plan in plans {
-            let is_space = plan
-                .view
-                .get("is_space")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            if !is_space && !plan.skip {
+            if !is_space(plan.view) && !plan.skip {
                 if let Some(view_id) = plan
                     .view
                     .get("view_id")
@@ -789,11 +943,7 @@ fn execute_page_plans<'a>(
                 }
             }
 
-            let is_space = view
-                .get("is_space")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            if !is_space {
+            if !is_space(view) {
                 match view.get("view_id").and_then(Value::as_str) {
                     Some(view_id) => {
                         if plan.skip {
@@ -925,15 +1075,7 @@ pub async fn export_views_to_directory_with_losses(
     progress: &Progress,
 ) -> Result<()> {
     let manifest = load_manifest(directory, workspace_id, warnings);
-    let mut occupancy = HashSet::new();
-    let plans = plan_views(
-        views,
-        directory,
-        directory,
-        &manifest,
-        &mut occupancy,
-        warnings,
-    );
+    let plans = plan_export(views, directory, &manifest, warnings);
     let docs = collect_planned_fetches(&plans);
     let cache = prefetch_docs(client, workspace_id, &docs, names, progress).await;
     let mut skipped_count = 0usize;
@@ -952,8 +1094,11 @@ pub async fn export_views_to_directory_with_losses(
         &mut pages,
     )
     .await;
+    keep_earlier_records(views, manifest, &mut pages);
     if let Err(e) = save_manifest(directory, workspace_id, pages) {
-        warnings.push(format!("failed to write export manifest: {e}"));
+        warnings.push(format!(
+            "the export manifest was not written, so a later export cannot tell which pages changed: {e}"
+        ));
     }
     if let Some(out) = skipped {
         *out = skipped_count;
@@ -987,6 +1132,11 @@ pub fn expand_tilde(raw: &str) -> PathBuf {
 
 pub fn prepare_destination_directory(raw: &str, workspace_id: &str) -> Result<PathBuf> {
     let directory = expand_tilde(raw);
+    if directory.as_os_str().is_empty() {
+        return Err(Error::Validation(
+            "-o needs a new or empty directory. For the current folder, write `-o .`.".into(),
+        ));
+    }
     if directory.exists() {
         let mut entries = std::fs::read_dir(&directory).map_err(|e| {
             Error::Other(format!(
@@ -1014,7 +1164,7 @@ pub fn unique_path(path: &Path) -> PathBuf {
     if !path.exists() {
         return path.to_path_buf();
     }
-    free_variant(path, &HashSet::new())
+    free_variant(path, &TakenPaths::default())
 }
 
 #[cfg(test)]
@@ -1129,23 +1279,50 @@ mod tests {
             {"view_id": "00000000-0000-4000-8000-000000000001", "name": "Kept", "layout": 0},
         ]);
         let base = Path::new("out");
-        let manifest = ExportManifest::empty("ws");
-        let mut occupancy = HashSet::new();
+        let earlier = EarlierExport {
+            base,
+            pages: &BTreeMap::new(),
+        };
+        let mut taken = TakenPaths::default();
         let mut warnings = Vec::new();
         let plans = plan_views(
             views.as_array().unwrap(),
             Path::new("out/.."),
-            base,
-            &manifest,
-            &mut occupancy,
+            &earlier,
+            &TakenPaths::default(),
+            &mut taken,
             &mut warnings,
         );
         assert!(plans.is_empty());
-        assert!(occupancy.is_empty());
+        assert!(taken.0.is_empty());
         assert_eq!(
             warnings,
             vec!["failed to export 'Kept': its file name would leave the export directory"]
         );
+    }
+
+    #[test]
+    fn only_a_numbered_copy_in_the_same_folder_counts_as_a_variant() {
+        let natural = Path::new("out/General/Page.md");
+        for (earlier, expected) in [
+            ("out/General/Page.md", true),
+            ("out/General/Page (2).md", true),
+            ("out/General/Page (12).md", true),
+            ("out/General/Page (x).md", false),
+            ("out/General/Page ().md", false),
+            ("out/General/Page 2.md", false),
+            ("out/General/Page (2).txt", false),
+            ("out/General/Other (2).md", false),
+            ("out/Other/Page (2).md", false),
+            ("out/General/../Page (2).md", false),
+            ("out/General/../../Page.md", false),
+        ] {
+            assert_eq!(
+                is_this_path_or_a_numbered_variant(natural, Path::new(earlier)),
+                expected,
+                "{earlier}"
+            );
+        }
     }
 
     #[test]

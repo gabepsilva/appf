@@ -206,8 +206,10 @@ async fn a_second_export_counts_only_the_pages_it_wrote() {
     assert!(note.ends_with(" Unchanged pages were not checked (1)."), "{note}");
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_page_that_could_not_be_written_does_not_count() {
+    use std::os::unix::fs::PermissionsExt as _;
     let server = MockServer::start_async().await;
     let first_folder = serve_folder(&server, 1).await;
     serve_page(&server, PLAN, &[Paragraph("plain")]).await;
@@ -215,15 +217,17 @@ async fn a_page_that_could_not_be_written_does_not_count() {
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("out");
     export(&server, "Work", &out).await;
-    let ideas = out.join("Work/Ideas.md");
-    std::fs::remove_file(&ideas).unwrap();
-    std::fs::create_dir_all(ideas.join("in the way")).unwrap();
+    let folder = out.join("Work");
+    let allow = |mode| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode));
+    allow(0o555).unwrap();
     first_folder.delete_async().await;
     serve_folder(&server, 2).await;
 
     let summary = export(&server, "Work", &out).await;
+    allow(0o755).unwrap();
 
     assert_eq!(summary.failed.len(), 1, "{summary:?}");
+    assert_eq!(summary.failed_pages, 1);
     assert_eq!(callouts(&summary), []);
     assert_eq!(summary.loss_note(), None);
 }

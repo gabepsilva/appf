@@ -117,11 +117,7 @@ fn create_private_dir(dir: &Path) -> std::io::Result<()> {
 }
 
 pub fn temporary_sibling(path: &Path) -> PathBuf {
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    path.with_file_name(format!(".{name}.{}.tmp", uuid::Uuid::new_v4().simple()))
+    path.with_file_name(format!(".appf-{}.tmp", uuid::Uuid::new_v4().simple()))
 }
 
 fn write_new_private_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {

@@ -7,11 +7,12 @@ use std::path::{Path, PathBuf};
 
 use appf_core::ctx::{resolve_in_tree, view_names, FOLDER_DEPTH};
 use appf_core::losses::Losses;
-use appf_core::output::{layout_name, print_json, str_field, term_safe, term_safe_line};
+use appf_core::output::{layout_name, print_json, str_field, term_safe_line};
 use appf_core::{Ctx, Error, Result};
 use serde_json::{json, Value};
 
 use crate::export::{
+    count_pages,
     expand_tilde, export_views_to_directory_with_losses, fetch_page_rendered,
     planned_path_inside_base, prepare_destination_directory, unique_path, FileLosses,
     DEFAULT_PAGE_BACKOFF_SECS, DEFAULT_PAGE_RETRIES,
@@ -64,8 +65,7 @@ pub async fn run(ctx: &Ctx, cmd: Cmd) -> Result<()> {
         Cmd::Export { path, output } => {
             let ws = ctx.workspace_id().await?;
             let summary = cmd_export(ctx, &ws, path.as_deref(), &output).await?;
-            print_export(ctx, &summary);
-            Ok(())
+            print_export(ctx, &summary)
         }
         Cmd::Import {
             path,
@@ -87,6 +87,7 @@ pub struct ExportSummary {
     pub written: Vec<String>,
     pub skipped: Vec<String>,
     pub failed: Vec<String>,
+    pub failed_pages: usize,
     pub unchanged: usize,
     pub warnings: Vec<String>,
     pub losses: Vec<FileLosses>,
@@ -129,7 +130,7 @@ impl ExportSummary {
             "kind": if self.tree { "tree" } else { "page" },
             "written": self.written.len(),
             "skipped": self.skipped.len(),
-            "failed": self.failed.len(),
+            "failed": self.failed_pages,
             "unchanged": self.unchanged,
             "written_files": self.written,
             "skipped_views": self.skipped,
@@ -196,12 +197,14 @@ pub async fn cmd_export(
         )
         .await?;
         let (skipped, failed, warnings) = split_warnings(warnings);
+        let failed_pages = count_pages(&roots).saturating_sub(written.len() + unchanged);
         return Ok(ExportSummary {
             path: directory,
             tree: true,
             written,
             skipped,
             failed,
+            failed_pages,
             unchanged,
             warnings,
             losses,
@@ -250,6 +253,7 @@ pub async fn cmd_export(
         written: vec![file.display().to_string()],
         skipped: Vec::new(),
         failed: Vec::new(),
+        failed_pages: 0,
         unchanged: 0,
         warnings: Vec::new(),
         losses: FileLosses::of(&file, page.losses).into_iter().collect(),
@@ -322,19 +326,32 @@ fn split_warnings(warnings: Vec<String>) -> (Vec<String>, Vec<String>, Vec<Strin
     (skipped, failed, other)
 }
 
-fn print_export(ctx: &Ctx, summary: &ExportSummary) {
+fn print_export(ctx: &Ctx, summary: &ExportSummary) -> Result<()> {
     if ctx.json {
         print_json(&summary.to_json());
-        return;
+    } else {
+        print_export_for_people(summary);
     }
+    match summary.failed_pages {
+        0 if summary.failed.is_empty() => Ok(()),
+        0 => Err(Error::Other("The export is not complete.".into())),
+        pages => Err(Error::Other(format!(
+            "{pages} {} not exported. When the cause is gone, run the same command again: it \
+             writes only what is missing or changed.",
+            if pages == 1 { "page was" } else { "pages were" }
+        ))),
+    }
+}
+
+fn print_export_for_people(summary: &ExportSummary) {
     for line in summary.skipped.iter().chain(&summary.failed).chain(&summary.warnings) {
-        eprintln!("warning: {}", term_safe(line));
+        eprintln!("warning: {}", term_safe_line(line));
     }
     if let Some(note) = summary.loss_note() {
         eprintln!("{note}");
     }
     let destination = summary.path.display().to_string();
-    let destination = term_safe(&destination);
+    let destination = term_safe_line(&destination);
     if !summary.tree {
         println!("Wrote {destination}");
         return;
@@ -344,7 +361,7 @@ fn print_export(ctx: &Ctx, summary: &ExportSummary) {
         summary.written.len(),
         destination,
         summary.skipped.len(),
-        summary.failed.len()
+        summary.failed_pages
     );
     if summary.unchanged > 0 {
         line.push_str(&format!(", {} unchanged", summary.unchanged));
@@ -404,13 +421,13 @@ fn print_import(ctx: &Ctx, summary: &ImportSummary) -> Result<()> {
             );
         }
         for warning in &summary.warnings {
-            eprintln!("warning: {}", term_safe(warning));
+            eprintln!("warning: {}", term_safe_line(warning));
         }
         for error in &summary.errors {
             eprintln!(
                 "error: {}: {}",
-                term_safe(&error.path),
-                term_safe(&error.error)
+                term_safe_line(&error.path),
+                term_safe_line(&error.error)
             );
         }
         println!(
