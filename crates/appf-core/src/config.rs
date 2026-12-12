@@ -1,14 +1,9 @@
-//! Files the CLI keeps between runs: the saved session and the default
-//! workspace. Both live in the config directory (`APPF_CONFIG_DIR`, else
-//! `$XDG_CONFIG_HOME/appf`, else `~/.config/appf`).
-
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::Result;
 
-/// A saved session. The password is never stored.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Credentials {
     #[serde(default)]
@@ -17,14 +12,12 @@ pub struct Credentials {
     pub base_url: Option<String>,
     #[serde(default)]
     pub access_token: Option<String>,
-    /// Absent for a pasted single-sign-on token that came without one.
     #[serde(default)]
     pub refresh_token: Option<String>,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Config {
-    /// Default workspace (name or id) set by `appf use`.
     #[serde(default)]
     pub workspace: Option<String>,
 }
@@ -55,8 +48,6 @@ pub fn load_credentials() -> Option<Credentials> {
     serde_json::from_str(&text).ok()
 }
 
-/// Write the session with mode 600 on Unix. The file is created with that
-/// mode, so the tokens are never readable by other users, even briefly.
 pub fn save_credentials(credentials: &Credentials) -> Result<()> {
     let path = credentials_path();
     if let Some(parent) = path.parent() {
@@ -80,7 +71,6 @@ pub fn save_credentials(credentials: &Credentials) -> Result<()> {
     Ok(())
 }
 
-/// Delete the saved session. Returns whether a file was there.
 pub fn delete_credentials() -> Result<bool> {
     match std::fs::remove_file(credentials_path()) {
         Ok(()) => Ok(true),

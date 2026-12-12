@@ -1,11 +1,3 @@
-//! `doc add`: put one block into a document, of the kind a "/" (slash) menu
-//! item of the AppFlowy desktop and web apps makes. `SLASH.md` lists every
-//! menu item, the block it makes and where this follows which app.
-//!
-//! The builders at the top are pure: they return a `BlockSpec` (type, data,
-//! text, children). `insert_tree` writes a spec into the Yjs document, and
-//! `add` does the network part around it.
-
 use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -29,117 +21,95 @@ use yrs::{
 use crate::edit;
 use crate::ops::{self, Source};
 
-/// The character the desktop app puts under a mention or an inline formula.
 pub const INLINE_CHAR: &str = "$";
 
-/// The diagram the web app puts into a new Mermaid block.
 pub const MERMAID_SAMPLE: &str = "graph TD\n  Mermaid --> Diagram";
 
-/// The emoji the desktop app gives a new callout.
 pub const CALLOUT_ICON: &str = "📌";
 
-/// The slash-menu items `doc add` can make.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Kind {
-    /// Plain paragraph.
-    #[value(alias = "paragraph")]
+    #[value(alias = "paragraph", help = "Plain paragraph")]
     Text,
-    /// Heading 1.
-    #[value(alias = "h1")]
+    #[value(alias = "h1", help = "Heading 1")]
     Heading1,
-    /// Heading 2.
-    #[value(alias = "h2")]
+    #[value(alias = "h2", help = "Heading 2")]
     Heading2,
-    /// Heading 3.
-    #[value(alias = "h3")]
+    #[value(alias = "h3", help = "Heading 3")]
     Heading3,
-    /// Bulleted list item.
-    #[value(alias = "bullet")]
+    #[value(alias = "bullet", help = "Bulleted list item")]
     BulletedList,
-    /// Numbered list item.
-    #[value(alias = "numbered")]
+    #[value(alias = "numbered", help = "Numbered list item")]
     NumberedList,
-    /// To-do list item. --checked ticks it.
-    #[value(alias = "todo-list", alias = "to-do")]
+    #[value(alias = "todo-list", alias = "to-do", help = "To-do list item. --checked ticks it")]
     Todo,
-    /// Toggle list: a line that folds what is under it.
-    #[value(alias = "toggle")]
+    #[value(alias = "toggle", help = "Toggle list: a line that folds what is under it")]
     ToggleList,
-    /// Toggle heading 1.
+    #[value(help = "Toggle heading 1")]
     ToggleHeading1,
-    /// Toggle heading 2.
+    #[value(help = "Toggle heading 2")]
     ToggleHeading2,
-    /// Toggle heading 3.
+    #[value(help = "Toggle heading 3")]
     ToggleHeading3,
-    /// Quote.
+    #[value(help = "Quote")]
     Quote,
-    /// Callout. --icon sets the emoji.
+    #[value(help = "Callout. --icon sets the emoji")]
     Callout,
-    /// Code block. Code from TEXT, --file or standard input; --language names the language.
+    #[value(help = "Code block. Code from TEXT, --file or standard input; --language names the language")]
     Code,
-    /// Mermaid diagram (a code block with the language `mermaid`; web app only).
+    #[value(help = "Mermaid diagram (a code block with the language `mermaid`; web app only)")]
     Mermaid,
-    /// Divider line.
+    #[value(help = "Divider line")]
     Divider,
-    /// Math equation block. Formula from --formula or TEXT.
-    #[value(alias = "math-equation", alias = "equation")]
+    #[value(alias = "math-equation", alias = "equation", help = "Math equation block. Formula from --formula or TEXT")]
     Math,
-    /// Image, from --url or --file (the same as `doc image`).
+    #[value(help = "Image, from --url or --file (the same as `doc image`)")]
     Image,
-    /// Video, from --url or --file (the same as `doc video`).
+    #[value(help = "Video, from --url or --file (the same as `doc video`)")]
     Video,
-    /// File attachment, from --url or --file.
+    #[value(help = "File attachment, from --url or --file")]
     File,
-    /// Link preview card for --url (the web app calls it Bookmark).
-    #[value(alias = "link-preview")]
+    #[value(alias = "link-preview", help = "Link preview card for --url (the web app calls it Bookmark)")]
     Bookmark,
-    /// Embedded link for --url.
+    #[value(help = "Embedded link for --url")]
     Embed,
-    /// Photo gallery, from one or more --url and --file.
-    #[value(alias = "photo-gallery", alias = "multi-image")]
+    #[value(alias = "photo-gallery", alias = "multi-image", help = "Photo gallery, from one or more --url and --file")]
     Gallery,
-    /// Outline: the table of contents of the page.
+    #[value(help = "Outline: the table of contents of the page")]
     Outline,
-    /// 2, 3 or 4 columns side by side (--cols), each with one empty paragraph.
+    #[value(help = "2, 3 or 4 columns side by side (--cols), each with one empty paragraph")]
     Columns,
-    /// Table of --rows by --cols empty cells.
-    #[value(alias = "simple-table")]
+    #[value(alias = "simple-table", help = "Table of --rows by --cols empty cells")]
     Table,
-    /// New page under this page, and the block that shows it. TEXT is its name.
-    #[value(alias = "subpage")]
+    #[value(alias = "subpage", help = "New page under this page, and the block that shows it. TEXT is its name")]
     SubPage,
-    /// Paragraph with a link to the page --page (the apps' "Link to page").
-    #[value(alias = "link-to-page", alias = "linked-doc")]
+    #[value(alias = "link-to-page", alias = "linked-doc", help = "Paragraph with a link to the page --page (the apps' \"Link to page\")")]
     PageLink,
-    /// Paragraph with a date (--date, default today).
+    #[value(help = "Paragraph with a date (--date, default today)")]
     Date,
-    /// Paragraph with an inline formula (--formula).
+    #[value(help = "Paragraph with an inline formula (--formula)")]
     InlineMath,
-    /// New grid database inside the page.
+    #[value(help = "New grid database inside the page")]
     Grid,
-    /// New board (Kanban) database inside the page.
-    #[value(alias = "kanban")]
+    #[value(alias = "kanban", help = "New board (Kanban) database inside the page")]
     Board,
-    /// New calendar database inside the page.
+    #[value(help = "New calendar database inside the page")]
     Calendar,
-    /// Grid view of the database --db, shown inside the page.
+    #[value(help = "Grid view of the database --db, shown inside the page")]
     LinkedGrid,
-    /// Board view of the database --db, shown inside the page.
-    #[value(alias = "linked-kanban")]
+    #[value(alias = "linked-kanban", help = "Board view of the database --db, shown inside the page")]
     LinkedBoard,
-    /// Calendar view of the database --db, shown inside the page.
+    #[value(help = "Calendar view of the database --db, shown inside the page")]
     LinkedCalendar,
 }
 
 impl Kind {
-    /// The name people type on the command line.
     pub fn name(self) -> String {
         self.to_possible_value()
             .map(|v| v.get_name().to_string())
             .unwrap_or_default()
     }
 
-    /// The arguments this kind takes.
     fn options(self) -> &'static [&'static str] {
         use Kind::*;
         match self {
@@ -164,7 +134,6 @@ impl Kind {
         }
     }
 
-    /// (block type, server layout number) of a database kind.
     fn database(self) -> Option<(&'static str, i64, bool)> {
         match self {
             Kind::Grid => Some(("grid", 1, false)),
@@ -178,59 +147,43 @@ impl Kind {
     }
 }
 
-/// The arguments of `doc add`.
 #[derive(Debug, Clone, Args)]
 pub struct AddArgs {
-    /// Space/Page path or document id.
+    #[arg(help = "Space/Page path or document id")]
     pub path: String,
-    /// The slash-menu item to add.
-    #[arg(value_enum)]
+    #[arg(value_enum, help = "The slash-menu item to add")]
     pub kind: Kind,
-    /// The text of the block; Markdown marks such as **bold** work. For `code`, `-` reads standard input.
+    #[arg(help = "The text of the block; Markdown marks such as **bold** work. For `code`, `-` reads standard input")]
     pub text: Option<String>,
-    /// Top-level position, 0 is the top. Default: the end.
-    #[arg(long, value_name = "N")]
+    #[arg(long, value_name = "N", help = "Top-level position, 0 is the top. Default: the end")]
     pub index: Option<u32>,
-    /// todo: start with the box ticked.
-    #[arg(long)]
+    #[arg(long, help = "todo: start with the box ticked")]
     pub checked: bool,
-    /// callout: the emoji in front. Default: the pin the desktop app uses.
-    #[arg(long, value_name = "EMOJI")]
+    #[arg(long, value_name = "EMOJI", help = "callout: the emoji in front. Default: the pin the desktop app uses")]
     pub icon: Option<String>,
-    /// code: the language, for example rust.
-    #[arg(long, value_name = "LANG")]
+    #[arg(long, value_name = "LANG", help = "code: the language, for example rust")]
     pub language: Option<String>,
-    /// file, image, video, gallery: a local file to upload. code, mermaid: read the text from this file.
-    #[arg(long, value_name = "LOCAL")]
+    #[arg(long, value_name = "LOCAL", help = "file, image, video, gallery: a local file to upload. code, mermaid: read the text from this file")]
     pub file: Vec<PathBuf>,
-    /// file, image, video, bookmark, embed, gallery: a link on the web.
-    #[arg(long)]
+    #[arg(long, help = "file, image, video, bookmark, embed, gallery: a link on the web")]
     pub url: Vec<String>,
-    /// math, inline-math: the formula in LaTeX.
-    #[arg(long)]
+    #[arg(long, help = "math, inline-math: the formula in LaTeX")]
     pub formula: Option<String>,
-    /// file, video: the name shown. sub-page and databases: the name of the new page.
-    #[arg(long)]
+    #[arg(long, help = "file, video: the name shown. sub-page and databases: the name of the new page")]
     pub name: Option<String>,
-    /// table: number of rows. Default 2.
-    #[arg(long, value_name = "R")]
+    #[arg(long, value_name = "R", help = "table: number of rows. Default 2")]
     pub rows: Option<u32>,
-    /// table: number of columns, default 2. columns: 2, 3 or 4, default 2.
-    #[arg(long, value_name = "C")]
+    #[arg(long, value_name = "C", help = "table: number of columns, default 2. columns: 2, 3 or 4, default 2")]
     pub cols: Option<u32>,
-    /// page-link: Space/Page path or view id of the page to link to.
-    #[arg(long, value_name = "PATH")]
+    #[arg(long, value_name = "PATH", help = "page-link: Space/Page path or view id of the page to link to")]
     pub page: Option<String>,
-    /// date: YYYY-MM-DD, or YYYY-MM-DDTHH:MM to show a time too. Default: today.
-    #[arg(long)]
+    #[arg(long, help = "date: YYYY-MM-DD, or YYYY-MM-DDTHH:MM to show a time too. Default: today")]
     pub date: Option<String>,
-    /// linked-grid, linked-board, linked-calendar: path or view id of the database to show.
-    #[arg(long, value_name = "PATH")]
+    #[arg(long, value_name = "PATH", help = "linked-grid, linked-board, linked-calendar: path or view id of the database to show")]
     pub db: Option<String>,
 }
 
 impl AddArgs {
-    /// Arguments with every option unset.
     pub fn new(path: impl Into<String>, kind: Kind) -> Self {
         Self {
             path: path.into(),
@@ -252,7 +205,6 @@ impl AddArgs {
         }
     }
 
-    /// An error when an option was given that this kind does not take.
     pub fn check_options(&self) -> Result<()> {
         let given = [
             ("TEXT", self.text.is_some()),
@@ -287,23 +239,15 @@ impl AddArgs {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Block specs (pure)
-// ---------------------------------------------------------------------------
-
-/// One block to write: its type, its data, its text and the blocks inside.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BlockSpec {
     pub ty: String,
     pub data: Value,
-    /// The rich text. `None` for a block that holds no text (divider, table,
-    /// media): the apps give those no entry in the text map.
     pub text: Option<Vec<DeltaOp>>,
     pub children: Vec<BlockSpec>,
 }
 
 impl BlockSpec {
-    /// A block with no text and no children.
     pub fn bare(ty: &str, data: Value) -> Self {
         Self {
             ty: ty.to_string(),
@@ -313,7 +257,6 @@ impl BlockSpec {
         }
     }
 
-    /// A block with text.
     pub fn with_text(ty: &str, data: Value, text: Vec<DeltaOp>) -> Self {
         Self {
             ty: ty.to_string(),
@@ -323,7 +266,6 @@ impl BlockSpec {
         }
     }
 
-    /// A block with no text that holds other blocks.
     pub fn container(ty: &str, data: Value, children: Vec<BlockSpec>) -> Self {
         Self {
             ty: ty.to_string(),
@@ -334,7 +276,6 @@ impl BlockSpec {
     }
 }
 
-/// TEXT as rich text: Markdown inline marks become attributes.
 pub fn rich(text: &str) -> Vec<DeltaOp> {
     if text.is_empty() {
         return Vec::new();
@@ -345,8 +286,6 @@ pub fn rich(text: &str) -> Vec<DeltaOp> {
         .collect()
 }
 
-/// The blocks that are a line of text: paragraph, headings, list items,
-/// toggles, quote, callout. `None` for every other kind.
 pub fn text_spec(kind: Kind, text: &str, checked: bool, icon: Option<&str>) -> Option<BlockSpec> {
     let (ty, data) = match kind {
         Kind::Text => ("paragraph", json!({})),
@@ -370,7 +309,6 @@ pub fn text_spec(kind: Kind, text: &str, checked: bool, icon: Option<&str>) -> O
     Some(BlockSpec::with_text(ty, data, rich(text)))
 }
 
-/// A code block. The text goes in as it is, with no Markdown reading.
 pub fn code_spec(code: &str, language: Option<&str>) -> BlockSpec {
     let data = match language {
         Some(l) => json!({"language": l}),
@@ -392,8 +330,6 @@ pub fn math_spec(formula: &str) -> BlockSpec {
     BlockSpec::bare("math_equation", json!({"formula": formula}))
 }
 
-/// A file block. `uploaded` tells a file in AppFlowy's storage (url_type 2)
-/// from a link elsewhere (url_type 1).
 pub fn file_spec(url: &str, name: &str, uploaded: bool, uploaded_at_ms: i64) -> BlockSpec {
     BlockSpec::bare(
         "file",
@@ -406,13 +342,10 @@ pub fn file_spec(url: &str, name: &str, uploaded: bool, uploaded_at_ms: i64) -> 
     )
 }
 
-/// A link preview. `preview_type` is "bookmark" (the card the web app's
-/// Bookmark item makes) or "embed" (the desktop app's embed).
 pub fn link_preview_spec(url: &str, preview_type: &str) -> BlockSpec {
     BlockSpec::bare("link_preview", json!({"url": url, "preview_type": preview_type}))
 }
 
-/// A photo gallery. Each image is (url, uploaded).
 pub fn gallery_spec(images: &[(String, bool)]) -> BlockSpec {
     let images: Vec<Value> = images
         .iter()
@@ -429,7 +362,6 @@ fn empty_paragraph() -> BlockSpec {
     BlockSpec::with_text("paragraph", json!({}), Vec::new())
 }
 
-/// `n` columns of the same width, each with one empty paragraph.
 pub fn columns_spec(n: u32) -> BlockSpec {
     let ratio = 1.0 / f64::from(n.max(1));
     let columns = (0..n)
@@ -438,7 +370,6 @@ pub fn columns_spec(n: u32) -> BlockSpec {
     BlockSpec::container("simple_columns", json!({}), columns)
 }
 
-/// A table of empty cells: rows hold cells, each cell holds one paragraph.
 pub fn table_spec(rows: u32, cols: u32) -> BlockSpec {
     let row = |_| {
         let cells = (0..cols)
@@ -453,12 +384,9 @@ pub fn sub_page_spec(view_id: &str) -> BlockSpec {
     BlockSpec::bare("sub_page", json!({"view_id": view_id}))
 }
 
-/// A database shown inside the page. `ty` is grid, board or calendar;
-/// `parent_id` is the view the database view hangs under.
 pub fn database_spec(ty: &str, parent_id: &str, view_id: &str, database_id: Option<&str>) -> BlockSpec {
     let mut data = json!({"parent_id": parent_id, "view_id": view_id});
     if let (Some(db), Some(map)) = (database_id, data.as_object_mut()) {
-        // The web app also writes these two; the desktop app ignores them.
         map.insert("view_ids".into(), json!([view_id]));
         map.insert("database_id".into(), json!(db));
     }
@@ -473,14 +401,12 @@ fn inline_op(attributes: Value) -> DeltaOp {
     DeltaOp::with_attributes(INLINE_CHAR, attributes)
 }
 
-/// A paragraph: `before` as rich text, then one inline item.
 fn inline_spec(before: &str, item: DeltaOp) -> BlockSpec {
     let mut ops = rich(before);
     ops.push(item);
     BlockSpec::with_text("paragraph", json!({}), ops)
 }
 
-/// A paragraph that ends in a link to a page (a mention of type `page`).
 pub fn page_link_spec(before: &str, page_id: &str) -> BlockSpec {
     inline_spec(
         before,
@@ -488,7 +414,6 @@ pub fn page_link_spec(before: &str, page_id: &str) -> BlockSpec {
     )
 }
 
-/// A paragraph that ends in a date (a mention of type `date`).
 pub fn date_spec(before: &str, date: &str, include_time: bool) -> BlockSpec {
     inline_spec(
         before,
@@ -496,12 +421,10 @@ pub fn date_spec(before: &str, date: &str, include_time: bool) -> BlockSpec {
     )
 }
 
-/// A paragraph that ends in an inline formula.
 pub fn inline_math_spec(before: &str, formula: &str) -> BlockSpec {
     inline_spec(before, inline_op(json!({"formula": formula})))
 }
 
-/// The (year, month, day) of a Unix time, in UTC.
 pub fn utc_date(unix_secs: i64) -> (i64, i64, i64) {
     let z = unix_secs.div_euclid(86_400) + 719_468;
     let era = z.div_euclid(146_097);
@@ -522,10 +445,6 @@ fn number(text: &str, len: usize, min: u32, max: u32) -> Option<u32> {
     text.parse().ok().filter(|n| (min..=max).contains(n))
 }
 
-/// The stored date string and whether it shows a time. `input` is
-/// `YYYY-MM-DD`, or that plus `THH:MM` or `THH:MM:SS` (a space works in
-/// place of the T, a final Z is kept). `None` means `today`, as (year,
-/// month, day).
 pub fn date_value(input: Option<&str>, today: (i64, i64, i64)) -> Result<(String, bool)> {
     let Some(input) = input.map(str::trim) else {
         let (y, m, d) = today;
@@ -568,17 +487,12 @@ pub fn date_value(input: Option<&str>, today: (i64, i64, i64)) -> Result<(String
     Ok((format!("{date}T{hour}:{minute}:{second}.000{zone}"), true))
 }
 
-// ---------------------------------------------------------------------------
-// Writing a spec into the Yjs document
-// ---------------------------------------------------------------------------
-
 struct Parts {
     page_id: String,
     blocks: MapRef,
     meta: MapRef,
     children_map: MapRef,
     text_map: Option<MapRef>,
-    /// The page block's child list.
     root: ArrayRef,
 }
 
@@ -598,10 +512,7 @@ fn map_str(map: &MapRef, txn: &impl ReadTxn, key: &str) -> Option<String> {
     }
 }
 
-// The same lookup as `edit::parts`, which is private to that file.
 fn parts(doc: &Doc) -> Result<Parts> {
-    // Resolve the root before opening a transaction (yrs takes the store
-    // lock when the root is missing).
     let data = doc.get_or_insert_map("data");
     let txn = doc.transact();
     let document = ymap(data.get(&txn, "document"), "data/document")?;
@@ -634,7 +545,6 @@ fn parts(doc: &Doc) -> Result<Parts> {
     })
 }
 
-// The same conversion as the core's private `collab_doc::json_to_any`.
 fn json_to_any(value: &Value) -> Result<Any> {
     Ok(match value {
         Value::Null => Any::Null,
@@ -664,8 +574,6 @@ fn json_to_any(value: &Value) -> Result<Any> {
     })
 }
 
-/// The whole text goes in through one `apply_delta` call, as the core does
-/// it: mixed single inserts leave formatting open over the next chunk.
 fn delta_of(ops: &[DeltaOp]) -> Result<Vec<Delta<In>>> {
     let mut delta = Vec::new();
     for op in ops {
@@ -694,9 +602,6 @@ struct Writer<'a> {
 }
 
 impl Writer<'_> {
-    /// Write `spec` and everything inside it; returns the new block's id.
-    /// Ids, the child-list key and the text key follow the web app's
-    /// `createBlock`: all three are the block id.
     fn write(&self, txn: &mut TransactionMut, spec: &BlockSpec, parent: &str) -> Result<String> {
         let id = edit::new_block_id();
         let data = serde_json::to_string(&spec.data)?;
@@ -730,12 +635,6 @@ impl Writer<'_> {
     }
 }
 
-/// Add `spec` to the page's top level at `index` (the end when `None` or
-/// past the end). Returns the new block id and the index it landed at.
-///
-/// A block with no text and no children goes through
-/// `edit::insert_media_block`, the same code `doc video` uses. That function
-/// cannot write text or children, so those are written here.
 pub fn insert_tree(doc: &Doc, spec: &BlockSpec, index: Option<u32>) -> Result<(String, u32)> {
     if spec.text.is_none() && spec.children.is_empty() {
         return edit::insert_media_block(doc, &spec.ty, &spec.data, index);
@@ -761,10 +660,6 @@ pub fn insert_tree(doc: &Doc, spec: &BlockSpec, index: Option<u32>) -> Result<(S
     Ok((id, at))
 }
 
-// ---------------------------------------------------------------------------
-// The command
-// ---------------------------------------------------------------------------
-
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -772,14 +667,11 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// Today's date in the time zone of this computer, as (year, month, day).
 fn local_today() -> (i64, i64, i64) {
     let secs = now_ms() / 1000;
     #[cfg(unix)]
     {
         let time = secs as libc::time_t;
-        // SAFETY: `tm` is plain data, valid when zeroed; `localtime_r` only
-        // writes into it and reads `time`, and both live through the call.
         let tm = unsafe {
             let mut tm: libc::tm = std::mem::zeroed();
             (!libc::localtime_r(&time, &mut tm).is_null()).then_some(tm)
@@ -822,7 +714,6 @@ fn check_file(file: &Path) -> Result<()> {
     }
 }
 
-/// The last part of a link or of a file path.
 fn last_part(text: &str) -> String {
     text.split(['?', '#'])
         .next()
@@ -835,7 +726,6 @@ fn last_part(text: &str) -> String {
 }
 
 impl AddArgs {
-    /// Exactly one of --url and --file, given once.
     fn one_source(&self) -> Result<Source<'_>> {
         match (self.url.as_slice(), self.file.as_slice()) {
             ([url], []) => Ok(Source::Url(url)),
@@ -847,7 +737,6 @@ impl AddArgs {
         }
     }
 
-    /// The text of a code block: --file, TEXT, or standard input for `-`.
     fn code_text(&self) -> Result<Option<String>> {
         match (self.file.as_slice(), self.text.as_deref()) {
             ([], None) => Ok(None),
@@ -867,11 +756,9 @@ impl AddArgs {
                 "Give the code once: as TEXT, or with one --file F.".into(),
             )),
         }
-        // A final line break would show as an empty last line in the block.
         .map(|text| text.map(|t| t.strip_suffix('\n').map(str::to_string).unwrap_or(t)))
     }
 
-    /// The name of a new page: --name, else TEXT.
     fn page_name(&self) -> Result<Option<&str>> {
         match (self.name.as_deref(), self.text.as_deref()) {
             (Some(_), Some(_)) => Err(Error::Validation(
@@ -881,7 +768,6 @@ impl AddArgs {
         }
     }
 
-    /// Checks that need no network, so a wrong command changes nothing.
     pub fn validate(&self) -> Result<()> {
         self.check_options()?;
         match self.kind {
@@ -973,10 +859,8 @@ impl AddArgs {
     }
 }
 
-/// What `build` made besides the block.
 #[derive(Default)]
 struct Made {
-    /// The view id of a page or database view created for the block.
     view_id: Option<String>,
     database_id: Option<String>,
 }
@@ -999,11 +883,8 @@ fn view_id_of(answer: &Value, what: &str) -> Result<String> {
     }
 }
 
-/// The database `arg` names, and a name for it: `arg` is the path or view
-/// id of a database page or of one of its views, or a database id.
 async fn resolve_database(ctx: &Ctx, ws: &str, arg: &str) -> Result<(String, String)> {
     let list = ctx.get(&format!("/api/workspace/{ws}/database"), &[]).await?;
-    // (database id, view name) of the database with this id or this view.
     let find = |token: &str| -> Option<(String, String)> {
         for db in list.as_array().into_iter().flatten() {
             let Some(id) = db.get("id").and_then(Value::as_str) else {
@@ -1027,12 +908,9 @@ async fn resolve_database(ctx: &Ctx, ws: &str, arg: &str) -> Result<(String, Str
     let trimmed = arg.trim_matches('/');
     let node = match ctx.resolve_path(ws, Some(arg)).await {
         Ok(node) => node,
-        // An id that is not in the page tree may still be a database id.
         Err(e) if is_uuid(trimmed) => return find(trimmed).ok_or(e),
         Err(e) => return Err(e),
     };
-    // A database page made by the server is not in that list; it names its
-    // database in `extra`.
     let from_extra = node
         .pointer("/extra/database_id")
         .and_then(Value::as_str)
@@ -1048,7 +926,6 @@ async fn resolve_database(ctx: &Ctx, ws: &str, arg: &str) -> Result<(String, Str
     }
 }
 
-/// The block for `args`, after the uploads and page creations it needs.
 async fn build(ctx: &Ctx, ws: &str, doc_id: &str, args: &AddArgs) -> Result<(BlockSpec, Made)> {
     let text = args.text.as_deref().unwrap_or("");
     let mut made = Made::default();
@@ -1118,8 +995,6 @@ async fn build(ctx: &Ctx, ws: &str, doc_id: &str, args: &AddArgs) -> Result<(Blo
     Ok((spec, made))
 }
 
-/// A new database under the page, or a new view of an existing database
-/// (`--db`), and the block that shows it.
 async fn build_database(ctx: &Ctx, ws: &str, doc_id: &str, args: &AddArgs, made: &mut Made) -> Result<BlockSpec> {
     let Some((ty, layout, linked)) = args.kind.database() else {
         return Err(Error::Other(format!("`{}` is not a database kind.", args.kind.name())));
@@ -1128,7 +1003,6 @@ async fn build_database(ctx: &Ctx, ws: &str, doc_id: &str, args: &AddArgs, made:
     let (view_id, database_id) = if linked {
         let (database_id, source_name) =
             resolve_database(ctx, ws, args.db.as_deref().unwrap_or_default()).await?;
-        // Both apps name the new view "View of <database>".
         let name = name
             .map(str::to_string)
             .unwrap_or_else(|| format!("View of {source_name}").trim_end().to_string());
@@ -1167,13 +1041,9 @@ async fn build_database(ctx: &Ctx, ws: &str, doc_id: &str, args: &AddArgs, made:
     Ok(spec)
 }
 
-/// `doc add`: make the block for `args` and add it through a Yjs web-update.
-/// The answer has `view_id`, `block_id`, `type`, `kind`, `index`, `data` and
-/// `update_bytes`, plus `created_view_id` when a page or database was made.
 pub async fn add(ctx: &Ctx, args: &AddArgs) -> Result<Value> {
     args.validate()?;
     if matches!(args.kind, Kind::Image | Kind::Video) {
-        // The same code as `doc image` and `doc video`.
         let ty = if args.kind == Kind::Video { "video" } else { "image" };
         let mut out = ops::insert_media(
             ctx,
@@ -1198,7 +1068,6 @@ pub async fn add(ctx: &Ctx, args: &AddArgs) -> Result<Value> {
     }
     let ws = ctx.workspace_id().await?;
     let (id, _) = ops::resolve_doc_for_write(ctx, &ws, &args.path).await?;
-    // Read first, so a wrong id fails before anything is uploaded or created.
     let doc = fetch_collab_doc(&ctx.client, &ws, &id, COLLAB_TYPE_DOCUMENT)
         .await
         .map_err(|e| not_a_doc(&id, e))?;
@@ -1229,7 +1098,6 @@ pub async fn add(ctx: &Ctx, args: &AddArgs) -> Result<Value> {
     Ok(out)
 }
 
-/// Run `doc add` and print the new block id (the whole answer with --json).
 pub async fn run(ctx: &Ctx, args: AddArgs) -> Result<()> {
     let out = add(ctx, &args).await?;
     if ctx.json {

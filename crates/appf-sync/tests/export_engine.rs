@@ -1,11 +1,3 @@
-// From weironz/appflowy_mcp (Apache-2.0), tests/export.rs at commit 4a76756. Changed here: imports point at appf-core and appf-sync.
-
-//! Offline tests for AppFlowy document -> Markdown export
-//! (port of tests/test_export.py; the fixture `make_document` builds a
-//! `Document` directly, and collab fixtures are built as real yjs docs via
-//! yrs, encoded with `encode_state_as_update_v1`, then fed to
-//! `decode_document`).
-
 use std::collections::HashMap;
 
 use serde_json::{json, Value};
@@ -18,10 +10,6 @@ use appf_core::collab::{decode_document, BlockEntry, Document};
 use appf_core::delta::DeltaOp;
 use appf_core::markdown::parse_markdown_to_blocks;
 use appf_core::render::{delta_to_markdown, document_to_markdown, sanitize_filename};
-
-// ---------------------------------------------------------------------------
-// Plain-struct fixtures (port of make_document from test_export.py)
-// ---------------------------------------------------------------------------
 
 struct Spec {
     ty: &'static str,
@@ -39,7 +27,6 @@ fn spec(ty: &'static str, data: Value, delta: Option<Vec<DeltaOp>>, kids: Vec<Sp
     }
 }
 
-/// Build a decoded `Document` from (ty, data, text_delta, children) specs.
 fn make_document(specs: Vec<Spec>) -> Document {
     let mut blocks = HashMap::from([(
         "root".to_string(),
@@ -104,10 +91,6 @@ fn bold_attrs() -> serde_json::Map<String, Value> {
     serde_json::Map::from_iter([("bold".to_string(), json!(true))])
 }
 
-// ---------------------------------------------------------------------------
-// Rendering tests
-// ---------------------------------------------------------------------------
-
 #[test]
 fn test_delta_inline_formatting() {
     let delta = vec![
@@ -142,8 +125,6 @@ fn test_delta_inline_formatting() {
 
 #[test]
 fn test_delta_stacked_attributes_wrap_in_python_order() {
-    // A single op can stack several marks; wrapping order is code, bold,
-    // italic, strikethrough, link.
     let attrs = serde_json::Map::from_iter([
         ("bold".to_string(), json!(true)),
         ("href".to_string(), json!("https://x.example")),
@@ -224,17 +205,12 @@ fn test_document_to_markdown_block_types() {
     assert!(md.contains("- [x] done"));
     assert!(md.contains("> quoted"));
     assert!(md.contains("```python\nprint(1)\n```"));
-    // Dividers export as `***` (not `---`): a divider as the first block must
-    // not look like YAML front matter on re-import.
     assert!(md.contains("***"));
     assert!(md.contains("![cap](https://x/i.png)"));
 }
 
 #[test]
 fn test_list_images_survive_export_import_round_trip() {
-    // The exporter renders an image child of a list item on its own indented
-    // line; on re-import it must stay nested under that item instead of
-    // landing at the document top level after the list (BUGS.md #5).
     let doc = make_document(vec![
         spec(
             "bulleted_list",
@@ -405,7 +381,7 @@ fn test_simple_table_pipes_and_short_rows() {
                 None,
                 vec![cell("a|b"), cell("x")],
             ),
-            spec("simple_table_row", json!({}), None, vec![cell("1")]), // short row padded
+            spec("simple_table_row", json!({}), None, vec![cell("1")]),
         ],
     );
     let out = document_to_markdown(&make_document(vec![table]), None);
@@ -440,12 +416,6 @@ fn test_sanitize_filename_strips_control_chars() {
     assert_eq!(sanitize_filename("", "fb"), "fb");
 }
 
-// ---------------------------------------------------------------------------
-// Collab-decoding tests: build real yjs docs with yrs, encode, then decode.
-// Python's decode_document fixtures are hand-assembled pycrdt docs with the
-// same structure (root map "data" -> "document" {page_id, blocks, meta}).
-// ---------------------------------------------------------------------------
-
 fn yrs_attrs(pairs: &[(&str, bool)]) -> Attrs {
     pairs
         .iter()
@@ -453,7 +423,6 @@ fn yrs_attrs(pairs: &[(&str, bool)]) -> Attrs {
         .collect()
 }
 
-/// Insert a block into the blocks map; `extra` fills additional keys.
 fn insert_block(
     blocks: &yrs::MapRef,
     txn: &mut yrs::TransactionMut,
@@ -543,7 +512,7 @@ fn test_decode_document_roundtrip() {
 
     let b1 = &decoded.blocks["b1"];
     assert_eq!(b1.ty, "heading");
-    assert_eq!(b1.data, json!({"level": 2})); // data JSON string parsed
+    assert_eq!(b1.data, json!({"level": 2}));
     assert_eq!(b1.children, "c_b1");
     assert_eq!(b1.external_id.as_deref(), Some("t_b1"));
 
@@ -554,7 +523,6 @@ fn test_decode_document_roundtrip() {
     assert_eq!(decoded.children_map["c_root"], vec!["b1", "b2"]);
     assert!(decoded.children_map["c_b1"].is_empty());
 
-    // Text diffs preserve formatting.
     assert_eq!(decoded.text_map["t_b1"], vec![DeltaOp::plain("Head")]);
     assert_eq!(decoded.text_map["t_b2"].len(), 3);
     assert_eq!(decoded.text_map["t_b2"][0], DeltaOp::plain("plain "));
@@ -564,7 +532,6 @@ fn test_decode_document_roundtrip() {
     );
     assert_eq!(decoded.text_map["t_b2"][2].insert, "link");
 
-    // The decoded document renders with inline formatting preserved.
     let md = document_to_markdown(&decoded, Some("T"));
     assert!(md.starts_with("# T\n"));
     assert!(md.contains("## Head"));
@@ -581,12 +548,9 @@ fn test_decode_block_defaults_and_bad_json() {
     document.insert(&mut txn, "page_id", "root");
 
     let blocks = document.insert(&mut txn, "blocks", MapPrelim::default());
-    // No children/external_id keys -> "" and None.
     let bare = blocks.insert(&mut txn, "root", MapPrelim::default());
     bare.insert(&mut txn, "ty", "page");
-    // Unparseable data JSON falls back to {}.
     bare.insert(&mut txn, "data", "not-json{{{");
-    // A block with *no keys at all* -> ty "" etc.
     blocks.insert(&mut txn, "b1", MapPrelim::default());
 
     let meta = document.insert(&mut txn, "meta", MapPrelim::default());
@@ -599,7 +563,7 @@ fn test_decode_block_defaults_and_bad_json() {
 
     let decoded = decode_document(&update).expect("decode");
     let root = &decoded.blocks["root"];
-    assert_eq!(root.data, json!({})); // bad JSON -> {}
+    assert_eq!(root.data, json!({}));
     assert_eq!(root.children, "");
     assert_eq!(root.external_id, None);
 
@@ -612,7 +576,6 @@ fn test_decode_block_defaults_and_bad_json() {
 
 #[test]
 fn test_decode_plain_string_text_map() {
-    // The lossy collab/json fallback stores text as plain strings, not YText.
     let doc = Doc::new();
     let data = doc.get_or_insert_map("data");
     let mut txn = doc.transact_mut();
@@ -646,7 +609,7 @@ fn test_decode_plain_string_text_map() {
 
     let text_map = meta.insert(&mut txn, "text_map", MapPrelim::default());
     text_map.insert(&mut txn, "t_b1", "flat text");
-    text_map.insert(&mut txn, "t_empty", ""); // falsy -> []
+    text_map.insert(&mut txn, "t_empty", "");
 
     drop(txn);
     let update = doc
@@ -663,18 +626,8 @@ fn test_decode_plain_string_text_map() {
 
 #[test]
 fn test_decode_invalid_update_errors() {
-    // All-zero bytes decode as an empty update; decoding succeeds but the
-    // doc has no data/document map, so decode_document must fail cleanly
-    // (and, in particular, must not hang on the missing root map).
     assert!(decode_document(&[0u8, 0u8, 0u8]).is_err());
 }
-
-// Python's decode_document also accepted list[int]; in Rust the caller
-// already hands us &[u8], so there is nothing to port there.
-
-// ---------------------------------------------------------------------------
-// Export -> reimport roundtrip (test_export_reimports_cleanly)
-// ---------------------------------------------------------------------------
 
 #[test]
 fn test_export_reimports_cleanly() {
@@ -710,12 +663,6 @@ fn test_export_reimports_cleanly() {
     assert!(delta.contains(&json!({"insert": "bold", "attributes": {"bold": true}})));
 }
 
-// ---------------------------------------------------------------------------
-// Server-side fetch tools against httpmock (port of the monkeypatched
-// test_export.py cases): real yjs updates stand in for the patched
-// decode_document/document_to_markdown.
-// ---------------------------------------------------------------------------
-
 use std::time::Duration;
 
 use appf_core::client::AppFlowyClient;
@@ -724,14 +671,10 @@ use appf_sync::export::{
 };
 use httpmock::prelude::*;
 
-/// Wrap a yjs update as the `encoded_collab` list-of-ints payload the HTTP
-/// API returns.
 fn collab_payload(update: &[u8]) -> Value {
     json!(update.iter().map(|b| *b as u64).collect::<Vec<u64>>())
 }
 
-/// Encode a document collab with one paragraph per string into a yjs update.
-/// `&[]` yields a document with no content blocks (renders as just its title).
 fn collab_update(texts: &[&str]) -> Vec<u8> {
     let doc = Doc::new();
     let data = doc.get_or_insert_map("data");
@@ -788,8 +731,6 @@ async fn httpmock_client(server: &MockServer) -> AppFlowyClient {
     client
 }
 
-/// Page-view response envelope: the client unwraps one `data` layer, and
-/// `fetch_page_view_markdown` reads `data.encoded_collab` below that.
 fn page_view_body(update: &[u8]) -> Value {
     json!({"data": {"data": {"encoded_collab": collab_payload(update)}}})
 }
@@ -804,8 +745,6 @@ fn unique_temp_dir(tag: &str) -> std::path::PathBuf {
     ))
 }
 
-/// Poll until `mock` has been hit `n` times (mock-swap pattern from
-/// tests/client.rs: httpmock has no response sequences for one path).
 async fn wait_hits(mock: &httpmock::Mock<'_>, n: usize) {
     for _ in 0..250 {
         if mock.calls_async().await >= n {
@@ -816,9 +755,6 @@ async fn wait_hits(mock: &httpmock::Mock<'_>, n: usize) {
     panic!("mock was not hit {n} time(s) within 5s");
 }
 
-/// Port of `test_fetch_page_markdown_retries_on_collab_not_found`: a transient
-/// 'Collab not found' is retried, not dropped. Python's fake errored twice
-/// then succeeded; with httpmock that is two mock swaps during the backoff.
 async fn mock_collab_not_found(server: &MockServer) -> httpmock::Mock<'_> {
     server
         .mock_async(|when, then| {
@@ -860,10 +796,6 @@ async fn fetch_page_markdown_retries_on_collab_not_found() {
     ok.assert_calls_async(1).await;
 }
 
-/// Port of `test_fetch_page_markdown_retries_on_empty_body`: a page that
-/// transiently decodes to only its title is retried. Python's fake returned
-/// two empty bodies before the real one; here one empty + one swap (the retry
-/// decision itself is what the test exercises).
 #[tokio::test]
 async fn fetch_page_markdown_retries_on_empty_body() {
     let server = MockServer::start_async().await;
@@ -893,12 +825,8 @@ async fn fetch_page_markdown_retries_on_empty_body() {
     let md = pending.await.unwrap().expect("fetch retries empty body");
     assert!(md.contains("body"));
     full.assert_calls_async(1).await;
-    // The empty-body mock was hit exactly once before the swap (wait_hits),
-    // and only the swapped-in full-body mock served the successful attempt.
 }
 
-/// Port of `test_fetch_collab_markdown_tries_both_collab_types`: collab_type
-/// is tried as 0, then "Document"; the second attempt's payload wins.
 #[tokio::test]
 async fn fetch_collab_markdown_tries_both_collab_types() {
     let server = MockServer::start_async().await;
@@ -927,16 +855,12 @@ async fn fetch_collab_markdown_tries_both_collab_types() {
     let md = markdown.expect("Document collab_type succeeds");
     assert!(md.starts_with("# T"));
     assert!(md.contains("x"));
-    // Only the collab_type=0 failure is logged, and it is logged *first* —
-    // together with the successful return this pins the 0 -> "Document" order.
     assert_eq!(attempts.len(), 1);
     assert!(attempts[0].contains("collab_type=0"));
     invalid.assert_calls_async(1).await;
     ok.assert_calls_async(1).await;
 }
 
-/// Port of `test_page_markdown_falls_back_to_collab`: when page-view stays
-/// 404 across retries, the raw collab endpoint recovers the content.
 #[tokio::test]
 async fn page_markdown_falls_back_to_raw_collab() {
     let server = MockServer::start_async().await;
@@ -963,13 +887,10 @@ async fn page_markdown_falls_back_to_raw_collab() {
         .expect("raw collab fallback succeeds");
     assert!(md.starts_with("# T"));
     assert!(md.contains("recovered"));
-    page_view.assert_calls_async(2).await; // retries=1 -> two page-view attempts
-    collab.assert_calls_async(1).await; // first collab_type already works
+    page_view.assert_calls_async(2).await;
+    collab.assert_calls_async(1).await;
 }
 
-/// Port of `test_export_prefetches_and_writes`: every document is fetched
-/// exactly once (prefetch), the tree becomes space/Doc1.md,
-/// space/Folder/README.md, space/Folder/Doc2.md, and no warnings occur.
 #[tokio::test]
 async fn export_prefetches_and_writes_directory() {
     let server = MockServer::start_async().await;
@@ -1011,8 +932,6 @@ async fn export_prefetches_and_writes_directory() {
     .await
     .unwrap();
 
-    // Naming conventions: leaf -> <name>.md, page with children -> folder
-    // whose own content is README.md.
     let doc1 = dir.join("space/Doc1.md");
     let readme = dir.join("space/Folder/README.md");
     let doc2 = dir.join("space/Folder/Doc2.md");
@@ -1026,16 +945,11 @@ async fn export_prefetches_and_writes_directory() {
     assert!(std::fs::read_to_string(&doc2).unwrap().contains("body-d2"));
     assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
     assert_eq!(exported.len(), 3);
-    // Prefetch fetches each document exactly once (the walk reads the cache).
     for mock in &mocks {
         mock.assert_calls_async(1).await;
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
-
-// ---------------------------------------------------------------------------
-// Inline escaping + tokenizer round-trips (Markdown fidelity work).
-// ---------------------------------------------------------------------------
 
 fn attrs(pairs: &[(&str, Value)]) -> serde_json::Map<String, Value> {
     serde_json::Map::from_iter(pairs.iter().map(|(k, v)| (k.to_string(), v.clone())))
@@ -1044,13 +958,10 @@ fn attrs(pairs: &[(&str, Value)]) -> serde_json::Map<String, Value> {
 #[test]
 fn test_delta_escapes_plain_metacharacters() {
     use appf_core::markdown::parse_rich_text;
-    // Plain text containing literal metacharacters is backslash-escaped so it
-    // re-imports as the same characters instead of formatting.
     let delta = vec![DeltaOp::plain("a*b [c] `d` \\e")];
     let md = delta_to_markdown(&delta);
     assert_eq!(md, "a\\*b \\[c\\] \\`d\\` \\\\e");
     assert_eq!(parse_rich_text(&md), delta);
-    // `|` is NOT escaped here — that is the table-cell rule's job.
     let delta = vec![DeltaOp::plain("a|b")];
     assert_eq!(delta_to_markdown(&delta), "a|b");
 }
@@ -1058,8 +969,6 @@ fn test_delta_escapes_plain_metacharacters() {
 #[test]
 fn test_delta_code_span_is_not_escaped_or_reparsed() {
     use appf_core::markdown::parse_rich_text;
-    // Code span content is verbatim on both sides: marks and escapes inside
-    // stay literal, and re-importing parses none of them.
     let delta = vec![DeltaOp::with_attributes(
         "a*b [c]",
         attrs(&[("code", json!(true))]),
@@ -1077,8 +986,6 @@ fn test_delta_code_span_is_not_escaped_or_reparsed() {
 #[test]
 fn test_nested_bold_strike_roundtrip() {
     use appf_core::markdown::parse_rich_text;
-    // Wrapping order code->bold->italic->strike->href puts strike outside
-    // bold for a same-span combination; parsing must re-merge the nesting.
     let delta = vec![DeltaOp::with_attributes(
         "x",
         attrs(&[("bold", json!(true)), ("strikethrough", json!(true))]),
@@ -1086,15 +993,12 @@ fn test_nested_bold_strike_roundtrip() {
     let md = delta_to_markdown(&delta);
     assert_eq!(md, "~~**x**~~");
     assert_eq!(parse_rich_text(&md), delta);
-    // The reverse nesting (`**~~x~~**`) imports to the same merged op.
     assert_eq!(parse_rich_text("**~~x~~**"), delta);
 }
 
 #[test]
 fn test_bold_wrapping_link_roundtrip() {
     use appf_core::markdown::parse_rich_text;
-    // A bold link is exported href-outside (`[**t**](u)`); both wrap orders
-    // import to the same op.
     let delta = vec![DeltaOp::with_attributes(
         "t",
         attrs(&[("bold", json!(true)), ("href", json!("https://u.example"))]),
@@ -1108,8 +1012,6 @@ fn test_bold_wrapping_link_roundtrip() {
 #[test]
 fn test_table_cell_pipes_roundtrip() {
     use appf_core::markdown::parse_markdown_to_blocks;
-    // Pipes inside a header cell are escaped on export and unescaped on
-    // import (table rule, not the inline escape set).
     fn cell(t: &str) -> Spec {
         spec(
             "simple_table_cell",

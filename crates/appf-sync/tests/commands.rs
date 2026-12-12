@@ -1,6 +1,3 @@
-//! Offline tests of `appf export` and `appf import` against an httpmock
-//! server: which requests go out, and what lands on disk.
-
 use std::path::Path;
 
 use appf_core::{AppFlowyClient, Ctx};
@@ -21,7 +18,6 @@ fn ok(data: Value) -> Value {
     json!({"code": 0, "message": "", "data": data})
 }
 
-/// A document collab with one paragraph per string, as a yjs update.
 fn collab_update(texts: &[&str]) -> Vec<u8> {
     let doc = Doc::new();
     let data = doc.get_or_insert_map("data");
@@ -299,7 +295,6 @@ async fn import_directory_creates_pages_and_uploads_images() {
     folder_page.assert_async().await;
     alpha.assert_async().await;
     upload.assert_async().await;
-    // `sub` folder page and `beta` page.
     assert_eq!(other_pages.calls_async().await, 2);
     assert_eq!(summary.created_page_count, 4, "{:?}", summary.errors);
     assert_eq!(summary.uploaded_asset_count, 1);
@@ -308,7 +303,6 @@ async fn import_directory_creates_pages_and_uploads_images() {
     assert!(summary.warnings[0].contains("missing.png"));
     let titles: Vec<&str> = summary.created_pages.iter().map(|p| p.title.as_str()).collect();
     assert_eq!(titles, ["notes", "alpha", "sub", "beta"]);
-    // README.md is folded into the folder page, not a page of its own.
     assert!(!titles.contains(&"README"));
 }
 

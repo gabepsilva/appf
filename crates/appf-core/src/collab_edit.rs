@@ -1,29 +1,3 @@
-// From weironz/appflowy_mcp (Apache-2.0), src/collab_edit.rs at commit 4a76756. Changed here: crate-private items are public.
-
-//! Row-level writes through AppFlowy's collab (yjs) layer.
-//!
-//! The REST API can create database rows but cannot edit or delete them; the
-//! web client mutates the yjs docs and syncs only the diff. The server accepts
-//! the same shape over `POST /api/workspace/v1/{ws}/collab/{id}/web-update`:
-//! `{"doc_state": [<yjs v1 update bytes as ints>], "collab_type": <int>}`.
-//! This module ports the community-verified `collab.py` flow:
-//!
-//! ```text
-//! GET /api/workspace/v1/{ws}/collab/{id}?collab_type=N -> yrs Doc
-//! -> mutate in a transaction -> diff since the fetched state vector
-//! -> POST web-update
-//! ```
-//!
-//! Collab layouts mirrored from the AppFlowy web client:
-//!
-//! * row collab ([`COLLAB_TYPE_DATABASE_ROW`]): `data.data.cells[field_id]`
-//!   holds a Map `{data, field_type, created_at, last_modified, ...}` whose
-//!   `data` is a string.
-//! * database collab ([`COLLAB_TYPE_DATABASE`]):
-//!   `data.database.views[view_id].row_orders` is an Array of *plain* (not
-//!   shared-type) `{id, height}` values; a deleted row stays in place as
-//!   `{id, height, is_deleted: true}` in every view (soft delete, restorable).
-
 use reqwest::Method;
 use serde_json::{json, Map as JsonMap, Value};
 use yrs::updates::decoder::Decode;
@@ -36,12 +10,9 @@ use crate::b64::base64_decode;
 use crate::client::AppFlowyClient;
 use crate::error::{Error, Result};
 
-/// CollabType::Database — carries the views and their `row_orders`.
 pub const COLLAB_TYPE_DATABASE: i64 = 1;
-/// CollabType::DatabaseRow — carries one row's cells.
 pub const COLLAB_TYPE_DATABASE_ROW: i64 = 4;
 
-// FieldType ids (AppFlowy collab-database).
 pub const FIELD_TYPE_RICH_TEXT: i64 = 0;
 pub const FIELD_TYPE_NUMBER: i64 = 1;
 pub const FIELD_TYPE_DATE_TIME: i64 = 2;
@@ -50,16 +21,8 @@ pub const FIELD_TYPE_MULTI_SELECT: i64 = 4;
 pub const FIELD_TYPE_CHECKBOX: i64 = 5;
 pub const FIELD_TYPE_URL: i64 = 6;
 pub const FIELD_TYPE_CHECKLIST: i64 = 7;
-/// LastEditedTime/CreatedTime: computed by the app, rejected on write.
 pub const READ_ONLY_FIELD_TYPES: [i64; 2] = [8, 9];
 
-// ---------------------------------------------------------------------------
-// fetch / diff / push
-// ---------------------------------------------------------------------------
-
-/// Port of `collab.py::_doc_state`. The collab GET payload arrives
-/// envelope-unwrapped, so the doc_state may sit at the top level or under
-/// `encode_collab`/`encoded_collab`, as an int array or a base64 string.
 pub fn decode_doc_state(data: &Value) -> Result<Vec<u8>> {
     fn bytes_from(value: &Value) -> Option<Option<Vec<u8>>> {
         match value {
@@ -95,8 +58,6 @@ pub fn decode_doc_state(data: &Value) -> Result<Vec<u8>> {
     Err(Error::Other("collab response carried no doc_state".into()))
 }
 
-/// `GET /api/workspace/v1/{ws}/collab/{object_id}?collab_type=N`, decoded into
-/// a yrs doc; the doc is fully synced to the server's current state.
 pub async fn fetch_collab_doc(
     client: &AppFlowyClient,
     workspace_id: &str,
@@ -120,12 +81,6 @@ pub async fn fetch_collab_doc(
     Ok(doc)
 }
 
-/// Send only what changed since `since`; returns the update size in bytes.
-///
-/// `encode_state_as_update_v1(&state_vector)` produces the minimal diff — the
-/// alternative (re-encoding the whole doc state) costs the full collab size
-/// in JSON-int form on every save; the diff is a few hundred bytes for a
-/// typical cell edit.
 pub async fn push_web_update(
     client: &AppFlowyClient,
     workspace_id: &str,
@@ -150,23 +105,15 @@ pub async fn push_web_update(
     Ok(update.len())
 }
 
-// ---------------------------------------------------------------------------
-// cell encoding
-// ---------------------------------------------------------------------------
-
-/// One database field as the REST `/fields` payload describes it.
 #[derive(Clone)]
 pub struct CellField {
     pub id: String,
     pub name: String,
     pub field_type: i64,
-    /// Parsed `type_option_data.content` object (select options live here).
     pub content: Value,
 }
 
 impl CellField {
-    /// Port of `_options`: `type_option.content.options` (content may itself
-    /// still be a JSON string).
     fn options(&self) -> Vec<Value> {
         let content = match &self.content {
             Value::String(raw) => serde_json::from_str(raw).unwrap_or_else(|_| json!({})),
@@ -179,7 +126,6 @@ impl CellField {
             .unwrap_or_default()
     }
 
-    /// Port of `_option_id`: an option may be named by id or by name.
     fn option_id(&self, value: &str) -> std::result::Result<String, String> {
         let options = self.options();
         for opt in &options {
@@ -201,8 +147,6 @@ impl CellField {
     }
 }
 
-/// Port of `_field_for`: match a cells key against a field id or the trimmed
-/// field name.
 pub fn field_for<'a>(fields: &'a [CellField], key: &str) -> Result<&'a CellField> {
     let trimmed = key.trim();
     for field in fields {
@@ -220,8 +164,6 @@ pub fn field_for<'a>(fields: &'a [CellField], key: &str) -> Result<&'a CellField
     )))
 }
 
-/// Parse the REST `/fields` payload into [`CellField`]s. Field entries
-/// without a usable id/name are skipped rather than failing the whole write.
 pub fn parse_fields(data: &Value) -> Vec<CellField> {
     let items = data.as_array().cloned().unwrap_or_default();
     let mut fields = Vec::new();
@@ -251,15 +193,11 @@ pub fn parse_fields(data: &Value) -> Vec<CellField> {
     fields
 }
 
-/// A field's stage for one `cells` entry: encoding happened up front, so a
-/// bad value anywhere rejects the whole request without writing anything.
 pub struct StagedCell {
     pub field: CellField,
     pub entries: JsonMap<String, Value>,
 }
 
-/// Stringify a JSON scalar the way Python `str(value)` does for the
-/// text/number/url cell forms. Objects/arrays are rejected as nonsense here.
 fn scalar_to_string(value: &Value) -> std::result::Result<String, String> {
     match value {
         Value::String(s) => Ok(s.clone()),
@@ -281,10 +219,6 @@ fn value_as_names(value: &Value) -> std::result::Result<Vec<String>, String> {
     }
 }
 
-// --- unix date parsing (no chrono in the dep tree) --------------------------
-
-/// Howard Hinnant's `days_from_civil`: days since 1970-01-01 for a
-/// proleptic-Gregorian y/m/d.
 fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let year = if month <= 2 { year - 1 } else { year };
     let era = if year >= 0 { year } else { year - 399 } / 400;
@@ -303,11 +237,6 @@ fn parse_u32(s: &str, lo: u32, hi: u32) -> Option<u32> {
     (lo..=hi).contains(&value).then_some(value)
 }
 
-/// Parse an ISO 8601 date/datetime into unix seconds.
-///
-/// Accepted: `YYYY-MM-DD`, `YYYY-MM-DD[ T]HH:MM[:SS[.frac]]` with an optional
-/// `Z` or `±HH:MM` offset. Naive datetimes are treated as UTC, matching the
-/// Python reference (`dt.replace(tzinfo=timezone.utc)`).
 pub fn parse_iso_timestamp(s: &str) -> Option<i64> {
     let s = s.trim();
     let (date_part, time_part) = match s.find(['T', ' ']) {
@@ -323,11 +252,6 @@ pub fn parse_iso_timestamp(s: &str) -> Option<i64> {
     let (mut hour, mut minute, mut second, mut offset_secs) = (0i64, 0i64, 0i64, 0i64);
     if let Some(time_part) = time_part {
         let time_part = time_part.trim();
-        // Locate a `±HH:MM` offset past the first character. Byte slicing
-        // (`time_part[1..]`) panics when the part is empty or starts with a
-        // multi-byte UTF-8 char (e.g. full-width `１`); char_indices is
-        // boundary-safe and yields None for both, letting the hms parse
-        // below reject the input.
         let offset_idx = time_part
             .char_indices()
             .skip(1)
@@ -367,8 +291,6 @@ pub fn parse_iso_timestamp(s: &str) -> Option<i64> {
     )
 }
 
-/// Value -> unix seconds: numbers pass through; strings go through
-/// [`parse_iso_timestamp`].
 fn unix_seconds(value: &Value) -> std::result::Result<i64, String> {
     match value {
         Value::Number(n) => n
@@ -393,8 +315,6 @@ fn new_option_id() -> String {
         .collect()
 }
 
-/// Port of `_checklist`: either replace the whole list, or edit it by task
-/// name via `{add, remove, check, uncheck}`.
 fn encode_checklist(value: &Value, current: Option<&str>) -> std::result::Result<String, String> {
     let current: Value = current
         .filter(|raw| !raw.trim().is_empty())
@@ -501,8 +421,6 @@ fn encode_checklist(value: &Value, current: Option<&str>) -> std::result::Result
                     }
                     other => return Err(format!("checklist item must be a name or an object, got {other}")),
                 };
-                // A repeated name (["x", "x"]) would push the same option —
-                // and its selected id — twice; the first occurrence wins.
                 if kept.iter().any(|opt| name_of(opt) == name.as_str()) {
                     continue;
                 }
@@ -529,9 +447,6 @@ fn encode_checklist(value: &Value, current: Option<&str>) -> std::result::Result
     .map_err(|e| e.to_string())
 }
 
-/// Port of `encode_cell`: cell-map entries (besides timestamps) for `value`
-/// on `field`. `current` is the existing cell `data`, needed by checklist
-/// toggle-by-name.
 pub fn encode_cell(
     field: &CellField,
     value: &Value,
@@ -558,10 +473,6 @@ pub fn encode_cell(
             }
         }
         FIELD_TYPE_SINGLE_SELECT => {
-            // Null (or an empty string) clears the selection; anything else
-            // must name an option. A non-scalar object/array used to fall
-            // into the clear arm via `unwrap_or_default` and silently wipe
-            // the existing selection — reject it like multi-select does.
             let name = scalar_to_string(value).map_err(field_err)?;
             if name.is_empty() {
                 data_cell(Ok(String::new()))
@@ -622,10 +533,6 @@ pub fn encode_cell(
     }
 }
 
-// ---------------------------------------------------------------------------
-// yjs mutations on a fetched doc
-// ---------------------------------------------------------------------------
-
 pub fn now_unix() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -633,8 +540,6 @@ pub fn now_unix() -> i64 {
         .unwrap_or_default()
 }
 
-/// A timestamp keeps the type the row already uses: the web writes strings,
-/// some older rows carry numbers.
 #[derive(Clone, Copy)]
 enum Stamp {
     Text(i64),
@@ -665,12 +570,6 @@ fn value_to_in(value: &Value) -> Result<In> {
     Ok(In::from(any))
 }
 
-/// Apply staged cell mutations to a fetched row collab; returns the field
-/// names written, in input order.
-///
-/// Root refs are resolved before the write transaction opens: `get` on a
-/// root map is read-only, while resolving a missing root takes the store
-/// write lock and would deadlock against an open transaction.
 pub fn mutate_row_cells(
     doc: &Doc,
     database_id: &str,
@@ -748,8 +647,6 @@ pub fn mutate_row_cells(
                     "field_type",
                     In::from(Any::from(field.field_type)),
                 );
-                // Left over from a previous field-type change; the web client
-                // clears it once the cell is rewritten with the new type.
                 cell.remove(&mut txn, "source_field_type");
                 cell.insert(&mut txn, "last_modified", In::from(stamp.any()));
             }
@@ -760,8 +657,6 @@ pub fn mutate_row_cells(
     Ok(updated)
 }
 
-/// The current cell `data` string for a field (needed by checklist
-/// toggle-by-name), or `None` when the row/cell/data is absent.
 pub fn current_cell_data(doc: &Doc, field_id: &str) -> Option<String> {
     let root = doc.get_or_insert_map("data");
     let txn = doc.transact();
@@ -783,10 +678,6 @@ pub fn current_cell_data(doc: &Doc, field_id: &str) -> Option<String> {
     }
 }
 
-/// Port of `_set_row_deleted`: flag a row in every view's `row_orders`,
-/// the way deleting/restoring it in the web UI does. Entries are plain yjs
-/// values (not shared maps), so an entry is replaced by
-/// remove-index + insert-index. Returns how many view entries were touched.
 pub fn set_collab_row_deleted(
     doc: &Doc,
     row_id: &str,
@@ -828,11 +719,6 @@ pub fn set_collab_row_deleted(
     let mut txn = doc.transact_mut();
     let mut touched = 0usize;
     for orders in &row_order_arrays {
-        // Collect matching indexes in one linear scan: Array::get(index)
-        // re-walks the array from its head per call, making an index loop
-        // O(n^2) over a view's rows. The indexes stay valid below because
-        // each replace removes and reinserts at the same position, leaving
-        // every other element in place.
         let matches: Vec<(u32, Value)> = orders
             .iter(&txn)
             .enumerate()
@@ -960,7 +846,6 @@ mod tests {
         out_json(&row.get(&txn, key).expect("row key"))
     }
 
-    /// All views' row_orders, as JSON (one array per view).
     fn row_orders_json(doc: &Doc) -> Vec<Value> {
         let root = doc.get_or_insert_map("data");
         let txn = doc.transact();
@@ -1118,16 +1003,12 @@ mod tests {
     #[test]
     fn checklist_replace_dedupes_repeated_names() {
         let tasks = field("C", "Tasks", FIELD_TYPE_CHECKLIST, json!({}));
-        // ["x", "x"] used to produce two options with two different ids and
-        // a duplicated selected id when done; the first occurrence wins.
         let entries = encode_cell(&tasks, &json!(["x", "x"]), None).unwrap();
         let out: Value = serde_json::from_str(entries["data"].as_str().unwrap()).unwrap();
         let options = out["options"].as_array().unwrap();
         assert_eq!(options.len(), 1);
         assert_eq!(out["selected_option_ids"], json!([]));
 
-        // First occurrence wins the done state: the later done dup must not
-        // check the task, an earlier done dup must not duplicate the id.
         let entries =
             encode_cell(&tasks, &json!(["x", {"name": "x", "done": true}]), None).unwrap();
         let out: Value = serde_json::from_str(entries["data"].as_str().unwrap()).unwrap();
@@ -1148,13 +1029,10 @@ mod tests {
 
     #[test]
     fn single_select_rejects_non_scalar_instead_of_clearing() {
-        // An object/array value used to silently clear the selection; it
-        // must error like the multi-select branch does.
         let err = encode_cell(&status_field(), &json!({"id": "b"}), None).unwrap_err();
         assert!(err.contains("expected a string/number/bool value"), "{err}");
         let err = encode_cell(&status_field(), &json!(["Doing"]), None).unwrap_err();
         assert!(err.contains("expected a string/number/bool value"), "{err}");
-        // Clearing with an explicit null keeps working.
         assert_eq!(
             encode_cell(&status_field(), &json!(null), None).unwrap()["data"],
             json!("")
@@ -1176,20 +1054,11 @@ mod tests {
         assert_eq!(parse_iso_timestamp("not a date"), None);
         assert_eq!(parse_iso_timestamp("2026/10/01"), None);
         assert_eq!(parse_iso_timestamp("2026-13-01"), None);
-        // An empty time part used to panic in the offset search
-        // (time_part[1..] of ""); it must fail the hms parse instead.
-        // The trailing-space variant trims to the same input.
         assert_eq!(parse_iso_timestamp("2026-10-01T"), None);
         assert_eq!(parse_iso_timestamp("2026-10-01T "), None);
-        // A multi-byte first time character (full-width `１`, common with
-        // CJK input methods) used to panic in the same search: byte 1 is
-        // not a char boundary inside `１`. It must fail the hms parse
-        // instead, with or without an offset tail. The full-width-space
-        // variant trims to the empty case above.
         assert_eq!(parse_iso_timestamp("2026-10-01T１2:00"), None);
         assert_eq!(parse_iso_timestamp("2026-10-01T１2:00+05:00"), None);
         assert_eq!(parse_iso_timestamp("2026-10-01T　"), None);
-        // A negative offset exercises the same search's sign branch.
         assert_eq!(
             parse_iso_timestamp("2026-10-01T02:30-05:00"),
             Some(1_790_839_800)
@@ -1219,7 +1088,6 @@ mod tests {
         let updated = mutate_row_cells(&doc, "DB", &staged, "R").unwrap();
         assert_eq!(updated, ["Status", "Description"]);
 
-        // The diff carries the mutation to a fresh copy of the pre-edit doc.
         let diff = doc.transact().encode_state_as_update_v1(&since);
         assert!(!diff.is_empty());
         base.transact_mut()
@@ -1233,7 +1101,6 @@ mod tests {
         assert_eq!(description["data"], json!("hi"));
         assert_eq!(description["field_type"], json!(0));
         assert!(description.contains_key("created_at"));
-        // String timestamps stay strings and move forward from "100".
         let modified = read_row_key(&base, "last_modified");
         assert!(
             modified.is_string() && modified != json!("100"),
@@ -1264,7 +1131,6 @@ mod tests {
             .apply_update(Update::decode_v1(&diff).unwrap())
             .unwrap();
         for orders in row_orders_json(&base) {
-            // Any::Number serializes losslessly as an integer in JSON.
             assert_eq!(
                 orders,
                 json!([

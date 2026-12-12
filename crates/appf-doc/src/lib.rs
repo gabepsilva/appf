@@ -1,5 +1,3 @@
-//! Document commands: `doc get|blocks|append|video|image|rm-block` and `save`.
-
 pub mod edit;
 pub mod ops;
 pub mod slash;
@@ -16,14 +14,13 @@ use ops::Source;
 
 #[derive(Debug, Subcommand)]
 pub enum Cmd {
-    /// Read and edit the content of a document page.
-    #[command(subcommand)]
+    #[command(subcommand, about = "Read and edit the content of a document page")]
     Doc(DocCmd),
-    /// Make a new page from Markdown and print its view id.
+    #[command(about = "Make a new page from Markdown and print its view id")]
     Save {
-        /// Space/Page path or view id of the parent.
+        #[arg(help = "Space/Page path or view id of the parent")]
         parent_path: String,
-        /// Name of the new page.
+        #[arg(help = "Name of the new page")]
         title: String,
         #[command(flatten)]
         input: Input,
@@ -32,52 +29,49 @@ pub enum Cmd {
 
 #[derive(Debug, Subcommand)]
 pub enum DocCmd {
-    /// Print a document, as Markdown or as the server's JSON.
+    #[command(about = "Print a document, as Markdown or as the server's JSON")]
     Get {
-        /// Space/Page path or document id.
+        #[arg(help = "Space/Page path or document id")]
         path: String,
-        /// Output form.
-        #[arg(long, value_enum, default_value_t = Format::Markdown)]
+        #[arg(long, value_enum, default_value_t = Format::Markdown, help = "Output form")]
         format: Format,
     },
-    /// List the top-level blocks: index, block id, type and a text preview.
+    #[command(about = "List the top-level blocks: index, block id, type and a text preview")]
     Blocks {
-        /// Space/Page path or document id.
+        #[arg(help = "Space/Page path or document id")]
         path: String,
     },
-    /// Add Markdown at the end of a document.
+    #[command(about = "Add Markdown at the end of a document")]
     Append {
-        /// Space/Page path or document id.
+        #[arg(help = "Space/Page path or document id")]
         path: String,
         #[command(flatten)]
         input: Input,
     },
-    /// Put a video block into a document, from a link or an uploaded file.
+    #[command(about = "Put a video block into a document, from a link or an uploaded file")]
     Video {
-        /// Space/Page path or document id.
+        #[arg(help = "Space/Page path or document id")]
         path: String,
         #[command(flatten)]
         media: Media,
-        /// Name shown for the video. Default: the file name.
-        #[arg(long)]
+        #[arg(long, help = "Name shown for the video. Default: the file name")]
         name: Option<String>,
     },
-    /// Put an image block into a document, from a link or an uploaded file.
+    #[command(about = "Put an image block into a document, from a link or an uploaded file")]
     Image {
-        /// Space/Page path or document id.
+        #[arg(help = "Space/Page path or document id")]
         path: String,
         #[command(flatten)]
         media: Media,
     },
-    /// Remove blocks (and everything inside them) by id.
+    #[command(about = "Remove blocks (and everything inside them) by id")]
     RmBlock {
-        /// Space/Page path or document id.
+        #[arg(help = "Space/Page path or document id")]
         path: String,
-        /// Block ids, as `appf doc blocks` shows them.
-        #[arg(required = true)]
+        #[arg(required = true, help = "Block ids, as `appf doc blocks` shows them")]
         block_ids: Vec<String>,
     },
-    /// Add one block of the kind a "/" menu item of the AppFlowy apps makes.
+    #[command(about = "Add one block of the kind a \"/\" menu item of the AppFlowy apps makes")]
     Add(slash::AddArgs),
 }
 
@@ -87,14 +81,11 @@ pub enum Format {
     Json,
 }
 
-/// Where Markdown comes from: --file, --content, else standard input.
 #[derive(Debug, Args)]
 pub struct Input {
-    /// Read the Markdown from this file.
-    #[arg(long, value_name = "F", conflicts_with = "content")]
+    #[arg(long, value_name = "F", conflicts_with = "content", help = "Read the Markdown from this file")]
     file: Option<PathBuf>,
-    /// The Markdown itself.
-    #[arg(long, value_name = "TEXT")]
+    #[arg(long, value_name = "TEXT", help = "The Markdown itself")]
     content: Option<String>,
 }
 
@@ -116,18 +107,14 @@ impl Input {
     }
 }
 
-/// A media block source: a link or a local file.
 #[derive(Debug, Args)]
 #[command(group(clap::ArgGroup::new("source").required(true).multiple(false).args(["url", "file"])))]
 pub struct Media {
-    /// Link to the file on the web.
-    #[arg(long)]
+    #[arg(long, help = "Link to the file on the web")]
     url: Option<String>,
-    /// Local file to upload into the document's storage.
-    #[arg(long, value_name = "LOCAL")]
+    #[arg(long, value_name = "LOCAL", help = "Local file to upload into the document's storage")]
     file: Option<PathBuf>,
-    /// Top-level position, 0 is the top. Default: the end.
-    #[arg(long, value_name = "N")]
+    #[arg(long, value_name = "N", help = "Top-level position, 0 is the top. Default: the end")]
     index: Option<u32>,
 }
 

@@ -1,5 +1,3 @@
-//! Folder tree commands: ls, tree, search, page, space, trash.
-
 mod pages;
 mod tree;
 
@@ -14,100 +12,91 @@ pub use tree::{layout_word, ls, search, space_list, tree};
 
 #[derive(Debug, Subcommand)]
 pub enum Cmd {
-    /// List the direct children of a page or space (the workspace root when left out).
+    #[command(about = "List the direct children of a page or space (the workspace root when left out)")]
     Ls {
-        /// Space/Page path or view id. Leave out for the workspace root.
+        #[arg(help = "Space/Page path or view id. Leave out for the workspace root")]
         path: Option<String>,
     },
-    /// Show a page or space with everything under it, indented.
+    #[command(about = "Show a page or space with everything under it, indented")]
     Tree {
-        /// Space/Page path or view id. Leave out for the workspace root.
+        #[arg(help = "Space/Page path or view id. Leave out for the workspace root")]
         path: Option<String>,
-        /// Show only this many levels below the start.
-        #[arg(long, value_name = "N")]
+        #[arg(long, value_name = "N", help = "Show only this many levels below the start")]
         depth: Option<usize>,
     },
-    /// Search the text of the pages in the workspace.
+    #[command(about = "Search the text of the pages in the workspace")]
     Search {
-        /// What to look for.
+        #[arg(help = "What to look for")]
         query: String,
-        /// Most results to show.
-        #[arg(long, default_value_t = 10)]
+        #[arg(long, default_value_t = 10, help = "Most results to show")]
         limit: u32,
     },
-    /// Create, rename, move, trash or restore a page.
-    #[command(subcommand)]
+    #[command(subcommand, about = "Create, rename, move, trash or restore a page")]
     Page(PageCmd),
-    /// Look at the spaces of the workspace.
-    #[command(subcommand)]
+    #[command(subcommand, about = "Look at the spaces of the workspace")]
     Space(SpaceCmd),
-    /// Look at the trash.
-    #[command(subcommand)]
+    #[command(subcommand, about = "Look at the trash")]
     Trash(TrashCmd),
 }
 
 #[derive(Debug, Subcommand)]
 pub enum PageCmd {
-    /// Create a page under a space or page and print its view id.
+    #[command(about = "Create a page under a space or page and print its view id")]
     Create(CreateArgs),
-    /// Show the details of a page.
+    #[command(about = "Show the details of a page")]
     Info {
-        /// Space/Page path or view id.
+        #[arg(help = "Space/Page path or view id")]
         path: String,
     },
-    /// Change the name of a page.
+    #[command(about = "Change the name of a page")]
     Rename {
-        /// Space/Page path or view id.
+        #[arg(help = "Space/Page path or view id")]
         path: String,
-        /// The new name.
+        #[arg(help = "The new name")]
         new_name: String,
     },
-    /// Move a page under another space or page.
+    #[command(about = "Move a page under another space or page")]
     Move {
-        /// Space/Page path or view id of the page to move.
+        #[arg(help = "Space/Page path or view id of the page to move")]
         path: String,
-        /// Path or view id of the new parent.
+        #[arg(help = "Path or view id of the new parent")]
         new_parent_path: String,
-        /// Put the page right after this sibling (path or view id). Without it the page goes first.
-        #[arg(long, value_name = "VIEW")]
+        #[arg(long, value_name = "VIEW", help = "Put the page right after this sibling (path or view id). Without it the page goes first")]
         after: Option<String>,
     },
-    /// Move a page to the trash.
+    #[command(about = "Move a page to the trash")]
     Trash {
-        /// Space/Page path or view id.
+        #[arg(help = "Space/Page path or view id")]
         path: String,
     },
-    /// Take a page out of the trash.
+    #[command(about = "Take a page out of the trash")]
     Restore {
-        /// View id of the trashed page (see `appf trash list`).
+        #[arg(help = "View id of the trashed page (see `appf trash list`)")]
         view_id: String,
     },
-    /// Delete one trashed page for good.
+    #[command(about = "Delete one trashed page for good")]
     Delete {
-        /// View id of the trashed page (see `appf trash list`).
+        #[arg(help = "View id of the trashed page (see `appf trash list`)")]
         view_id: String,
-        /// Confirm that the page is deleted for good.
-        #[arg(long)]
+        #[arg(long, help = "Confirm that the page is deleted for good")]
         yes: bool,
     },
-    /// Make a copy of a page next to it.
+    #[command(about = "Make a copy of a page next to it")]
     Duplicate {
-        /// Space/Page path or view id.
+        #[arg(help = "Space/Page path or view id")]
         path: String,
-        /// Text the server adds to the name of the copy.
-        #[arg(long)]
+        #[arg(long, help = "Text the server adds to the name of the copy")]
         suffix: Option<String>,
     },
 }
 
 #[derive(Debug, Args)]
 pub struct CreateArgs {
-    /// Path or view id of the space or page to create under.
+    #[arg(help = "Path or view id of the space or page to create under")]
     pub parent_path: String,
-    /// Name of the new page.
+    #[arg(help = "Name of the new page")]
     pub name: String,
-    /// Kind of page to create.
-    #[arg(long, value_enum, default_value_t = Layout::Document)]
+    #[arg(long, value_enum, default_value_t = Layout::Document, help = "Kind of page to create")]
     pub layout: Layout,
 }
 
@@ -132,13 +121,13 @@ impl Layout {
 
 #[derive(Debug, Subcommand)]
 pub enum SpaceCmd {
-    /// List the spaces of the workspace.
+    #[command(about = "List the spaces of the workspace")]
     List,
 }
 
 #[derive(Debug, Subcommand)]
 pub enum TrashCmd {
-    /// List what is in the trash.
+    #[command(about = "List what is in the trash")]
     List,
 }
 

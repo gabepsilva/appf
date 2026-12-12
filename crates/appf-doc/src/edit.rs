@@ -1,12 +1,3 @@
-//! Pure Yjs edits of a document collab: add a media block, remove blocks,
-//! list the top-level blocks. No network here; the callers fetch the doc with
-//! `collab_edit::fetch_collab_doc` and push the diff with
-//! `collab_edit::push_web_update`.
-//!
-//! Layout (collab type 0): `data.document { page_id, blocks, meta }`;
-//! `blocks[id]` is a map `{id, ty, parent, children, data, external_id,
-//! external_type}` whose `children` names its key in `meta.children_map`.
-
 use appf_core::collab::Document;
 use appf_core::{Error, Result};
 use serde_json::Value;
@@ -35,19 +26,15 @@ fn out_str(out: Out, txn: &impl ReadTxn) -> String {
     }
 }
 
-/// The parts of a document collab every edit needs.
 struct Parts {
     page_id: String,
     blocks: MapRef,
     children_map: MapRef,
     text_map: Option<MapRef>,
-    /// The page block's child list.
     root: ArrayRef,
 }
 
 fn parts(doc: &Doc) -> Result<Parts> {
-    // Resolve the root before opening a transaction (yrs takes the store
-    // lock when the root is missing).
     let data = doc.get_or_insert_map("data");
     let txn = doc.transact();
     let document = ymap(data.get(&txn, "document"), "data/document")?;
@@ -79,15 +66,11 @@ fn parts(doc: &Doc) -> Result<Parts> {
     })
 }
 
-/// A new block id, the same short shape the AppFlowy editors use.
 pub fn new_block_id() -> String {
     let simple = uuid::Uuid::new_v4().simple().to_string();
     simple[..10].to_string()
 }
 
-/// Add a block with no text and no children (video, image) to the page's
-/// top level, at `index` (the end when `None` or past the end). Returns the
-/// new block id and the index it landed at.
 pub fn insert_media_block(
     doc: &Doc,
     ty: &str,
@@ -118,12 +101,8 @@ pub fn insert_media_block(
     Ok((id, at))
 }
 
-/// Remove blocks by id: each id leaves the child list that holds it, and the
-/// block, its whole subtree, their `children_map` lists and their texts are
-/// deleted. Nothing is changed when any id is unknown.
 pub fn remove_blocks(doc: &Doc, ids: &[String]) -> Result<Vec<String>> {
     let p = parts(doc)?;
-    // Plan in a read transaction: (holding array, id) and every block to drop.
     let mut detach: Vec<(ArrayRef, String)> = Vec::new();
     let mut drop_blocks: Vec<(String, Option<String>, Option<String>)> = Vec::new();
     {
@@ -149,7 +128,6 @@ pub fn remove_blocks(doc: &Doc, ids: &[String]) -> Result<Vec<String>> {
             if let Some(array) = holder {
                 detach.push((array, id.clone()));
             }
-            // Walk the subtree.
             let mut stack = vec![id.clone()];
             while let Some(bid) = stack.pop() {
                 let Some(Out::YMap(block)) = p.blocks.get(&txn, &bid) else {
@@ -169,7 +147,6 @@ pub fn remove_blocks(doc: &Doc, ids: &[String]) -> Result<Vec<String>> {
 
     let mut txn = doc.transact_mut();
     for (array, id) in &detach {
-        // Find the index again: earlier removals in this loop shift it.
         while let Some(i) = array.iter(&txn).position(|o| out_str(o, &txn) == *id) {
             array.remove(&mut txn, i as u32);
         }
@@ -189,7 +166,6 @@ pub fn remove_blocks(doc: &Doc, ids: &[String]) -> Result<Vec<String>> {
     Ok(removed)
 }
 
-/// One top-level block for `doc blocks`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BlockRow {
     pub index: usize,
@@ -198,7 +174,6 @@ pub struct BlockRow {
     pub preview: String,
 }
 
-/// The page's top-level blocks in order, with a short text preview.
 pub fn top_level_blocks(document: &Document) -> Vec<BlockRow> {
     let root = document
         .blocks
@@ -250,8 +225,6 @@ fn shorten(text: &str, max: usize) -> String {
     out
 }
 
-/// Ids in any child list that have no block, and child lists that the
-/// blocks name but that are missing. Empty means the tree is whole.
 pub fn dangling_ids(document: &Document) -> Vec<String> {
     let mut out = Vec::new();
     for ids in document.children_map.values() {

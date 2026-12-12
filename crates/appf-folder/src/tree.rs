@@ -1,10 +1,7 @@
-//! ls, tree, search and space list.
-
 use appf_core::output::{print_json, print_table, str_field};
 use appf_core::{Ctx, Result};
 use serde_json::Value;
 
-/// The kind of a view as a word: space, page, grid, board, calendar, chat.
 pub fn layout_word(view: &Value) -> String {
     let is_space = view.get("is_space").and_then(Value::as_bool) == Some(true)
         || view
@@ -32,7 +29,6 @@ fn children(view: &Value) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-/// Direct children of a path, one per line.
 pub async fn ls(ctx: &Ctx, path: Option<&str>) -> Result<()> {
     let ws = ctx.workspace_id().await?;
     let node = ctx.resolve_path(&ws, path).await?;
@@ -72,7 +68,6 @@ fn tree_lines(view: &Value, indent: usize, max_depth: Option<usize>, out: &mut V
     }
 }
 
-/// Lines of the indented tree under `node`, `depth` levels below it.
 pub fn render_tree(node: &Value, depth: Option<usize>) -> Vec<String> {
     let mut out = Vec::new();
     tree_lines(node, 0, depth, &mut out);
@@ -95,7 +90,6 @@ fn cut_depth(node: &Value, level: usize, depth: usize) -> Value {
     copy
 }
 
-/// The subtree under a path, indented.
 pub async fn tree(ctx: &Ctx, path: Option<&str>, depth: Option<usize>) -> Result<()> {
     let ws = ctx.workspace_id().await?;
     let node = ctx.resolve_path(&ws, path).await?;
@@ -112,7 +106,6 @@ pub async fn tree(ctx: &Ctx, path: Option<&str>, depth: Option<usize>) -> Result
     Ok(())
 }
 
-/// Full-text search in the workspace.
 pub async fn search(ctx: &Ctx, query: &str, limit: u32) -> Result<()> {
     let ws = ctx.workspace_id().await?;
     let hits = ctx
@@ -154,7 +147,6 @@ pub async fn search(ctx: &Ctx, query: &str, limit: u32) -> Result<()> {
     Ok(())
 }
 
-/// The spaces of the workspace (the children of the root marked as spaces).
 pub async fn space_list(ctx: &Ctx) -> Result<()> {
     let ws = ctx.workspace_id().await?;
     let root = ctx.resolve_path(&ws, None).await?;

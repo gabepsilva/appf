@@ -1,41 +1,3 @@
-// From weironz/appflowy_mcp (Apache-2.0), src/collab_doc.rs at commit 4a76756. Changed here: crate-private items are public.
-
-//! P8: document content editing through the collab (yjs) layer — pure logic.
-//!
-//! A Document collab ([`COLLAB_TYPE_DOCUMENT`]) is shaped as
-//! `data.document { page_id, blocks, meta }`
-//! (see [`crate::collab::decode_document`] for the read side):
-//!
-//! * `blocks[block_id]` — a Map `{ty, data, children, external_id?, ...}`.
-//!   `external_id` is the key into the text map for text-bearing blocks.
-//! * `meta.text_map[external_id]` — a shared YText holding the block's rich
-//!   text as yjs chunks (formatting attrs ride on each chunk).
-//! * `meta.children_map[children_key]` — a YArray of child block ids; every
-//!   block's `children` field names its own children key. Deleting a block in
-//!   the GUI is removing its id from the parent array.
-//!
-//! The collab-edit route for every caller is: fetch the collab
-//! ([`crate::collab_edit::fetch_collab_doc`]) → mutate via this module →
-//! [`crate::collab_edit::push_web_update`] with the state vector captured
-//! before the mutation. The pushed diff is a few hundred bytes for a single
-//! text edit; the snapshot route re-encodes the *whole* document state, which
-//! costs the full collab size (KBs to low MBs as JSON ints ≈ 3–7× the binary
-//! size) — acceptable as a one-shot recovery anchor, pointless per edit.
-//!
-//! Restore is content-level **rebuild**, never a state push-back: yjs delete
-//! sets are monotone, so pushing a whole older state cannot revive content
-//! deleted after the snapshot (verified against a real server — deleted
-//! blocks stay dead, later text edits survive as merge residue). The working
-//! CRDT semantics ([`rebuild_document_from_blocks`], driven by
-//! `appflowy_restore_document_snapshot`) are: detach every root-level child
-//! of the current document — the same conservative detach as
-//! [`delete_block_from_parent`], batched, old blocks become invisible
-//! tombstones — and rebuild the snapshot's content (decoded via
-//! [`crate::collab::decode_document`], round-tripped through markdown for
-//! inline formatting) as entirely fresh blocks with fresh ids. This is the
-//! strongest restore CRDT semantics allow; it is not a merge and does not
-//! undo individual edits.
-
 use std::path::Path;
 use std::sync::Arc;
 
@@ -52,12 +14,8 @@ use crate::delta::DeltaOp;
 use crate::error::{Error, Result};
 use crate::markdown::{parse_rich_text, Block};
 
-/// CollabType::Document — a page's block tree.
 pub const COLLAB_TYPE_DOCUMENT: i64 = 0;
 
-/// Block types whose text lives in `meta.text_map` and can be rewritten by
-/// [`update_block_text`]. Container/media types (divider, image, table
-/// cells...) either carry no text or store it outside the text map.
 pub const TEXT_BEARING_BLOCK_TYPES: [&str; 6] = [
     "paragraph",
     "heading",
@@ -67,7 +25,6 @@ pub const TEXT_BEARING_BLOCK_TYPES: [&str; 6] = [
     "numbered_list",
 ];
 
-/// Snapshot envelope version written to `snapshot_path` files.
 pub const SNAPSHOT_VERSION: i64 = 1;
 
 fn ymap(out: Option<Out>, what: &str) -> Result<MapRef> {
@@ -79,8 +36,6 @@ fn ymap(out: Option<Out>, what: &str) -> Result<MapRef> {
     }
 }
 
-/// Resolve `data.document`; the returned ref is used in a later write
-/// transaction (refs resolve read-only, so no store-lock inversion).
 fn document_map(doc: &Doc) -> Result<MapRef> {
     let root = doc.get_or_insert_map("data");
     let txn = doc.transact();
@@ -90,20 +45,8 @@ fn document_map(doc: &Doc) -> Result<MapRef> {
     )
 }
 
-/// Replace the whole text of one block with new markdown-parsed rich text.
-///
-/// Semantics are *replace the paragraph*, not caret editing: the existing
-/// YText is cleared and re-inserted from `parse_rich_text(text)`, so inline
-/// formatting that the new text does not re-declare is dropped. Returns the
-/// block's `external_id` (its text_map key).
-///
-/// Some document collabs carry no `last_modified` on blocks; the timestamp
-/// is only refreshed when the key already exists, keeping its original
-/// scalar type (string vs number), same rule as row cells.
 pub fn update_block_text(doc: &Doc, block_id: &str, text: &str) -> Result<String> {
     let document = document_map(doc)?;
-    // Resolve refs and validate in a read transaction first, so nothing is
-    // written when the block is missing or of the wrong type.
     let (block, text_ref, external_id, stamp) = {
         let txn = doc.transact();
         let blocks = ymap(document.get(&txn, "blocks"), "document/blocks")?;
@@ -169,14 +112,6 @@ pub fn update_block_text(doc: &Doc, block_id: &str, text: &str) -> Result<String
     Ok(external_id)
 }
 
-/// Convert a JSON value to yrs [`Any`] by reference, avoiding the deep
-/// `value.clone()` that `serde_json::from_value` (taking the value by value)
-/// forced on every rich-text attribute.
-///
-/// Behavior is identical to what yrs' own serde `Deserialize` impl produced:
-/// serde_json feeds its unsigned number repr to `visit_u64` (which yrs only
-/// accepts up to i64::MAX, with this exact error wording), negatives to
-/// `visit_i64`, and floats to `visit_f64`.
 fn json_to_any(value: &Value) -> std::result::Result<Any, String> {
     Ok(match value {
         Value::Null => Any::Null,
@@ -190,7 +125,6 @@ fn json_to_any(value: &Value) -> std::result::Result<Any, String> {
             } else if let Some(i) = n.as_i64() {
                 Any::from(i)
             } else {
-                // serde_json keeps every remaining number as an f64.
                 Any::from(n.as_f64().unwrap_or_default())
             }
         }
@@ -212,13 +146,6 @@ fn json_to_any(value: &Value) -> std::result::Result<Any, String> {
     })
 }
 
-/// Insert rich-text ops into a YText. The whole delta goes in through ONE
-/// apply_delta call: its attr bookkeeping (unset_missing /
-/// minimize_attr_changes) opens and closes formatting ranges between chunks.
-/// Mixing `insert` / `insert_with_attributes` leaves an open format marker
-/// from the previous chunk covering the plain chunk after it — observed
-/// directly in `update_block_text_diffs_and_applies_back`. Empty chunks are
-/// dropped (a wholly empty delta means an empty YText).
 fn apply_delta_ops(text_ref: &TextRef, txn: &mut TransactionMut, ops: &[DeltaOp]) -> Result<()> {
     let mut delta = Vec::new();
     for DeltaOp { insert, attributes } in ops {
@@ -247,25 +174,12 @@ fn apply_delta_ops(text_ref: &TextRef, txn: &mut TransactionMut, ops: &[DeltaOp]
     Ok(())
 }
 
-/// Where a deleted block used to sit, for the tool response.
 #[derive(Debug)]
 pub struct DeleteOutcome {
-    /// The `meta.children_map` key (the parent's children array) the block
-    /// id was removed from.
     pub children_id: String,
-    /// Zero-based position the block occupied in that array.
     pub index: u32,
 }
 
-/// Detach `block_id` from its parent's children array — the conservative
-/// form of the GUI's delete: the block record in `blocks` and its own
-/// children subtree stay in the collab as unreachable orphans (no recursive
-/// cleanup, so a later push of an older state can re-link them).
-///
-/// A block in a nested list lives in its parent item's children array, so
-/// nested blocks need no special handling: whichever array holds the id is
-/// the one edited. If the id somehow sits in several arrays, only the first
-/// match is detached (a well-formed document links each block exactly once).
 pub fn delete_block_from_parent(doc: &Doc, block_id: &str) -> Result<DeleteOutcome> {
     let document = document_map(doc)?;
     let (children_id, array, index) = {
@@ -283,9 +197,6 @@ pub fn delete_block_from_parent(doc: &Doc, block_id: &str) -> Result<DeleteOutco
             let Out::YArray(array) = out else {
                 continue;
             };
-            // A single linear scan: Array::get(index) re-walks the array
-            // from its head per call, so an index loop over a long children
-            // list is O(n^2).
             let index = array.iter(&txn).position(|out| match out {
                 Out::Any(Any::String(id)) => id.as_ref() == block_id,
                 other => other.to_string(&txn) == block_id,
@@ -309,40 +220,23 @@ pub fn delete_block_from_parent(doc: &Doc, block_id: &str) -> Result<DeleteOutco
     Ok(DeleteOutcome { children_id, index })
 }
 
-// ---------------------------------------------------------------------------
-// rebuild-from-snapshot restore
-// ---------------------------------------------------------------------------
-
-/// Text-bearing block types rebuilt with a fresh YText in the text map —
-/// [`TEXT_BEARING_BLOCK_TYPES`] plus `code` (its delta is plain text, rich
-/// runs survive the markdown round-trip as literal characters).
 fn rebuild_text_bearing(ty: &str) -> bool {
     TEXT_BEARING_BLOCK_TYPES.contains(&ty) || ty == "code"
 }
 
-/// Non-text block types rebuilt by passing their `data` object through as-is.
 pub const REBUILD_DATA_ONLY_BLOCK_TYPES: [&str; 3] = ["divider", "image", "math_equation"];
 
-/// What [`rebuild_document_from_blocks`] did, for the tool response.
 #[derive(Debug)]
 pub struct RebuildOutcome {
-    /// Fresh blocks created from the snapshot (nested children included).
     pub rebuilt_blocks: u32,
-    /// Root-level children detached from the current document (they stay in
-    /// the collab as invisible tombstones).
     pub removed_existing: u32,
-    /// Unsupported snapshot content (e.g. tables) that was skipped.
     pub warnings: Vec<String>,
 }
 
 fn new_collab_id() -> String {
-    // Fresh ids are essential: reusing an old block/text id would merge with
-    // its tombstone instead of appearing as clean new content.
     uuid::Uuid::new_v4().to_string()
 }
 
-/// The rich-text ops of a parsed [`Block`] (`data.delta`), tolerating
-/// missing/malformed entries by dropping them.
 fn block_delta_ops(block: &Block) -> Vec<DeltaOp> {
     block
         .data
@@ -356,10 +250,6 @@ fn block_delta_ops(block: &Block) -> Vec<DeltaOp> {
         .unwrap_or_default()
 }
 
-/// Recursive post-order build of one [`Block`]: children are created first
-/// so each `children_map` array is inserted once with its full contents.
-/// Returns the new block id, or `None` for unsupported types (recorded as a
-/// warning including the skipped subtree size).
 fn rebuild_one(
     txn: &mut TransactionMut,
     blocks: &MapRef,
@@ -416,15 +306,8 @@ fn empty_map() -> MapPrelim {
     MapPrelim::from_iter(Vec::<(&str, In)>::new())
 }
 
-/// Restore the visible document body to `new_blocks` (the snapshot content,
-/// markdown round-tripped by the caller): every root-level child of the
-/// current document is detached — batched [`delete_block_from_parent`], the
-/// CRDT-mandated way to remove under monotone delete sets — and the
-/// snapshot is rebuilt as entirely fresh blocks with fresh ids.
 pub fn rebuild_document_from_blocks(doc: &Doc, new_blocks: &[Block]) -> Result<RebuildOutcome> {
     let document = document_map(doc)?;
-    // Resolve every ref in a read transaction; the rebuild runs in ONE write
-    // transaction so the diff is a single update.
     let (blocks, children_map, text_map, root_children) = {
         let txn = doc.transact();
         let blocks = ymap(document.get(&txn, "blocks"), "document/blocks")?;
@@ -460,9 +343,6 @@ pub fn rebuild_document_from_blocks(doc: &Doc, new_blocks: &[Block]) -> Result<R
     let mut txn = doc.transact_mut();
     let removed_existing = root_children.len(&txn);
     if removed_existing > 0 {
-        // One range removal instead of len × remove(0): each single removal
-        // re-walks all previously accumulated tombstones, making the
-        // one-at-a-time loop O(n^2) in the document's total block count.
         root_children.remove_range(&mut txn, 0, removed_existing);
     }
 
@@ -491,12 +371,6 @@ pub fn rebuild_document_from_blocks(doc: &Doc, new_blocks: &[Block]) -> Result<R
     Ok(outcome)
 }
 
-// ---------------------------------------------------------------------------
-// snapshots (the rollback story)
-// ---------------------------------------------------------------------------
-
-/// Standard base64 encoder with padding (`crate::b64` only carries the
-/// decoder; the alphabet matches it exactly so snapshot files round-trip).
 fn base64_encode(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
@@ -521,12 +395,7 @@ fn base64_encode(bytes: &[u8]) -> String {
     out
 }
 
-/// The snapshot envelope for a document's current full state: the complete
-/// doc_state base64-encoded plus a timestamp, to be written to disk before
-/// a mutation as both audit evidence and the restore payload.
 pub fn snapshot_envelope(doc: &Doc, workspace_id: &str, page_id: &str) -> Value {
-    // StateVector::default() = "since nothing" — the full doc state, as
-    // opposed to the per-edit diff push_web_update sends.
     let bytes = doc
         .transact()
         .encode_state_as_update_v1(&StateVector::default());
@@ -541,7 +410,6 @@ pub fn snapshot_envelope(doc: &Doc, workspace_id: &str, page_id: &str) -> Value 
     })
 }
 
-/// Write the snapshot envelope to `path`, creating parent directories.
 pub fn write_snapshot(
     doc: &Doc,
     workspace_id: &str,
@@ -557,8 +425,6 @@ pub fn write_snapshot(
     Ok((envelope, bytes.len()))
 }
 
-/// A parsed snapshot file: the page it belongs to and the full doc_state
-/// bytes to push back.
 pub struct Snapshot {
     pub page_id: String,
     pub workspace_id: String,
@@ -566,9 +432,6 @@ pub struct Snapshot {
     pub doc_state: Vec<u8>,
 }
 
-/// Parse a snapshot file written from [`write_snapshot`]; a malformed file is
-/// a caller problem (bad path/params), so it surfaces as
-/// [`Error::Validation`].
 pub fn parse_snapshot(bytes: &[u8]) -> Result<Snapshot> {
     let value: Value = serde_json::from_slice(bytes)
         .map_err(|e| Error::Validation(format!("snapshot file is not valid JSON: {e}")))?;
@@ -634,8 +497,6 @@ mod tests {
         clone
     }
 
-    /// Minimal linked document: page -> [b1 paragraph "hello world", b2
-    /// heading "title", b3 divider], blocks/text_map/children_map all wired.
     fn fixture_doc() -> Doc {
         let doc = Doc::new();
         {
@@ -725,7 +586,6 @@ mod tests {
         assert_eq!(external_id, "t_b1");
         assert_eq!(text_of(&doc, "t_b1"), "bold and ital");
 
-        // The pre-edit doc receives exactly the change through the diff.
         let diff = doc.transact().encode_state_as_update_v1(&since);
         assert!(!diff.is_empty());
         base.transact_mut()
@@ -734,7 +594,6 @@ mod tests {
         assert_eq!(text_of(&base, "t_b1"), "bold and ital");
         assert_eq!(text_of(&base, "t_b2"), "title");
 
-        // Parse produced formatting attrs on the first chunk.
         let root = base.get_or_insert_map("data");
         let txn = base.transact();
         let Some(Out::YMap(document)) = root.get(&txn, "document") else {
@@ -791,8 +650,6 @@ mod tests {
         for ty in TEXT_BEARING_BLOCK_TYPES {
             assert!(err.to_string().contains(ty), "{err}");
         }
-        // Nothing was written: the failing updates produced the same
-        // (trivial) diff as before them.
         let diff = doc.transact().encode_state_as_update_v1(&since);
         assert_eq!(diff, baseline);
         assert_eq!(text_of(&doc, "t_b1"), "hello world");
@@ -815,10 +672,7 @@ mod tests {
             .unwrap();
         assert_eq!(page_children(&base), ["b1", "b3"]);
 
-        // The block record survives as an orphan (conservative GUI delete).
         {
-            // Scoped read: opening another txn while this one lives deadlocks
-            // the single-threaded RwLock (no recursive read upgrade).
             let root = base.get_or_insert_map("data");
             let txn = base.transact();
             let Some(Out::YMap(document)) = root.get(&txn, "document") else {
@@ -838,7 +692,6 @@ mod tests {
         let err = delete_block_from_parent(&doc, "nope").unwrap_err();
         assert!(matches!(err, Error::Validation(_)), "{err:?}");
 
-        // Nest b3 under b2's children array; deleting finds that array.
         {
             let root = doc.get_or_insert_map("data");
             let mut txn = doc.transact_mut();
@@ -866,9 +719,6 @@ mod tests {
 
     #[test]
     fn json_to_any_matches_serde_deserialization() {
-        // The zero-clone converter must be indistinguishable from what
-        // serde_json::from_value::<Any> produced, including the u64 that
-        // does not fit an i64 (rejected with the same message).
         for value in [
             json!(null),
             json!(true),
@@ -906,7 +756,6 @@ mod tests {
         assert_eq!(snapshot.page_id, "page");
         assert_eq!(snapshot.workspace_id, "ws");
 
-        // The decoded state rebuilds an identical document.
         let restored = Doc::new();
         restored
             .transact_mut()
@@ -919,8 +768,6 @@ mod tests {
         assert!(parse_snapshot(b"not json").is_err());
     }
 
-    /// Document whose root children are paragraphs A "alpha", B "beta",
-    /// C "gamma" — the A/B/C fixture for restore semantics.
     fn abc_doc() -> Doc {
         let doc = Doc::new();
         {
@@ -955,7 +802,6 @@ mod tests {
         doc
     }
 
-    /// Every child id linked from anywhere in children_map (what is visible).
     fn linked_ids(doc: &Doc) -> Vec<String> {
         let root = doc.get_or_insert_map("data");
         let txn = doc.transact();
@@ -977,7 +823,6 @@ mod tests {
         linked
     }
 
-    /// The block record still sits in blocks (reachable or not).
     fn block_exists(doc: &Doc, block_id: &str) -> bool {
         let root = doc.get_or_insert_map("data");
         let txn = doc.transact();
@@ -990,7 +835,6 @@ mod tests {
         matches!(blocks.get(&txn, block_id), Some(Out::YMap(_)))
     }
 
-    /// Visible root body texts, in order.
     fn root_child_texts(doc: &Doc) -> Vec<String> {
         let root = doc.get_or_insert_map("data");
         let txn = doc.transact();
@@ -1032,14 +876,12 @@ mod tests {
     #[test]
     fn rebuild_detaches_everything_and_recreates_snapshot_content() {
         let doc = abc_doc();
-        // Snapshot content: the ORIGINAL A/B/C texts, as parsed blocks.
         let snapshot_blocks = vec![
             Block::new("paragraph", json!({"delta": [{"insert": "alpha"}]})),
             Block::new("paragraph", json!({"delta": [{"insert": "beta"}]})),
             Block::new("paragraph", json!({"delta": [{"insert": "gamma"}]})),
         ];
 
-        // Post-snapshot edits: change B, detach C, append a new block D.
         update_block_text(&doc, "B", "CHANGED").unwrap();
         delete_block_from_parent(&doc, "C").unwrap();
         {
@@ -1075,7 +917,6 @@ mod tests {
         assert_eq!(outcome.rebuilt_blocks, 3);
         assert!(outcome.warnings.is_empty());
 
-        // Visible body == the snapshot, fresh ids everywhere.
         let visible = page_children(&doc);
         assert_eq!(visible.len(), 3);
         for id in &visible {
@@ -1083,8 +924,6 @@ mod tests {
         }
         assert_eq!(root_child_texts(&doc), ["alpha", "beta", "gamma"]);
 
-        // Tombstones: the old records stay in blocks and in the text map,
-        // linked from nowhere.
         for id in ["A", "B", "C", "D"] {
             assert!(block_exists(&doc, id), "block {id} must survive");
             assert!(
@@ -1094,7 +933,6 @@ mod tests {
         }
         assert_eq!(text_of(&doc, "t_B"), "CHANGED", "tombstone text preserved");
 
-        // And the whole restore ships as one coherent diff onto a stale copy.
         let stale = abc_doc();
         let diff = doc.transact().encode_state_as_update_v1(&since);
         stale

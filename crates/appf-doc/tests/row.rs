@@ -1,5 +1,3 @@
-//! Offline tests for `row:<ROW_ID>`: the body of a database row.
-
 use std::sync::{Arc, Mutex};
 
 use appf_core::{AppFlowyClient, Ctx};
@@ -11,7 +9,6 @@ use yrs::{Any, Doc, In, Map, MapPrelim, Out, ReadTxn, StateVector, Transact, Upd
 
 const WS: &str = "11111111-1111-1111-1111-111111111111";
 const ROW: &str = "a0000009-0000-4000-8000-000000000009";
-/// What the apps derive for `ROW` (checked against a real server).
 const ROW_DOC: &str = "4ea24bab-0bdd-5d29-a40a-9232816861de";
 const DB: &str = "33333333-3333-3333-3333-333333333333";
 const VIEW: &str = "44444444-4444-4444-4444-444444444444";
@@ -126,7 +123,6 @@ async fn writing_to_a_row_without_a_body_creates_it_first() {
     create.assert_async().await;
 }
 
-/// A row collab as the server keeps it: `data: { data: {...} }`, no meta.
 fn row_collab() -> Doc {
     let doc = Doc::new();
     let root = doc.get_or_insert_map("data");
@@ -193,7 +189,6 @@ async fn a_write_to_a_row_marks_the_row_as_not_empty() {
     let Some(Out::YMap(meta)) = root.get(&txn, "meta") else {
         panic!("no meta map beside the row data");
     };
-    // uuid5(ROW, "is_document_empty"), the key the apps read.
     let key = uuid::Uuid::new_v5(&uuid::Uuid::parse_str(ROW).unwrap(), b"is_document_empty").to_string();
     assert!(matches!(meta.get(&txn, &key), Some(Out::Any(Any::Bool(false)))));
     assert!(matches!(root.get(&txn, "data"), Some(Out::YMap(_))), "the row data is kept");

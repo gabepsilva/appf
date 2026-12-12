@@ -1,5 +1,3 @@
-//! page create / info / rename / move / trash / restore / delete / duplicate, trash list.
-
 use appf_core::output::{print_json, print_table, str_field};
 use appf_core::{Ctx, Error, Method, Result};
 use serde_json::{json, Value};
@@ -25,7 +23,6 @@ fn print_done(ctx: &Ctx, value: &Value, line: String) {
     }
 }
 
-/// Create a page; prints the new view id (and database id when there is one).
 pub async fn page_create(ctx: &Ctx, parent: &str, name: &str, layout: Layout) -> Result<()> {
     let ws = ctx.workspace_id().await?;
     let parent_id = ctx.resolve_view_id(&ws, parent).await?;
@@ -52,14 +49,12 @@ pub async fn page_create(ctx: &Ctx, parent: &str, name: &str, layout: Layout) ->
     Ok(())
 }
 
-/// Show the details of a page.
 pub async fn page_info(ctx: &Ctx, path: &str) -> Result<()> {
     let ws = ctx.workspace_id().await?;
     let id = ctx.resolve_view_id(&ws, path).await?;
     let data = ctx
         .get(&format!("/api/workspace/{ws}/page-view/{id}"), &[])
         .await?;
-    // The answer also carries the whole document; keep only the view.
     let view = data.get("view").cloned().unwrap_or(data);
     if ctx.json {
         print_json(&view);
@@ -87,7 +82,6 @@ pub async fn page_info(ctx: &Ctx, path: &str) -> Result<()> {
     Ok(())
 }
 
-/// Change the name of a page.
 pub async fn page_rename(ctx: &Ctx, path: &str, new_name: &str) -> Result<()> {
     let ws = ctx.workspace_id().await?;
     let id = ctx.resolve_view_id(&ws, path).await?;
@@ -106,7 +100,6 @@ pub async fn page_rename(ctx: &Ctx, path: &str, new_name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Move a page under a new parent, after a sibling or first.
 pub async fn page_move(
     ctx: &Ctx,
     path: &str,
@@ -136,7 +129,6 @@ pub async fn page_move(
     Ok(())
 }
 
-/// Move a page to the trash.
 pub async fn page_trash(ctx: &Ctx, path: &str) -> Result<()> {
     let ws = ctx.workspace_id().await?;
     let id = ctx.resolve_view_id(&ws, path).await?;
@@ -156,7 +148,6 @@ pub async fn page_trash(ctx: &Ctx, path: &str) -> Result<()> {
     Ok(())
 }
 
-/// Take a page out of the trash.
 pub async fn page_restore(ctx: &Ctx, view_id: &str) -> Result<()> {
     let ws = ctx.workspace_id().await?;
     let id = ctx.resolve_view_id(&ws, view_id).await?;
@@ -183,7 +174,6 @@ fn trash_views(data: &Value) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-/// Delete one page for good. It must already be in the trash.
 pub async fn page_delete(ctx: &Ctx, view_id: &str, yes: bool) -> Result<()> {
     if !yes {
         return Err(Error::Validation(
@@ -214,7 +204,6 @@ pub async fn page_delete(ctx: &Ctx, view_id: &str, yes: bool) -> Result<()> {
     Ok(())
 }
 
-/// Copy a page next to the original.
 pub async fn page_duplicate(ctx: &Ctx, path: &str, suffix: Option<&str>) -> Result<()> {
     let ws = ctx.workspace_id().await?;
     let id = ctx.resolve_view_id(&ws, path).await?;
@@ -233,7 +222,6 @@ pub async fn page_duplicate(ctx: &Ctx, path: &str, suffix: Option<&str>) -> Resu
     Ok(())
 }
 
-/// What is in the trash.
 pub async fn trash_list(ctx: &Ctx) -> Result<()> {
     let ws = ctx.workspace_id().await?;
     let data = ctx

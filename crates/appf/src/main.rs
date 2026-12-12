@@ -1,9 +1,3 @@
-//! `appf`: a command-line client for AppFlowy Cloud.
-//!
-//! This file holds the command line itself and the session commands (login,
-//! logout, whoami, use, workspaces, health). Every other command lives in its
-//! own crate and is joined in below.
-
 use std::io::{IsTerminal as _, Read as _, Write as _};
 use std::process::ExitCode;
 
@@ -16,14 +10,11 @@ use serde_json::{json, Value};
 #[derive(Debug, Parser)]
 #[command(name = "appf", version, about = "Command-line client for AppFlowy Cloud")]
 struct Cli {
-    /// Print raw JSON instead of the summary for people.
-    #[arg(long, global = true)]
+    #[arg(long, global = true, help = "Print raw JSON instead of the summary for people")]
     json: bool,
-    /// Workspace name or id for this one command.
-    #[arg(short = 'w', long, global = true, value_name = "NAME_OR_ID")]
+    #[arg(short = 'w', long, global = true, value_name = "NAME_OR_ID", help = "Workspace name or id for this one command")]
     workspace: Option<String>,
-    /// Server address, for a self-hosted AppFlowy.
-    #[arg(long, global = true, value_name = "URL")]
+    #[arg(long, global = true, value_name = "URL", help = "Server address, for a self-hosted AppFlowy")]
     base_url: Option<String>,
     #[command(subcommand)]
     command: Command,
@@ -31,20 +22,20 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Sign in and save the session (tokens only, never the password).
+    #[command(about = "Sign in and save the session (tokens only, never the password)")]
     Login(LoginArgs),
-    /// End the session on the server and delete the saved one.
+    #[command(about = "End the session on the server and delete the saved one")]
     Logout,
-    /// Show who is signed in.
+    #[command(about = "Show who is signed in")]
     Whoami,
-    /// Show or set the default workspace.
+    #[command(about = "Show or set the default workspace")]
     Use {
-        /// Workspace name or id. Leave out to show the current default.
+        #[arg(help = "Workspace name or id. Leave out to show the current default")]
         name: Option<String>,
     },
-    /// List the workspaces of this account.
+    #[command(about = "List the workspaces of this account")]
     Workspaces,
-    /// Check that the server answers, and show its version.
+    #[command(about = "Check that the server answers, and show its version")]
     Health,
     #[command(flatten)]
     Folder(appf_folder::Cmd),
@@ -60,27 +51,25 @@ enum Command {
 
 #[derive(Debug, Args)]
 struct LoginArgs {
-    /// Email address. Asked for when left out.
-    #[arg(long)]
+    #[arg(long, help = "Email address. Asked for when left out")]
     email: Option<String>,
-    /// Password. Asked for when left out; this way it stays out of the shell
-    /// history.
-    #[arg(long)]
+    #[arg(long, help = "Password. Asked for when left out; this way it stays out of the shell history")]
     password: Option<String>,
-    /// Sign in with a token instead of a password, for accounts that use
-    /// single sign-on. FILE holds either the access token, or the JSON that
-    /// the web app keeps under `token` in its local storage. `-` reads it
-    /// from standard input.
-    #[arg(long, value_name = "FILE", conflicts_with_all = ["email", "password"])]
+    #[arg(
+        long,
+        value_name = "FILE",
+        conflicts_with_all = ["email", "password"],
+        help = "Sign in with a token instead of a password, for accounts that use \
+                single sign-on. FILE holds either the access token, or the JSON that \
+                the web app keeps under `token` in its local storage. `-` reads it \
+                from standard input"
+    )]
     token_file: Option<String>,
 }
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    // Let a closed pipe (`appf tree | head`) end the program quietly, the
-    // way other command-line tools do, instead of a panic in `println!`.
     #[cfg(unix)]
-    // SAFETY: called once at start, before any other thread prints.
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);
     }
@@ -93,7 +82,6 @@ async fn main() -> ExitCode {
     })
     .await;
     let result = dispatch(&ctx, cli.command).await;
-    // Keep a refreshed session even when the command itself failed.
     let saved = ctx.persist().await;
     match result.and(saved) {
         Ok(()) => ExitCode::SUCCESS,
@@ -137,8 +125,6 @@ fn prompt_line(prompt: &str) -> Result<String> {
     Ok(line.trim().to_string())
 }
 
-/// The session in a token file: a bare access token, or JSON with
-/// `access_token` and maybe `refresh_token`.
 fn parse_token_input(text: &str) -> Result<(String, Option<String>)> {
     let text = text.trim();
     if text.is_empty() {
@@ -181,7 +167,6 @@ async fn cmd_login(ctx: &Ctx, args: &LoginArgs) -> Result<()> {
         let (access, refresh) = parse_token_input(&text)?;
         client.set_access_token(Some(access)).await;
         client.set_refresh_token(refresh).await;
-        // Prove the token before saving it. The profile also gives the email.
         let profile = client
             .request(Method::GET, "/api/user/profile", None, None)
             .await?;
@@ -226,8 +211,6 @@ async fn cmd_login(ctx: &Ctx, args: &LoginArgs) -> Result<()> {
 }
 
 async fn cmd_logout(ctx: &Ctx) -> Result<()> {
-    // End this one session on the server. A dead or missing session is fine:
-    // the goal is that the saved one is gone.
     let mut server = "no session";
     if ctx.client.access_token().await.is_some() {
         server = match ctx
@@ -257,8 +240,6 @@ async fn cmd_logout(ctx: &Ctx) -> Result<()> {
 }
 
 async fn cmd_whoami(ctx: &Ctx) -> Result<()> {
-    // An account that never opened AppFlowy has no profile yet; the sign-in
-    // service still knows it.
     let (profile, has_profile) = match ctx.get("/api/user/profile", &[]).await {
         Ok(profile) => (profile, true),
         Err(_) => (ctx.get("/gotrue/user", &[]).await?, false),
@@ -292,7 +273,6 @@ async fn cmd_use(ctx: &Ctx, target: Option<&str>) -> Result<()> {
     let workspace = ctx.resolve_workspace(target).await?;
     let id = str_field(&workspace, "workspace_id", "").to_string();
     let name = str_field(&workspace, "workspace_name", &id).to_string();
-    // Save the id: a name can be renamed or become ambiguous later.
     saved.workspace = Some(id.clone());
     config::save_config(&saved)?;
     if ctx.json {
@@ -334,7 +314,6 @@ async fn cmd_workspaces(ctx: &Ctx) -> Result<()> {
 
 async fn cmd_health(ctx: &Ctx) -> Result<()> {
     let base_url = ctx.client.base_url().await;
-    // `/api/health` answers plain text, so it goes through the raw request.
     let api = ctx
         .client
         .request_bytes_ext(Method::GET, "/api/health", None, None, &[])

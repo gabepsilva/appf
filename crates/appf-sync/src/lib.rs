@@ -1,10 +1,3 @@
-//! Markdown export and import: `appf export` and `appf import`.
-//!
-//! The engines are copied from weironz/appflowy_mcp (Apache-2.0):
-//! `export.rs` (from `src/tools/export.rs`) and `importer.rs` (from
-//! `src/importer.rs`). The command code below is ported from that project's
-//! `src/cli.rs` (`cmd_export`, `cmd_import`).
-
 pub mod export;
 pub mod importer;
 pub mod progress;
@@ -24,25 +17,22 @@ use crate::progress::Progress;
 
 #[derive(Debug, clap::Subcommand)]
 pub enum Cmd {
-    /// Export pages as Markdown: a leaf page to one file, a space or a page with children to a folder.
+    #[command(about = "Export pages as Markdown: a leaf page to one file, a space or a page with children to a folder")]
     Export {
-        /// Space or page to export (`Space/Page` or a view id); leave out for the whole workspace.
+        #[arg(help = "Space or page to export (`Space/Page` or a view id); leave out for the whole workspace")]
         path: Option<String>,
-        /// Where to write: a file for a leaf page, a new or empty directory for a tree.
-        #[arg(short = 'o', long = "output")]
+        #[arg(short = 'o', long = "output", help = "Where to write: a file for a leaf page, a new or empty directory for a tree")]
         output: String,
     },
-    /// Import a local Markdown file or directory as pages under a space or page.
+    #[command(about = "Import a local Markdown file or directory as pages under a space or page")]
     Import {
-        /// Space or page to import under (`Space/Page` or a view id); not the workspace root.
+        #[arg(help = "Space or page to import under (`Space/Page` or a view id); not the workspace root")]
         path: String,
-        /// Local Markdown file, or a directory of Markdown files.
+        #[arg(help = "Local Markdown file, or a directory of Markdown files")]
         local: String,
-        /// Do not upload local images; their links are kept as written.
-        #[arg(long)]
+        #[arg(long, help = "Do not upload local images; their links are kept as written")]
         no_assets: bool,
-        /// Title of the page when importing a single file (default: the file name).
-        #[arg(long)]
+        #[arg(long, help = "Title of the page when importing a single file (default: the file name)")]
         title: Option<String>,
     },
 }
@@ -68,22 +58,14 @@ pub async fn run(ctx: &Ctx, cmd: Cmd) -> Result<()> {
     }
 }
 
-/// What an export did. `written` holds the files written.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExportSummary {
-    /// The directory (tree export) or file (leaf export) written to.
     pub path: PathBuf,
-    /// True for a tree export into a directory.
     pub tree: bool,
     pub written: Vec<String>,
-    /// Views that are not documents (grid, board, calendar, chat), by name.
     pub skipped: Vec<String>,
-    /// Pages that could not be fetched or written, with the reason.
     pub failed: Vec<String>,
-    /// Pages left alone because an earlier export into the same directory
-    /// already holds them unchanged.
     pub unchanged: usize,
-    /// Other warnings (manifest problems and the like).
     pub warnings: Vec<String>,
 }
 
@@ -104,7 +86,6 @@ impl ExportSummary {
     }
 }
 
-/// Export `path` (or the whole workspace) to `output`.
 pub async fn cmd_export(
     ctx: &Ctx,
     workspace_id: &str,
@@ -120,7 +101,6 @@ pub async fn cmd_export(
     let is_tree = is_root || layout_name(&node) == "space" || has_children;
 
     if is_tree {
-        // Checked before any page is fetched.
         let directory = prepare_destination_directory(output, workspace_id)?;
         let roots = if is_root {
             node.get("children")
@@ -161,7 +141,6 @@ pub async fn cmd_export(
         });
     }
 
-    // Leaf page -> a single Markdown file.
     let view_id = match str_field(&node, "view_id", "") {
         "" => return Err(Error::Other("The view has no view id in the folder tree.".into())),
         id => id.to_string(),
@@ -208,9 +187,6 @@ pub async fn cmd_export(
     })
 }
 
-/// Where a leaf page goes: into `<dir>/<name>.md` when `output` is a
-/// directory, else `output` with `.md` added unless it ends in `.md` or
-/// `.markdown`.
 pub fn leaf_file_path(mut path: PathBuf, name: &str) -> PathBuf {
     if path.is_dir() {
         let fallback = "page";
@@ -236,7 +212,6 @@ pub fn leaf_file_path(mut path: PathBuf, name: &str) -> PathBuf {
     path
 }
 
-/// Sort the engine's warnings into skipped views, failed pages and the rest.
 fn split_warnings(warnings: Vec<String>) -> (Vec<String>, Vec<String>, Vec<String>) {
     let mut skipped = Vec::new();
     let mut failed = Vec::new();
@@ -281,7 +256,6 @@ fn print_export(ctx: &Ctx, summary: &ExportSummary) {
     println!("{line}");
 }
 
-/// Import `local` (a Markdown file or directory) under `path`.
 pub async fn cmd_import(
     ctx: &Ctx,
     workspace_id: &str,

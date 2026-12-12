@@ -1,14 +1,3 @@
-//! What every command gets: a signed-in client, the output mode, and the
-//! workspace and path lookups.
-//!
-//! Where the session comes from, first match wins:
-//! 1. `APPFLOWY_ACCESS_TOKEN` (and optionally `APPFLOWY_REFRESH_TOKEN`);
-//! 2. `APPFLOWY_EMAIL` + `APPFLOWY_PASSWORD` (signs in, stores nothing);
-//! 3. the session saved by `appf login`.
-//!
-//! The server address: `--base-url`, then `APPFLOWY_BASE_URL`, then the saved
-//! session, then the AppFlowy cloud default.
-
 use serde_json::{json, Value};
 
 use crate::client::{AppFlowyClient, DEFAULT_BASE_URL};
@@ -17,7 +6,6 @@ use crate::error::{Error, Result};
 use crate::output::str_field;
 use crate::Method;
 
-/// Options given before the command name.
 #[derive(Debug, Default, Clone)]
 pub struct GlobalOpts {
     pub json: bool,
@@ -25,7 +13,6 @@ pub struct GlobalOpts {
     pub base_url: Option<String>,
 }
 
-/// Where the session in use came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionSource {
     None,
@@ -36,11 +23,9 @@ pub enum SessionSource {
 
 pub struct Ctx {
     pub client: AppFlowyClient,
-    /// `--json`: print raw JSON, not the human summary.
     pub json: bool,
     workspace_arg: Option<String>,
     source: SessionSource,
-    /// Tokens as loaded from the file, to notice a refresh and save it.
     loaded: Option<Credentials>,
 }
 
@@ -58,8 +43,6 @@ pub fn is_uuid(token: &str) -> bool {
 }
 
 impl Ctx {
-    /// Build the client and load a session if one is available. Does not fail
-    /// when there is none: `login` and `health` run without one.
     pub async fn connect(opts: GlobalOpts) -> Ctx {
         let saved = config::load_credentials();
         let base_url = opts
@@ -99,7 +82,6 @@ impl Ctx {
         }
     }
 
-    /// A context around a ready client, for tests.
     pub fn for_test(client: AppFlowyClient, json: bool, workspace: Option<String>) -> Ctx {
         Ctx {
             client,
@@ -114,8 +96,6 @@ impl Ctx {
         self.source
     }
 
-    /// Make sure there is a session; sign in when only email and password
-    /// were given.
     pub async fn require_auth(&self) -> Result<()> {
         match self.source {
             SessionSource::None => Err(Error::NotAuthenticated(
@@ -133,8 +113,6 @@ impl Ctx {
         }
     }
 
-    /// Save the session when the server gave new tokens during this run.
-    /// Only a session that came from the file is written back.
     pub async fn persist(&self) -> Result<()> {
         let Some(before) = &self.loaded else {
             return Ok(());
@@ -152,13 +130,11 @@ impl Ctx {
         })
     }
 
-    /// GET a JSON endpoint; `params` are query parameters.
     pub async fn get(&self, path: &str, params: &[(&str, String)]) -> Result<Value> {
         let params = if params.is_empty() { None } else { Some(params) };
         self.client.request(Method::GET, path, params, None).await
     }
 
-    /// Send a JSON body with the given method.
     pub async fn send(&self, method: Method, path: &str, body: Option<Value>) -> Result<Value> {
         self.client.request(method, path, None, body).await
     }
@@ -168,7 +144,6 @@ impl Ctx {
         Ok(body.as_array().cloned().unwrap_or_default())
     }
 
-    /// A workspace by id or by name (case does not matter).
     pub async fn resolve_workspace(&self, token: &str) -> Result<Value> {
         let workspaces = self.workspaces().await?;
         if is_uuid(token) {
@@ -199,8 +174,6 @@ impl Ctx {
         )))
     }
 
-    /// The workspace id to work in: `-w`, else `APPFLOWY_WORKSPACE`, else the
-    /// default saved by `appf use`, else the only workspace there is.
     pub async fn workspace_id(&self) -> Result<String> {
         let token = self
             .workspace_arg
@@ -223,7 +196,6 @@ impl Ctx {
         ))
     }
 
-    /// The folder tree of a workspace, `depth` levels deep.
     pub async fn folder(&self, workspace_id: &str, depth: u32) -> Result<Value> {
         self.get(
             &format!("/api/workspace/{workspace_id}/folder"),
@@ -232,11 +204,6 @@ impl Ctx {
         .await
     }
 
-    /// Find a view in the folder tree.
-    ///
-    /// `path` is `/`-separated; each part is a name (case does not matter) or
-    /// a view id. Empty means the workspace root. A path that is one view id
-    /// is looked up anywhere in the tree.
     pub async fn resolve_path(&self, workspace_id: &str, path: Option<&str>) -> Result<Value> {
         let root = self.folder(workspace_id, 10).await?;
         let segments: Vec<&str> = path
@@ -300,9 +267,6 @@ impl Ctx {
         Ok(node)
     }
 
-    /// The view id for a path. A bare id is returned as given, with no
-    /// lookup, so ids that are not in the folder tree (a database row's
-    /// document, for example) work too.
     pub async fn resolve_view_id(&self, workspace_id: &str, path_or_id: &str) -> Result<String> {
         let trimmed = path_or_id.trim_matches('/');
         if is_uuid(trimmed) {
@@ -316,7 +280,6 @@ impl Ctx {
     }
 }
 
-/// Depth-first search of a folder tree for a view id.
 pub fn find_view<'a>(node: &'a Value, view_id: &str) -> Option<&'a Value> {
     if node.get("view_id").and_then(Value::as_str) == Some(view_id) {
         return Some(node);

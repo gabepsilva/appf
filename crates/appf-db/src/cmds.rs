@@ -1,5 +1,3 @@
-//! The `db` commands. Ported from source project 1, `src/tools/database.rs`.
-
 use appf_core::collab_edit::{self, CellField};
 use appf_core::ctx::is_uuid;
 use appf_core::output::{layout_name, print_json, print_table, str_field};
@@ -68,7 +66,6 @@ fn read_doc(file: Option<std::path::PathBuf>, text: Option<String>) -> Result<Op
     }
 }
 
-/// Database id from a database id, or the PATH / view id of one of its views.
 pub async fn resolve_database(ctx: &Ctx, ws: &str, arg: &str) -> Result<String> {
     let list = ctx.get(&format!("/api/workspace/{ws}/database"), &[]).await?;
     let find = |token: &str| -> Option<String> {
@@ -83,13 +80,10 @@ pub async fn resolve_database(ctx: &Ctx, ws: &str, arg: &str) -> Result<String> 
     };
     let trimmed = arg.trim_matches('/');
     if is_uuid(trimmed) {
-        // Unknown ids pass through: the server then says what is wrong.
         return Ok(find(trimmed).unwrap_or_else(|| trimmed.to_string()));
     }
     let node = ctx.resolve_path(ws, Some(arg)).await?;
     let view_id = str_field(&node, "view_id", "");
-    // A database page holds its views as children; a page may also carry the
-    // database id itself in `extra`.
     let from_extra = |n: &Value| {
         n.get("extra")
             .and_then(|e| e.get("database_id"))
@@ -171,7 +165,6 @@ async fn fields(ctx: &Ctx, ws: &str, db: &str) -> Result<()> {
     Ok(())
 }
 
-/// Row details for these ids, in one list.
 async fn details(ctx: &Ctx, ws: &str, db: &str, ids: &[String], with_doc: bool) -> Result<Vec<Value>> {
     if ids.is_empty() {
         return Ok(Vec::new());
@@ -205,7 +198,6 @@ async fn rows(ctx: &Ctx, ws: &str, db: &str, a: &RowsArgs) -> Result<()> {
         println!("No rows.");
         return Ok(());
     }
-    // The server lists fields in no fixed order: primary first, then by name.
     let mut sorted: Vec<&Value> = items(&raw_fields).iter().collect();
     sorted.sort_by_key(|f| {
         let primary = f.get("is_primary").and_then(Value::as_bool).unwrap_or(false);
@@ -251,7 +243,6 @@ async fn row_get(ctx: &Ctx, ws: &str, db: &str, row_id: &str) -> Result<()> {
     Ok(())
 }
 
-/// The `cells` object for the create call: keyed by field name.
 fn cells_by_name(fields: &[CellField], args: &CellArgs) -> Result<Map<String, Value>> {
     let mut cells = Map::new();
     for arg in &args.cell {
@@ -307,7 +298,6 @@ async fn row_set(ctx: &Ctx, ws: &str, db: &str, row_id: &str, args: &CellArgs) -
         return Err(Error::Other(format!("Database {db} has no fields.")));
     }
     let doc = collab_edit::fetch_collab_doc(&ctx.client, ws, row_id, collab_edit::COLLAB_TYPE_DATABASE_ROW).await?;
-    // Encode everything first: one bad value means nothing is written.
     let mut staged = Vec::new();
     for arg in &args.cell {
         let (key, raw) = parse_cell_arg(arg)?;

@@ -1,8 +1,3 @@
-// From weironz/appflowy_mcp (Apache-2.0), src/delta.rs at commit 4a76756. Changed here: crate-private items are public.
-
-//! A rich-text delta operation (`{"insert": ..., "attributes": {...}}`),
-//! shared by the markdown parser (output) and the collab text map (input).
-
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

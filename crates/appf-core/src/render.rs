@@ -1,28 +1,8 @@
-// From weironz/appflowy_mcp (Apache-2.0), src/render.rs at commit 4a76756. Changed here: crate-private items are public; video and file blocks render as links.
-
-//! Render a decoded AppFlowy document as Markdown (port of export.py).
-
 use serde_json::Value;
 
 use crate::collab::{BlockEntry, Document};
 use crate::delta::DeltaOp;
 
-/// Escape the literal Markdown metacharacters in a plain (non-code) text run
-/// so that re-importing yields the same characters. Applied to the raw insert
-/// *before* the bold/italic/strikethrough wrappers are added (the wrappers
-/// themselves must stay markers), which is the "only when unavoidable"
-/// boundary: everything a plain run contains of `\`, `` ` ``, `*`, `[`, `]`,
-/// `~` IS escaped — anything less re-imports as formatting. Exemptions:
-/// - code spans: content is verbatim (import parses nothing inside);
-/// - href URLs: copied raw (import reads them raw up to the first `)`);
-/// - image alt/caption text: written verbatim (import extracts it by regex
-///   before inline parsing, so escapes there would surface as literal
-///   backslashes in captions);
-/// - `|`: handled by the table-cell rule (`\|` <-> `|`), not here — a `|`
-///   outside a table needs no escape on either side.
-///
-/// `parse_rich_text` un-escapes exactly the same set, so plain text with
-/// literal metacharacters round-trips.
 fn escape_inline(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
@@ -34,23 +14,11 @@ fn escape_inline(text: &str) -> String {
     out
 }
 
-/// Escape block-level markers at the start of an exported paragraph line, so
-/// a paragraph whose text begins like block syntax (`# x`, `- x`, `> x`,
-/// `1. x`, `---`, ```` ``` ````, `$$x$$`) does not re-import as that block
-/// type. Only the line-initial position matters: once any non-marker text
-/// has been emitted the rest of the line is inside a paragraph. Un-escaped on
-/// import by the same `is_escapable` set as [`escape_inline`].
-///
-/// Callers pass the inline-escaped text of the FIRST op of the line when the
-/// line starts at offset 0 of that op; markers past the first character of
-/// the op cannot start a block, so nothing else needs treatment.
 fn escape_leading_block_markers(text: &str) -> String {
     let bytes = text.as_bytes();
     let Some(&first) = bytes.first() else {
         return String::new();
     };
-    // A numbered-list opener is `\d+\.`: escape the dot right after a run of
-    // leading digits, keeping the digits readable (`1\.` stays text).
     if first.is_ascii_digit() {
         if let Some(dot) = bytes.iter().position(|&b| !b.is_ascii_digit()) {
             if bytes.get(dot) == Some(&b'.') {
@@ -65,8 +33,6 @@ fn escape_leading_block_markers(text: &str) -> String {
     }
     let mut out = String::with_capacity(text.len() + 2);
     let escapes = |first: u8| match first {
-        // `#`, `>` and `$` open headings / quotes / math; escaping them at
-        // the line start makes the line plain text.
         b'#' | b'>' | b'$' => true,
         b'-' => matches!(bytes.get(1), None | Some(b' ') | Some(b'-')),
         _ => false,
@@ -78,12 +44,6 @@ fn escape_leading_block_markers(text: &str) -> String {
     out
 }
 
-/// Render a rich-text delta as inline Markdown. Wrapping order matches
-/// Python: code -> bold -> italic -> strikethrough -> link. Every attribute
-/// combination here re-imports to the same op attributes except bold +
-/// italic on a single span (`***x***`) — the parser reads layered same-span
-/// emphasis as separate runs, and there is no unambiguous Markdown spelling
-/// for it; that combination was lossy on the regex parser too.
 pub fn delta_to_markdown(delta: &[DeltaOp]) -> String {
     let mut out = String::new();
     for op in delta {
@@ -95,8 +55,6 @@ pub fn delta_to_markdown(delta: &[DeltaOp]) -> String {
             escape_inline(&op.insert)
         };
         if out.is_empty() && !text.is_empty() {
-            // The first run of an exported line: escape block markers at its
-            // start so the line can't re-import as a different block type.
             text = escape_leading_block_markers(&text);
         }
         if attrs.get("bold").is_some_and(py_truthy) {
@@ -116,7 +74,6 @@ pub fn delta_to_markdown(delta: &[DeltaOp]) -> String {
     out
 }
 
-/// Python-style truthiness for a JSON value (None/False/0/""/empty are falsy).
 fn py_truthy(v: &Value) -> bool {
     match v {
         Value::Null => false,
@@ -128,8 +85,6 @@ fn py_truthy(v: &Value) -> bool {
     }
 }
 
-/// Display a JSON value the way Python's f-string would for the scalar
-/// shapes that appear in block data (strings stay raw).
 fn json_to_display(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
@@ -138,7 +93,6 @@ fn json_to_display(v: &Value) -> String {
     }
 }
 
-/// `data.get(key)` as a display string, `""` when absent.
 fn data_str(data: &Value, key: &str) -> String {
     data.get(key).map(json_to_display).unwrap_or_default()
 }
@@ -161,7 +115,6 @@ pub fn document_to_markdown(document: &Document, title: Option<&str>) -> String 
         .unwrap_or(&[]);
     renderer.render(root_children, 0);
 
-    // Collapse trailing blank lines to a single newline.
     while matches!(renderer.lines.last(), Some(line) if line.is_empty()) {
         renderer.lines.pop();
     }
@@ -244,11 +197,6 @@ impl<'a> Renderer<'a> {
                     self.lines.push(String::new());
                 }
                 "divider" => {
-                    // `***` instead of `---`: a document whose FIRST block is a
-                    // divider exports with a leading `---`, which the importer
-                    // can mistake for YAML front matter and swallow up to the
-                    // next `---`. `***` is an equally valid divider that never
-                    // opens front matter.
                     self.lines.push(format!("{prefix}***"));
                     self.lines.push(String::new());
                 }
@@ -262,8 +210,6 @@ impl<'a> Renderer<'a> {
                     self.lines.push(format!("{prefix}![{caption}]({url})"));
                     self.lines.push(String::new());
                 }
-                // Not in the source project: a video or file block becomes a
-                // plain link, so its address is not lost in the Markdown.
                 "video" | "file" => {
                     let url = data_str(data, "url");
                     let name = data_str(data, "name");
@@ -293,7 +239,6 @@ impl<'a> Renderer<'a> {
                         }
                         self.lines.push(String::new());
                     }
-                    // rows/cells consumed here; skip generic child recursion
                     continue;
                 }
                 "math_equation" => {
@@ -310,17 +255,13 @@ impl<'a> Renderer<'a> {
                         self.lines.push(String::new());
                     }
                 }
-                // root container; children rendered below
                 "page" => {}
                 _ if !text.is_empty() => {
                     self.lines.push(format!("{prefix}{text}"));
                     self.lines.push(String::new());
                 }
-                // empty paragraph -> blank separator already handled
                 "paragraph" => {}
                 _ => {
-                    // A block type we don't render (e.g. table/grid). Leave a
-                    // visible marker so its presence isn't silently lost.
                     self.lines
                         .push(format!("{prefix}<!-- unsupported block: {ty} -->"));
                     self.lines.push(String::new());
@@ -343,9 +284,6 @@ impl<'a> Renderer<'a> {
         }
     }
 
-    /// Render an AppFlowy simple_table (table -> rows -> cells) as a GFM
-    /// table. The first row is the header; pipes/newlines in cell text are
-    /// neutralized so they don't break the table.
     fn render_simple_table(&self, table_block: &'a BlockEntry) -> Vec<String> {
         let mut rows: Vec<Vec<String>> = Vec::new();
         for row_id in self.children_of(table_block) {
@@ -407,8 +345,6 @@ impl<'a> Renderer<'a> {
     }
 }
 
-/// Python: `min(max(int(data.get("level", 1) or 1), 1), 6)` — falsy levels
-/// (missing, 0, None) mean 1; floats truncate like `int()`.
 fn heading_level(data: &Value) -> usize {
     let raw = match data.get("level") {
         Some(v) if py_truthy(v) => v,
@@ -423,10 +359,7 @@ fn heading_level(data: &Value) -> usize {
     level.clamp(1, 6) as usize
 }
 
-/// Make a document title safe for use as a file name.
 pub fn sanitize_filename(name: &str, fallback: &str) -> String {
-    // Drop control chars (\r \n \t ...) — a title containing one produces an
-    // invalid path and would otherwise crash the whole export (OSError 22).
     let cleaned: String = name
         .chars()
         .filter(|ch| *ch as u32 >= 32)

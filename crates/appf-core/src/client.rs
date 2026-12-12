@@ -1,13 +1,3 @@
-// From weironz/appflowy_mcp (Apache-2.0), src/client.rs at commit 4a76756. Changed here: crate-private items are public.
-
-//! Async HTTP client for the AppFlowy Cloud API.
-//!
-//! Faithful async port of the Python `appflowy_mcp/client.py`. One deliberate
-//! consolidation: the Python envelope unwrap (`body.get("data", body)`) was
-//! split between the client and ~55 `response_data()` call sites in the MCP
-//! server; here [`handle_response`] unwraps a top-level `data` key exactly
-//! once on success, so callers receive the payload directly.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,28 +11,16 @@ use crate::error::{Error, Result};
 
 pub const DEFAULT_BASE_URL: &str = "https://beta.appflowy.cloud";
 
-/// Max row ids per row/detail request, to keep the `ids` query string well
-/// under common URL-length limits when a database has many rows.
 const ROW_DETAIL_BATCH_SIZE: usize = 100;
 
-/// AppFlowy-Web `CHUNK_SIZE` from `multipart-upload.types.ts`: 5MB, the S3
-/// minimum part size. Also the threshold (their `MULTIPART_THRESHOLD`) at or
-/// above which a file moves from single-shot to multipart upload.
 pub const MULTIPART_CHUNK_SIZE_BYTES: usize = 5 * 1024 * 1024;
 
-/// AppFlowy-Web `MAX_CONCURRENCY`: max parallel in-flight part uploads.
 const MULTIPART_MAX_CONCURRENCY: usize = 3;
 
-/// Per-part retries after the first attempt, with 1s/2s/4s backoff
-/// (AppFlowy-Web `MAX_RETRIES`, its exponential-backoff sequence).
 const MULTIPART_MAX_PART_RETRIES: u32 = 3;
 
-/// Upper bound for a `Retry-After`-driven delay. Server-supplied and
-/// effectively untrusted; large values would stall the tool for minutes.
 const MAX_RETRY_AFTER_SECS: f64 = 60.0;
 
-/// Equivalent of Python's `urllib.parse.quote(s, safe="")`: everything that
-/// is not an RFC 3986 unreserved character gets percent-encoded.
 const PATH_ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
     .remove(b'_')
@@ -56,8 +34,6 @@ pub struct TokenResponse {
     pub expires_in: Option<i64>,
 }
 
-/// A raw response for binary endpoints (e.g. PDF export): success bodies are
-/// delivered untouched; every error shape still surfaces as [`Error`].
 pub struct RawResponse {
     pub status: u16,
     pub content_type: Option<String>,
@@ -74,8 +50,6 @@ struct ClientInner {
     refresh_token: RwLock<Option<String>>,
     max_retries: u32,
     backoff_base: f64,
-    // Serializes reauth so concurrent 401s don't both spend the rotating
-    // refresh token.
     reauth_lock: Mutex<()>,
 }
 
@@ -103,8 +77,6 @@ impl AppFlowyClient {
         let base_url = base_url.into();
         Self {
             inner: Arc::new(ClientInner {
-                // The fallback keeps the 60s timeout: silently dropping it
-                // would turn every request into an unbounded wait.
                 http: reqwest::Client::builder()
                     .timeout(Duration::from_secs(60))
                     .build()
@@ -158,8 +130,6 @@ impl AppFlowyClient {
         *self.inner.access_token.write().await = access_token;
     }
 
-    /// Named `refresh_token_value` because [`AppFlowyClient::refresh_token`]
-    /// is the token-refresh API call.
     pub async fn refresh_token_value(&self) -> Option<String> {
         self.inner.refresh_token.read().await.clone()
     }
@@ -215,33 +185,16 @@ impl AppFlowyClient {
         Ok(token)
     }
 
-    /// [`Self::refresh_token`] under the reauth lock. The MCP auth tools
-    /// must use this (not the bare call) so an explicit refresh can't race a
-    /// concurrent 401-triggered reauth: both would spend the same rotating
-    /// refresh token, the loser failing spuriously and cascading into a
-    /// password-login fallback.
     pub async fn refresh_token_locked(&self) -> Result<TokenResponse> {
         let _guard = self.inner.reauth_lock.lock().await;
         self.refresh_token().await
     }
 
-    /// [`Self::login`] under the reauth lock, for the same reason as
-    /// [`Self::refresh_token_locked`].
     pub async fn login_locked(&self) -> Result<TokenResponse> {
         let _guard = self.inner.reauth_lock.lock().await;
         self.login().await
     }
 
-    /// Refresh using `candidate` instead of the stored refresh token,
-    /// transactionally: the candidate is installed only while the refresh
-    /// attempt runs, and a failed attempt restores the previously stored
-    /// token — a mistyped or expired candidate must never destroy a still
-    /// valid one. Success commits the full token response (which itself
-    /// carries the rotated refresh token), so nothing of the candidate is
-    /// kept afterwards. An empty candidate counts as "use the stored token".
-    ///
-    /// Runs under the reauth lock like [`Self::refresh_token_locked`], and
-    /// like it must not be called while already holding that lock.
     pub async fn refresh_token_with(
         &self,
         candidate: Option<String>,
@@ -309,7 +262,6 @@ impl AppFlowyClient {
         .await
     }
 
-    /// Returns a JSON array with the merged details of all batches.
     pub async fn get_database_row_details(
         &self,
         workspace_id: &str,
@@ -338,9 +290,6 @@ impl AppFlowyClient {
         Ok(Value::Array(results))
     }
 
-    /// The Python client stringified the response (`str(body.get("data", ""))`);
-    /// here the unwrapped payload is returned as-is and stringification is
-    /// left to the caller.
     pub async fn create_database_row(
         &self,
         workspace_id: &str,
@@ -360,7 +309,6 @@ impl AppFlowyClient {
         .await
     }
 
-    /// See [`AppFlowyClient::create_database_row`] for the return-value note.
     pub async fn upsert_database_row(
         &self,
         workspace_id: &str,
@@ -382,9 +330,6 @@ impl AppFlowyClient {
         .await
     }
 
-    /// On success returns the upload response object augmented with
-    /// `workspace_id` / `parent_dir` / `url` / `content_type` /
-    /// `content_length`, mirroring the Python client.
     pub async fn upload_file_blob_v1(
         &self,
         workspace_id: &str,
@@ -393,9 +338,6 @@ impl AppFlowyClient {
         content_type: &str,
     ) -> Result<Value> {
         let encoded_parent_dir = utf8_percent_encode(parent_dir, PATH_ENCODE_SET).to_string();
-        // `body` is already envelope-unwrapped by `handle_response`, which is
-        // exactly the `body.get("data", body)` fallback the Python client
-        // applied here.
         let data = self
             .request_content_inner(
                 Method::PUT,
@@ -448,12 +390,6 @@ impl AppFlowyClient {
         )
     }
 
-    /// Multipart upload, following AppFlowy-Web `multipart-upload.ts`:
-    /// create session → PUT each [`MULTIPART_CHUNK_SIZE_BYTES`] chunk as a
-    /// numbered part (1-based) with bounded parallelism and per-part retries
-    /// → complete; any failure aborts the session best-effort before the
-    /// original error is returned. On success returns the same shape as
-    /// [`Self::upload_file_blob_v1`].
     pub async fn upload_file_multipart(
         &self,
         workspace_id: &str,
@@ -461,8 +397,6 @@ impl AppFlowyClient {
         content: &[u8],
         content_type: &str,
     ) -> Result<Value> {
-        // The client picks the file id up front (uuid v4) so create/complete
-        // and the final blob URL can all reference it.
         let file_id = uuid::Uuid::new_v4().to_string();
         let data = self
             .request(
@@ -501,8 +435,6 @@ impl AppFlowyClient {
         {
             Ok(data) => Ok(data),
             Err(err) => {
-                // Best-effort abort so the server does not leak the partial
-                // session; its result never masks the original error.
                 let encoded_parent_dir =
                     utf8_percent_encode(parent_dir, PATH_ENCODE_SET).to_string();
                 let _ = self
@@ -520,8 +452,6 @@ impl AppFlowyClient {
         }
     }
 
-    /// Parts phase (parallel, retried) plus the complete call; builds the
-    /// [`Self::upload_file_blob_v1`]-compatible result object on success.
     async fn upload_parts_and_complete(
         &self,
         workspace_id: &str,
@@ -539,9 +469,6 @@ impl AppFlowyClient {
             .enumerate()
             .map(|(index, bytes)| (index + 1, bytes))
             .collect();
-        // Futures are built in a plain loop (not a `.map` closure) so nothing
-        // references a per-item borrow; each future owns its path and the
-        // `&[u8]` slice into `content`.
         let mut uploads = Vec::with_capacity(chunks.len());
         for (part_number, bytes) in chunks {
             let path = format!(
@@ -593,8 +520,6 @@ impl AppFlowyClient {
         for result in results {
             parts.push(result?);
         }
-        // Completion requires the parts ordered by part_number even though
-        // they finished out of order.
         parts.sort_by_key(|(part_number, _)| *part_number);
         let parts: Vec<Value> = parts
             .into_iter()
@@ -629,15 +554,11 @@ impl AppFlowyClient {
         Ok(Value::Object(data))
     }
 
-    /// Per-part retry policy: transport failures, 429, and 5xx are transient;
-    /// any other 4xx (including workspace-limit errors surfaced as 402/business
-    /// codes) fails immediately.
     fn is_transient_part_error(err: &Error) -> bool {
         matches!(err, Error::Transport(_))
             || matches!(err.status(), Some(status) if status == 429 || status >= 500)
     }
 
-    /// Generic JSON request used by the MCP tools / importer / CLI.
     pub async fn request(
         &self,
         method: Method,
@@ -649,8 +570,6 @@ impl AppFlowyClient {
             .await
     }
 
-    /// Like [`Self::request`], with extra per-call headers (e.g. `X-Host` for
-    /// the import/export tasks, `device-id` for comment mutations).
     pub async fn request_ext(
         &self,
         method: Method,
@@ -663,10 +582,6 @@ impl AppFlowyClient {
             .await
     }
 
-    /// Raw response for binary endpoints (e.g. PDF export). Auth/retry go
-    /// through the same `send` path; JSON responses — including every API
-    /// error shape — are still mapped onto [`Error`]; success bodies are
-    /// returned untouched regardless of type.
     pub async fn request_bytes_ext(
         &self,
         method: Method,
@@ -699,8 +614,6 @@ impl AppFlowyClient {
             .map(str::to_string);
         let body = response.bytes().await?.to_vec();
 
-        // Error mapping mirrors `handle_response`; success bodies (PDF bytes)
-        // fall through untouched regardless of content type.
         let looks_json = content_type
             .as_deref()
             .is_some_and(|ct| ct.contains("json"))
@@ -734,7 +647,6 @@ impl AppFlowyClient {
         })
     }
 
-    /// Generic raw-body request (file uploads) with JSON response handling.
     pub async fn request_content(
         &self,
         method: Method,
@@ -755,8 +667,6 @@ impl AppFlowyClient {
         allow_reauth: bool,
         extra_headers: &[(&str, &str)],
     ) -> Result<Value> {
-        // Some endpoints (remove members, invite) take a top-level JSON array;
-        // only object bodies get the drop-null-values treatment.
         let json_payload = json_body.map(|body| match body {
             Value::Object(map) => {
                 Value::Object(map.into_iter().filter(|(_, v)| !v.is_null()).collect())
@@ -800,10 +710,6 @@ impl AppFlowyClient {
         Self::handle_response(response).await
     }
 
-    /// Join `base_url` + `path`, appending any query params. Built manually
-    /// because this crate does not enable reqwest's `query` feature
-    /// (`.query()`); note a `path` may itself already carry a query string
-    /// (e.g. `...?grant_type=password`).
     async fn build_url(&self, path: &str, params: Option<&[(&str, String)]>) -> String {
         let mut url = format!("{}{path}", self.base_url().await);
         if let Some(params) = params {
@@ -822,13 +728,6 @@ impl AppFlowyClient {
         url
     }
 
-    /// Send a request with one auto-reauth on 401 and backoff on 429/5xx.
-    ///
-    /// The request is rebuilt on every attempt, reading a fresh Authorization
-    /// header, so a token refreshed mid-flight is picked up. A 429 is retried
-    /// for any method (the request was rejected, not applied); a 5xx is only
-    /// retried for idempotent methods to avoid duplicating a write the server
-    /// may have applied before erroring.
     async fn send(
         &self,
         method: &Method,
@@ -881,12 +780,6 @@ impl AppFlowyClient {
 
             let retryable =
                 status == StatusCode::TOO_MANY_REQUESTS || (status.is_server_error() && idempotent);
-            // A 429 usually means the request was rejected before being
-            // applied, so even a POST is safe to retry — but that guarantee
-            // only holds for standard rate-limit middleware. A 429 returned
-            // after the write landed (some gateways do this under load)
-            // would duplicate the side effect, so limit the non-idempotent
-            // retry to one attempt; GET/PUT/DELETE keep the full budget.
             let budget = if idempotent {
                 self.inner.max_retries
             } else {
@@ -903,17 +796,11 @@ impl AppFlowyClient {
         }
     }
 
-    /// Refresh the access token, falling back to a fresh login.
-    ///
-    /// Serialized so concurrent 401s don't both spend the rotating refresh
-    /// token; a task that finds the token already changed just reuses it.
     async fn reauthenticate(&self, token_before: Option<String>) -> bool {
         let _guard = self.inner.reauth_lock.lock().await;
         if token_before.is_some() && self.access_token().await != token_before {
-            return true; // another task already refreshed
+            return true;
         }
-        // The refresh/login calls recurse back through `send`; `Box::pin`
-        // breaks the otherwise infinitely sized future cycle.
         if self.refresh_token_value().await.is_some()
             && Box::pin(self.refresh_token()).await.is_ok()
         {
@@ -928,11 +815,6 @@ impl AppFlowyClient {
         false
     }
 
-    /// Delay before the next retry: the `Retry-After` header as fractional
-    /// seconds when parseable, falling back to `0.5 * 2^attempt`. Clamped to
-    /// 60s — `f64::from_str` accepts `inf`/`1e30`, and `Duration::from_secs_f64`
-    /// panics on non-finite or out-of-u64 values, so an untrusted header must
-    /// never reach it raw.
     fn retry_delay(&self, response: &Response, attempt: u32) -> Duration {
         let secs = response
             .headers()
@@ -945,8 +827,6 @@ impl AppFlowyClient {
         Duration::from_secs_f64(secs)
     }
 
-    /// Parse the response body, map every failure shape onto [`Error`], and
-    /// unwrap a top-level `data` key on success (`body.get("data", body)`).
     async fn handle_response(response: Response) -> Result<Value> {
         let status = response.status().as_u16();
         let text = response.text().await?;
@@ -975,8 +855,6 @@ impl AppFlowyClient {
             return Err(Error::api(message, Some(status), None));
         }
 
-        // AppFlowy returns business errors as HTTP 200 with a non-zero code in
-        // the {code, message, data} envelope (e.g. 1026 workspace limit).
         if let Value::Object(map) = &body {
             if let Some(code) = map.get("code").and_then(Value::as_i64) {
                 if code != 0 {
@@ -1001,10 +879,6 @@ impl AppFlowyClient {
     }
 }
 
-/// First human-readable message in an error body. AppFlowy uses `message`,
-/// but GoTrue (the `/gotrue/token` login/refresh endpoint) returns `msg` /
-/// `error_description` / `error` — without those keys a wrong password
-/// surfaces as a bare "HTTP 400" instead of "Invalid login credentials".
 fn api_error_message(map: &serde_json::Map<String, Value>, status: u16) -> String {
     for key in ["message", "msg", "error_description", "error"] {
         if let Some(message) = map
@@ -1022,11 +896,6 @@ fn api_error_message(map: &serde_json::Map<String, Value>, status: u16) -> Strin
 mod tests {
     use super::*;
 
-    /// Port of `test_reauth_skips_when_token_already_refreshed`: the token seen
-    /// at request time was "t" but it is now "already-refreshed", so another
-    /// task refreshed it and this call must not refresh again. `base_url`
-    /// points at an unroutable address: if the early return were missing, the
-    /// refresh/login fallback would fail on transport and return false.
     #[tokio::test]
     async fn reauth_skips_when_token_already_refreshed() {
         let client = AppFlowyClient::new(Some("e".into()), Some("p".into()), "http://127.0.0.1:1");
@@ -1039,8 +908,6 @@ mod tests {
 
     #[test]
     fn api_error_message_prefers_gotrue_keys() {
-        // GoTrue (login/refresh) failure shape — the reason a wrong password
-        // surfaces at all instead of a bare "HTTP 400".
         let gotrue = serde_json::json!({
             "code": 400, "msg": "Bad credentials", "error_description": "Invalid login credentials"
         });
@@ -1053,14 +920,12 @@ mod tests {
             "Invalid login credentials"
         );
 
-        // AppFlowy envelope shape still wins via `message`.
         let appflowy = serde_json::json!({ "code": 1026, "message": "workspace limit" });
         assert_eq!(
             api_error_message(appflowy.as_object().unwrap(), 400),
             "workspace limit"
         );
 
-        // Nothing recognizable: fall back to the status line.
         let empty = serde_json::json!({ "code": 500 });
         assert_eq!(
             api_error_message(empty.as_object().unwrap(), 500),
@@ -1070,10 +935,6 @@ mod tests {
 
     #[tokio::test]
     async fn retry_delay_clamps_huge_retry_after() {
-        // `inf` / 1e30 parse fine as f64 but panic in Duration::from_secs_f64;
-        // the clamp must bound them to MAX_RETRY_AFTER_SECS. Built through
-        // a real response from an httpmock server (the only Response source
-        // available without an `http` crate dependency).
         use httpmock::prelude::*;
         let server = MockServer::start_async().await;
         let client = AppFlowyClient::new(None, None, server.base_url());
@@ -1100,10 +961,6 @@ mod tests {
         }
     }
 
-    /// Regression for WIL-21 Bug 3: a candidate refresh token the server
-    /// rejects must not destroy the stored one — previously the MCP
-    /// `appflowy_refresh_token` tool overwrote the stored token *before*
-    /// validating it, so one mistyped token bricked token-only sessions.
     #[tokio::test]
     async fn refresh_token_with_failed_candidate_keeps_stored_token() {
         use httpmock::prelude::*;
@@ -1131,8 +988,6 @@ mod tests {
         mock.assert_async().await;
     }
 
-    /// The success half of the transaction: the candidate is sent, and the
-    /// rotated tokens from the response are committed.
     #[tokio::test]
     async fn refresh_token_with_success_commits_rotated_tokens() {
         use httpmock::prelude::*;
@@ -1168,8 +1023,6 @@ mod tests {
         mock.assert_async().await;
     }
 
-    /// No candidate (or an empty one) behaves like `refresh_token_locked`:
-    /// the stored token is used and there is nothing to roll back.
     #[tokio::test]
     async fn refresh_token_with_none_uses_stored_token() {
         use httpmock::prelude::*;

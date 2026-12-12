@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""Check the rule "Rust code has no comments" for every .rs file under crates/.
+
+Prints `file:line: comment` for each line comment, block comment, doc comment
+and `#[doc = ...]` attribute. Exit code 1 when it finds any, 0 when it finds
+none, 2 when a file cannot be read as Rust.
+
+Usage: tools/check-no-comments [FILE_OR_DIRECTORY ...]   (default: crates/)
+"""
+
+import os
+import re
+import sys
+
+RAW_PREFIXES = ("r", "br", "cr")
+DOC_ATTRIBUTE = re.compile(r"#\s*!?\s*\[\s*doc\s*=")
+
+
+class LexError(Exception):
+    pass
+
+
+def is_ident_char(ch):
+    return ch == "_" or ch.isalnum()
+
+
+def lex(src):
+    """Return (comments, strings): two lists of (start, end) offsets in src.
+
+    Knows string, byte-string and C-string literals, raw strings with any
+    number of `#`, char and byte literals, lifetimes and nested block
+    comments, so `//` inside a literal is never taken for a comment.
+    """
+    comments = []
+    strings = []
+    i = 0
+    n = len(src)
+    while i < n:
+        ch = src[i]
+        if ch == "/" and src.startswith("//", i):
+            end = src.find("\n", i)
+            end = n if end < 0 else end
+            comments.append((i, end))
+            i = end
+        elif ch == "/" and src.startswith("/*", i):
+            depth = 1
+            j = i + 2
+            while depth:
+                if j >= n:
+                    raise LexError(f"block comment opened at offset {i} never ends")
+                if src.startswith("/*", j):
+                    depth += 1
+                    j += 2
+                elif src.startswith("*/", j):
+                    depth -= 1
+                    j += 2
+                else:
+                    j += 1
+            comments.append((i, j))
+            i = j
+        elif ch == '"':
+            j = i + 1
+            while j < n and src[j] != '"':
+                j += 2 if src[j] == "\\" else 1
+            if j >= n:
+                raise LexError(f"string opened at offset {i} never ends")
+            strings.append((i, j + 1))
+            i = j + 1
+        elif ch == "'":
+            if i + 1 < n and src[i + 1] == "\\":
+                j = i + 3
+                while j < n and src[j] != "'":
+                    j += 1
+                if j >= n:
+                    raise LexError(f"char literal opened at offset {i} never ends")
+                strings.append((i, j + 1))
+                i = j + 1
+            elif i + 2 < n and src[i + 2] == "'":
+                strings.append((i, i + 3))
+                i += 3
+            else:
+                i += 1
+        elif is_ident_char(ch):
+            j = i
+            while j < n and is_ident_char(src[j]):
+                j += 1
+            if src[i:j] in RAW_PREFIXES:
+                k = j
+                while k < n and src[k] == "#":
+                    k += 1
+                if k < n and src[k] == '"':
+                    closing = '"' + "#" * (k - j)
+                    end = src.find(closing, k + 1)
+                    if end < 0:
+                        raise LexError(f"raw string opened at offset {i} never ends")
+                    end += len(closing)
+                    strings.append((i, end))
+                    j = end
+            i = j
+        else:
+            i += 1
+    return comments, strings
+
+
+def blank_out(src, spans):
+    """Return src with the text of every span replaced by spaces (newlines stay)."""
+    parts = []
+    last = 0
+    for start, end in spans:
+        parts.append(src[last:start])
+        parts.append(re.sub(r"[^\n]", " ", src[start:end]))
+        last = end
+    parts.append(src[last:])
+    return "".join(parts)
+
+
+def line_of(src, offset):
+    return src.count("\n", 0, offset) + 1
+
+
+def findings(src):
+    """Return a sorted list of (line, what, text) for one source text."""
+    comments, strings = lex(src)
+    found = [(line_of(src, s), "comment", src[s:e]) for s, e in comments]
+    code = blank_out(src, sorted(comments + strings))
+    for match in DOC_ATTRIBUTE.finditer(code):
+        found.append((line_of(src, match.start()), "comment (doc attribute)", "#[doc = ...]"))
+    return sorted(found)
+
+
+def rust_files(roots):
+    for root in roots:
+        if os.path.isfile(root):
+            yield root
+            continue
+        for folder, dirs, files in os.walk(root):
+            dirs[:] = sorted(d for d in dirs if d != "target")
+            for name in sorted(files):
+                if name.endswith(".rs"):
+                    yield os.path.join(folder, name)
+
+
+def main(argv):
+    if argv:
+        roots = argv
+    else:
+        os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+        roots = ["crates"]
+    count = 0
+    files = 0
+    broken = False
+    for path in rust_files(roots):
+        files += 1
+        try:
+            with open(path, encoding="utf-8") as handle:
+                found = findings(handle.read())
+        except (OSError, UnicodeDecodeError, LexError) as err:
+            print(f"{path}: cannot check: {err}", file=sys.stderr)
+            broken = True
+            continue
+        for line, what, text in found:
+            first = text.split("\n", 1)[0].strip()
+            if len(first) > 70:
+                first = first[:67] + "..."
+            print(f"{path}:{line}: {what}: {first}")
+            count += 1
+    sys.stdout.flush()
+    if broken:
+        return 2
+    if count:
+        print(f"{count} comments in {files} files", file=sys.stderr)
+        return 1
+    print(f"no comments in {files} files")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

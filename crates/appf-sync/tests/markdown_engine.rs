@@ -1,9 +1,3 @@
-// From weironz/appflowy_mcp (Apache-2.0), tests/markdown.rs at commit 4a76756. Changed here: imports point at appf-core.
-
-//! Port of `tests/test_markdown.py`: Markdown -> AppFlowy block conversion.
-//! Assertions compare serialized blocks (`serde_json::Value`) against the
-//! Python dict expectations.
-
 use appf_core::markdown::{
     parse_content_to_blocks, parse_markdown_to_blocks, parse_plain_text_to_blocks, parse_rich_text,
     Block,
@@ -16,8 +10,6 @@ fn to_json(blocks: Vec<Block>) -> Value {
 
 #[test]
 fn test_blank_lines_are_not_emitted_as_blocks() {
-    // Regression: blank lines between paragraphs must not become empty
-    // paragraph blocks (imported docs were littered with blank lines).
     let md = "# Title\n\nPara one.\n\n\nPara two.\n\n- a\n- b\n";
     let blocks = parse_markdown_to_blocks(md, None);
     let types: Vec<&str> = blocks.iter().map(|b| b.ty.as_str()).collect();
@@ -115,7 +107,6 @@ fn test_inline_formatting() {
 
 #[test]
 fn test_plain_text_keeps_blank_lines() {
-    // plain_text format is literal: blank lines stay as empty paragraphs.
     let blocks = parse_plain_text_to_blocks("a\n\nb");
     let inserts: Vec<Value> = blocks
         .iter()
@@ -123,11 +114,6 @@ fn test_plain_text_keeps_blank_lines() {
         .collect();
     assert_eq!(inserts, vec![json!("a"), json!(""), json!("b")]);
 }
-
-// ---------------------------------------------------------------------------
-// Additional coverage for block types the Python tests don't exercise
-// (tables, math, front matter, inline images, nested lists, resolver).
-// ---------------------------------------------------------------------------
 
 #[test]
 fn test_table_block_with_escaped_pipes() {
@@ -230,7 +216,6 @@ fn test_inline_images_split_paragraphs_and_resolver() {
 
 #[test]
 fn test_nested_bulleted_lists() {
-    // More-indented items nest under the nearest less-indented open item.
     let md = "- a\n  - b\n    - c\n- d\n";
     let blocks = parse_markdown_to_blocks(md, None);
     assert_eq!(
@@ -274,11 +259,6 @@ fn test_parse_content_to_blocks_dispatch() {
     let err = parse_content_to_blocks("# h", "html").unwrap_err();
     assert_eq!(err, "content_format must be 'markdown' or 'plain_text'.");
 }
-
-// ---------------------------------------------------------------------------
-// Remaining parse cases from tests/test_export.py (heading levels 4-6, list
-// nesting boundaries, front matter / divider edge cases, table padding).
-// ---------------------------------------------------------------------------
 
 #[test]
 fn test_headings_h4_h6_import() {
@@ -341,7 +321,6 @@ fn test_math_block_multiline() {
 
 #[test]
 fn test_front_matter_without_close_is_divider() {
-    // A leading "---" with no closing fence is not front matter.
     let blocks = parse_markdown_to_blocks("---\nnot front matter\n", None);
     assert_eq!(blocks[0].ty, "divider");
 }
@@ -351,13 +330,11 @@ fn test_mid_document_dashes_still_divider() {
     let blocks = parse_markdown_to_blocks("# Body\n\nsome text\n\n---\n\nmore text", None);
     let types: Vec<&str> = blocks.iter().map(|b| b.ty.as_str()).collect();
     assert!(types.contains(&"divider"));
-    // No front matter was stripped: the heading text survives first.
     assert_eq!(blocks[0].data["delta"], json!([{"insert": "Body"}]));
 }
 
 #[test]
 fn test_lone_dashes_not_table() {
-    // A separator-looking line with no preceding header row is just a divider.
     let blocks = parse_markdown_to_blocks("text\n\n---\n\nmore", None);
     let types: Vec<&str> = blocks.iter().map(|b| b.ty.as_str()).collect();
     assert!(!types.contains(&"simple_table"));
@@ -373,7 +350,6 @@ fn test_table_alignment_separators_and_padding() {
         table.data["column_widths"],
         json!({"0": 150, "1": 150, "2": 150})
     );
-    // The short row (2 cells) is padded with an empty third cell.
     let short_row = &table.children[1];
     assert_eq!(short_row.children.len(), 3);
     assert_eq!(
@@ -382,25 +358,16 @@ fn test_table_alignment_separators_and_padding() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Inline tokenizer: nested formatting, backslash escapes, and round-trips.
-// ---------------------------------------------------------------------------
-
 #[test]
 fn test_nested_inline_containers() {
-    // Bold containing a link: `**[t](u)**` merges the container and inner
-    // marks onto one op (old single-regex behavior parsed this as bold
-    // literal text "[t](u)").
     assert_eq!(
         serde_json::to_value(parse_rich_text("**[t](https://x.example)**")).unwrap(),
         json!([{"insert": "t", "attributes": {"bold": true, "href": "https://x.example"}}])
     );
-    // Link containing bold (the export-side wrapping order): same op.
     assert_eq!(
         serde_json::to_value(parse_rich_text("[**t**](https://x.example)")).unwrap(),
         json!([{"insert": "t", "attributes": {"bold": true, "href": "https://x.example"}}])
     );
-    // Bold containing italic.
     assert_eq!(
         serde_json::to_value(parse_rich_text("**a *b* c**")).unwrap(),
         json!([
@@ -409,12 +376,10 @@ fn test_nested_inline_containers() {
             {"insert": " c", "attributes": {"bold": true}},
         ])
     );
-    // Bold containing strikethrough.
     assert_eq!(
         serde_json::to_value(parse_rich_text("**~~s~~**")).unwrap(),
         json!([{"insert": "s", "attributes": {"bold": true, "strikethrough": true}}])
     );
-    // A mismatched inner marker inside a container stays literal.
     assert_eq!(
         serde_json::to_value(parse_rich_text("**a *b**")).unwrap(),
         json!([{"insert": "a *b", "attributes": {"bold": true}}])
@@ -423,10 +388,6 @@ fn test_nested_inline_containers() {
 
 #[test]
 fn test_repeated_italic_markers_pair_nearest_first() {
-    // Documented rule ("先开先闭"): same-kind markers pair with the nearest
-    // following closer rather than nesting, so `*bold *inner* tail*` is two
-    // italic runs with plain text between, matching CommonMark only in
-    // spirit — see the tokenizer comment in src/markdown.rs.
     assert_eq!(
         serde_json::to_value(parse_rich_text("*bold *inner* tail*")).unwrap(),
         json!([
@@ -447,8 +408,6 @@ fn test_backslash_escapes_parse_as_literal() {
         serde_json::to_value(parse_rich_text("\\[a\\] and \\\\ and \\`b\\`")).unwrap(),
         json!([{"insert": "[a] and \\ and `b`"}])
     );
-    // Unrecognized escapes keep the backslash, and escapes are honored
-    // inside container contents too.
     assert_eq!(
         serde_json::to_value(parse_rich_text("\\q **a \\* b**")).unwrap(),
         json!([
@@ -467,7 +426,6 @@ fn test_unclosed_markers_stay_literal() {
             "{literal:?} should stay literal"
         );
     }
-    // Markers after a valid pair are literal too.
     assert_eq!(
         serde_json::to_value(parse_rich_text("**x** ok **y")).unwrap(),
         json!([
@@ -479,7 +437,6 @@ fn test_unclosed_markers_stay_literal() {
 
 #[test]
 fn test_code_span_content_is_verbatim() {
-    // Nothing parses inside a code span: no marks, no escapes `.
     assert_eq!(
         serde_json::to_value(parse_rich_text("pre `**x** \\*y*` post")).unwrap(),
         json!([
@@ -507,19 +464,16 @@ fn test_roundtrip_nested_attributes() {
     let attrs = |pairs: &[(&str, Value)]| {
         serde_json::Map::from_iter(pairs.iter().map(|(k, v)| (k.to_string(), v.clone())))
     };
-    // bold + href
     let delta = vec![DeltaOp::with_attributes(
         "t",
         attrs(&[("bold", json!(true)), ("href", json!("https://u.example"))]),
     )];
     assert_eq!(parse_rich_text(&delta_to_markdown(&delta)), delta);
-    // bold + strikethrough
     let delta = vec![DeltaOp::with_attributes(
         "x",
         attrs(&[("bold", json!(true)), ("strikethrough", json!(true))]),
     )];
     assert_eq!(parse_rich_text(&delta_to_markdown(&delta)), delta);
-    // code + bold
     let delta = vec![DeltaOp::with_attributes(
         "a*b",
         attrs(&[("code", json!(true)), ("bold", json!(true))]),
@@ -527,17 +481,10 @@ fn test_roundtrip_nested_attributes() {
     assert_eq!(parse_rich_text(&delta_to_markdown(&delta)), delta);
 }
 
-// ---------------------------------------------------------------------------
-// Round-trip fidelity: block-marker escaping, link labels with ], dividers
-// vs front matter, inline images in containers.
-// ---------------------------------------------------------------------------
-
 #[test]
 fn test_roundtrip_leading_block_markers_stay_paragraph_text() {
     use appf_core::delta::DeltaOp;
     use appf_core::render::delta_to_markdown;
-    // A paragraph whose text starts with a block marker must not re-import as
-    // that block type; a bare ``` must not open a code fence.
     for text in [
         "# not a heading",
         "- not a list",
@@ -572,8 +519,6 @@ fn test_roundtrip_link_label_ending_in_bracket() {
     );
     let delta = vec![DeltaOp::with_attributes("a]", attrs)];
     let md = delta_to_markdown(&delta);
-    // The exported `[a\](url)` must re-import as the same link, and Pandoc's
-    // identical escaping must work too.
     assert_eq!(md, "[a\\]](https://u.example)");
     assert_eq!(parse_rich_text(&md), delta);
     assert_eq!(parse_rich_text("[a\\]](https://u.example)"), delta);
@@ -581,9 +526,6 @@ fn test_roundtrip_link_label_ending_in_bracket() {
 
 #[test]
 fn test_leading_divider_not_confused_with_front_matter() {
-    // [divider, paragraph, divider, paragraph] — the exporter emits bare
-    // `---` for dividers; only YAML-shaped bodies may be treated as front
-    // matter, so "a" must survive.
     let md = "---\n\na\n\n---\n\nb\n";
     let blocks = parse_markdown_to_blocks(md, None);
     let types: Vec<&str> = blocks.iter().map(|b| b.ty.as_str()).collect();
@@ -593,8 +535,6 @@ fn test_leading_divider_not_confused_with_front_matter() {
 
 #[test]
 fn test_inline_images_inside_list_and_heading() {
-    // Images inside list items / headings break out as real image blocks
-    // (previously flattened into `!` + link text).
     let blocks = parse_markdown_to_blocks("- ![logo](https://img.example/a.png)\n", None);
     assert_eq!(
         to_json(blocks),
@@ -621,8 +561,6 @@ fn test_inline_images_inside_list_and_heading() {
         }])
     );
 
-    // Image inside a quote, with resolver applied. Text after the image
-    // becomes a child paragraph of the quote (the delta can't span images).
     let mut resolve = |url: &str, _caption: &str| format!("cdn:{url}");
     let blocks = parse_markdown_to_blocks(
         "> see ![shot](https://img.example/c.png) here\n",
@@ -649,10 +587,6 @@ fn test_inline_images_inside_list_and_heading() {
 
 #[test]
 fn test_indented_full_line_image_nests_under_list_item() {
-    // The exporter renders an image child of a list item on its own indented
-    // line (`- item` then `  ![alt](url)`); on import the image must stay
-    // nested under that item instead of landing at the document top level
-    // (BUGS.md #5).
     let blocks = parse_markdown_to_blocks("- item\n  ![alt](https://x.example/i.png)\n", None);
     assert_eq!(
         to_json(blocks),
@@ -696,9 +630,6 @@ fn test_indented_image_nests_under_numbered_and_todo_items() {
 
 #[test]
 fn test_list_items_after_a_nested_image_keep_nesting() {
-    // The image must not push itself onto the list stack (images never
-    // parent list items): items on either side of it still nest under their
-    // real list parent.
     let blocks =
         parse_markdown_to_blocks("- outer\n  - inner\n  ![alt](i.png)\n  - inner2\n", None);
     assert_eq!(
@@ -726,8 +657,6 @@ fn test_list_items_after_a_nested_image_keep_nesting() {
 
 #[test]
 fn test_unindented_image_closes_the_list() {
-    // A full-line image at indent 0 is a document-level block, same as
-    // before: the list ends here and the image does not nest.
     let blocks = parse_markdown_to_blocks("- item\n![alt](i.png)\n- next\n", None);
     let types: Vec<&str> = blocks.iter().map(|b| b.ty.as_str()).collect();
     assert_eq!(types, ["bulleted_list", "image", "bulleted_list"]);
@@ -735,8 +664,6 @@ fn test_unindented_image_closes_the_list() {
 
 #[test]
 fn test_inline_image_syntax_in_code_span_is_verbatim() {
-    // `` `![a](b)` `` inside a paragraph is code, not an image: the inline
-    // tokenizer sees the code span first, so the image syntax stays text.
     let deltas = parse_rich_text("use `![a](b)` syntax");
     assert_eq!(
         serde_json::to_value(&deltas).unwrap(),

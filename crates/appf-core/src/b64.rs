@@ -1,10 +1,3 @@
-// From weironz/appflowy_mcp (Apache-2.0), src/b64.rs at commit 4a76756. Changed here: crate-private items are public.
-
-//! Shared base64 decoding (no `base64` crate dependency).
-
-/// Standard base64 decoder. `base64` is intentionally not a dependency; this
-/// mirrors Python `base64.b64decode(value)` with `validate=False`
-/// (non-alphabet bytes discarded, padding required to a multiple of 4).
 pub fn base64_decode(input: &str) -> Option<Vec<u8>> {
     let mut sextets: Vec<u8> = Vec::new();
     let mut padding = 0usize;
@@ -54,13 +47,10 @@ mod tests {
         assert_eq!(base64_decode("aGk=").as_deref(), Some(b"hi".as_slice()));
         assert_eq!(base64_decode("PQ=="), Some(vec![b'=']));
         assert_eq!(base64_decode(""), Some(Vec::new()));
-        // validate=False discards non-alphabet bytes.
         assert_eq!(base64_decode("SGVs bG8=\n"), Some(b"Hello".to_vec()));
         assert_eq!(base64_decode("aG VsbG8!@#="), Some(b"hello".to_vec()));
-        assert_eq!(base64_decode("QQ==="), Some(b"A".to_vec())); // excess padding ignored
-                                                                 // Python raises Invalid padding for both of these (bad length without
-                                                                 // padding, and a lone data char): decode fails.
-        assert_eq!(base64_decode("SGVsbG8"), None); // missing padding
+        assert_eq!(base64_decode("QQ==="), Some(b"A".to_vec()));
+        assert_eq!(base64_decode("SGVsbG8"), None);
         assert_eq!(base64_decode("aGVsbG8"), None);
         assert_eq!(base64_decode("a"), None);
     }

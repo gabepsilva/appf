@@ -1,6 +1,3 @@
-//! Offline tests for the document commands: pure Yjs edits, and the
-//! requests each command sends, against an httpmock server.
-
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -33,7 +30,6 @@ fn block(id: &str, ty: &str, parent: &str, children: &str, ext: Option<&str>) ->
     ])
 }
 
-/// page → [p1 "First", p2 "Second" → [p3 "Inside"], p4 "Last"]
 fn sample_doc() -> Doc {
     let doc = Doc::new();
     let root = doc.get_or_insert_map("data");
@@ -99,7 +95,6 @@ fn blocks_lists_top_level_in_order_with_preview() {
 fn rm_block_leaves_no_dangling_id() {
     let doc = sample_doc();
     let removed = remove_blocks(&doc, &["p2".to_string(), "p1".to_string()]).expect("remove");
-    // p2's child p3 goes with it.
     assert_eq!(removed, vec!["p2", "p3", "p1"]);
     let d = decoded(&doc);
     assert_eq!(root_ids(&doc), vec!["p4"]);
@@ -113,7 +108,6 @@ fn rm_block_leaves_no_dangling_id() {
     for gone in ["tp1", "tp2", "tp3"] {
         assert!(!d.text_map.contains_key(gone), "{gone} still in text_map");
     }
-    // No child list anywhere still names a removed block.
     assert!(d.children_map.values().flatten().all(|id| id == "p4"));
 }
 
@@ -148,8 +142,6 @@ fn media_block_goes_at_index_or_end() {
     assert!(dangling_ids(&d).is_empty());
 }
 
-// ---------------------------------------------------------------- httpmock
-
 async fn ctx_for(server: &MockServer) -> Ctx {
     let client = AppFlowyClient::new(None, None, server.base_url());
     client.set_access_token(Some("t".into())).await;
@@ -160,7 +152,6 @@ fn ok(data: Value) -> Value {
     json!({"code": 0, "message": "ok", "data": data})
 }
 
-/// Mock the collab GET with the sample document.
 async fn mock_collab_get(server: &MockServer, doc: &Doc) {
     let bytes = full_state(doc);
     server
@@ -173,7 +164,6 @@ async fn mock_collab_get(server: &MockServer, doc: &Doc) {
         .await;
 }
 
-/// Mock the web-update POST and keep each body it gets.
 async fn mock_web_update(server: &MockServer) -> Arc<Mutex<Vec<Value>>> {
     let bodies = Arc::new(Mutex::new(Vec::new()));
     let keep = bodies.clone();
@@ -193,7 +183,6 @@ async fn mock_web_update(server: &MockServer) -> Arc<Mutex<Vec<Value>>> {
     bodies
 }
 
-/// Apply a pushed web-update body to a copy of the original document.
 fn apply_pushed(original: &Doc, body: &Value) -> Doc {
     assert_eq!(body["collab_type"], 0);
     let bytes: Vec<u8> = body["doc_state"]
@@ -249,7 +238,6 @@ async fn video_file_uploads_then_links_the_raw_file_id() {
     let original = sample_doc();
     mock_collab_get(&server, &original).await;
     let bodies = mock_web_update(&server).await;
-    // A file id with characters a percent-encoder would change.
     let file_id = "Ab-_c=.mp4";
     let put = server
         .mock_async(|when, then| {
@@ -387,7 +375,6 @@ async fn append_sends_one_call_per_block_in_order() {
         .map(|b| b["blocks"][0]["type"].as_str().unwrap())
         .collect();
     assert_eq!(types, vec!["heading", "paragraph", "bulleted_list"]);
-    // Children go out in order (server 0.22.6 keeps their order).
     let kids: Vec<&str> = bodies[2]["blocks"][0]["children"]
         .as_array()
         .unwrap()
@@ -449,7 +436,6 @@ fn server_order_reverses_only_tables() {
     let text = |v: &Value| v["data"]["delta"][0]["insert"].as_str().unwrap_or("").to_string();
     let table = ops::server_order(serde_json::to_value(&blocks[0]).unwrap());
     let rows = table["children"].as_array().unwrap();
-    // Last row first, and in each row the last cell first.
     let first_row_cells: Vec<String> = rows[0]["children"]
         .as_array()
         .unwrap()

@@ -1,8 +1,3 @@
-//! `appf file`: upload, download and manage files in AppFlowy file storage.
-//!
-//! A stored file lives under a "parent directory", by convention the view id
-//! of the page it belongs to, and is addressed by parent directory + file id.
-
 use std::path::{Path, PathBuf};
 
 use appf_core::client::MULTIPART_CHUNK_SIZE_BYTES;
@@ -11,7 +6,6 @@ use appf_core::{Ctx, Error, Method, Result};
 use percent_encoding::{percent_decode_str, utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use serde_json::{json, Value};
 
-/// Same set the core client uses for URLs: only RFC 3986 unreserved characters stay.
 const ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
     .remove(b'_')
@@ -20,7 +14,7 @@ const ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
 
 #[derive(Debug, clap::Subcommand)]
 pub enum Cmd {
-    /// Upload, download and manage stored files
+    #[command(about = "Upload, download and manage stored files")]
     File {
         #[command(subcommand)]
         cmd: FileCmd,
@@ -29,55 +23,50 @@ pub enum Cmd {
 
 #[derive(Debug, clap::Subcommand)]
 pub enum FileCmd {
-    /// Upload a local file; it is stored under the page's view id
+    #[command(about = "Upload a local file; it is stored under the page's view id")]
     Upload {
-        /// Local file to upload
+        #[arg(help = "Local file to upload")]
         local_file: PathBuf,
-        /// Page the file belongs to (PATH or view id)
-        #[arg(long)]
+        #[arg(long, help = "Page the file belongs to (PATH or view id)")]
         to: String,
-        /// MIME type (guessed from the file name when left out)
-        #[arg(long)]
+        #[arg(long, help = "MIME type (guessed from the file name when left out)")]
         content_type: Option<String>,
     },
-    /// Print the URL of a stored file
+    #[command(about = "Print the URL of a stored file")]
     Url {
-        /// Page the file belongs to (PATH or view id)
+        #[arg(help = "Page the file belongs to (PATH or view id)")]
         path: String,
-        /// File id, as printed by `file upload`
+        #[arg(help = "File id, as printed by `file upload`")]
         file_id: String,
     },
-    /// Download a stored file to disk
+    #[command(about = "Download a stored file to disk")]
     Download {
-        /// Page the file belongs to (PATH or view id), or one full file URL
+        #[arg(help = "Page the file belongs to (PATH or view id), or one full file URL")]
         path: String,
-        /// File id (leave out when the first argument is a full file URL)
+        #[arg(help = "File id (leave out when the first argument is a full file URL)")]
         file_id: Option<String>,
-        /// Local file to write
-        #[arg(short, long)]
+        #[arg(short, long, help = "Local file to write")]
         output: PathBuf,
-        /// Overwrite the local file when it exists
-        #[arg(long)]
+        #[arg(long, help = "Overwrite the local file when it exists")]
         force: bool,
     },
-    /// Show size, type and last change time of a stored file
+    #[command(about = "Show size, type and last change time of a stored file")]
     Info {
-        /// Page the file belongs to (PATH or view id)
+        #[arg(help = "Page the file belongs to (PATH or view id)")]
         path: String,
-        /// File id
+        #[arg(help = "File id")]
         file_id: String,
     },
-    /// Delete a stored file for good
+    #[command(about = "Delete a stored file for good")]
     Rm {
-        /// Page the file belongs to (PATH or view id)
+        #[arg(help = "Page the file belongs to (PATH or view id)")]
         path: String,
-        /// File id
+        #[arg(help = "File id")]
         file_id: String,
-        /// Confirm the deletion
-        #[arg(long)]
+        #[arg(long, help = "Confirm the deletion")]
         yes: bool,
     },
-    /// Show the storage used by the workspace
+    #[command(about = "Show the storage used by the workspace")]
     Usage,
 }
 
@@ -114,7 +103,6 @@ fn meta_path(ws: &str, parent: &str, file_id: &str) -> String {
     format!("/api/file_storage/{ws}/v1/metadata/{}/{}", enc(parent), enc(file_id))
 }
 
-/// Take a full file URL apart into (workspace id, parent dir, file id).
 pub fn parse_file_url(url: &str) -> Option<(String, String, String)> {
     let no_query = url.split(['?', '#']).next()?;
     let (_, rest) = no_query.split_once("/api/file_storage/")?;
@@ -128,7 +116,6 @@ pub fn parse_file_url(url: &str) -> Option<(String, String, String)> {
     Some((ws.to_string(), parent, file_id))
 }
 
-/// The MIME type: the given one, else a guess from the file name, else binary.
 pub fn pick_content_type(given: Option<&str>, file: &Path) -> String {
     given
         .filter(|c| !c.is_empty())
@@ -203,7 +190,6 @@ pub async fn download(
         .request_bytes_ext(Method::GET, &blob_path(&ws, &parent, &file_id), None, None, &[])
         .await?;
     if let Err(err) = tokio::fs::write(output, &raw.body).await {
-        // Do not leave a half-written file behind.
         let _ = tokio::fs::remove_file(output).await;
         return Err(Error::Other(format!("Cannot write '{}': {err}", output.display())));
     }

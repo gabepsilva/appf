@@ -1,5 +1,3 @@
-//! The commands: each returns a JSON value; `lib.rs` prints it.
-
 use std::path::Path;
 
 use appf_core::collab::{decode_document, Document};
@@ -17,16 +15,12 @@ use yrs::{Any, In, Map, MapPrelim, MapRef, Out, ReadTxn, Transact};
 
 use crate::edit;
 
-/// Files at or above this size go up in parts (the server's single-PUT limit).
 pub const MULTIPART_THRESHOLD: usize = 5 * 1024 * 1024;
 
-/// The prefix that names a database row's body: `row:<ROW_ID>`.
 pub const ROW_PREFIX: &str = "row:";
 
-/// All-zero id: a database that was never restored from a backup.
 const ORIGINAL_RESTORE_ID: &str = "00000000-0000-0000-0000-000000000000";
 
-/// The row id when PATH has the form `row:<ROW_ID>`.
 pub fn row_id_of(path: &str) -> Result<Option<&str>> {
     let Some(row) = path.trim().strip_prefix(ROW_PREFIX) else {
         return Ok(None);
@@ -40,17 +34,12 @@ pub fn row_id_of(path: &str) -> Result<Option<&str>> {
     }
 }
 
-/// The id of the document that holds a database row's body. The apps derive
-/// it from the row id the same way.
 pub fn row_document_id(row_id: &str) -> Result<String> {
     let row = uuid::Uuid::parse_str(row_id)
         .map_err(|e| Error::Validation(format!("'{row_id}' is not a row id: {e}")))?;
     Ok(uuid::Uuid::new_v5(&row, b"document_id").to_string())
 }
 
-/// The document id for PATH, and the page name when PATH went through the
-/// folder tree. A bare id is used as given. `row:<ROW_ID>` names the body of
-/// a database row (row documents are not in the tree).
 pub async fn resolve_doc(ctx: &Ctx, ws: &str, path: &str) -> Result<(String, Option<String>)> {
     if let Some(row) = row_id_of(path)? {
         return Ok((row_document_id(row)?, None));
@@ -68,8 +57,6 @@ pub async fn resolve_doc(ctx: &Ctx, ws: &str, path: &str) -> Result<(String, Opt
     Ok((id.to_string(), name))
 }
 
-/// Like `resolve_doc`, for commands that write: a row that has no body yet
-/// gets an empty one first.
 pub async fn resolve_doc_for_write(ctx: &Ctx, ws: &str, path: &str) -> Result<(String, Option<String>)> {
     let resolved = resolve_doc(ctx, ws, path).await?;
     if let Some(row) = row_id_of(path)? {
@@ -78,8 +65,6 @@ pub async fn resolve_doc_for_write(ctx: &Ctx, ws: &str, path: &str) -> Result<(S
     Ok(resolved)
 }
 
-/// Create the empty body of a row when the server has none. The request is
-/// the one the web app sends when a person first opens a row.
 async fn ensure_row_document(ctx: &Ctx, ws: &str, row_id: &str, doc_id: &str) -> Result<()> {
     let exists = ctx
         .get(&format!("/api/workspace/{ws}/collab/{doc_id}/collab-exists"), &[])
@@ -134,9 +119,6 @@ async fn ensure_row_document(ctx: &Ctx, ws: &str, row_id: &str, doc_id: &str) ->
     Ok(())
 }
 
-/// After a write to a row's body: tell the database that the row has
-/// content, so the grid shows the page mark beside the row. Does nothing for
-/// a page.
 pub async fn mark_row_body_filled(ctx: &Ctx, ws: &str, path: &str) -> Result<()> {
     let Some(row_id) = row_id_of(path)? else {
         return Ok(());
@@ -145,7 +127,6 @@ pub async fn mark_row_body_filled(ctx: &Ctx, ws: &str, path: &str) -> Result<()>
         .map_err(|e| Error::Validation(format!("'{row_id}' is not a row id: {e}")))?;
     let key = uuid::Uuid::new_v5(&row, b"is_document_empty").to_string();
     let doc = fetch_collab_doc(&ctx.client, ws, row_id, COLLAB_TYPE_DATABASE_ROW).await?;
-    // A row collab is `data: { data: {cells, ...}, meta: {...} }`.
     let root = doc.get_or_insert_map("data");
     let since = doc.transact().state_vector();
     let mut txn = doc.transact_mut();
@@ -162,7 +143,6 @@ pub async fn mark_row_body_filled(ctx: &Ctx, ws: &str, path: &str) -> Result<()>
     Ok(())
 }
 
-/// Read the document collab and decode it.
 pub async fn fetch_document(ctx: &Ctx, ws: &str, id: &str) -> Result<Document> {
     let data = ctx
         .get(
@@ -184,7 +164,6 @@ fn not_a_doc(id: &str, e: Error) -> Error {
     }
 }
 
-/// `doc get --format markdown`: the document as Markdown.
 pub async fn get_markdown(ctx: &Ctx, path: &str) -> Result<Value> {
     let ws = ctx.workspace_id().await?;
     let (id, name) = resolve_doc(ctx, &ws, path).await?;
@@ -193,7 +172,6 @@ pub async fn get_markdown(ctx: &Ctx, path: &str) -> Result<Value> {
     Ok(json!({"view_id": id, "name": name, "markdown": markdown}))
 }
 
-/// `doc get --format json`: the server's JSON form of the document.
 pub async fn get_json(ctx: &Ctx, path: &str) -> Result<Value> {
     let ws = ctx.workspace_id().await?;
     let (id, _) = resolve_doc(ctx, &ws, path).await?;
@@ -205,7 +183,6 @@ pub async fn get_json(ctx: &Ctx, path: &str) -> Result<Value> {
     .map_err(|e| not_a_doc(&id, e))
 }
 
-/// `doc blocks`: the top-level blocks.
 pub async fn blocks(ctx: &Ctx, path: &str) -> Result<Value> {
     let ws = ctx.workspace_id().await?;
     let (id, _) = resolve_doc(ctx, &ws, path).await?;
@@ -222,11 +199,6 @@ pub async fn blocks(ctx: &Ctx, path: &str) -> Result<Value> {
     }))
 }
 
-/// Port of `append_blocks_ordered`: one `append-block` call per top-level
-/// block, in order (the endpoint puts the blocks of one call in reverse).
-/// The source pre-reverses every child list; on server 0.22.6 (checked
-/// live) list children keep their order and only table rows and cells come
-/// out reversed, so only tables are pre-reversed here.
 pub async fn append_blocks(ctx: &Ctx, ws: &str, page_id: &str, blocks: Vec<Block>) -> Result<usize> {
     let total = blocks.len();
     for (index, block) in blocks.into_iter().enumerate() {
@@ -246,7 +218,6 @@ pub async fn append_blocks(ctx: &Ctx, ws: &str, page_id: &str, blocks: Vec<Block
     Ok(total)
 }
 
-/// Reverse the child lists inside a table (rows, and cells in each row).
 pub fn server_order(mut block: Value) -> Value {
     fn reverse_all(mut block: Value) -> Value {
         if let Some(children) = block.get_mut("children").and_then(Value::as_array_mut) {
@@ -276,7 +247,6 @@ fn parse_markdown(content: &str) -> Result<Vec<Block>> {
     parse_content_to_blocks(content, "markdown").map_err(Error::Other)
 }
 
-/// `doc append`: Markdown added at the end of the document.
 pub async fn append(ctx: &Ctx, path: &str, content: &str) -> Result<Value> {
     let blocks = parse_markdown(content)?;
     let ws = ctx.workspace_id().await?;
@@ -286,8 +256,6 @@ pub async fn append(ctx: &Ctx, path: &str, content: &str) -> Result<Value> {
     Ok(json!({"view_id": id, "block_count": count}))
 }
 
-/// `save`: a new page under PARENT_PATH with Markdown content. Port of
-/// `cmd_save` + `create_page_with_blocks`.
 pub async fn save(ctx: &Ctx, parent: &str, title: &str, content: &str) -> Result<Value> {
     if parent.trim_matches('/').is_empty() {
         return Err(Error::Validation(
@@ -321,15 +289,11 @@ pub async fn save(ctx: &Ctx, parent: &str, title: &str, content: &str) -> Result
     Ok(json!({"page": page, "block_count": count}))
 }
 
-/// Where a media block's file comes from.
 pub enum Source<'a> {
     Url(&'a str),
     File(&'a Path),
 }
 
-/// Upload a local file into the document's folder of file storage and
-/// return (url, size). The URL carries the file id exactly as the server
-/// gave it (the core's `file_blob_url_v1` percent-encodes it).
 pub async fn upload(ctx: &Ctx, ws: &str, doc_id: &str, file: &Path) -> Result<(String, usize)> {
     let content = std::fs::read(file).map_err(|e| {
         Error::Other(format!("Cannot read {}: {e}", file.display()))
@@ -383,7 +347,6 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// The block data the web editor writes for a video.
 pub fn video_data(url: &str, name: &str, uploaded_size: Option<usize>) -> Value {
     match uploaded_size {
         None => json!({
@@ -399,14 +362,10 @@ pub fn video_data(url: &str, name: &str, uploaded_size: Option<usize>) -> Value 
     }
 }
 
-/// The block data for an image: `url` and `caption` as the importer writes
-/// them, plus `image_type` (1 = stored in AppFlowy, 2 = outside link).
 pub fn image_data(url: &str, uploaded: bool) -> Value {
     json!({"url": url, "caption": "", "image_type": if uploaded { 1 } else { 2 }})
 }
 
-/// `doc video` / `doc image`: upload if needed, then add the block through
-/// a Yjs web-update.
 pub async fn insert_media(
     ctx: &Ctx,
     path: &str,
@@ -429,7 +388,6 @@ pub async fn insert_media(
     }
     let ws = ctx.workspace_id().await?;
     let (id, _) = resolve_doc_for_write(ctx, &ws, path).await?;
-    // Read first, so a wrong id fails before anything is uploaded.
     let doc = fetch_collab_doc(&ctx.client, &ws, &id, COLLAB_TYPE_DOCUMENT)
         .await
         .map_err(|e| not_a_doc(&id, e))?;
@@ -455,7 +413,6 @@ pub async fn insert_media(
     }))
 }
 
-/// `doc rm-block`: remove blocks through a Yjs web-update.
 pub async fn remove(ctx: &Ctx, path: &str, ids: &[String]) -> Result<Value> {
     let ws = ctx.workspace_id().await?;
     let (id, _) = resolve_doc(ctx, &ws, path).await?;

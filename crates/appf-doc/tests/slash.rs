@@ -1,6 +1,3 @@
-//! Offline tests for `doc add`: the block each slash-menu kind makes (type,
-//! data, text, children), the Yjs write, the requests, and argument errors.
-
 use std::sync::{Arc, Mutex};
 
 use appf_core::collab::{decode_document, Document};
@@ -20,8 +17,6 @@ const DOC: &str = "22222222-2222-2222-2222-222222222222";
 const OTHER: &str = "33333333-3333-3333-3333-333333333333";
 const NEW_VIEW: &str = "44444444-4444-4444-4444-444444444444";
 const DATABASE: &str = "55555555-5555-5555-5555-555555555555";
-
-// ------------------------------------------------------------ pure builders
 
 fn text_of(spec: &BlockSpec) -> Vec<DeltaOp> {
     spec.text.clone().expect("a block with text")
@@ -233,8 +228,6 @@ fn utc_date_counts_days_right() {
     assert_eq!(slash::utc_date(1_735_689_600), (2025, 1, 1));
 }
 
-// ---------------------------------------------------------------- Yjs write
-
 fn empty_map() -> MapPrelim {
     MapPrelim::from_iter(Vec::<(&str, In)>::new())
 }
@@ -251,8 +244,6 @@ fn block(id: &str, ty: &str, parent: &str, children: &str, ext: Option<&str>) ->
     ])
 }
 
-/// page → [p1 "First", p2 "Second"]. `with_text_map` false leaves out the
-/// text map, as in a document that never held text.
 fn sample_doc(with_text_map: bool) -> Doc {
     let doc = Doc::new();
     let root = doc.get_or_insert_map("data");
@@ -291,7 +282,6 @@ fn root_ids(d: &Document) -> Vec<String> {
     top_level_blocks(d).into_iter().map(|r| r.id).collect()
 }
 
-/// The raw fields of a block map that `decode_document` does not keep.
 fn raw_field(doc: &Doc, block_id: &str, key: &str) -> Option<String> {
     let data = doc.get_or_insert_map("data");
     let txn = doc.transact();
@@ -321,7 +311,6 @@ fn a_text_block_lands_at_the_index_with_its_text_under_its_own_id() {
     let entry = &d.blocks[&id];
     assert_eq!(entry.ty, "heading");
     assert_eq!(entry.data, json!({"level": 2}));
-    // As the web app's createBlock: child list and text are keyed by the block id.
     assert_eq!(entry.children, id);
     assert_eq!(entry.external_id.as_deref(), Some(id.as_str()));
     assert_eq!(raw_field(&doc, &id, "external_type").as_deref(), Some("text"));
@@ -393,7 +382,6 @@ fn a_table_is_written_with_every_child_list_and_parent() {
         }
     }
     assert_eq!(paragraphs, 4);
-    // 2 old paragraphs + page + table + 2 rows + 4 cells + 4 paragraphs.
     assert_eq!(d.blocks.len(), 14);
     assert!(dangling_ids(&d).is_empty());
 }
@@ -421,8 +409,6 @@ fn mention_attributes_survive_the_write() {
         ]
     );
 }
-
-// ---------------------------------------------------------------- arguments
 
 #[derive(Debug, Parser)]
 struct Cli {
@@ -533,8 +519,6 @@ fn wrong_arguments_are_refused_with_what_to_do() {
     }
 }
 
-// ------------------------------------------------------------------ requests
-
 async fn ctx_for(server: &MockServer) -> Ctx {
     let client = AppFlowyClient::new(None, None, server.base_url());
     client.set_access_token(Some("t".into())).await;
@@ -557,7 +541,6 @@ async fn mock_collab_get(server: &MockServer, doc: &Doc) {
         .await;
 }
 
-/// Mock the web-update POST and keep each body it gets.
 async fn mock_web_update(server: &MockServer) -> Arc<Mutex<Vec<Value>>> {
     let bodies = Arc::new(Mutex::new(Vec::new()));
     let keep = bodies.clone();
@@ -577,7 +560,6 @@ async fn mock_web_update(server: &MockServer) -> Arc<Mutex<Vec<Value>>> {
     bodies
 }
 
-/// Apply a pushed web-update body to a copy of the original document.
 fn apply_pushed(original: &Doc, body: &Value) -> Doc {
     assert_eq!(body["collab_type"], 0);
     let bytes: Vec<u8> = body["doc_state"]
@@ -594,7 +576,6 @@ fn apply_pushed(original: &Doc, body: &Value) -> Doc {
     copy
 }
 
-/// What `doc add` did against a mock server that holds the sample document.
 struct Added {
     out: Value,
     id: String,
@@ -706,7 +687,6 @@ async fn mermaid_starts_with_the_web_apps_sample_and_code_reads_a_file() {
     a.file = vec![file];
     let server = MockServer::start_async().await;
     let added = add_on(&server, &a).await;
-    // The final line break is dropped; the one inside stays.
     assert_eq!(added.doc.text_map[&added.id], vec![DeltaOp::plain("fn a() {}\nfn b() {}")]);
     assert_eq!(added.doc.blocks[&added.id].data, json!({}));
 }
@@ -720,7 +700,6 @@ async fn table_and_columns_push_their_children() {
     let rows = &added.doc.children_map[&added.id];
     assert_eq!(rows.len(), 3);
     for row in rows {
-        // --cols was not given: 2, as the apps' menu item.
         assert_eq!(added.doc.children_map[row].len(), 2);
     }
     assert!(dangling_ids(&added.doc).is_empty());
@@ -925,7 +904,6 @@ async fn new_databases_are_created_under_the_page_with_the_right_layout() {
     }
 }
 
-/// A folder tree with one database page `OTHER` named "Tasks".
 async fn mock_folder_with_database(server: &MockServer) {
     server
         .mock_async(|when, then| {

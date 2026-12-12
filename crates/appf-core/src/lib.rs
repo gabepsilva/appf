@@ -1,9 +1,3 @@
-//! Shared code for the `appf` AppFlowy CLI.
-//!
-//! `client`, `error`, `b64`, `delta`, `collab`, `collab_doc`, `collab_edit`,
-//! `markdown` and `render` come from weironz/appflowy_mcp (Apache-2.0), see
-//! NOTICE. `config`, `ctx` and `output` are new.
-
 pub mod b64;
 pub mod client;
 pub mod collab;

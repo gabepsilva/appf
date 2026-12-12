@@ -1,23 +1,3 @@
-// From weironz/appflowy_mcp (Apache-2.0), src/tools/export.rs at commit 4a76756. Changed here: the MCP tools (page/space/workspace/PDF/ZIP) and their parameter types are left out, MCP progress is a plain line on standard error, paths come from appf-core.
-
-//! The Markdown export engine: fetch a page's document collab, render it to
-//! Markdown, and mirror a view tree into a directory of `.md` files.
-//!
-//! # Incremental export
-//!
-//! `export_views_to_directory` writes a `.appflowy-export-manifest.json`
-//! into the target directory recording every exported page's
-//! `last_edited_time`, the file it was written to, and its title. A later
-//! export into the same directory skips a page entirely — no page-view
-//! request, no file write — when the manifest record, the current
-//! `last_edited_time` and the computed target path all agree and the file
-//! is still on disk. The incremental pass is conservative: it never
-//! deletes files, so stale or foreign files in the directory are left in
-//! place, and anything the manifest cannot vouch for is re-exported. A
-//! destination without a usable manifest must still be empty, as before;
-//! a destination holding a valid manifest for the same workspace is
-//! accepted as an incremental re-export.
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -37,33 +17,18 @@ use appf_core::{AppFlowyClient, Error, Result};
 
 use crate::progress::Progress;
 
-/// Upper bound on concurrent page fetches during a tree export.
-/// Python: `EXPORT_MAX_WORKERS = 8`.
 pub const EXPORT_MAX_WORKERS: usize = 8;
 
-/// Python `fetch_page_markdown(..., retries=2, backoff=0.4)` defaults.
 pub const DEFAULT_PAGE_RETRIES: u32 = 2;
 pub const DEFAULT_PAGE_BACKOFF_SECS: f64 = 0.4;
 
-/// Depth of the `/folder` tree fetch for space/workspace exports. The API
-/// truncates deeper subtrees, and those pages silently disappear from the
-/// export; the constant is surfaced in the tool's warnings so the limit is
-/// at least visible.
 pub const EXPORT_TREE_DEPTH: &str = "10";
 
-/// Per-page outcome of a prefetch: rendered Markdown or the error message.
-/// Python: `dict[str, str | Exception]`.
 pub type PrefetchCache = HashMap<String, std::result::Result<String, String>>;
 
-/// Manifest file maintained at the root of an export target directory so a
-/// later export of the same tree can skip unchanged pages.
 pub const MANIFEST_FILE_NAME: &str = ".appflowy-export-manifest.json";
 pub const MANIFEST_VERSION: u32 = 1;
 
-/// Fingerprint of one exported page: the `last_edited_time` seen at export
-/// time, the Markdown file it was written to (relative to the export
-/// directory), and its title (diagnostic only — the path already encodes
-/// the name).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ManifestPage {
     pub last_edited_time: String,
@@ -71,11 +36,6 @@ pub struct ManifestPage {
     pub title: String,
 }
 
-/// On-disk `.appflowy-export-manifest.json`. A second export of the same
-/// tree consults this to skip pages whose `last_edited_time` and computed
-/// target path are unchanged and whose file is still on disk. A missing,
-/// unparseable, foreign or stale-version manifest always degrades to a
-/// full export; files not referenced by the manifest are never deleted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExportManifest {
     pub tool: String,
@@ -95,8 +55,6 @@ impl ExportManifest {
         }
     }
 
-    /// Only trust a manifest written by this tool, at the supported
-    /// version, for the workspace being exported.
     pub fn is_usable_for(&self, workspace_id: &str) -> bool {
         self.tool == "appflowy"
             && self.manifest_version == MANIFEST_VERSION
@@ -104,8 +62,6 @@ impl ExportManifest {
     }
 }
 
-/// Load `directory`'s manifest; any failure (missing file, bad JSON,
-/// foreign workspace) yields an empty manifest, i.e. a full export.
 fn load_manifest(
     directory: &Path,
     workspace_id: &str,
@@ -128,9 +84,6 @@ fn load_manifest(
     }
 }
 
-/// Persist the manifest after an export. Failure only costs the next
-/// export its incremental hits, so it degrades to a warning, never an
-/// error.
 fn save_manifest(
     directory: &Path,
     workspace_id: &str,
@@ -146,8 +99,6 @@ fn save_manifest(
     std::fs::write(directory.join(MANIFEST_FILE_NAME), json)
 }
 
-/// Lets the non-empty-destination validation pass when the directory
-/// recognizably holds a previous export of the same workspace.
 fn directory_has_export_manifest(directory: &Path, workspace_id: &str) -> bool {
     std::fs::read_to_string(directory.join(MANIFEST_FILE_NAME))
         .ok()
@@ -156,10 +107,6 @@ fn directory_has_export_manifest(directory: &Path, workspace_id: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Best-effort `last_edited_time` of a folder-tree view: top-level field
-/// (string or numeric) first, then the JSON blob carried in `extra`.
-/// `None` (a server that omits the field) disables skipping for the view —
-/// it is always re-exported, never falsely skipped.
 pub fn view_last_edited_time(view: &Value) -> Option<String> {
     fn as_timestamp(value: &Value) -> Option<String> {
         match value {
@@ -178,7 +125,6 @@ pub fn view_last_edited_time(view: &Value) -> Option<String> {
 }
 
 
-/// Python truthiness for a JSON value (`or`-chain semantics).
 fn is_json_falsy(value: &Value) -> bool {
     match value {
         Value::Null => true,
@@ -190,22 +136,12 @@ fn is_json_falsy(value: &Value) -> bool {
     }
 }
 
-/// `data.get(a) or data.get(b)` for a list of keys.
 fn first_truthy<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a Value> {
     keys.iter()
         .filter_map(|key| value.get(*key))
         .find(|v| !is_json_falsy(v))
 }
 
-/// Port of Python `_encoded_collab_bytes`: normalize an encoded-collab
-/// payload to raw bytes.
-///
-/// The page-view endpoint returns the raw yjs update as a list of ints,
-/// while the raw-collab endpoint wraps it as
-/// `EncodedCollab {state_vector, doc_state}`; `doc_state` may itself be a
-/// list of ints or a base64 string. Returns `None` on any unusable shape
-/// (Python also returns an empty list for an empty payload; both are falsy
-/// and the callers here treat empty as missing).
 pub fn encoded_collab_bytes(value: &Value) -> Option<Vec<u8>> {
     let mut current = value;
     if let Value::Object(map) = value {
@@ -227,12 +163,6 @@ pub fn encoded_collab_bytes(value: &Value) -> Option<Vec<u8>> {
     }
 }
 
-/// Port of Python `_markdown_body_is_empty`: true if the rendered Markdown
-/// has only its title heading, no body.
-///
-/// AppFlowy loads document collabs lazily; under bulk load a content page
-/// can momentarily come back with an empty document that renders to just
-/// its title.
 pub fn markdown_body_is_empty(markdown: &str, title: Option<&str>) -> bool {
     let mut text = markdown.trim();
     if let Some(title) = title.filter(|t| !t.is_empty()) {
@@ -245,8 +175,6 @@ pub fn markdown_body_is_empty(markdown: &str, title: Option<&str>) -> bool {
     text.trim().is_empty()
 }
 
-/// One page-view fetch + decode, shared by [`fetch_page_markdown`]'s retry
-/// loop. Python inlines this in the loop body.
 async fn fetch_page_view_markdown(
     client: &AppFlowyClient,
     workspace_id: &str,
@@ -266,9 +194,6 @@ async fn fetch_page_view_markdown(
         .and_then(|d| d.get("encoded_collab"))
         .filter(|v| !is_json_falsy(v))
         .ok_or_else(|| Error::Other("Page response did not include encoded_collab.".into()))?;
-    // Python feeds the payload to decode_document directly, which requires a
-    // list of ints; routing it through `encoded_collab_bytes` additionally
-    // tolerates a base64 string (Python would have errored and retried).
     let bytes = encoded_collab_bytes(encoded).ok_or_else(|| {
         Error::Other("Page response encoded_collab is not a byte payload.".into())
     })?;
@@ -276,15 +201,6 @@ async fn fetch_page_view_markdown(
     Ok(document_to_markdown(&document, title))
 }
 
-/// Port of Python `fetch_collab_markdown` with error trails: fetch a
-/// document via the raw collab endpoint, or `None` if unavailable.
-///
-/// `GET /api/workspace/v1/{ws}/collab/{object_id}` reads collab storage
-/// directly, bypassing the lazy page-view path where "Collab not found" and
-/// empty-document transients originate. collab_type for a document is tried
-/// as both the numeric and the named form. The returned `Vec<String>` is a
-/// per-attempt failure log (Python swallowed it with
-/// `except Exception: continue`).
 pub async fn fetch_collab_markdown(
     client: &AppFlowyClient,
     workspace_id: &str,
@@ -331,16 +247,6 @@ pub async fn fetch_collab_markdown(
     (None, attempts)
 }
 
-/// Port of Python `fetch_page_markdown` with error trails.
-///
-/// AppFlowy serves document collabs lazily, so under a large export a page
-/// that actually has content can transiently 404 ("Collab not found") or
-/// return an empty document. Retry both; if page-view still can't produce
-/// content, fall back to the raw collab endpoint, which bypasses that path.
-///
-/// Unlike Python (which re-raised only the last page-view exception), a
-/// total failure reports the root cause plus a summary of every attempt on
-/// both paths.
 pub async fn fetch_page_markdown(
     client: &AppFlowyClient,
     workspace_id: &str,
@@ -350,11 +256,6 @@ pub async fn fetch_page_markdown(
     backoff_secs: f64,
 ) -> Result<String> {
     let mut traces: Vec<String> = Vec::new();
-    // The empty markdown from the LAST successful attempt; an empty result is
-    // only trustworthy when nothing errored after it — otherwise a transient
-    // empty render followed by real failures would pin an empty file (and the
-    // unchanged last_edited_time in the manifest would make the emptiness
-    // permanent for incremental re-exports).
     let mut page_markdown: Option<String> = None;
     let mut page_error: Option<Error> = None;
     for attempt in 0..=retries {
@@ -371,8 +272,6 @@ pub async fn fetch_page_markdown(
                 page_markdown = Some(markdown);
             }
             Err(e) => {
-                // An error after an earlier empty render invalidates it: keep
-                // the error, drop the stale empty result.
                 page_markdown = None;
                 traces.push(format!(
                     "page-view GET /api/workspace/{workspace_id}/page-view/{view_id} (attempt {}): {e}",
@@ -387,7 +286,6 @@ pub async fn fetch_page_markdown(
         }
     }
 
-    // page-view exhausted (empty or failing) -> try the raw collab endpoint.
     let (fallback, mut collab_traces) =
         fetch_collab_markdown(client, workspace_id, view_id, title).await;
     traces.append(&mut collab_traces);
@@ -397,7 +295,7 @@ pub async fn fetch_page_markdown(
         }
     }
     if let Some(md) = page_markdown {
-        return Ok(md); // the LAST attempt rendered an empty document
+        return Ok(md);
     }
     if let Some(md) = fallback {
         return Ok(md);
@@ -411,8 +309,6 @@ pub async fn fetch_page_markdown(
     )))
 }
 
-/// Port of Python `_collect_document_views`: flatten the tree to the
-/// document views (non-space, document layout).
 pub fn collect_document_views(views: &[Value]) -> Vec<&Value> {
     fn is_document(view: &Value) -> bool {
         !view
@@ -440,13 +336,6 @@ pub fn collect_document_views(views: &[Value]) -> Vec<&Value> {
     out
 }
 
-/// Port of Python `_prefetch_page_markdowns`: fetch every document's
-/// Markdown concurrently, bounded by [`EXPORT_MAX_WORKERS`].
-///
-/// Export is otherwise one serial round-trip per page. Failures are stored
-/// per page (as the error string) and surface as warnings, same as Python.
-/// Python used a `ThreadPoolExecutor`; here a `JoinSet` gated by a
-/// `Semaphore`.
 pub async fn prefetch_page_markdowns(
     client: &AppFlowyClient,
     workspace_id: &str,
@@ -460,7 +349,6 @@ pub async fn prefetch_page_markdowns(
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string();
-            // Python: `v.get("name") or ""`.
             let name = view
                 .get("name")
                 .and_then(Value::as_str)
@@ -472,11 +360,6 @@ pub async fn prefetch_page_markdowns(
     prefetch_docs(client, workspace_id, &docs, &Progress::inactive()).await
 }
 
-/// Concurrency core of [`prefetch_page_markdowns`], parameterized on the
-/// explicit page list so incremental exports can prefetch only the pages
-/// that actually changed. One progress tick fires per joined page fetch
-/// (`exporting done/total pages`); an inert `progress` (no client token)
-/// keeps the loop notification-free.
 async fn prefetch_docs(
     client: &AppFlowyClient,
     workspace_id: &str,
@@ -491,7 +374,6 @@ async fn prefetch_docs(
     let semaphore = Arc::new(Semaphore::new(workers));
     let mut set = JoinSet::new();
     for (view_id, name) in docs.iter().cloned() {
-        // Acquired before spawning, so at most `workers` tasks ever run.
         let permit = semaphore
             .clone()
             .acquire_owned()
@@ -529,29 +411,15 @@ async fn prefetch_docs(
     cache
 }
 
-/// Export plan for one view: where it lands on disk, whether the manifest
-/// says it is unchanged (skip fetch + write), and the record to carry into
-/// the next manifest. Built up front by [`plan_views`] so the prefetch
-/// only covers pages that actually need (re)exporting.
 struct PagePlan<'a> {
     view: &'a Value,
-    /// Subdirectory holding the view's exported children (spaces and pages
-    /// with children); `None` for leaves.
     subdir: Option<PathBuf>,
-    /// File this document view's content is written to (leaf `.md` or a
-    /// page-with-children's `README.md`); `None` for spaces.
     file: Option<PathBuf>,
-    /// Manifest, `last_edited_time` and the on-disk file all agree — no
-    /// fetch, no write for this page.
     skip: bool,
-    /// Manifest record to write after a successful export of this page
-    /// (unchanged for `skip`).
     record: Option<ManifestPage>,
     children: Vec<PagePlan<'a>>,
 }
 
-/// `" (n)"` variants of `path` (same naming as [`unique_path`]) until one
-/// is neither already planned this run nor present on disk.
 fn free_variant(path: &Path, occupancy: &HashSet<PathBuf>) -> PathBuf {
     let stem = path
         .file_stem()
@@ -571,12 +439,6 @@ fn free_variant(path: &Path, occupancy: &HashSet<PathBuf>) -> PathBuf {
     }
 }
 
-/// Plan the whole export without any network IO: mirror the old recursive
-/// walk's naming (page with children -> folder + `README.md`, leaf page ->
-/// `<name>.md`) and decide per page whether the previous export already
-/// covers it. `occupancy` tracks paths this run will touch so two
-/// same-named siblings still land on distinct " (n)" names — kept
-/// deterministic so a re-export re-plans the same paths.
 fn plan_views<'a>(
     views: &'a [Value],
     directory: &Path,
@@ -593,7 +455,6 @@ fn plan_views<'a>(
             .and_then(Value::as_array)
             .map(Vec::as_slice)
             .unwrap_or(&[]);
-        // Python: `str(view.get("view_id", ""))[:8]`.
         let fallback: String = view
             .get("view_id")
             .and_then(Value::as_str)
@@ -615,9 +476,6 @@ fn plan_views<'a>(
             warnings.push(format!(
                 "skipped non-document view '{name}' (layout {layout_display})"
             ));
-            // Keep descending: document pages nested under a grid/board
-            // must not disappear with their parent (the legacy walk
-            // flattened through non-document nodes too).
             plans.extend(plan_views(
                 children, directory, base, manifest, occupancy, warnings,
             ));
@@ -629,8 +487,6 @@ fn plan_views<'a>(
             .and_then(Value::as_bool)
             .unwrap_or(false);
 
-        // Subdirectory for the children: reuse one from a previous export
-        // instead of unique_path's " (n)" fork.
         let mut subdir = None;
         if !children.is_empty() {
             let natural = directory.join(&filename);
@@ -654,23 +510,14 @@ fn plan_views<'a>(
                 Some(dir) => dir.join("README.md"),
                 None => directory.join(format!("{filename}.md")),
             };
-            let target = if occupancy.contains(&natural_file) {
-                free_variant(&natural_file, occupancy)
-            } else if natural_file.exists()
-                && old.is_none_or(|old| base.join(&old.path) != natural_file)
-            {
-                // A file sits there that isn't this page's previous export
-                // (renamed/moved page or a foreign file) — never overwrite
-                // it, fork to a " (n)" name instead.
+            let taken_on_disk = natural_file.exists()
+                && old.is_none_or(|old| base.join(&old.path) != natural_file);
+            let target = if occupancy.contains(&natural_file) || taken_on_disk {
                 free_variant(&natural_file, occupancy)
             } else {
                 natural_file
             };
             occupancy.insert(target.clone());
-            // Skip only when every fingerprint agrees: a non-empty
-            // last_edited_time matching the manifest, the same target path
-            // (a rename/move changes it and re-exports), and the previously
-            // written file still present.
             skip = old.is_some_and(|old| {
                 !old.last_edited_time.is_empty()
                     && timestamp.as_deref() == Some(old.last_edited_time.as_str())
@@ -707,8 +554,6 @@ fn plan_views<'a>(
     plans
 }
 
-/// View ids + titles of the pages a planned export run actually has to
-/// fetch — every document page except the ones skipped as unchanged.
 fn collect_planned_fetches(plans: &[PagePlan<'_>]) -> Vec<(String, String)> {
     fn walk(plans: &[PagePlan<'_>], out: &mut Vec<(String, String)>) {
         for plan in plans {
@@ -740,10 +585,6 @@ fn collect_planned_fetches(plans: &[PagePlan<'_>]) -> Vec<(String, String)> {
     docs
 }
 
-/// Execute the plans built by [`plan_views`]: create folders, write the
-/// fetched Markdown, count skips and rebuild the manifest pages. Every
-/// per-view failure becomes a warning, same as the Python original.
-/// `async fn` can't recurse, hence the boxed future.
 #[allow(clippy::too_many_arguments)]
 fn execute_page_plans<'a>(
     client: &'a AppFlowyClient,
@@ -760,7 +601,6 @@ fn execute_page_plans<'a>(
             let view = plan.view;
             let name = view.get("name").and_then(Value::as_str).unwrap_or_default();
             if let Some(dir) = &plan.subdir {
-                // Kept from a previous export or freshly created now.
                 if !dir.exists() {
                     if let Err(e) = std::fs::create_dir(dir) {
                         warnings.push(format!("failed to create folder for '{name}': {e}"));
@@ -788,8 +628,6 @@ fn execute_page_plans<'a>(
                                     None
                                 }
                                 Some(Ok(md)) => Some(md.clone()),
-                                // Prefetch gaps (join failure) fall back to
-                                // a direct fetch, as before.
                                 None => match fetch_page_markdown(
                                     client,
                                     workspace_id,
@@ -825,8 +663,6 @@ fn execute_page_plans<'a>(
                             }
                         }
                     }
-                    // Python would crash the whole export with a KeyError
-                    // here; record a warning and carry on instead.
                     None => warnings.push(format!("failed to export '{name}': missing view_id")),
                 }
             }
@@ -846,21 +682,6 @@ fn execute_page_plans<'a>(
     })
 }
 
-/// Port of Python `export_views_to_directory`: mirror a view tree into a
-/// directory of Markdown files — a page with children becomes a folder
-/// whose own content is `README.md`, leaf pages become `.md` files.
-///
-/// The export is incremental: a `.appflowy-export-manifest.json` at the
-/// directory root records each page's `last_edited_time` and written path,
-/// and a re-export skips pages whose timestamp, computed path and on-disk
-/// file all match (no page-view request, no file write). Only the pages
-/// that need (re)exporting are prefetched, in parallel; the walk then just
-/// reads from the cache. The incremental pass never deletes files, so
-/// stale or foreign files are left in place. Every per-view failure
-/// becomes a warning (never aborts the export), so this only errors on
-/// nothing — the `Result` keeps the signature future-proof for callers.
-/// File IO is synchronous `std::fs`: the payloads are small Markdown files
-/// and it keeps the walk simple.
 pub async fn export_views_to_directory(
     client: &AppFlowyClient,
     workspace_id: &str,
@@ -882,11 +703,6 @@ pub async fn export_views_to_directory(
     .await
 }
 
-/// [`export_views_to_directory`] plus a `skipped_unchanged` count: how many
-/// pages were left untouched because the manifest showed them unchanged.
-/// `progress` feeds one `notifications/progress` per prefetched page (pages
-/// skipped as unchanged never fetched, so they never tick); pass
-/// `&Progress::inactive()` when the client asked for none.
 #[allow(clippy::too_many_arguments)]
 pub async fn export_views_to_directory_stats(
     client: &AppFlowyClient,
@@ -932,8 +748,6 @@ pub async fn export_views_to_directory_stats(
     Ok(())
 }
 
-/// `Path(request.path).expanduser()`: expand a leading `~` via `USERPROFILE`
-/// on Windows, `HOME` otherwise.
 pub fn expand_tilde(raw: &str) -> PathBuf {
     fn home_dir() -> Option<PathBuf> {
         #[cfg(windows)]
@@ -958,13 +772,6 @@ pub fn expand_tilde(raw: &str) -> PathBuf {
     PathBuf::from(raw)
 }
 
-/// Destination-directory preparation for a tree export: expanduser -> reject if it exists and is
-/// non-empty -> create it. Meant to run *before* any network request, so
-/// the not-empty check surfaces as `Error::Validation` (an isError tool result)
-/// instead of Python's post-hoc generic rewrap. A non-empty directory
-/// holding a previous export's manifest for the same workspace is
-/// accepted: that is the incremental-export case, and it still never
-/// deletes or blindly overwrites foreign files.
 pub fn prepare_destination_directory(raw: &str, workspace_id: &str) -> Result<PathBuf> {
     let directory = expand_tilde(raw);
     if directory.exists() {
@@ -990,8 +797,6 @@ pub fn prepare_destination_directory(raw: &str, workspace_id: &str) -> Result<Pa
     Ok(directory)
 }
 
-/// `path` if free, else the first free `" (n)"` variant.
-/// From `src/tools/util.rs` of the same source.
 pub fn unique_path(path: &Path) -> PathBuf {
     if !path.exists() {
         return path.to_path_buf();
@@ -1010,19 +815,15 @@ mod tests {
             encoded_collab_bytes(&json!([72, 105])),
             Some(b"Hi".to_vec())
         );
-        // EncodedCollab {state_vector, doc_state} with a list doc_state.
         assert_eq!(
             encoded_collab_bytes(&json!({"state_vector": [0], "doc_state": [72, 105]})),
             Some(b"Hi".to_vec())
         );
-        // doc_state as a base64 string.
         assert_eq!(
             encoded_collab_bytes(&json!({"doc_state": "SGk="})),
             Some(b"Hi".to_vec())
         );
-        // Top-level base64 string (Python `_encoded_collab_bytes(b64)`).
         assert_eq!(encoded_collab_bytes(&json!("aGk=")), Some(b"hi".to_vec()));
-        // falsy doc_state falls back to encoded_collab_v1 (Python `or`).
         assert_eq!(
             encoded_collab_bytes(&json!({"doc_state": [], "encoded_collab_v1": [72, 105]})),
             Some(b"Hi".to_vec())
@@ -1030,7 +831,6 @@ mod tests {
         assert_eq!(encoded_collab_bytes(&json!([])), None);
         assert_eq!(encoded_collab_bytes(&json!(42)), None);
         assert_eq!(encoded_collab_bytes(&json!({})), None);
-        // out-of-range byte values reject the whole payload.
         assert_eq!(encoded_collab_bytes(&json!([256])), None);
     }
 
@@ -1041,7 +841,6 @@ mod tests {
         assert!(!markdown_body_is_empty("# Title\n\nbody", Some("Title")));
         assert!(!markdown_body_is_empty("# Title", Some("Other")));
         assert!(markdown_body_is_empty("", None));
-        // Empty title is falsy in Python (`if title:`) -> heading not stripped.
         assert!(!markdown_body_is_empty("# Title", Some("")));
     }
 
@@ -1091,7 +890,6 @@ mod tests {
                 .as_nanos()
         ));
         std::fs::create_dir_all(&base).unwrap();
-        // A previous export: one Markdown file plus the manifest.
         std::fs::write(base.join("Page.md"), "# P").unwrap();
         let manifest = ExportManifest {
             tool: "appflowy".to_string(),
@@ -1106,7 +904,6 @@ mod tests {
         .unwrap();
         prepare_destination_directory(base.to_str().unwrap(), "ws")
             .expect("manifest directory is reusable");
-        // A manifest for another workspace does not unlock the directory.
         let other = ExportManifest {
             workspace_id: "other".to_string(),
             ..ExportManifest::empty("other")
@@ -1123,7 +920,6 @@ mod tests {
 
     #[tokio::test]
     async fn export_walks_spaces_and_skips_non_documents_offline() {
-        // No document views -> prefetch does no network IO.
         let views = json!([
             {"view_id": "s", "name": "My Space", "is_space": true, "layout": 0,
              "children": [
@@ -1183,23 +979,16 @@ mod tests {
             .unwrap_err();
         let message = err.to_string();
         assert!(message.contains("Could not fetch page p"), "{message}");
-        assert!(message.contains("root cause:"), "{message}"); // last page-view error kept
+        assert!(message.contains("root cause:"), "{message}");
         assert!(message.contains("page-view GET"), "{message}");
         assert!(message.contains("attempt 1"), "{message}");
-        assert!(message.contains("attempt 2"), "{message}"); // retries honored
+        assert!(message.contains("attempt 2"), "{message}");
         assert!(message.contains("collab_type=0"), "{message}");
         assert!(message.contains("collab_type=Document"), "{message}");
     }
 
-    // ------------------------------------------------------------------
-    // Incremental export: manifest bookkeeping + httpmock two-run tests.
-    // The yrs document fixture mirrors tests/export.rs::collab_update.
-    // ------------------------------------------------------------------
-
     use yrs::{ArrayPrelim, Doc, Map, MapPrelim, ReadTxn, StateVector, TextPrelim, Transact};
 
-    /// Minimal document collab with one paragraph per string (encodes to
-    /// the yjs update the page-view endpoint would carry).
     fn collab_update(texts: &[&str]) -> Vec<u8> {
         let doc = Doc::new();
         let data = doc.get_or_insert_map("data");
@@ -1237,8 +1026,6 @@ mod tests {
         update
     }
 
-    /// Page-view response envelope: the client unwraps one `data` layer,
-    /// `fetch_page_view_markdown` reads `data.encoded_collab` below it.
     fn page_view_body(update: &[u8]) -> Value {
         json!({"data": {"data": {"encoded_collab":
             update.iter().map(|b| *b as u64).collect::<Vec<u64>>()}}})
@@ -1284,14 +1071,12 @@ mod tests {
     fn manifest_load_degrades_to_full_export_on_bad_input() {
         let dir = temp_export_dir("manifest-load");
         std::fs::create_dir_all(&dir).unwrap();
-        // No manifest at all: empty manifest, no warning (normal first run).
         let mut warnings = Vec::new();
         assert_eq!(
             load_manifest(&dir, "ws", &mut warnings),
             ExportManifest::empty("ws")
         );
         assert!(warnings.is_empty());
-        // Bad JSON: empty manifest + warning.
         std::fs::write(dir.join(MANIFEST_FILE_NAME), "{not json").unwrap();
         let mut warnings = Vec::new();
         assert_eq!(
@@ -1299,7 +1084,6 @@ mod tests {
             ExportManifest::empty("ws")
         );
         assert_eq!(warnings.len(), 1);
-        // Wrong workspace: empty manifest + warning.
         std::fs::write(
             dir.join(MANIFEST_FILE_NAME),
             serde_json::to_string(&ExportManifest {
@@ -1317,7 +1101,6 @@ mod tests {
             ExportManifest::empty("ws")
         );
         assert_eq!(warnings.len(), 1);
-        // Matching manifest is trusted.
         let good = ExportManifest {
             tool: "appflowy".to_string(),
             manifest_version: MANIFEST_VERSION,
@@ -1358,7 +1141,6 @@ mod tests {
             ),
             Some("t2".to_string())
         );
-        // Missing or empty -> never skip, always re-export.
         assert_eq!(view_last_edited_time(&json!({})), None);
         assert_eq!(
             view_last_edited_time(&json!({"last_edited_time": ""})),
@@ -1370,9 +1152,6 @@ mod tests {
         );
     }
 
-    /// The core incremental scenario: a first full export writes every
-    /// page plus the manifest; a second export of the identical tree
-    /// issues not a single page-view request and writes nothing.
     #[tokio::test]
     async fn incremental_export_skips_unchanged_pages_on_second_run() {
         let server = httpmock::MockServer::start_async().await;
@@ -1392,10 +1171,9 @@ mod tests {
         let dir = temp_export_dir("incremental");
         std::fs::create_dir_all(&dir).unwrap();
 
-        // First run: everything is exported and prefetched.
         let mut exported = Vec::new();
         let mut warnings = Vec::new();
-        let mut skipped = usize::MAX; // proves the stats out-param is written
+        let mut skipped = usize::MAX;
         export_views_to_directory_stats(
             &client,
             "ws",
@@ -1415,7 +1193,6 @@ mod tests {
             mock.assert_calls_async(1).await;
         }
 
-        // The manifest records every page with timestamp and relative path.
         let manifest: ExportManifest =
             serde_json::from_str(&std::fs::read_to_string(dir.join(MANIFEST_FILE_NAME)).unwrap())
                 .unwrap();
@@ -1440,8 +1217,6 @@ mod tests {
             Path::new("Space").join("Folder").join("Page2.md")
         );
 
-        // Second run with nothing changed: zero page-view hits, zero
-        // writes, all three pages counted as skipped.
         let mut exported = Vec::new();
         let mut warnings = Vec::new();
         export_views_to_directory_stats(
@@ -1459,11 +1234,9 @@ mod tests {
         assert_eq!(skipped, 3);
         assert!(exported.is_empty(), "second run must not write files");
         assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
-        // Still exactly one request per page — i.e. none on run two.
         for mock in mocks.values() {
             mock.assert_calls_async(1).await;
         }
-        // Content landed and the manifest still names the same pages.
         assert!(std::fs::read_to_string(dir.join("Space").join("Page1.md"))
             .unwrap()
             .contains("body-p1"));
@@ -1484,10 +1257,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Change detection: a bumped `last_edited_time` re-fetches in place;
-    /// a rename (same timestamp, different computed path) re-fetches under
-    /// the new name while the old file is left in place; an untouched page
-    /// is skipped.
     #[tokio::test]
     async fn incremental_export_refetches_edited_or_renamed_pages() {
         let server = httpmock::MockServer::start_async().await;
@@ -1528,8 +1297,6 @@ mod tests {
         assert_eq!(skipped, 0);
         assert_eq!(exported.len(), 3);
 
-        // Second run: `edit` has a new timestamp, `rename` was retitled
-        // (same timestamp, so only the path differs), `keep` is untouched.
         let second_tree = space(json!([
             {"view_id": "keep", "name": "Keep", "layout": 0, "last_edited_time": "1", "children": []},
             {"view_id": "edit", "name": "Edit", "layout": 0, "last_edited_time": "11", "children": []},
@@ -1568,9 +1335,6 @@ mod tests {
             "renamed page refetched"
         );
 
-        // The edited page was overwritten in place; the renamed page got a
-        // new file and the old one is deliberately left behind (incremental
-        // export never deletes).
         assert!(std::fs::read_to_string(dir.join("Space").join("Edit.md"))
             .unwrap()
             .contains("body-edit"));

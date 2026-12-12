@@ -1,39 +1,3 @@
-// From weironz/appflowy_mcp (Apache-2.0), src/importer.rs at commit 4a76756. Changed here: MCP progress is a plain line on standard error, client and Markdown code come from appf-core.
-
-//! Markdown file/directory importer.
-//!
-//! Faithful async port of `appflowy_mcp/importer.py`, with one deliberate
-//! in-place optimization: the Python version uploads each image serially
-//! inside the markdown image-url resolver, which is the dominant bottleneck
-//! when importing large directories. Here every page is processed in two
-//! phases:
-//!
-//! 1. The raw markdown is run through `parse_markdown_to_blocks` once with a
-//!    recording image resolver, so the scan sees precisely the URLs the real
-//!    resolver will be asked about — by construction, not by a hand-maintained
-//!    mirror of the parser's line gating. Local files are resolved,
-//!    deduplicated by resolved absolute path, then uploaded concurrently via
-//!    a `JoinSet` + `Semaphore` (at most [`MAX_CONCURRENT_UPLOADS`] in
-//!    flight) into this page's `view_id` as `parent_dir`.
-//! 2. `parse_markdown_to_blocks` runs with a resolver that is a pure lookup
-//!    into the `original markdown url -> uploaded url` map built by phase 1.
-//!
-//! Page *creation* is parallelized per directory level in two phases:
-//!
-//! A. Every direct Markdown file of one directory runs the full
-//!    read → image-upload → parse → POST /page-view chain concurrently
-//!    (a `JoinSet` + `Semaphore` capped at [`MAX_CONCURRENT_PAGE_CREATES`] —
-//!    more conservative than the upload cap, because each task performs a
-//!    write and may run its own upload batch underneath). Per-task results
-//!    are collected back by file index so merged summaries keep scan order.
-//! B. AppFlowy fixes sibling order by creation order, which concurrency
-//!    scrambles. If the completion order of the creation POSTs no longer
-//!    matches the scan order, the actual order is read back from the folder
-//!    tree and corrected with a minimal sequence of `/move` calls, each
-//!    placing one page right after its intended predecessor. When every
-//!    page happens to complete in order (the common case for small
-//!    directories) the correction pass issues no request at all.
-
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -63,42 +27,28 @@ const IGNORED_DIRECTORIES: [&str; 7] = [
     "__pycache__",
 ];
 
-/// Upper bound on in-flight asset uploads for a single page.
 const MAX_CONCURRENT_UPLOADS: usize = 8;
 
-/// Upper bound on concurrently created sibling pages of one directory. Kept
-/// well below [`MAX_CONCURRENT_UPLOADS`]: every page task performs a write
-/// (POST /page-view) and may run its own upload batch on top of it.
 const MAX_CONCURRENT_PAGE_CREATES: usize = 4;
 
-// ---------------------------------------------------------------------------
-// Report types (serde field order mirrors the Python dict insertion order)
-// ---------------------------------------------------------------------------
-
-/// One entry of `errors`: `{"path", "error"}`.
 #[derive(Debug, Clone, Serialize)]
 pub struct ImportError {
     pub path: String,
     pub error: String,
 }
 
-/// One entry of `uploaded_assets`, mirroring the Python dict.
 #[derive(Debug, Clone, Serialize)]
 pub struct UploadedAsset {
     pub source_path: String,
     pub markdown_url: String,
     pub caption: String,
     pub page_view_id: String,
-    /// `upload.get("file_id")` — may be null, like Python's `dict.get`.
     pub file_id: Value,
-    /// `upload.get("url")` — may be null, like Python's `dict.get`.
     pub url: Value,
     pub content_type: String,
     pub content_length: usize,
 }
 
-/// One entry of `created_pages` (also the `root_page` shape), mirroring the
-/// Python `_create_page` entry dict.
 #[derive(Debug, Clone, Serialize)]
 pub struct CreatedPage {
     pub title: String,
@@ -113,7 +63,6 @@ pub struct CreatedPage {
     pub page: Value,
 }
 
-/// Mirrors the Python `_summary` dict exactly.
 #[derive(Debug, Clone, Serialize)]
 pub struct ImportSummary {
     pub root_page: Option<CreatedPage>,
@@ -127,10 +76,6 @@ pub struct ImportSummary {
     pub errors: Vec<ImportError>,
 }
 
-// ---------------------------------------------------------------------------
-// Importer
-// ---------------------------------------------------------------------------
-
 pub struct MarkdownImporter {
     pub client: AppFlowyClient,
     pub workspace_id: String,
@@ -138,10 +83,6 @@ pub struct MarkdownImporter {
     pub uploaded_assets: Vec<UploadedAsset>,
     pub warnings: Vec<String>,
     pub errors: Vec<ImportError>,
-    /// Active progress reporter plus the import-wide page counter. Attached
-    /// by the `appflowy_import_markdown_directory` tool handler when the
-    /// client sent a `_meta.progressToken`; `None` (the default) disables
-    /// notifications entirely.
     progress: Option<ImportProgress>,
 }
 
@@ -164,9 +105,6 @@ impl MarkdownImporter {
         }
     }
 
-    /// Attach a progress reporter (built from the tool call's
-    /// `RequestContext`). An inert reporter — no progressToken — stays
-    /// `None`, so the import never even counts pages.
     pub fn set_progress(&mut self, reporter: Progress) {
         if reporter.is_active() {
             self.progress = Some(ImportProgress {
@@ -177,8 +115,6 @@ impl MarkdownImporter {
         }
     }
 
-    /// One Markdown file of the import finished being processed (its page
-    /// created or failed): advance the `importing done/total pages` bar.
     async fn tick_progress(&mut self) {
         let Some(progress) = &mut self.progress else {
             return;
@@ -211,7 +147,6 @@ impl MarkdownImporter {
             )));
         }
 
-        // Python `title or path.stem`: an empty title also falls back.
         let title = match title.filter(|t| !t.is_empty()) {
             Some(t) => t.to_string(),
             None => path
@@ -245,16 +180,9 @@ impl MarkdownImporter {
             )));
         }
 
-        // One DFS decides up front which directories contain Markdown, so
-        // the tree walk consults this set instead of re-walking whole
-        // subtrees at every ancestor level (the per-call walk was
-        // O(n × depth) directory visits). The synchronous filesystem IO
-        // runs off the tokio workers via spawn_blocking.
         let root = path.clone();
         let markdown_dirs = tokio::task::spawn_blocking(move || markdown_subtree_dirs(&root))
             .await
-            // A JoinError is only possible if the DFS panicked (it cannot);
-            // an empty set then means "no Markdown anywhere" — a safe no-op.
             .unwrap_or_default();
         if !markdown_dirs.contains(&path) {
             self.warnings.push(format!(
@@ -264,8 +192,6 @@ impl MarkdownImporter {
             return Ok(self.summary(None));
         }
 
-        // Denominator for `importing n/total pages`: every Markdown file in
-        // the tree, counted under the same ignore rules as the import walk.
         if let Some(progress) = &mut self.progress {
             let root = path.clone();
             progress.total = tokio::task::spawn_blocking(move || count_markdown_files(&root))
@@ -279,11 +205,6 @@ impl MarkdownImporter {
         Ok(self.summary(root_page))
     }
 
-    /// Mirrors `_import_directory`. The boxed recursion is required because
-    /// `async fn` cannot recurse directly. `markdown_dirs` is the
-    /// precomputed set of Markdown-bearing directories (see
-    /// [`Self::import_directory`]) consulted instead of re-walking each
-    /// subtree per level.
     fn import_directory_tree<'a>(
         &'a mut self,
         directory_path: &'a Path,
@@ -292,20 +213,12 @@ impl MarkdownImporter {
         markdown_dirs: &'a HashSet<PathBuf>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<CreatedPage>> + Send + 'a>> {
         Box::pin(async move {
-            // Precondition: the caller has verified this directory has Markdown in
-            // its subtree, so it is worth a page. One scan yields everything we need;
-            // it performs blocking IO, so it runs off the tokio workers.
             let scan_root = directory_path.to_path_buf();
             let (index_file, markdown_files, child_dirs) =
                 tokio::task::spawn_blocking(move || scan_dir(&scan_root))
                     .await
-                    // A JoinError is only possible if scan_dir panicked (it
-                    // cannot); degrade like an unreadable directory.
                     .unwrap_or_else(|_| (None, Vec::new(), Vec::new()));
             let view_id = Uuid::new_v4().to_string();
-            // The document collab is stored with object_id == collab_id, but AppFlowy
-            // loads a view's document by view_id. They must match or the page opens
-            // with "Collab not found for object_id: <view_id>".
             let collab_id = view_id.clone();
             let mut blocks: Vec<Block> = Vec::new();
             let mut asset_count = 0usize;
@@ -337,8 +250,6 @@ impl MarkdownImporter {
                 )
                 .await?;
             let page_view_id = page.view_id.clone();
-            // The index file is folded into this folder page, so its page
-            // creation is that file's progress tick.
             if index_file.is_some() {
                 self.tick_progress().await;
             }
@@ -348,15 +259,11 @@ impl MarkdownImporter {
                 .filter(|p| index_file.as_ref() != Some(*p))
                 .cloned()
                 .collect();
-            // Failure of any single file is recorded into `errors` and does
-            // not stop the rest, mirroring the Python try/except.
             self.create_sibling_markdown_pages(&sibling_files, &page_view_id, upload_assets)
                 .await;
 
             for child_dir in &child_dirs {
                 if !markdown_dirs.contains(child_dir) {
-                    // Asset-only / empty subfolder (e.g. "assets" with just images) —
-                    // no document content, so don't create a page for it.
                     continue;
                 }
                 self.import_directory_tree(child_dir, &page_view_id, upload_assets, markdown_dirs)
@@ -367,7 +274,6 @@ impl MarkdownImporter {
         })
     }
 
-    /// Mirrors `_create_markdown_page`.
     async fn create_markdown_page(
         &mut self,
         markdown_path: &Path,
@@ -377,7 +283,6 @@ impl MarkdownImporter {
         page_kind: &str,
     ) -> Option<CreatedPage> {
         let view_id = Uuid::new_v4().to_string();
-        // collab_id must equal view_id; see import_directory_tree for details.
         let collab_id = view_id.clone();
         let content = self.read_markdown(markdown_path).await;
         let before = self.uploaded_assets.len();
@@ -398,9 +303,6 @@ impl MarkdownImporter {
         .await
     }
 
-    /// Phase A + B of the sibling pipeline (see the module docs): create one
-    /// page per direct Markdown file concurrently, then restore the scan
-    /// order among the created siblings when concurrency scrambled it.
     async fn create_sibling_markdown_pages(
         &mut self,
         markdown_files: &[PathBuf],
@@ -410,7 +312,6 @@ impl MarkdownImporter {
         if markdown_files.is_empty() {
             return;
         }
-        // A single file cannot get out of order; create it inline.
         if let [path] = markdown_files {
             let title = path
                 .file_stem()
@@ -422,11 +323,6 @@ impl MarkdownImporter {
             return;
         }
 
-        // --- Phase A: concurrent read → upload → parse → POST /page-view ---
-        // Every task owns a fresh importer so per-page results (assets,
-        // warnings, errors, the created-page entry) accumulate on task-local
-        // state and are merged back by file index below — no shared mutable
-        // state is touched from concurrent tasks.
         let semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_PAGE_CREATES));
         let mut tasks: JoinSet<(usize, Option<CreatedPage>, MarkdownImporter)> = JoinSet::new();
         for (index, path) in markdown_files.iter().enumerate() {
@@ -464,8 +360,6 @@ impl MarkdownImporter {
             });
         }
 
-        // The join order also records the order in which the creation POSTs
-        // finished; AppFlowy's sibling order follows that order.
         let mut outcomes: Vec<Option<(Option<CreatedPage>, MarkdownImporter)>> = Vec::new();
         outcomes.resize_with(markdown_files.len(), || None);
         let mut completion_rank: Vec<usize> = vec![usize::MAX; markdown_files.len()];
@@ -477,8 +371,6 @@ impl MarkdownImporter {
                     outcomes[index] = Some((page, sub));
                 }
                 Err(join_error) => {
-                    // A panicked task carries no index; record a level error.
-                    // Task bodies are infallible except for bugs.
                     self.errors.push(ImportError {
                         path: format!("page-create task under {parent_view_id}"),
                         error: join_error.to_string(),
@@ -486,13 +378,9 @@ impl MarkdownImporter {
                 }
             }
             completed += 1;
-            // One Markdown file's page-create pipeline finished — successful
-            // or recorded into errors, it counts as done.
             self.tick_progress().await;
         }
 
-        // Merge in scan order so created_pages / uploaded_assets / warnings /
-        // errors keep a deterministic, index-ordered shape.
         let mut indexed_view_ids: Vec<(usize, String)> = Vec::new();
         for (index, outcome) in outcomes.into_iter().enumerate() {
             let Some((page, mut sub)) = outcome else {
@@ -507,23 +395,15 @@ impl MarkdownImporter {
             }
         }
 
-        // --- Phase B: sibling-order correction -----------------------------
         let desired: Vec<String> = indexed_view_ids.iter().map(|(_, id)| id.clone()).collect();
         let mut by_completion = indexed_view_ids;
         by_completion.sort_by_key(|(index, _)| completion_rank[*index]);
         let completion_order: Vec<String> = by_completion.into_iter().map(|(_, id)| id).collect();
-        // Fast path: every creation POST finished in scan order (the common
-        // case), so the AppFlowy sibling order already matches and the
-        // correction pass needs no extra request at all.
         if completion_order != desired {
             self.correct_sibling_order(parent_view_id, &desired).await;
         }
     }
 
-    /// Reads the actual sibling order of the `desired` pages back from the
-    /// folder tree and issues the minimal `/move` sequence that restores the
-    /// `desired` order. Failures are recorded into `errors` and do not stop
-    /// the remaining moves or the import.
     async fn correct_sibling_order(&mut self, parent_view_id: &str, desired: &[String]) {
         if desired.len() < 2 {
             return;
@@ -551,8 +431,6 @@ impl MarkdownImporter {
                 return;
             }
         };
-        // Restrict to the pages this import just created; pre-existing
-        // siblings participate only as fixed anchors via prev_view_id.
         let created: HashSet<&str> = desired.iter().map(String::as_str).collect();
         let actual: Vec<String> = data
             .get("children")
@@ -576,8 +454,6 @@ impl MarkdownImporter {
                 "new_parent_view_id": parent_view_id,
                 "prev_view_id": action.prev_view_id,
             });
-            // Sequential on purpose: each move is anchored at the page placed
-            // by the previous one (AppFlowy has no bulk-reorder endpoint).
             if let Err(e) = self
                 .client
                 .request(Method::POST, &path, None, Some(payload))
@@ -594,9 +470,6 @@ impl MarkdownImporter {
         }
     }
 
-    /// Mirrors `_create_page`: POST /api/workspace/{wid}/page-view; on failure
-    /// record `{"path", "error"}` and return None so the import continues.
-    // The argument list mirrors the Python keyword-only parameters one-to-one.
     #[allow(clippy::too_many_arguments)]
     async fn create_page(
         &mut self,
@@ -640,9 +513,6 @@ impl MarkdownImporter {
                 return None;
             }
         };
-        // Defensive `body.get("data", body)` fallback, exactly as the Python
-        // importer applied after `_request` (the Rust client already unwraps
-        // the envelope centrally).
         let page = body.get("data").cloned().unwrap_or(body);
         let entry = CreatedPage {
             title: title.to_string(),
@@ -659,9 +529,6 @@ impl MarkdownImporter {
         Some(entry)
     }
 
-    /// Two-phase replacement for the Python `image_url_resolver` pipeline:
-    /// scan + resolve + parallel upload first, then parse with a pure lookup
-    /// resolver. See the module docs for the rationale.
     async fn parse_markdown_with_uploads(
         &mut self,
         content: &str,
@@ -676,9 +543,6 @@ impl MarkdownImporter {
             {
                 Ok(url_map) => url_map,
                 Err(e) => {
-                    // Off-worker path resolution failed wholesale; keep the
-                    // page importable with the original urls rather than
-                    // emitting a misleading "not found" warning per image.
                     self.errors.push(ImportError {
                         path: markdown_dir.display().to_string(),
                         error: e.to_string(),
@@ -690,22 +554,11 @@ impl MarkdownImporter {
             HashMap::new()
         };
         let mut resolver = |url: &str, _caption: &str| -> String {
-            // Remote URLs, missing files and failed uploads are absent from the
-            // map, so they keep their original url — mirroring the Python
-            // resolver's pass-through behavior.
             url_map.get(url).cloned().unwrap_or_else(|| url.to_string())
         };
         parse_markdown_to_blocks(content, Some(&mut resolver))
     }
 
-    /// Scans `content` for image references, resolves local files, uploads
-    /// each unique file concurrently, and returns the
-    /// `original url string -> uploaded url` map while appending to
-    /// `uploaded_assets` / `warnings` / `errors`.
-    ///
-    /// Err means the blocking path-resolution task itself failed (a
-    /// `JoinError`); per-asset read/upload failures remain in `errors` and
-    /// leave the affected image on its original markdown url.
     async fn upload_page_assets(
         &mut self,
         content: &str,
@@ -714,10 +567,6 @@ impl MarkdownImporter {
     ) -> Result<HashMap<String, String>> {
         let references = scan_image_references(content);
 
-        // Resolve every unique local reference in one blocking task:
-        // `canonicalize` + `is_file` can stall on a slow or network disk, and
-        // a page may hold hundreds of image urls. Deduplicating first also
-        // avoids canonicalizing the same file once per occurrence.
         let mut seen_local = HashSet::new();
         let mut local_urls: Vec<String> = Vec::new();
         for (url, _) in &references {
@@ -727,10 +576,6 @@ impl MarkdownImporter {
         }
         let resolved = resolve_local_assets(markdown_dir, &local_urls).await?;
 
-        // One upload slot per unique resolved file; `url_to_slot` may point
-        // several distinct markdown url strings at the same file (the Python
-        // version re-uploads per occurrence — deduping by resolved path is
-        // part of the optimization).
         struct PendingAsset {
             path: PathBuf,
             markdown_url: String,
@@ -747,8 +592,6 @@ impl MarkdownImporter {
             let path = match resolved.get(&url) {
                 Some(path) => path.clone(),
                 None => {
-                    // Emitted once per occurrence, matching the Python
-                    // resolver being called for every reference.
                     self.warnings.push(format!(
                         "Image not found: {} in {}",
                         url,
@@ -781,9 +624,6 @@ impl MarkdownImporter {
             content_length: usize,
         }
 
-        // Upload the unique files concurrently, bounded by a semaphore. Each
-        // task carries its slot index so results can be re-assembled in
-        // deterministic first-occurrence order regardless of completion order.
         let semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_UPLOADS));
         let mut tasks: JoinSet<(usize, Result<UploadOk>)> = JoinSet::new();
         for (slot, asset) in pending.iter().enumerate() {
@@ -825,15 +665,10 @@ impl MarkdownImporter {
                 Ok((slot, Ok(ok))) => results[slot] = Some(ok),
                 Ok((slot, Err(e))) => failed.push((slot, e.to_string())),
                 Err(join_error) => {
-                    // A panicked task carries no slot; record a page-level
-                    // error. Task bodies are infallible except for bugs.
                     failed.push((usize::MAX, join_error.to_string()));
                 }
             }
         }
-        // Single-file upload failure → errors entry + the image keeps its
-        // original url (its slot never enters `results`), aligning with the
-        // Python resolver's except branch.
         failed.sort_by_key(|(slot, _)| *slot);
         for (slot, error) in failed {
             let path = if slot < pending.len() {
@@ -844,9 +679,6 @@ impl MarkdownImporter {
             self.errors.push(ImportError { path, error });
         }
 
-        // Append asset entries in first-occurrence order (matching the order
-        // of the Python resolver's *first* call per unique file) and collect
-        // each slot's uploaded url for the resolver map.
         let mut uploaded_url: Vec<Option<String>> = Vec::new();
         uploaded_url.resize_with(pending.len(), || None);
         for (slot, result) in results.into_iter().enumerate() {
@@ -878,22 +710,13 @@ impl MarkdownImporter {
         Ok(url_map)
     }
 
-    /// Mirrors `_read_markdown`: decode as UTF-8 with BOM stripping
-    /// (`utf-8-sig`); on invalid UTF-8 warn and decode lossy. The blocking
-    /// `fs::read` runs via `spawn_blocking` so a large file on a slow disk
-    /// cannot stall the tokio workers.
     async fn read_markdown(&mut self, path: &Path) -> String {
         let owned = path.to_path_buf();
         let read = tokio::task::spawn_blocking(move || fs::read(&owned)).await;
-        // A JoinError is only possible if the closure panicked (`fs::read`
-        // cannot); fold it into the ordinary read-error path below.
         let read = read.unwrap_or_else(|join_error| Err(std::io::Error::other(join_error)));
         let bytes = match read {
             Ok(bytes) => bytes,
             Err(e) => {
-                // Python would propagate the OSError out of read_text; the
-                // Rust call chain has no Result path here, so degrade to an
-                // empty page body and keep importing.
                 self.warnings.push(format!(
                     "Failed to read Markdown file, imported as empty: {} ({})",
                     path.display(),
@@ -915,7 +738,6 @@ impl MarkdownImporter {
         }
     }
 
-    /// Mirrors `_summary`.
     fn summary(&self, root_page: Option<CreatedPage>) -> ImportSummary {
         ImportSummary {
             root_page,
@@ -931,10 +753,6 @@ impl MarkdownImporter {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Pure helpers
-// ---------------------------------------------------------------------------
-
 fn strip_bom(bytes: &[u8]) -> &[u8] {
     bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes)
 }
@@ -945,10 +763,6 @@ fn lowercase_suffix(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// Equivalent of Python's `Path.expanduser()` for a leading `~/` (or bare
-/// `~`): on Windows the home directory comes from `%USERPROFILE%` and
-/// elsewhere from `$HOME` (USERPROFILE wins when both exist, matching the
-/// Windows-first target); with no known home the input is returned unchanged.
 fn expand_tilde(input: &str) -> PathBuf {
     if let Some(rest) = input.strip_prefix('~') {
         if rest.is_empty() || rest.starts_with('/') || rest.starts_with('\\') {
@@ -966,9 +780,6 @@ fn expand_tilde(input: &str) -> PathBuf {
     PathBuf::from(input)
 }
 
-/// Test-only probe recording the OS thread that performed the blocking path
-/// work. The regression tests use it to prove `canonicalize`/`is_file` run on
-/// a `spawn_blocking` thread rather than a tokio worker.
 #[cfg(test)]
 mod blocking_probe {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -976,8 +787,6 @@ mod blocking_probe {
     pub static USER_PATH: AtomicU64 = AtomicU64::new(0);
     pub static LOCAL_ASSET: AtomicU64 = AtomicU64::new(0);
 
-    /// Hashed `ThreadId` — stable for the life of the process, comparable
-    /// across calls without exposing `ThreadId` itself.
     pub fn thread_hash() -> u64 {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -990,15 +799,6 @@ mod blocking_probe {
     }
 }
 
-/// `Path(input).expanduser().resolve()` without requiring existence:
-/// canonicalize when possible, else fall back to an absolute (cwd-joined)
-/// path so validation errors still carry a full path. The Windows verbatim
-/// (`\\?\`) prefix from `canonicalize` is stripped so reported paths read
-/// like Python's `str(Path.resolve())`.
-///
-/// Blocking (canonicalize may hit a slow network filesystem): call it from
-/// [`resolve_user_path`] or another blocking context, never directly from an
-/// async task.
 fn resolve_user_path_blocking(input: &str) -> PathBuf {
     let expanded = expand_tilde(input);
     match fs::canonicalize(&expanded) {
@@ -1010,8 +810,6 @@ fn resolve_user_path_blocking(input: &str) -> PathBuf {
     }
 }
 
-/// Async wrapper around [`resolve_user_path_blocking`] so canonicalizing a
-/// user-supplied (possibly network-mounted) path cannot stall a tokio worker.
 async fn resolve_user_path(input: &str) -> Result<PathBuf> {
     let owned = input.to_string();
     tokio::task::spawn_blocking(move || {
@@ -1026,27 +824,18 @@ async fn resolve_user_path(input: &str) -> Result<PathBuf> {
 fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
     let s = path.to_string_lossy();
     match s.strip_prefix(r"\\?\") {
-        // Keep \\?\UNC\ intact; drive-letter paths become regular paths.
         Some(rest) if !rest.starts_with(r"UNC\") => PathBuf::from(rest),
         _ => path,
     }
 }
 
-/// Mirrors `_is_remote_url`: the lowercased scheme is one of
-/// http/https/data/mailto.
 fn is_remote_url(value: &str) -> bool {
     match url::Url::parse(value) {
         Ok(parsed) => matches!(parsed.scheme(), "http" | "https" | "data" | "mailto"),
-        // No scheme at all parses as Err — treated as a local path.
         Err(_) => false,
     }
 }
 
-/// Resolve every local image url for one page in a single blocking task, so
-/// `canonicalize` + `is_file` never run on a tokio worker. Urls whose file
-/// cannot be canonicalized are simply absent from the map (the "image not
-/// found" case); an Err here is the blocking task itself failing, which the
-/// caller records on the page rather than misreporting every image missing.
 async fn resolve_local_assets(
     markdown_dir: &Path,
     urls: &[String],
@@ -1076,16 +865,7 @@ async fn resolve_local_assets(
     })
 }
 
-/// Mirrors `_resolve_local_asset`: urlsplit + unquote, `\` → `/`, relative to
-/// the markdown directory, resolve, then `is_file`.
-///
-/// Blocking: only call it from [`resolve_local_assets`] or another blocking
-/// context.
 fn resolve_local_asset_blocking(markdown_dir: &Path, image_url: &str) -> Option<PathBuf> {
-    // `urlsplit(image_url).path` for the local (scheme-less or ignored-scheme)
-    // cases this importer encounters: strip any query/fragment. For
-    // scheme-bearing non-remote URLs the whole string is used as the path —
-    // it then fails `is_file` exactly like Python's resolved candidate does.
     let without_fragment = image_url.split(['?', '#']).next().unwrap_or_default();
     let decoded = percent_encoding::percent_decode_str(without_fragment)
         .decode_utf8_lossy()
@@ -1099,7 +879,6 @@ fn resolve_local_asset_blocking(markdown_dir: &Path, image_url: &str) -> Option<
     } else {
         markdown_dir.join(candidate)
     };
-    // Python's non-strict resolve + is_file() == canonicalize succeeding.
     let resolved = fs::canonicalize(candidate).ok()?;
     let resolved = strip_verbatim_prefix(resolved);
     if resolved.is_file() {
@@ -1109,9 +888,6 @@ fn resolve_local_asset_blocking(markdown_dir: &Path, image_url: &str) -> Option<
     }
 }
 
-/// Mirrors `_scan_dir`: one listing sorted by lowercase name, returning
-/// (index_file, markdown_files, child_dirs). Unreadable directory →
-/// (None, [], []).
 fn scan_dir(directory_path: &Path) -> (Option<PathBuf>, Vec<PathBuf>, Vec<PathBuf>) {
     let mut index_file: Option<PathBuf> = None;
     let mut markdown_files: Vec<PathBuf> = Vec::new();
@@ -1153,30 +929,12 @@ fn scan_dir(directory_path: &Path) -> (Option<PathBuf>, Vec<PathBuf>, Vec<PathBu
     (index_file, markdown_files, child_dirs)
 }
 
-/// Single-DFS replacement for Python's per-call `_subtree_has_markdown`:
-/// collects every directory (reachable from `root` without crossing an
-/// ignored or dot-prefixed child) whose subtree contains at least one
-/// Markdown file. The import walk used to invoke the per-call variant once
-/// per ancestor level, re-walking the whole subtree each time —
-/// O(n × depth) directory visits — so the set is computed once up front and
-/// each level consults it in O(1).
-///
-/// Semantics match `_subtree_has_markdown` exactly for every directory this
-/// flow queries: the ignored/dot filter applies to *children* of a scanned
-/// directory (the start directory itself is always scanned), and children
-/// reached through `scan_dir` are pre-filtered, so an ignored directory is
-/// never looked up in a set built without it.
 fn markdown_subtree_dirs(root: &Path) -> HashSet<PathBuf> {
     let mut dirs = HashSet::new();
     collect_markdown_dirs(root, &mut dirs);
     dirs
 }
 
-/// Total Markdown files under `root`, honouring the exact ignore rules the
-/// import walk applies ([`scan_dir`]'s suffix and directory filters) —
-/// the denominator of the import progress bar. Every counted file ticks
-/// exactly once during the import: as an index file folded into its folder
-/// page, or as a sibling page.
 fn count_markdown_files(root: &Path) -> usize {
     let mut total = 0;
     let mut stack = vec![root.to_path_buf()];
@@ -1188,14 +946,10 @@ fn count_markdown_files(root: &Path) -> usize {
     total
 }
 
-/// Post-order DFS marking every Markdown-bearing ancestor. Returns whether
-/// `directory_path`'s subtree holds Markdown so parents inherit the mark.
 fn collect_markdown_dirs(directory_path: &Path, dirs: &mut HashSet<PathBuf>) -> bool {
     let (_, markdown_files, child_dirs) = scan_dir(directory_path);
     let mut has_markdown = !markdown_files.is_empty();
     for child in &child_dirs {
-        // Visit every child even when this directory already has direct
-        // Markdown: each child needs its own set entry for the level below.
         if collect_markdown_dirs(child, dirs) {
             has_markdown = true;
         }
@@ -1206,30 +960,12 @@ fn collect_markdown_dirs(directory_path: &Path, dirs: &mut HashSet<PathBuf>) -> 
     has_markdown
 }
 
-// ---------------------------------------------------------------------------
-// Sibling-order correction plan
-// ---------------------------------------------------------------------------
-
-/// One planned reordering step: place `view_id` immediately after
-/// `prev_view_id` (`None` = make it the first child), mirroring the
-/// `/page-view/{id}/move` endpoint's semantics.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SiblingMove {
     view_id: String,
     prev_view_id: Option<String>,
 }
 
-/// Compute the reordering steps that turn `actual` into `desired`, both
-/// restricted to the same set of view_ids (ids of `desired` missing from
-/// `actual` — e.g. a page whose creation failed — are skipped).
-///
-/// Strategy: walk `desired` left to right over a simulated order; a page
-/// already sitting at its final absolute position is left untouched, every
-/// other page is moved once behind its intended predecessor. In-order
-/// prefixes therefore cost nothing, only misplaced pages are moved, each
-/// exactly once, and since the last page can never be the only one out of
-/// place the worst case is `n - 1` moves for `n` pages (a fully reversed
-/// order).
 fn plan_order_correction(actual: &[String], desired: &[String]) -> Vec<SiblingMove> {
     let exists: HashSet<&str> = actual.iter().map(String::as_str).collect();
     let wanted: Vec<&str> = desired
@@ -1264,36 +1000,15 @@ fn plan_order_correction(actual: &[String], desired: &[String]) -> Vec<SiblingMo
     moves
 }
 
-// ---------------------------------------------------------------------------
-// Image-reference pre-scan
-// ---------------------------------------------------------------------------
-
-/// Collect the exact set of `(url, caption)` references that
-/// `parse_markdown_to_blocks` will pass to its image resolver.
-///
-/// The scan simply runs the parser once with a recording resolver: it notes
-/// every `(url, caption)` pair and returns the url unchanged. The collected
-/// set is therefore identical to what the real resolver will be asked about,
-/// by construction — a previous hand-written mirror of the parser's line
-/// gating drifted and silently skipped images inside headings, todos, lists
-/// and quotes, so those were never uploaded (BUGS.md #1). Cost: one extra
-/// pure-CPU parse pass per page.
 fn scan_image_references(content: &str) -> Vec<(String, String)> {
     let mut refs = Vec::new();
     let mut resolver = |url: &str, caption: &str| -> String {
         refs.push((url.to_string(), caption.to_string()));
         url.to_string()
     };
-    // The blocks built here are discarded; only the recorded references are
-    // kept (the real parse in `parse_markdown_with_uploads` builds them again
-    // with the lookup resolver).
     let _ = parse_markdown_to_blocks(content, Some(&mut resolver));
     refs
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
@@ -1308,8 +1023,6 @@ mod tests {
         dir
     }
 
-    // -- expand_tilde ------------------------------------------------------
-
     #[test]
     fn expand_tilde_leaves_plain_paths_alone() {
         assert_eq!(expand_tilde("docs/a.md"), PathBuf::from("docs/a.md"));
@@ -1323,7 +1036,6 @@ mod tests {
     fn expand_tilde_uses_home_when_available() {
         let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"));
         if home.is_none() {
-            // Spec: with no home known, return the input unchanged.
             assert_eq!(expand_tilde("~/a.md"), PathBuf::from("~/a.md"));
             return;
         }
@@ -1332,8 +1044,6 @@ mod tests {
         assert!(text.ends_with("/a.md"), "unexpected: {text}");
         assert!(!text.starts_with('~'));
     }
-
-    // -- resolve_user_path -------------------------------------------------
 
     #[tokio::test(flavor = "current_thread")]
     async fn resolve_user_path_runs_canonicalize_off_the_async_worker() {
@@ -1365,8 +1075,6 @@ mod tests {
         );
     }
 
-    // -- is_remote_url -----------------------------------------------------
-
     #[test]
     fn remote_url_detection_matches_python_scheme_set() {
         for url in [
@@ -1390,8 +1098,6 @@ mod tests {
         }
     }
 
-    // -- resolve_local_asset ------------------------------------------------
-
     #[test]
     fn resolve_local_asset_finds_relative_file() {
         let dir = unique_temp_dir("resolve");
@@ -1402,7 +1108,6 @@ mod tests {
         let found = resolve_local_asset_blocking(&dir, "assets/a%20b.png").expect("must resolve");
         assert!(found.is_file());
 
-        // Query/fragment are stripped like urlsplit does.
         let found =
             resolve_local_asset_blocking(&dir, "assets/a%20b.png?v=2#frag").expect("must resolve");
         assert!(found.is_file());
@@ -1432,8 +1137,6 @@ mod tests {
         fs::remove_dir_all(&dir).ok();
     }
 
-    // -- scan_dir / markdown_subtree_dirs ------------------------------------
-
     struct Tree {
         root: PathBuf,
     }
@@ -1457,7 +1160,6 @@ mod tests {
             let ignored = root.join("node_modules");
             fs::create_dir_all(&ignored).unwrap();
             fs::write(ignored.join("z.md"), "z").unwrap();
-            // A container whose only Markdown is inside an ignored child.
             let container = root.join("container");
             fs::create_dir_all(container.join("node_modules")).unwrap();
             fs::write(container.join("node_modules").join("z.md"), "z").unwrap();
@@ -1488,9 +1190,7 @@ mod tests {
         let tree = Tree::build();
         let (index, markdown_files, child_dirs) = scan_dir(&tree.root);
         assert_eq!(index.as_deref().unwrap().file_name().unwrap(), "readme.md");
-        // Sorted by lowercase name: a.MD, b.md, readme.md.
         assert_eq!(names(&markdown_files), vec!["A.MD", "b.md", "readme.md"]);
-        // Dot-prefixed and ignored directories are skipped.
         assert_eq!(names(&child_dirs), vec!["assets", "container", "sub"]);
     }
 
@@ -1501,19 +1201,10 @@ mod tests {
         assert!(dirs.contains(&tree.root));
         assert!(!dirs.contains(&tree.root.join("assets")));
         assert!(dirs.contains(&tree.root.join("sub")));
-        // The ignored/dot-dir filter applies to *children* of a scanned
-        // directory (matching Python): Markdown nested only inside an ignored
-        // child does not count, while the directory passed as the scan root
-        // itself is always scanned — so an ignored root still lands in the
-        // set built from it (the flow only ever queries pre-filtered
-        // children, so a set built from the import root covers every lookup
-        // it performs).
         assert!(!dirs.contains(&tree.root.join("container")));
         assert!(markdown_subtree_dirs(&tree.root.join("node_modules"))
             .contains(&tree.root.join("node_modules")));
     }
-
-    // -- scan_image_references ----------------------------------------------
 
     fn urls(content: &str) -> Vec<String> {
         scan_image_references(content)
@@ -1531,9 +1222,6 @@ mod tests {
 
     #[test]
     fn scan_covers_images_in_every_container_line_type() {
-        // Headings, todos, lists and quotes pass their inline images through
-        // the resolver (via `parse_rich_blocks`), so the scan must collect
-        // them too — these used to be gated out and never uploaded.
         let content = concat!(
             "# Heading ![head](head.png)\n",
             "- bullet ![list](list.png)\n",
@@ -1565,13 +1253,9 @@ mod tests {
 
     #[test]
     fn scan_matches_parser_gating_for_edge_lines() {
-        // `#no-space` is not a heading for the parser, so the inline image
-        // DOES reach the resolver.
         let content = "#no-space ![x](x.png)";
         assert_eq!(urls(content), vec!["x.png"]);
     }
-
-    // -- summary / serialization shape ---------------------------------------
 
     #[test]
     fn summary_serializes_with_python_field_names() {
@@ -1628,8 +1312,6 @@ mod tests {
         assert!(value.get("ty").is_none());
     }
 
-    // -- read_markdown --------------------------------------------------------
-
     #[tokio::test]
     async fn read_markdown_strips_bom_and_decodes_lossy() {
         let dir = unique_temp_dir("read");
@@ -1643,7 +1325,7 @@ mod tests {
         assert_eq!(importer.read_markdown(&bom_path).await, "# hi");
 
         let bad_path = dir.join("bad.md");
-        fs::write(&bad_path, [0x66, 0x6F, 0xC3, 0x28]).unwrap(); // invalid UTF-8
+        fs::write(&bad_path, [0x66, 0x6F, 0xC3, 0x28]).unwrap();
         let text = importer.read_markdown(&bad_path).await;
         assert!(text.contains('\u{FFFD}'));
         assert_eq!(importer.warnings.len(), 1);
@@ -1652,15 +1334,10 @@ mod tests {
         fs::remove_dir_all(&dir).ok();
     }
 
-    // -- plan_order_correction (sibling-order repair) ------------------------
-
     fn str_ids(ids: &[&str]) -> Vec<String> {
         ids.iter().map(|s| s.to_string()).collect()
     }
 
-    /// Apply a planned move sequence the way the AppFlowy move endpoint
-    /// would: remove the page, then re-insert it immediately behind
-    /// `prev_view_id` (or at the very front when `prev_view_id` is None).
     fn apply_moves(actual: &[String], moves: &[SiblingMove]) -> Vec<String> {
         let mut current = actual.to_vec();
         for action in moves {
@@ -1693,7 +1370,7 @@ mod tests {
             moves,
             vec![SiblingMove {
                 view_id: "a".into(),
-                prev_view_id: None, // front: it precedes everything
+                prev_view_id: None,
             }]
         );
         assert_eq!(apply_moves(&actual, &moves), desired);
@@ -1701,7 +1378,6 @@ mod tests {
 
     #[test]
     fn order_correction_skips_in_order_prefixes() {
-        // Only the tail is scrambled; the settled prefix costs no move.
         let desired = str_ids(&["a", "b", "c", "d", "e"]);
         let actual = str_ids(&["a", "b", "c", "e", "d"]);
         let moves = plan_order_correction(&actual, &desired);
@@ -1720,7 +1396,6 @@ mod tests {
         let desired = str_ids(&["a", "b", "c", "d", "e", "f", "g", "h"]);
         let actual: Vec<String> = desired.iter().rev().cloned().collect();
         let moves = plan_order_correction(&actual, &desired);
-        // The worst case: every page but the last is out of place.
         assert_eq!(moves.len(), desired.len() - 1);
         assert_eq!(moves[0].prev_view_id, None);
         assert_eq!(apply_moves(&actual, &moves), desired);
@@ -1748,8 +1423,6 @@ mod tests {
 
     #[test]
     fn order_correction_skips_pages_missing_from_actual() {
-        // "b" was never created (its creation failed upstream), so the plan
-        // only reorders the pages that actually exist.
         let desired = str_ids(&["a", "b", "c"]);
         let actual = str_ids(&["c", "a"]);
         let moves = plan_order_correction(&actual, &desired);
@@ -1762,18 +1435,11 @@ mod tests {
         );
         assert_eq!(apply_moves(&actual, &moves), str_ids(&["a", "c"]));
 
-        // Fewer than two existing pages can never be out of order.
         let actual = str_ids(&["b"]);
         assert!(plan_order_correction(&actual, &desired).is_empty());
         assert!(plan_order_correction(&[], &desired).is_empty());
     }
 
-    // ------------------------------------------------------------------
-    // Regression tests for the image pre-scan bugs (see BUGS.md #1-2): the
-    // scan must cover exactly the URLs the parser hands its resolver.
-    // ------------------------------------------------------------------
-
-    /// URLs the parser asks the image resolver about, in resolution order.
     fn resolved_urls(content: &str) -> Vec<String> {
         let mut resolved = Vec::new();
         let mut resolve = |url: &str, _caption: &str| {
@@ -1791,15 +1457,6 @@ mod tests {
             .collect()
     }
 
-    /// The upload pre-scan must collect exactly the URLs the parser will
-    /// hand its resolver. It used to gate out heading / todo / bulleted /
-    /// numbered / quote lines while `parse_markdown_to_blocks` resolves
-    /// images on exactly those lines
-    /// (tests/markdown.rs::test_inline_images_inside_list_and_heading proves
-    /// the resolver IS called there, rewriting the URL), so with
-    /// `upload_assets: true`, those images were never uploaded and the
-    /// imported page kept the raw local relative path as a broken image
-    /// URL — silently (the file just never appeared in `uploaded_assets`).
     #[test]
     fn scan_covers_every_url_the_parser_resolves() {
         let content = concat!(
@@ -1827,12 +1484,6 @@ mod tests {
         );
     }
 
-    /// The importer's old local `strip_front_matter_lines` copy drained to
-    /// the next `---` unconditionally, while markdown.rs's
-    /// `strip_front_matter` only strips a band whose lines look like YAML. A
-    /// document leading with a divider + plain text keeps that band in the
-    /// parser (so its images are resolved) and the scan must agree — now
-    /// guaranteed by construction, since the scan runs the very same parser.
     #[test]
     fn scan_matches_parser_front_matter_gating() {
         let content = "---\nplain text ![x](x.png)\n---\n![kept](y.png)\n";

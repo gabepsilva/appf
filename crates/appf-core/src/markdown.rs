@@ -1,26 +1,9 @@
-// From weironz/appflowy_mcp (Apache-2.0), src/markdown.rs at commit 4a76756. Changed here: crate-private items are public.
-
-//! Markdown and plain-text -> AppFlowy block conversion.
-//!
-//! Faithful port of `appflowy_mcp/markdown.py`. The Python block dicts
-//! (`{"type", "data", "children?"}`) are represented by [`Block`]; its
-//! serialization shape matches the Python dicts exactly (an empty `children`
-//! is omitted). Rich text runs are [`crate::delta::DeltaOp`].
-
 use std::sync::OnceLock;
 
 use regex::Regex;
 use serde_json::{json, Map, Value};
 
 use crate::delta::DeltaOp;
-
-// ---------------------------------------------------------------------------
-// Regexes (compiled once; regex crate has no lookaround, so UNESCAPED_PIPE is
-// a hand-written scan in `split_table_row` instead of Rust `Regex`).
-// ---------------------------------------------------------------------------
-
-// The former single-alternation INLINE_PATTERN and link_detail_pattern were
-// replaced by the scanning tokenizer below (nested inline parsing).
 
 fn heading_pattern() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
@@ -51,14 +34,6 @@ fn math_block_pattern() -> &'static Regex {
     })
 }
 
-// ---------------------------------------------------------------------------
-// Block
-// ---------------------------------------------------------------------------
-
-/// An AppFlowy block, mirroring the Python `{"type", "data", "children?"}`
-/// dict. `data` is always a JSON object; `children` is omitted from the
-/// serialized form when empty (simple_table / table rows / cells always carry
-/// non-empty children, so the omission never affects them).
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Block {
     #[serde(rename = "type")]
@@ -87,41 +62,6 @@ impl Block {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Rich text
-// ---------------------------------------------------------------------------
-
-/// Split `text` into delta ops. A small scanning tokenizer recognizes
-/// `` `code` ``, `[text](url)`, `**bold**`, `~~strike~~`, and `*italic*`
-/// (in that priority order) at each position; container contents (bold,
-/// strike, italic, link text) are re-parsed recursively so nested inline
-/// formatting like `**[t](u)**` or `**a *b* c**` becomes ops whose
-/// attributes are the union of the enclosing and inner marks. Behavior
-/// notes (old single-alternation-regex parity unless listed otherwise):
-///
-/// - Marker candidates that fail to close are literal text — `**x`, `*x`,
-///   `` `x ``, `~~x`, `[x](`, `[]()` etc. pass through unchanged.
-/// - Opener must be followed by a non-marker char (mirrors `[^*]+` /
-///   `[^~]+`): `****` and `~~~~` stay literal.
-/// - A `*` pair that fails as `**bold**` falls back to literal `*` + a
-///   re-scan of the second star, matching the old regex's restart.
-/// - Repeated same-kind markers pair nearest-first ("先开先闭"):
-///   `*bold *inner* tail*` is italic("bold ") + "inner" + italic(" tail").
-///   A marker with mismatched kinds (`**a *b**`) now parses the outer
-///   container with the unpaired inner marker kept as literal text — new
-///   nesting capability the old regex refused.
-/// - `_underline_` emphasis is still NOT parsed (snake_case safety), same
-///   as the old pattern.
-/// - Backslash escapes: `\X` for X in {`\`, `` ` ``, `*`, `[`, `]`} yields
-///   literal X (this is the set the exporter escapes); any other `\X` keeps
-///   its backslash. Escapes are honored everywhere except code spans
-///   (verbatim) and link URLs (copied raw up to the first `)`).
-///
-/// Inline `![alt](url)` images have no delta representation, so they degrade
-/// to their literal syntax as a plain op — nothing is lost, and the exporter
-/// re-escapes the brackets so the text round-trips. Callers that can split
-/// into multiple blocks use [`parse_rich_blocks`] instead, which emits real
-/// image blocks.
 pub fn parse_rich_text(text: &str) -> Vec<DeltaOp> {
     if text.is_empty() {
         return vec![DeltaOp::plain("")];
@@ -142,13 +82,6 @@ pub fn parse_rich_text(text: &str) -> Vec<DeltaOp> {
     ops
 }
 
-/// Parse inline markdown into a run of blocks: the rich-text delta, split
-/// around any inline `![alt](url)` images into standalone image blocks (the
-/// delta format has no image op). Image URLs pass through `resolver` like
-/// full-line images do. Callers that render a single-line container (list
-/// items, headings, quotes) use this so images inside them are not silently
-/// flattened into `!` + link; the first block is the container's own text
-/// run and any further blocks are the trailing images/paragraphs.
 fn parse_rich_blocks(text: &str, resolver: Option<&mut ImageUrlResolver<'_>>) -> Vec<Block> {
     if text.is_empty() {
         return vec![paragraph_block("")];
@@ -165,10 +98,6 @@ fn parse_rich_blocks(text: &str, resolver: Option<&mut ImageUrlResolver<'_>>) ->
             .collect();
         return vec![Block::new("paragraph", delta_data(ops))];
     }
-    // Events hold delta ops and images interleaved in text order; a plain run
-    // accumulates ops until an image breaks it. When the text opens with an
-    // image, an empty paragraph still leads the run: container callers (list
-    // items, headings, quotes) take their delta from the first block.
     let mut blocks = Vec::new();
     let mut run: Vec<DeltaOp> = Vec::new();
     if matches!(events.first(), Some(RichEvent::Image { .. })) {
@@ -201,21 +130,11 @@ fn parse_rich_blocks(text: &str, resolver: Option<&mut ImageUrlResolver<'_>>) ->
     blocks
 }
 
-/// One inline parse event: a delta op, or an image that must break out of the
-/// delta (emitted in exactly the order they occur in the text).
 enum RichEvent {
     Op(DeltaOp),
     Image { alt: String, url: String },
 }
 
-/// Recursive body of [`parse_rich_text`]: every op emitted here carries the
-/// container attributes in `extra` merged with the marks found at this
-/// level. The merge order mirrors `render::delta_to_markdown`'s wrapping
-/// (code -> bold -> italic -> strike -> href from the inside out), which is
-/// what makes export-then-import stable.
-///
-/// Inline images are emitted as `Image` events at the position they occur;
-/// the delta cannot carry them, so the caller decides how to split.
 fn parse_inline_events(text: &str, extra: &Map<String, Value>) -> Vec<RichEvent> {
     let mut events: Vec<RichEvent> = Vec::new();
     let mut plain = String::new();
@@ -245,7 +164,6 @@ fn parse_inline_events(text: &str, extra: &Map<String, Value>) -> Vec<RichEvent>
     while i < bytes.len() {
         let b = bytes[i];
         if b == b'\\' && i + 1 < bytes.len() && is_escapable(bytes[i + 1]) {
-            // Recognized escape: literal X, drop the backslash.
             plain.push(bytes[i + 1] as char);
             i += 2;
             continue;
@@ -263,9 +181,6 @@ fn parse_inline_events(text: &str, extra: &Map<String, Value>) -> Vec<RichEvent>
                 }
             },
             b'!' if bytes.get(i + 1) == Some(&b'[') => {
-                // Inline image: emitted as an Image event at this position;
-                // the caller splits the delta around it (or keeps the
-                // literal syntax, see `parse_rich_text`).
                 match try_image(text, i) {
                     Some((alt, url, end)) => {
                         flush(&mut events, &mut plain);
@@ -307,8 +222,6 @@ fn parse_inline_events(text: &str, extra: &Map<String, Value>) -> Vec<RichEvent>
                         events.extend(nested);
                         i = end;
                     }
-                    // On a failed `**` only the first star goes literal; the
-                    // second is re-examined (it may still open italic).
                     None => {
                         plain.push('*');
                         i += 1;
@@ -329,7 +242,6 @@ fn parse_inline_events(text: &str, extra: &Map<String, Value>) -> Vec<RichEvent>
                     i += 1;
                 }
             },
-            // Non-ASCII bytes are UTF-8 sequences; step by whole chars.
             _ => {
                 let ch = text[i..].chars().next().expect("non-empty tail");
                 plain.push(ch);
@@ -341,11 +253,6 @@ fn parse_inline_events(text: &str, extra: &Map<String, Value>) -> Vec<RichEvent>
     events
 }
 
-/// Characters import un-escapes after a backslash. Kept in sync with the
-/// exporter: `crate::render::escape_inline` escapes `` \ ` * [ ] ~ `` on
-/// every plain run, and the paragraph renderer additionally escapes
-/// line-initial `#`, `-`, `>`, `.` and `$` (block markers) — both sides must
-/// agree or exported escapes surface as literal backslashes.
 fn is_escapable(b: u8) -> bool {
     matches!(
         b,
@@ -353,8 +260,6 @@ fn is_escapable(b: u8) -> bool {
     )
 }
 
-/// Next index of `marker` at or after `from`, treating `\X` (X escapable)
-/// as literal text rather than a marker.
 fn find_unescaped(text: &str, from: usize, marker: u8, pair: bool) -> Option<usize> {
     let bytes = text.as_bytes();
     let mut i = from;
@@ -371,22 +276,11 @@ fn find_unescaped(text: &str, from: usize, marker: u8, pair: bool) -> Option<usi
     None
 }
 
-/// `` `...` ``: the first following backtick closes the span and the content
-/// must be non-empty (the old `[^`]+` rule). Verbatim: no escapes, no marks
-/// inside. Returns (content, end-exclusive).
 fn try_code(text: &str, start: usize) -> Option<(&str, usize)> {
     let offset = text[start + 1..].find('`').filter(|off| *off > 0)?;
     Some((&text[start + 1..start + 1 + offset], start + 2 + offset))
 }
 
-/// `[text](url)`: the text runs to the first un-escaped `]` followed by `(`,
-/// and must be non-empty (`\]` may appear inside); the URL is the non-empty
-/// run up to the first raw `)` — a literal `)` inside a URL is not
-/// representable, same as the old `[^)]+` pattern. When no un-escaped `]`
-/// exists at all, the first `\]` followed by `(` closes instead: the
-/// exporter escapes `]` inside link text, so `[a\](u)` is how a link whose
-/// label ends in `]` is spelled; the recursive parse of the text un-escapes
-/// the `\]` back to a literal `]`. Returns (text, url, end-exclusive).
 fn try_link(text: &str, start: usize) -> Option<(&str, &str, usize)> {
     let bytes = text.as_bytes();
     let mut close = None;
@@ -404,10 +298,8 @@ fn try_link(text: &str, start: usize) -> Option<(&str, &str, usize)> {
     }
     let close = match close {
         Some(close) if bytes.get(close + 1) == Some(&b'(') => close,
-        // A `]` not followed by `(` can't close a link — literal text.
         Some(_) => return None,
         None => {
-            // Fallback closer: an escaped `\]` directly before `(`.
             let mut i = start + 1;
             let mut escaped = None;
             while i + 1 < bytes.len() {
@@ -435,8 +327,6 @@ fn try_link(text: &str, start: usize) -> Option<(&str, &str, usize)> {
     ))
 }
 
-/// `![alt](url)`: like [`try_link`] with a leading `!`; the alt may be empty,
-/// the URL may not. Returns (alt, url, end-exclusive).
 fn try_image(text: &str, start: usize) -> Option<(&str, &str, usize)> {
     let bytes = text.as_bytes();
     debug_assert!(bytes[start] == b'!' && bytes.get(start + 1) == Some(&b'['));
@@ -456,9 +346,6 @@ fn try_image(text: &str, start: usize) -> Option<(&str, &str, usize)> {
     ))
 }
 
-/// `(...)...(...)` style container (`**bold**`, `*italic*`, `~~strike~~`):
-/// the opener must be followed by a non-marker char and a matching closer
-/// must exist. Returns (content, end-exclusive).
 fn try_container(text: &str, start: usize, marker: u8, width: usize) -> Option<(&str, usize)> {
     let content_start = start + width;
     match text.as_bytes().get(content_start) {
@@ -470,16 +357,10 @@ fn try_container(text: &str, start: usize, marker: u8, width: usize) -> Option<(
     Some((&text[content_start..end], end + width))
 }
 
-// ---------------------------------------------------------------------------
-// Block builders (mirror _heading_block/_paragraph_block/... in Python)
-// ---------------------------------------------------------------------------
-
 fn delta_data(ops: Vec<DeltaOp>) -> Value {
     json!({ "delta": ops })
 }
 
-/// The delta array inside a block built by `parse_rich_blocks` (its first
-/// block is always a paragraph whose data is `{"delta": [...]}`).
 fn delta_ops_of(block: &Block) -> Vec<DeltaOp> {
     block
         .data
@@ -551,14 +432,6 @@ pub fn table_cell_block(text: &str) -> Block {
     )
 }
 
-// ---------------------------------------------------------------------------
-// Table helpers
-// ---------------------------------------------------------------------------
-
-/// Split a table row on unescaped pipes. Python uses the regex `(?<!\\)\|`;
-/// the regex crate has no lookbehind, so this is a manual per-character scan
-/// with identical semantics: a `|` splits only when the immediately preceding
-/// character is not `\` (no parity counting, matching lookbehind exactly).
 fn split_on_unescaped_pipes(row: &str) -> Vec<String> {
     let mut parts = Vec::new();
     let mut current = String::new();
@@ -603,18 +476,6 @@ fn is_table_separator(line: &str) -> bool {
         .all(|cell| table_separator_cell_pattern().is_match(cell))
 }
 
-// ---------------------------------------------------------------------------
-// Front matter / list helpers
-// ---------------------------------------------------------------------------
-
-/// Strip YAML front matter: if the first line is `---`, drop everything up to
-/// and including the next `---` line; keep the input unchanged if no closing
-/// marker exists. Every line between the markers must look like YAML (`key:
-/// value`, `key:` or a `#` comment) — a lone `---` followed by plain content
-/// is a leading divider + text, and stripping it would silently eat that
-/// content (the exporter emits leading dividers as `***` precisely so a
-/// genuine front matter stays unambiguous, but third-party Markdown may
-/// still lead with a divider).
 fn strip_front_matter(lines: &mut Vec<&str>) {
     if lines.first().map(|l| l.trim()) != Some("---") {
         return;
@@ -626,21 +487,15 @@ fn strip_front_matter(lines: &mut Vec<&str>) {
             if is_front_matter {
                 lines.drain(..=idx);
             }
-            // Not front matter: leave the lines untouched; the leading `---`
-            // parses as a divider further down.
             return;
         }
     }
 }
 
-/// A line plausible inside YAML front matter: `key: value`, `key:`, a `#`
-/// comment, or blank (blank lines never appear — the caller filters them —
-/// but tolerate one defensively).
 fn looks_like_yaml(line: &str) -> bool {
     if line.is_empty() || line.starts_with('#') {
         return true;
     }
-    // A key is a non-empty run without `:`, followed by `:` + space or EOL.
     match line.find(':') {
         Some(colon) => {
             let key = &line[..colon];
@@ -652,8 +507,6 @@ fn looks_like_yaml(line: &str) -> bool {
     }
 }
 
-/// Indent level of a list item: tab counts as width 2, space as width 1, and
-/// each 2 units of width make one level.
 fn list_indent_level(line: &str) -> usize {
     let mut width = 0usize;
     for ch in line.chars() {
@@ -666,7 +519,6 @@ fn list_indent_level(line: &str) -> usize {
     width / 2
 }
 
-/// Navigate to the block at `path` (indices of children, top-down).
 fn block_at_path_mut<'a>(blocks: &'a mut [Block], path: &[usize]) -> &'a mut Block {
     let mut current = &mut blocks[path[0]];
     for &idx in &path[1..] {
@@ -675,17 +527,8 @@ fn block_at_path_mut<'a>(blocks: &'a mut [Block], path: &[usize]) -> &'a mut Blo
     current
 }
 
-// ---------------------------------------------------------------------------
-// Markdown -> blocks
-// ---------------------------------------------------------------------------
-
-/// An `image_url_resolver(url, caption) -> url` callback, modeled on the
-/// Python Callable parameter.
 pub type ImageUrlResolver<'a> = dyn FnMut(&str, &str) -> String + 'a;
 
-/// Parse markdown into AppFlowy blocks. Mirrors `parse_markdown_to_blocks`;
-/// list item nesting uses a stack of `(indent_level, path)` so that more-
-/// indented items nest under the nearest less-indented open item.
 pub fn parse_markdown_to_blocks(
     content: &str,
     image_url_resolver: Option<&mut ImageUrlResolver<'_>>,
@@ -698,9 +541,6 @@ pub fn parse_markdown_to_blocks(
     let mut code_level = 0usize;
     let mut in_code_block = false;
 
-    // Stack of (indent_level, path) for the currently open list items; a path
-    // locates the live block inside `blocks` so nested children are attached
-    // to the real parent (Python mutates the same dict in place).
     let mut list_stack: Vec<(usize, Vec<usize>)> = Vec::new();
 
     fn push_list_item(
@@ -745,8 +585,6 @@ pub fn parse_markdown_to_blocks(
         }
     }
 
-    // `&str` borrows, not owned Strings: the loop below re-clones lines only
-    // where they actually outlive the iteration (code blocks, tables).
     let mut lines: Vec<&str> = content.lines().collect();
     strip_front_matter(&mut lines);
     let total = lines.len();
@@ -787,9 +625,6 @@ pub fn parse_markdown_to_blocks(
             continue;
         }
 
-        // Blank lines are paragraph separators, not content; skip them
-        // without clearing the list stack so a blank between items doesn't
-        // break nesting (same rule as the Python original).
         if stripped.is_empty() {
             i += 1;
             continue;
@@ -881,8 +716,6 @@ pub fn parse_markdown_to_blocks(
         if let Some(heading) = heading_pattern().captures(stripped) {
             let heading_level = heading.get(1).map(|m| m.as_str().len()).unwrap_or(0);
             let text = heading.get(2).map(|m| m.as_str()).unwrap_or("");
-            // Inline images inside the heading text break out as trailing
-            // blocks (the heading delta cannot carry them).
             let mut run = parse_rich_blocks(text, resolver.as_deref_mut());
             let head = run.first().cloned().unwrap_or_else(|| paragraph_block(""));
             let block = Block::with_children(
@@ -985,15 +818,6 @@ pub fn parse_markdown_to_blocks(
     blocks
 }
 
-// ---------------------------------------------------------------------------
-// Plain text / dispatcher
-// ---------------------------------------------------------------------------
-
-/// One paragraph block per line; blank lines become empty paragraphs.
-/// Mirrors `parse_plain_text_to_blocks` (empty content yields one empty
-/// paragraph, like Python's `content.splitlines() or [""]`). The delta is a
-/// literal `{"insert": line}` — no inline rich-text parsing, unlike markdown
-/// paragraphs.
 pub fn parse_plain_text_to_blocks(content: &str) -> Vec<Block> {
     let lines: Vec<&str> = {
         let v: Vec<&str> = content.lines().collect();
@@ -1009,9 +833,6 @@ pub fn parse_plain_text_to_blocks(content: &str) -> Vec<Block> {
         .collect()
 }
 
-/// Dispatch on `content_format` (`markdown`/`md` or
-/// `plain_text`/`plaintext`/`text`/`plain`, case-insensitive), rejecting
-/// anything else with the same message as Python's ValueError.
 pub fn parse_content_to_blocks(content: &str, content_format: &str) -> Result<Vec<Block>, String> {
     let normalized = content_format.trim().to_lowercase();
     match normalized.as_str() {

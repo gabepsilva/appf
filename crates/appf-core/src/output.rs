@@ -1,8 +1,5 @@
-//! Output helpers shared by every command.
-
 use serde_json::Value;
 
-/// Pretty JSON on stdout.
 pub fn print_json(value: &Value) {
     println!(
         "{}",
@@ -10,12 +7,10 @@ pub fn print_json(value: &Value) {
     );
 }
 
-/// A string field of a JSON object, or `default`.
 pub fn str_field<'a>(value: &'a Value, key: &str, default: &'a str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or(default)
 }
 
-/// Print rows as left-aligned columns separated by two spaces.
 pub fn print_table(headers: &[&str], rows: &[Vec<String>]) {
     let mut widths: Vec<usize> = headers.iter().map(|h| h.chars().count()).collect();
     for row in rows {
@@ -44,7 +39,6 @@ pub fn print_table(headers: &[&str], rows: &[Vec<String>]) {
     }
 }
 
-/// The layout number of a folder view as a word.
 pub fn layout_name(view: &Value) -> &'static str {
     if view.get("is_space").and_then(Value::as_bool) == Some(true)
         || view

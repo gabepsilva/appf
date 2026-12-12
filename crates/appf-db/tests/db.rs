@@ -1,5 +1,3 @@
-//! Offline tests: the `db` commands against a mock server.
-
 use appf_core::{AppFlowyClient, Ctx};
 use appf_db::{cell_value, display_cell, normalize_fields, parse_cell_arg, run, Cmd};
 use clap::Parser;
@@ -25,7 +23,6 @@ async fn ctx(server: &MockServer) -> Ctx {
 async fn exec(ctx: &Ctx, line: &str) -> appf_core::Result<()> {
     let mut args = vec!["appf"];
     args.extend(line.split_whitespace());
-    // Arguments with spaces use '_' in these tests and are fixed here.
     let args: Vec<String> = args.iter().map(|a| a.replace('_', " ")).collect();
     let cli = Cli::try_parse_from(args).expect("parse");
     run(ctx, cli.cmd).await
@@ -99,7 +96,6 @@ async fn list_and_fields_read_the_database_endpoints() {
     mock_fields(&server).await;
     let c = ctx(&server).await;
     exec(&c, "db list").await.unwrap();
-    // a view id resolves to its database
     exec(&c, &format!("db fields {VIEW}")).await.unwrap();
 }
 
@@ -175,7 +171,6 @@ async fn row_add_posts_cells_by_field_name() {
         })
         .await;
     let c = ctx(&server).await;
-    // field ids work as keys too
     exec(&c, &format!("db row add {DB} --cell Name=x --cell f2=true --cell Tags=red --doc #_hi"))
         .await
         .unwrap();
