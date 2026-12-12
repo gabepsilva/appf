@@ -8,6 +8,8 @@ works too. Add `--json` before the command name for JSON output.
 
 Print a document. Markdown by default; `--format json` prints the server's
 JSON form of the document (blocks, children map, text map).
+Every block is shown: one with no Markdown form is an HTML comment that names it, for example
+`<!-- outline: table of contents of this page -->`. A line break inside a block is written as `<br>`.
 In Markdown, a page mention, sub-page or database block shows the name from the folder tree, which is fetched only when the document names other views; an id the tree does not list, or a failed folder request, leaves the stored or generic label.
 
     appf doc get <PATH> [--format markdown|json]
