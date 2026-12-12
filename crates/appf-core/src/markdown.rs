@@ -602,6 +602,13 @@ fn rich_block(
     Block::with_children(ty, data, after_head)
 }
 
+fn code_block(language: &str, mut text: String) -> Block {
+    text.shrink_to_fit();
+    let mut data = delta_data(vec![DeltaOp::plain(text)]);
+    data["language"] = json!(if language.is_empty() { "text" } else { language });
+    Block::new("code", data)
+}
+
 pub fn heading_block(level: usize, text: &str) -> Block {
     Block::new(
         "heading",
@@ -786,7 +793,7 @@ pub fn parse_markdown_to_blocks(
 ) -> Vec<Block> {
     let mut resolver = image_url_resolver;
     let mut blocks: Vec<Block> = Vec::new();
-    let mut code_lines: Vec<String> = Vec::new();
+    let mut code_text: Option<String> = None;
     let mut code_language = String::new();
     let mut code_indent = String::new();
     let mut code_level = 0usize;
@@ -850,15 +857,8 @@ pub fn parse_markdown_to_blocks(
         if ticks >= 3 && (!in_code_block || ticks >= code_fence) {
             let fence_info = &stripped[ticks..];
             if in_code_block {
-                let block = Block::new(
-                    "code",
-                    json!({
-                        "language": if code_language.is_empty() { "text" } else { &code_language },
-                        "delta": [{ "insert": code_lines.join("\n") }],
-                    }),
-                );
+                let block = code_block(&code_language, code_text.take().unwrap_or_default());
                 push_non_list_block(&mut blocks, &mut list_stack, code_level, block);
-                code_lines.clear();
                 code_language.clear();
                 code_indent.clear();
                 in_code_block = false;
@@ -875,7 +875,14 @@ pub fn parse_markdown_to_blocks(
         }
 
         if in_code_block {
-            code_lines.push(line.strip_prefix(&code_indent).unwrap_or(line).to_string());
+            let code_line = line.strip_prefix(&code_indent).unwrap_or(line);
+            match &mut code_text {
+                Some(text) => {
+                    text.push('\n');
+                    text.push_str(code_line);
+                }
+                None => code_text = Some(code_line.to_string()),
+            }
             i += 1;
             continue;
         }
@@ -919,23 +926,17 @@ pub fn parse_markdown_to_blocks(
         if stripped == "$$" {
             let level = list_indent_level(line);
             let indent = &line[..line.len() - line.trim_start_matches([' ', '\t']).len()];
-            let mut formula_lines: Vec<String> = Vec::new();
+            let mut formula = String::new();
             let mut j = i + 1;
             while j < total && lines[j].trim() != "$$" {
-                formula_lines.push(
-                    lines[j]
-                        .strip_prefix(indent)
-                        .unwrap_or(lines[j])
-                        .to_string(),
-                );
+                if j > i + 1 {
+                    formula.push('\n');
+                }
+                formula.push_str(lines[j].strip_prefix(indent).unwrap_or(lines[j]));
                 j += 1;
             }
-            push_non_list_block(
-                &mut blocks,
-                &mut list_stack,
-                level,
-                math_block(formula_lines.join("\n")),
-            );
+            formula.shrink_to_fit();
+            push_non_list_block(&mut blocks, &mut list_stack, level, math_block(formula));
             i = if j < total { j + 1 } else { j };
             continue;
         }
@@ -1076,14 +1077,8 @@ pub fn parse_markdown_to_blocks(
         i += 1;
     }
 
-    if in_code_block && !code_lines.is_empty() {
-        let block = Block::new(
-            "code",
-            json!({
-                "language": if code_language.is_empty() { "text" } else { &code_language },
-                "delta": [{ "insert": code_lines.join("\n") }],
-            }),
-        );
+    if let Some(text) = code_text {
+        let block = code_block(&code_language, text);
         push_non_list_block(&mut blocks, &mut list_stack, code_level, block);
     }
 
