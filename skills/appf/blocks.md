@@ -43,10 +43,14 @@ blocks.
 | `sub-page` | A new page under this one. |
 | `page-link` with `--page` | A link to a page that exists. |
 
-Name a new database or view with `--name "Bugs"`: TEXT after the kind is ignored there.
+Name a new database or view with TEXT or with `--name "Bugs"`, not both.
 
-`--json` gives the new page as `created_view_id` and the database as `database_id`. The first three
-rows of the table do not work on a row body (`row:<ROW_ID>`).
+`--json` gives the new page as `created_view_id` and the database as `database_id`. For a new
+database, `created_view_id` is the view inside it, always called `Grid`, `Board` or `Calendar`. Use
+it for `db` commands. To rename or trash the database, take the id of the page with your name from
+`appf ls <PATH>`.
+
+The first three rows of the table do not work on a row body (`row:<ROW_ID>`).
 
 When the error says that a page was created but its block was not added, trash that page as the
 message says, then run the command again.
