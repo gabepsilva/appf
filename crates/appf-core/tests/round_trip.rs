@@ -356,3 +356,130 @@ fn many_unclosed_underline_tags_and_star_runs_parse_in_linear_time() {
     assert!(started.elapsed() < Duration::from_secs(2));
     assert!(!ops.is_empty());
 }
+
+fn parsed(markdown: &str) -> Value {
+    serde_json::to_value(parse_markdown_to_blocks(markdown, None)).unwrap()
+}
+
+#[test]
+fn text_between_marks_keeps_backslashes_lone_marker_characters_and_wide_characters() {
+    let plain = "a\\b ! c ~ d < e é 😀 \\";
+    assert_eq!(parse_rich_text(plain), vec![DeltaOp::plain(plain)]);
+    assert_eq!(
+        parse_rich_text("é\\*ü **😀 !** ~x"),
+        vec![
+            DeltaOp::plain("é*ü "),
+            op("😀 !", &["bold"]),
+            DeltaOp::plain(" ~x"),
+        ]
+    );
+}
+
+#[test]
+fn a_heading_or_list_item_with_an_image_keeps_the_text_before_it_and_holds_the_rest_as_children() {
+    let rest = json!([
+        {"type": "image", "data": {"caption": "p", "url": "https://example.com/p.png"}},
+        {"type": "paragraph", "data": {"delta": [{"insert": " b"}]}}
+    ]);
+    for (line, ty, data) in [
+        ("## *a* ![p](https://example.com/p.png) b", "heading", json!({"level": 2})),
+        ("- [x] *a* ![p](https://example.com/p.png) b", "todo_list", json!({"checked": true})),
+        ("- *a* ![p](https://example.com/p.png) b", "bulleted_list", json!({})),
+        ("1. *a* ![p](https://example.com/p.png) b", "numbered_list", json!({})),
+        ("> *a* ![p](https://example.com/p.png) b", "quote", json!({})),
+    ] {
+        let mut data = data;
+        data["delta"] = json!([
+            {"attributes": {"italic": true}, "insert": "a"},
+            {"insert": " "}
+        ]);
+        assert_eq!(
+            parsed(line),
+            json!([{"type": ty, "data": data, "children": rest}]),
+            "{line}"
+        );
+    }
+    assert_eq!(
+        parsed("# ![p](https://example.com/p.png)"),
+        json!([{
+            "type": "heading",
+            "data": {"level": 1, "delta": [{"insert": ""}]},
+            "children": [
+                {"type": "image", "data": {"caption": "p", "url": "https://example.com/p.png"}}
+            ]
+        }])
+    );
+}
+
+#[test]
+fn a_formula_on_one_line_runs_from_the_first_pair_of_dollars_to_the_last() {
+    let formula = |text: &str| json!([{"type": "math_equation", "data": {"formula": text}}]);
+    assert_eq!(parsed("  $$a$$b$$  "), formula("a$$b"));
+    assert_eq!(parsed("$$$$$"), formula("$"));
+    assert_eq!(parsed("$$ x\r $$"), formula(" x\r "));
+    for text in ["$$$$", "$$$", "$$a$", "a$$b$$"] {
+        assert_eq!(
+            parsed(text),
+            json!([{"type": "paragraph", "data": {"delta": [{"insert": text}]}}]),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_numbered_item_may_start_with_a_digit_of_another_script() {
+    for line in ["٣. three", "३٣3. three"] {
+        assert_eq!(
+            parsed(line),
+            json!([{"type": "numbered_list", "data": {"delta": [{"insert": "three"}]}}]),
+            "{line}"
+        );
+    }
+    for line in ["Ⅲ. three", "½. three"] {
+        assert_eq!(parsed(line)[0]["type"], "paragraph", "{line}");
+    }
+}
+
+#[test]
+fn a_fence_that_never_closes_is_a_code_block_only_when_a_line_follows_it() {
+    assert_eq!(parsed("```rust"), json!([]));
+    assert_eq!(
+        parsed("  ```rust\n"),
+        json!([]),
+    );
+    assert_eq!(
+        parsed("```\n\n"),
+        json!([{"type": "code", "data": {"language": "text", "delta": [{"insert": ""}]}}])
+    );
+    assert_eq!(
+        parsed("- item\n  ```rust\n  a\n\n   b"),
+        json!([{
+            "type": "bulleted_list",
+            "data": {"delta": [{"insert": "item"}]},
+            "children": [
+                {"type": "code", "data": {"language": "rust", "delta": [{"insert": "a\n\n b"}]}}
+            ]
+        }])
+    );
+    assert_eq!(
+        parsed("```\n```\n```\nx"),
+        json!([
+            {"type": "code", "data": {"language": "text", "delta": [{"insert": ""}]}},
+            {"type": "code", "data": {"language": "text", "delta": [{"insert": "x"}]}}
+        ])
+    );
+}
+
+#[test]
+fn a_formula_block_keeps_its_lines_and_drops_the_indent_of_its_opening_line() {
+    assert_eq!(
+        parsed("  $$\n  a\n\n   b\nc\n  $$\nafter"),
+        json!([
+            {"type": "math_equation", "data": {"formula": "a\n\n b\nc"}},
+            {"type": "paragraph", "data": {"delta": [{"insert": "after"}]}}
+        ])
+    );
+    assert_eq!(parsed("$$"), json!([{"type": "math_equation", "data": {"formula": ""}}]));
+    assert_eq!(parsed("$$\n"), json!([{"type": "math_equation", "data": {"formula": ""}}]));
+    assert_eq!(parsed("$$\n\n"), json!([{"type": "math_equation", "data": {"formula": ""}}]));
+}
