@@ -23,6 +23,15 @@ child list names a block that does not exist.
 
     appf doc blocks "General/Notes/Meeting"
 
+`--all` lists every block, also the ones inside other blocks (a list item under a list item, a
+line under a toggle). Each row shows the block's place among its siblings, its id, indented by
+depth, its type, and the id of the block it is inside. Use it to find the id for `doc set-text`
+and `doc move-block`.
+
+    appf doc blocks <PATH> --all
+
+    appf doc blocks "General/Notes/Meeting" --all
+
 ## doc append
 
 Add Markdown at the end of a document. The text comes from `--file`,
@@ -59,6 +68,9 @@ Put an image block into a document, from a link or an uploaded file.
 
     appf doc image "General/Notes/Meeting" --url https://example.com/chart.png --index 0
 
+The image is centred. An uploaded PNG, JPEG, GIF or WebP file is shown at its own width in pixels;
+an image from a link fills the text width until it is resized in the app.
+
 ## doc rm-block
 
 Remove blocks by id. Each block leaves its parent's child list, and the block,
@@ -68,6 +80,53 @@ nothing is changed.
     appf doc rm-block <PATH> <BLOCK_ID>...
 
     appf doc rm-block "General/Notes/Meeting" 7eecf53097 MjMt60s-4r
+
+## doc set-text
+
+Change the text of one block. TEXT replaces the whole text of the block. It is one line; Markdown
+marks such as `**bold**`, `*italic*`, `` `code` `` and `[a link](https://...)` work. The block keeps
+its id, its kind, its data (the level of a heading, the tick of a to-do) and the blocks inside it.
+Leave TEXT out, or give `-`, to read it from standard input.
+
+    appf doc set-text <PATH> <BLOCK_ID> [TEXT] [--checked true|false]
+
+    appf doc set-text "General/Notes/Meeting" 7eecf53097 "The **new** plan, see [the site](https://example.com)"
+    appf doc set-text "General/Notes/Meeting" MjMt60s-4r "Send the minutes" --checked true
+    appf doc set-text "General/Notes/Meeting" MjMt60s-4r --checked false
+    echo "Text from a script" | appf doc set-text row:a0000008-0000-4000-8000-000000000008 7eecf53097
+
+- `--checked true|false` ticks or clears a to-do block. With `--checked` and no TEXT, only the tick
+  changes, and standard input is not read.
+- A code block takes text of several lines and keeps it as it is, without Markdown.
+- A block that has no text (an image, a divider, a table, the page itself) is refused, and so is
+  text of several lines for a block that is not a code block. Nothing is changed then.
+
+## doc move-block
+
+Move one block to another place in the same document. The blocks inside it move with it. Give
+exactly one place:
+
+| Option | Where the block goes |
+|---|---|
+| `--before <BLOCK_ID>` | Right before that block, inside the same parent as that block. |
+| `--after <BLOCK_ID>` | Right after that block, inside the same parent as that block. |
+| `--into <BLOCK_ID>` | Inside that block, as its last child. |
+| `--top` | First on the page. |
+| `--bottom` | Last on the page. |
+
+    appf doc move-block <PATH> <BLOCK_ID> (--before ID | --after ID | --into ID | --top | --bottom)
+
+    appf doc move-block "General/Notes/Meeting" 7eecf53097 --top
+    appf doc move-block "General/Notes/Meeting" MjMt60s-4r --into 0yYzpCzwQP
+    appf --json doc move-block "General/Notes/Meeting" 7eecf53097 --after MjMt60s-4r
+
+- The moved block and the blocks inside it get new ids, because this is how the AppFlowy web app
+  moves a block. The command prints the new id of the block; with `--json`, `ids` maps each old id
+  to its new id.
+- Refused, with nothing changed: the page itself; a move of a block into itself or into a block
+  inside it; a target that cannot hold blocks (a heading, an image, a code block); a row or a cell
+  of a table and a column, which do not move on their own; the only block of a column.
+- When the block is already at that place, the command says so and sends nothing.
 
 ## Rows: `row:<ROW_ID>`
 
@@ -106,8 +165,8 @@ work. `--index` sets the top-level position (0 is the top); the default is the e
 | `file` | `--url URL` or `--file LOCAL`, `--name NAME` | A file attachment. `--file` uploads into the document's storage. |
 | `bookmark`, `embed` | `--url URL` | A link preview card; an embedded link. |
 | `gallery` | `--url URL` and `--file LOCAL`, each any number of times | A photo gallery. |
-| `columns` | `--cols 2..4` | Columns side by side, each with one empty paragraph. |
-| `table` | `--rows R`, `--cols C` (default 2 by 2) | A table of empty cells. |
+| `columns` | `--count 2..4` (the same as `--cols`), `--text MARKDOWN` once per column | Columns side by side. Each `--text` is the content of one column, from left to right. A column without text holds one empty paragraph. |
+| `table` | a Markdown table as TEXT, `--file F` or `-` for standard input; or `--rows R`, `--cols C` (default 2 by 2) | A table. From Markdown: the first row is the header row, and the cells keep bold text and links. With `--rows` and `--cols`: empty cells. |
 | `sub-page` | TEXT or `--name NAME` | A new page under this one, and the block that shows it. |
 | `page-link` | `--page PATH`, TEXT before it | A paragraph with a link to a page. |
 | `date` | `--date YYYY-MM-DD[THH:MM]` (default today), TEXT before it | A paragraph with a date. |
@@ -119,12 +178,25 @@ An option that does not go with the kind is refused before anything is sent. `--
 or view id of a database, or a database id (`appf db list`). `sub-page` and the database kinds
 create a page first; they do not work on a row body (`row:<ROW_ID>`).
 
+- **Table.** A Markdown table has a header row, a line of dashes, then the rows. A short row is
+  filled with empty cells. The limit is 100 rows and 50 columns. Text that is not exactly one
+  Markdown table is refused, and so is a Markdown table together with `--rows` or `--cols`.
+- **Columns.** The default is 2 columns, or one column per `--text`. A `--text` can hold several
+  Markdown blocks (a heading, a list, ...). More `--text` than columns is refused.
+- **Empty first paragraph.** A new page, and a new row body, holds one empty paragraph. When that
+  is all the page holds, `doc add`, `doc image` and `doc video` put the new block in its place, as
+  the apps' "/" menu does. `--json` then also prints `replaced_empty_paragraph`.
+
     appf doc add "General/Notes/Meeting" heading2 "Decisions"
     appf doc add "General/Notes/Meeting" todo "Send the **minutes**" --index 0
     appf doc add "General/Notes/Meeting" code --language rust --file src/main.rs
     cargo --version | appf doc add "General/Notes/Meeting" code -
     appf doc add "General/Notes/Meeting" file --file report.pdf --name "Report"
     appf doc add "General/Notes/Meeting" table --rows 3 --cols 4
+    appf doc add "General/Notes/Meeting" table --file prices.md
+    printf '| Item | Price |\n| --- | --- |\n| **Tea** | 2 |\n' | appf doc add "General/Notes/Meeting" table -
+    appf doc add "General/Notes/Meeting" columns --text "Left **side**" --text "Right side"
+    appf doc add "General/Notes/Meeting" columns --count 3
     appf doc add "General/Notes/Meeting" page-link "See " --page "General/Notes/Plan"
     appf doc add "General/Notes/Meeting" linked-grid --db "QA/Bugs"
     appf --json doc add "General/Notes/Meeting" sub-page "Action items"

@@ -6,7 +6,7 @@ use appf_core::collab::refuse_nested_value;
 use appf_core::collab_doc::COLLAB_TYPE_DOCUMENT;
 use appf_core::collab_edit::{fetch_collab_doc, push_web_update};
 use appf_core::delta::DeltaOp;
-use appf_core::markdown::parse_rich_text;
+use appf_core::markdown::{parse_content_to_blocks, parse_rich_text, Block};
 use appf_core::ctx::is_uuid;
 use appf_core::output::{print_json, str_field, term_safe_line};
 use appf_core::{Ctx, Error, Method, Result};
@@ -78,9 +78,9 @@ pub enum Kind {
     Gallery,
     #[value(help = "Outline: the table of contents of the page")]
     Outline,
-    #[value(help = "2, 3 or 4 columns side by side (--cols), each with one empty paragraph")]
+    #[value(help = "2, 3 or 4 columns side by side (--count). --text, once per column, gives the Markdown of each")]
     Columns,
-    #[value(alias = "simple-table", help = "Table of --rows by --cols empty cells")]
+    #[value(alias = "simple-table", help = "Table: empty with --rows and --cols, or filled from a Markdown table in TEXT, --file or standard input")]
     Table,
     #[value(alias = "subpage", help = "New page under this page, and the block that shows it. TEXT is its name")]
     SubPage,
@@ -125,8 +125,8 @@ impl Kind {
             Image | Gallery => &["--url", "--file"],
             Video | File => &["--url", "--file", "--name"],
             Bookmark | Embed => &["--url"],
-            Columns => &["--cols"],
-            Table => &["--rows", "--cols"],
+            Columns => &["--cols", "--text"],
+            Table => &["TEXT", "--file", "--rows", "--cols"],
             SubPage | Grid | Board | Calendar => &["TEXT", "--name"],
             PageLink => &["TEXT", "--page"],
             Date => &["TEXT", "--date"],
@@ -154,32 +154,34 @@ pub struct AddArgs {
     pub path: String,
     #[arg(value_enum, help = "The slash-menu item to add")]
     pub kind: Kind,
-    #[arg(help = "The text of the block; Markdown marks such as **bold** work. For `code`, `-` reads standard input")]
+    #[arg(help = "The text of the block; Markdown marks such as **bold** work. For `code` and `table`, `-` reads standard input")]
     pub text: Option<String>,
     #[arg(long, value_name = "N", help = "Top-level position, 0 is the top. Default: the end")]
     pub index: Option<u32>,
     #[arg(long, help = "todo: start with the box ticked")]
     pub checked: bool,
     #[arg(long, value_name = "EMOJI", help = "callout: the emoji in front. Default: the pin the desktop app uses")]
-    pub icon: Option<String>,
+    pub icon: Option<Box<str>>,
     #[arg(long, value_name = "LANG", help = "code: the language, for example rust")]
     pub language: Option<String>,
-    #[arg(long, value_name = "LOCAL", help = "file, image, video, gallery: a local file to upload. code, mermaid: read the text from this file")]
+    #[arg(long, value_name = "LOCAL", help = "file, image, video, gallery: a local file to upload. code, mermaid: read the text from this file. table: read the Markdown table from this file")]
     pub file: Vec<PathBuf>,
     #[arg(long, help = "file, image, video, bookmark, embed, gallery: a link on the web")]
     pub url: Vec<String>,
     #[arg(long, help = "math, inline-math: the formula in LaTeX")]
-    pub formula: Option<String>,
+    pub formula: Option<Box<str>>,
     #[arg(long, help = "file, video: the name shown. sub-page and databases: the name of the new page")]
     pub name: Option<String>,
-    #[arg(long, value_name = "R", help = "table: number of rows. Default 2")]
+    #[arg(long, value_name = "R", help = "table: number of rows of an empty table. Default 2")]
     pub rows: Option<u32>,
-    #[arg(long, value_name = "C", help = "table: number of columns, default 2. columns: 2, 3 or 4, default 2")]
+    #[arg(long, visible_alias = "count", value_name = "C", help = "table: number of columns of an empty table, default 2. columns: how many, 2, 3 or 4; default 2, or one per --text")]
     pub cols: Option<u32>,
+    #[arg(long = "text", value_name = "MARKDOWN", help = "columns: the Markdown of one column. Give it once per column, from left to right")]
+    pub column_text: Vec<String>,
     #[arg(long, value_name = "PATH", help = "page-link: Space/Page path or view id of the page to link to")]
     pub page: Option<String>,
     #[arg(long, help = "date: YYYY-MM-DD, or YYYY-MM-DDTHH:MM to show a time too. Default: today")]
-    pub date: Option<String>,
+    pub date: Option<Box<str>>,
     #[arg(long, value_name = "PATH", help = "linked-grid, linked-board, linked-calendar: path or view id of the database to show")]
     pub db: Option<String>,
 }
@@ -200,6 +202,7 @@ impl AddArgs {
             name: None,
             rows: None,
             cols: None,
+            column_text: Vec::new(),
             page: None,
             date: None,
             db: None,
@@ -218,6 +221,7 @@ impl AddArgs {
             ("--name", self.name.is_some()),
             ("--rows", self.rows.is_some()),
             ("--cols", self.cols.is_some()),
+            ("--text", !self.column_text.is_empty()),
             ("--page", self.page.is_some()),
             ("--date", self.date.is_some()),
             ("--db", self.db.is_some()),
@@ -363,12 +367,73 @@ fn empty_paragraph() -> BlockSpec {
     BlockSpec::with_text("paragraph", json!({}), Vec::new())
 }
 
+pub fn spec_of(block: &Block) -> BlockSpec {
+    let mut data = block.data.clone();
+    let delta = data.as_object_mut().and_then(|map| map.remove("delta"));
+    let text = delta.map(|delta| {
+        serde_json::from_value::<Vec<DeltaOp>>(delta)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|op| !op.insert.is_empty())
+            .collect()
+    });
+    BlockSpec {
+        ty: block.ty.clone(),
+        data,
+        text,
+        children: block.children.iter().map(spec_of).collect(),
+    }
+}
+
+pub fn markdown_specs(markdown: &str) -> Result<Vec<BlockSpec>> {
+    let blocks = parse_content_to_blocks(markdown.trim(), "markdown").map_err(Error::Validation)?;
+    Ok(blocks.iter().map(spec_of).collect())
+}
+
 pub fn columns_spec(n: u32) -> BlockSpec {
     let ratio = 1.0 / f64::from(n.max(1));
     let columns = (0..n)
         .map(|_| BlockSpec::container("simple_column", json!({"ratio": ratio}), vec![empty_paragraph()]))
         .collect();
     BlockSpec::container("simple_columns", json!({}), columns)
+}
+
+pub fn columns_with(n: u32, texts: &[String]) -> Result<BlockSpec> {
+    let mut spec = columns_spec(n);
+    for (column, text) in spec.children.iter_mut().zip(texts) {
+        let inside = markdown_specs(text)?;
+        if !inside.is_empty() {
+            column.children = inside;
+        }
+    }
+    Ok(spec)
+}
+
+pub const TABLE_MAX_ROWS: usize = 100;
+
+pub const TABLE_MAX_COLS: usize = 50;
+
+pub fn table_from_markdown(markdown: &str) -> Result<BlockSpec> {
+    let mut specs = markdown_specs(markdown)?;
+    let table = match (specs.pop(), specs.is_empty()) {
+        (Some(table), true) if table.ty == "simple_table" => table,
+        _ => {
+            return Err(Error::Validation(
+                "That is not one Markdown table. Write a header row, a line of dashes, then the rows:\n| Name | Price |\n| --- | --- |\n| Tea | 2 |".into(),
+            ))
+        }
+    };
+    let cols = table.children.first().map_or(0, |row| row.children.len());
+    if table.children.len() > TABLE_MAX_ROWS || cols > TABLE_MAX_COLS {
+        return Err(Error::Validation(format!(
+            "The table has {} rows and {cols} columns. `table` takes up to {TABLE_MAX_ROWS} rows and {TABLE_MAX_COLS} columns.",
+            table.children.len()
+        )));
+    }
+    Ok(BlockSpec {
+        data: json!({"enable_header_row": true}),
+        ..table
+    })
 }
 
 pub fn table_spec(rows: u32, cols: u32) -> BlockSpec {
@@ -667,6 +732,56 @@ pub fn insert_tree(doc: &Doc, spec: &BlockSpec, index: Option<u32>) -> Result<(S
     Ok((id, at))
 }
 
+pub fn blank_start(doc: &Doc) -> Result<Option<String>> {
+    let p = parts(doc)?;
+    let txn = doc.transact();
+    if p.root.len(&txn) != 1 {
+        return Ok(None);
+    }
+    let Some(Out::Any(Any::String(id))) = p.root.get(&txn, 0) else {
+        return Ok(None);
+    };
+    let Some(Out::YMap(block)) = p.blocks.get(&txn, &id) else {
+        return Ok(None);
+    };
+    if map_str(&block, &txn, "ty").as_deref() != Some("paragraph") {
+        return Ok(None);
+    }
+    let data = map_str(&block, &txn, "data").unwrap_or_default();
+    let holds_delta = match serde_json::from_str::<Value>(&data) {
+        Ok(Value::Object(map)) => map
+            .get("delta")
+            .is_some_and(|delta| delta.as_array().is_none_or(|ops| !ops.is_empty())),
+        Ok(_) | Err(_) => !data.is_empty(),
+    };
+    let child_list = map_str(&block, &txn, "children").and_then(|key| p.children_map.get(&txn, &key));
+    let holds_children = match child_list {
+        Some(Out::YArray(kids)) => kids.len(&txn) > 0,
+        Some(_) => true,
+        None => false,
+    };
+    let text = match (&p.text_map, map_str(&block, &txn, "external_id")) {
+        (Some(texts), Some(key)) => texts.get(&txn, &key),
+        _ => None,
+    };
+    let holds_text = match text {
+        Some(Out::YText(text)) => text.len(&txn) > 0,
+        Some(_) => true,
+        None => false,
+    };
+    Ok((!holds_delta && !holds_children && !holds_text).then(|| id.to_string()))
+}
+
+pub fn drop_blank_start(doc: &Doc, blank: Option<&str>, at: u32) -> Result<u32> {
+    match blank {
+        Some(id) => {
+            edit::remove_blocks(doc, &[id.to_string()])?;
+            Ok(0)
+        }
+        None => Ok(at),
+    }
+}
+
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -745,13 +860,17 @@ impl AddArgs {
     }
 
     fn code_text(&self) -> Result<Option<String>> {
+        self.given_text("code")
+    }
+
+    fn given_text(&self, what: &str) -> Result<Option<String>> {
         match (self.file.as_slice(), self.text.as_deref()) {
             ([], None) => Ok(None),
             ([], Some("-")) => {
                 if std::io::stdin().is_terminal() {
-                    return Err(Error::Validation(
-                        "Nothing on standard input. Pipe the code in, or give TEXT or --file F.".into(),
-                    ));
+                    return Err(Error::Validation(format!(
+                        "Nothing on standard input. Pipe the {what} in, or give TEXT or --file F."
+                    )));
                 }
                 Ok(Some(std::io::read_to_string(std::io::stdin())?))
             }
@@ -759,11 +878,16 @@ impl AddArgs {
             ([file], None) => std::fs::read_to_string(file)
                 .map(Some)
                 .map_err(|e| Error::Other(format!("Cannot read {}: {e}", file.display()))),
-            _ => Err(Error::Validation(
-                "Give the code once: as TEXT, or with one --file F.".into(),
-            )),
+            _ => Err(Error::Validation(format!(
+                "Give the {what} once: as TEXT, or with one --file F."
+            ))),
         }
         .map(|text| text.map(|t| t.strip_suffix('\n').map(str::to_string).unwrap_or(t)))
+    }
+
+    fn column_count(&self) -> u32 {
+        let texts = u32::try_from(self.column_text.len()).unwrap_or(u32::MAX);
+        self.cols.unwrap_or(texts.max(2))
     }
 
     fn page_name(&self) -> Result<Option<&str>> {
@@ -817,13 +941,31 @@ impl AddArgs {
                 }
             }
             Kind::Columns => {
-                if !(2..=4).contains(&self.cols.unwrap_or(2)) {
+                let count = self.column_count();
+                if !(2..=4).contains(&count) {
                     return Err(Error::Validation(
-                        "`columns` takes --cols 2, 3 or 4, as the apps' menu does.".into(),
+                        "`columns` takes --count 2, 3 or 4 (the same as --cols 2, 3 or 4), as the apps' menu does.".into(),
                     ));
+                }
+                if self.column_text.len() > count as usize {
+                    return Err(Error::Validation(format!(
+                        "There are {} --text for {count} columns. Give --text once per column at most.",
+                        self.column_text.len()
+                    )));
                 }
             }
             Kind::Table => {
+                let filled = self.text.is_some() || !self.file.is_empty();
+                if filled && (self.rows.is_some() || self.cols.is_some()) {
+                    return Err(Error::Validation(
+                        "Give the table once: a Markdown table (TEXT, --file F, or `-` for standard input), or --rows and --cols for an empty one.".into(),
+                    ));
+                }
+                if self.file.len() > 1 || (self.text.is_some() && !self.file.is_empty()) {
+                    return Err(Error::Validation(
+                        "Give the table once: as TEXT, or with one --file F.".into(),
+                    ));
+                }
                 let (rows, cols) = (self.rows.unwrap_or(2), self.cols.unwrap_or(2));
                 if !(1..=100).contains(&rows) || !(1..=50).contains(&cols) {
                     return Err(Error::Validation(
@@ -971,8 +1113,11 @@ async fn build(ctx: &Ctx, ws: &str, doc_id: &str, args: &AddArgs) -> Result<(Blo
             gallery_spec(&images)
         }
         Kind::Outline => outline_spec(),
-        Kind::Columns => columns_spec(args.cols.unwrap_or(2)),
-        Kind::Table => table_spec(args.rows.unwrap_or(2), args.cols.unwrap_or(2)),
+        Kind::Columns => columns_with(args.column_count(), &args.column_text)?,
+        Kind::Table => match args.given_text("table")? {
+            Some(markdown) => table_from_markdown(&markdown)?,
+            None => table_spec(args.rows.unwrap_or(2), args.cols.unwrap_or(2)),
+        },
         Kind::SubPage => {
             let answer = create_view(ctx, ws, doc_id, 0, args.page_name()?).await?;
             let view_id = view_id_of(&answer, "page")?;
@@ -1080,7 +1225,9 @@ pub async fn add(ctx: &Ctx, args: &AddArgs) -> Result<Value> {
         .map_err(|e| not_a_doc(&id, e))?;
     let (spec, made) = build(ctx, &ws, &id, args).await?;
     let before = doc.transact().state_vector();
+    let blank = blank_start(&doc)?;
     let (block_id, at) = insert_tree(&doc, &spec, args.index)?;
+    let at = drop_blank_start(&doc, blank.as_deref(), at)?;
     let bytes = push_web_update(&ctx.client, &ws, &id, COLLAB_TYPE_DOCUMENT, &doc, &before)
         .await
         .map_err(|e| match &made.view_id {
@@ -1095,6 +1242,9 @@ pub async fn add(ctx: &Ctx, args: &AddArgs) -> Result<Value> {
         "index": at, "data": spec.data, "update_bytes": bytes,
     });
     if let Some(map) = out.as_object_mut() {
+        if let Some(blank) = blank {
+            map.insert("replaced_empty_paragraph".into(), json!(blank));
+        }
         if let Some(view) = made.view_id {
             map.insert("created_view_id".into(), json!(view));
         }
@@ -1128,6 +1278,9 @@ pub async fn run(ctx: &Ctx, args: AddArgs) -> Result<()> {
     if let Some(view) = out.get("created_view_id").and_then(Value::as_str) {
         let what = if args.kind.database().is_some() { "view" } else { "page" };
         line.push_str(&format!(" (new {what} {view})"));
+    }
+    if out.get("replaced_empty_paragraph").is_some() {
+        line.push_str(" (in place of the page's empty first paragraph)");
     }
     println!("{}", term_safe_line(&line));
     Ok(())

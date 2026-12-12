@@ -5,7 +5,7 @@ use appf_core::{Error, Result};
 use serde_json::Value;
 use yrs::{Any, Array, ArrayPrelim, ArrayRef, Doc, In, Map, MapPrelim, MapRef, Out, ReadTxn, Transact};
 
-fn ymap(out: Option<Out>, what: &str) -> Result<MapRef> {
+pub(crate) fn ymap(out: Option<Out>, what: &str) -> Result<MapRef> {
     match out {
         Some(Out::YMap(map)) => Ok(map),
         _ => Err(Error::Other(format!(
@@ -14,14 +14,14 @@ fn ymap(out: Option<Out>, what: &str) -> Result<MapRef> {
     }
 }
 
-fn map_str(map: &MapRef, txn: &impl ReadTxn, key: &str) -> Option<String> {
+pub(crate) fn map_str(map: &MapRef, txn: &impl ReadTxn, key: &str) -> Option<String> {
     match map.get(txn, key) {
         Some(Out::Any(Any::String(s))) => Some(s.to_string()),
         _ => None,
     }
 }
 
-fn block_id(out: Out) -> Option<String> {
+pub(crate) fn block_id(out: Out) -> Option<String> {
     match out {
         Out::Any(Any::String(s)) => Some(s.to_string()),
         Out::Any(any) => Some(any.to_string()),
@@ -29,15 +29,16 @@ fn block_id(out: Out) -> Option<String> {
     }
 }
 
-struct Parts {
-    page_id: String,
-    blocks: MapRef,
-    children_map: MapRef,
-    text_map: Option<MapRef>,
-    root: ArrayRef,
+pub(crate) struct Parts {
+    pub(crate) page_id: String,
+    pub(crate) blocks: MapRef,
+    pub(crate) meta: MapRef,
+    pub(crate) children_map: MapRef,
+    pub(crate) text_map: Option<MapRef>,
+    pub(crate) root: ArrayRef,
 }
 
-fn parts(doc: &Doc) -> Result<Parts> {
+pub(crate) fn parts(doc: &Doc) -> Result<Parts> {
     let data = doc.get_or_insert_map("data");
     let txn = doc.transact();
     let document = ymap(data.get(&txn, "document"), "data/document")?;
@@ -63,6 +64,7 @@ fn parts(doc: &Doc) -> Result<Parts> {
     Ok(Parts {
         page_id,
         blocks,
+        meta,
         children_map,
         text_map,
         root,
@@ -221,6 +223,56 @@ pub fn top_level_blocks(document: &Document) -> Vec<BlockRow> {
             }
         })
         .collect()
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TreeRow {
+    pub depth: usize,
+    pub index: usize,
+    pub id: String,
+    pub ty: String,
+    pub parent: String,
+    pub preview: String,
+}
+
+pub fn all_blocks(document: &Document) -> Vec<TreeRow> {
+    let kids_of = |id: &str| -> &[String] {
+        document
+            .blocks
+            .get(id)
+            .and_then(|b| document.children_map.get(b.children.as_str()))
+            .map_or(&[], Vec::as_slice)
+    };
+    let mut seen: HashSet<&str> = HashSet::from([document.page_id.as_str()]);
+    let mut rows = Vec::new();
+    let mut stack: Vec<(usize, usize, &str, &str)> = kids_of(&document.page_id)
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(index, id)| (0, index, id.as_str(), document.page_id.as_str()))
+        .collect();
+    while let Some((depth, index, id, parent)) = stack.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let block = document.blocks.get(id);
+        rows.push(TreeRow {
+            depth,
+            index,
+            id: id.to_string(),
+            ty: block.map_or("(missing)", |b| b.ty.as_str()).to_string(),
+            parent: parent.to_string(),
+            preview: block.map(|b| preview_of(document, b)).unwrap_or_default(),
+        });
+        stack.extend(
+            kids_of(id)
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(i, kid)| (depth + 1, i, kid.as_str(), id)),
+        );
+    }
+    rows
 }
 
 fn preview_of(document: &Document, block: &appf_core::collab::BlockEntry) -> String {

@@ -1,4 +1,5 @@
 pub mod edit;
+pub mod modify;
 pub mod ops;
 pub mod slash;
 
@@ -40,6 +41,8 @@ pub enum DocCmd {
     Blocks {
         #[arg(help = "Space/Page path or document id")]
         path: String,
+        #[arg(long, help = "List every block, also the ones inside other blocks, with the block each one is inside")]
+        all: bool,
     },
     #[command(about = "Add Markdown at the end of a document")]
     Append {
@@ -73,6 +76,10 @@ pub enum DocCmd {
     },
     #[command(about = "Add one block of the kind a \"/\" menu item of the AppFlowy apps makes")]
     Add(slash::AddArgs),
+    #[command(about = "Change the text of one block; it keeps its kind, its data and the blocks inside it")]
+    SetText(modify::SetTextArgs),
+    #[command(about = "Move one block, with the blocks inside it, to another place in the document")]
+    MoveBlock(modify::MoveArgs),
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -168,7 +175,8 @@ async fn run_doc(ctx: &Ctx, cmd: DocCmd) -> Result<()> {
                 }
             }
         },
-        DocCmd::Blocks { path } => {
+        DocCmd::Blocks { path, all: true } => modify::run_blocks_all(ctx, &path).await?,
+        DocCmd::Blocks { path, all: false } => {
             let out = ops::blocks(ctx, &path).await?;
             if ctx.json {
                 print_json(&out);
@@ -241,6 +249,8 @@ async fn run_doc(ctx: &Ctx, cmd: DocCmd) -> Result<()> {
             }
         }
         DocCmd::Add(args) => slash::run(ctx, args).await?,
+        DocCmd::SetText(args) => modify::run_set_text(ctx, args).await?,
+        DocCmd::MoveBlock(args) => modify::run_move(ctx, args).await?,
     }
     Ok(())
 }

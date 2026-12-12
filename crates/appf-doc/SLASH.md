@@ -62,22 +62,26 @@ Where the apps differ from each other, and what `appf` does:
 |---|---|---|---|---|---|
 | Divider | Divider | `divider` | `{}` | none | `divider` |
 | Math equation | Math equation | `math_equation` | `{"formula": "E = mc^2"}` | none | `math` (`--formula` or TEXT) |
-| Image | Image | `image` | `{"url": "...", "caption": "", "image_type": 2}` | none | `image` (same code as `doc image`) |
+| Image | Image | `image` | `{"url": "...", "caption": "", "align": "center", "image_type": 2}`; an uploaded file also gets `"width": 320` | none | `image` (same code as `doc image`) |
 | (none) | Video | `video` | `{"url": "...", "name": "...", "url_type": "network", "video_type": 2, ...}` | none | `video` (same code as `doc video`) |
 | File | File | `file` | `{"url": "...", "name": "a.pdf", "uploaded_at": 1700000000000, "url_type": 1}` | none | `file` (`--url` or `--file`, `--name`) |
 | (none) | Bookmark | `link_preview` | `{"url": "...", "preview_type": "bookmark"}` | none | `bookmark` |
 | (paste a link, "Embed") | Embed | `link_preview` | `{"url": "...", "preview_type": "embed"}` | none | `embed` |
 | Photo gallery | Photo gallery | `multi_image` | `{"images": [{"url": "...", "type": 2}], "layout": 0}` | none | `gallery` (`--url`, `--file`, many) |
 | Outline | Outline | `outline` | `{}` | none | `outline` |
-| 2, 3, 4 Columns | (none) | `simple_columns` | `{}` | `simple_column` `{"ratio": 0.5}`, each with one empty `paragraph` | `columns` (`--cols 2..4`) |
-| Table | Table | `simple_table` | `{}` | `simple_table_row` `{}` → `simple_table_cell` `{}` → one empty `paragraph` | `table` (`--rows`, `--cols`) |
+| 2, 3, 4 Columns | (none) | `simple_columns` | `{}` | `simple_column` `{"ratio": 0.5}`, each with one empty `paragraph`, or with the blocks of its `--text` | `columns` (`--count 2..4`, `--text` once per column) |
+| Table | Table | `simple_table` | `{}`; from Markdown `{"enable_header_row": true}` | `simple_table_row` `{}` → `simple_table_cell` `{}` → one `paragraph` | `table` (`--rows`, `--cols`; or a Markdown table as TEXT, `--file`, `-`) |
 | Sub page | Sub page | `sub_page` | `{"view_id": "<new page>"}` | none | `sub-page` (TEXT or `--name`) |
 
 Notes:
 
 - **Image.** `image_type` (and the gallery's `type`): 1 is a file in AppFlowy's storage, 2 is a
-  link on the web (0 is a file on the local disk, which `appf` never writes). Desktop also writes
-  `align`, `width` and `height`; `appf` leaves them out, as `doc image` does.
+  link on the web (0 is a file on the local disk, which `appf` never writes). The web menu item
+  writes `"align": "center"`, and so does `appf`. Both apps show an image without `width` at the
+  full text width (web: `ImageRender.tsx`, `width || '100%'`), so a small picture is stretched.
+  For an uploaded PNG, JPEG, GIF or WebP file `appf` reads the width from the file and writes it
+  as `width`, in pixels; the apps shrink it to the text width when it is wider. An image from a
+  link gets no `width`: `appf` does not download it. `appf` does not write `height`.
 - **File.** `url_type`: 1 is a link, 2 is a file in AppFlowy's storage. `uploaded_at` is in
   milliseconds. The name is `--name`, else the file name, else the last part of the link.
 - **Link preview.** The desktop app makes `{"url"}` alone for a pasted link shown as a bookmark,
@@ -85,11 +89,23 @@ Notes:
 - **Photo gallery.** `layout` 0 is the image browser, 1 is the grid.
 - **Outline.** The apps can also store `depth`. `appf` does not set it.
 - **Columns.** The desktop menu has 2, 3 and 4 columns. The `ratio` of each column is 1 divided by
-  the number of columns. Only the paragraph inside a column has text.
+  the number of columns. Only the blocks inside a column have text. The web app has no menu item
+  for columns, but it shows them (`Element.tsx`: `simple_columns` is a row, each `simple_column`
+  grows by its `ratio`). `--text` is read as Markdown, so one column can hold several blocks. A
+  column must hold at least one block: the web app deletes a column when its last block goes.
 - **Table.** The apps' menu item makes 2 rows by 2 columns; so does `appf` by default. The desktop
   app also writes `enable_header_row`, `enable_header_column` and five null fields
   (`column_colors`, `row_colors`, `column_aligns`, `row_aligns`, `column_widths`). The web app
-  writes `{}`, and so does `appf`.
+  writes `{}` (`createSimpleTable` in `simple-table-operations.ts`), and so does `appf`. Table,
+  rows and cells have no text; each cell holds one `paragraph` with the cell's text.
+- **Table from Markdown.** The table gets `{"enable_header_row": true}`, as the desktop app's
+  Markdown import writes; the web app then shows the first row as a header (`SimpleTable.tsx`).
+  `appf` writes no `column_widths`: both apps use 160 for a column without a width. The older
+  table kind (`table` with `table/cell` blocks) is still shown by the apps, but no menu makes it
+  any more, and `appf` does not make it.
+- **Empty first paragraph.** On an empty paragraph, the apps' menu puts the new block in its
+  place. `appf` does the same in one case: the page holds nothing but one empty paragraph, which
+  is how a new page and a new row body start.
 - **Sub page.** `appf` first creates the page under the document (the page API), then adds the
   block that points at it. The web app creates the page without a name; so does `appf` when no name
   is given.
@@ -146,4 +162,4 @@ new `paragraph` (`data` `{}`): the given TEXT, then that one character.
 | AI meeting notes (`ai_meeting`) | web | AI item. |
 | Audio (`audio`), PDF Embed (`pdf`), Google Drive (`google_drive`) | web | Web-only blocks; no such block was found in a real document on server 0.22.6 to check against. A PDF or audio file can go in as a `file` block. |
 | Timeline, Dashboard, List, Gallery (database), Feed, Chart, and their linked forms | web | Database layouts of the newer web app; not tried on server 0.22.6. |
-| Outline `depth`, image size and alignment, table header rows and colours, callout colour | both | Settings changed after the block exists, not by the menu item. |
+| Outline `depth`, image height and alignment other than centre, table header column, column widths and colours, callout colour | both | Settings changed after the block exists, not by the menu item. |

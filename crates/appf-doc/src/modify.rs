@@ -1,0 +1,777 @@
+use std::collections::{HashMap, HashSet};
+use std::io::IsTerminal as _;
+
+use appf_core::collab::refuse_nested_value;
+use appf_core::collab_doc::{replace_block_text, COLLAB_TYPE_DOCUMENT};
+use appf_core::collab_edit::{fetch_collab_doc, push_web_update};
+use appf_core::delta::DeltaOp;
+use appf_core::markdown::parse_rich_text;
+use appf_core::output::{print_json, print_table, term_safe_line};
+use appf_core::{Ctx, Error, Result};
+use clap::Args;
+use serde_json::{json, Value};
+use yrs::types::text::{TextPrelim, YChange};
+use yrs::types::{Attrs, Delta};
+use yrs::{
+    Any, Array, ArrayPrelim, ArrayRef, Doc, In, Map, MapPrelim, MapRef, Out, ReadTxn, Text,
+    Transact,
+};
+
+use crate::edit::{self, block_id as plain_id, map_str, parts, Parts};
+use crate::ops;
+
+pub const TEXT_TYPES: [&str; 9] = [
+    "paragraph",
+    "heading",
+    "quote",
+    "todo_list",
+    "bulleted_list",
+    "numbered_list",
+    "toggle_list",
+    "callout",
+    "code",
+];
+
+pub const HOLDER_TYPES: [&str; 10] = [
+    "page",
+    "paragraph",
+    "todo_list",
+    "bulleted_list",
+    "numbered_list",
+    "toggle_list",
+    "quote",
+    "callout",
+    "simple_table_cell",
+    "simple_column",
+];
+
+pub const FIXED_TYPES: [&str; 5] = [
+    "page",
+    "simple_table_row",
+    "simple_table_cell",
+    "simple_column",
+    "table/cell",
+];
+
+const UNCHANGED: &str = "Nothing was changed.";
+
+fn unknown_block(id: &str) -> Error {
+    Error::Validation(format!(
+        "Block {id} is not in this document. Run `appf doc blocks --all` to see the ids. {UNCHANGED}"
+    ))
+}
+
+fn block_map(p: &Parts, txn: &impl ReadTxn, id: &str) -> Result<MapRef> {
+    match p.blocks.get(txn, id) {
+        Some(Out::YMap(block)) => Ok(block),
+        _ => Err(unknown_block(id)),
+    }
+}
+
+fn type_of(block: &MapRef, txn: &impl ReadTxn) -> String {
+    map_str(block, txn, "ty").unwrap_or_default()
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextChange {
+    pub ty: String,
+    pub text_id: Option<String>,
+    pub checked: Option<bool>,
+}
+
+pub fn set_block_text(
+    doc: &Doc,
+    id: &str,
+    text: Option<&str>,
+    checked: Option<bool>,
+) -> Result<TextChange> {
+    if text.is_none() && checked.is_none() {
+        return Err(Error::Validation(format!(
+            "Give the new text, or --checked. {UNCHANGED}"
+        )));
+    }
+    let p = parts(doc)?;
+    let (block, ty, new_data, text_key, make_text, link_text) = {
+        let txn = doc.transact();
+        let block = block_map(&p, &txn, id)?;
+        let ty = type_of(&block, &txn);
+        if text.is_some() && !TEXT_TYPES.contains(&ty.as_str()) {
+            return Err(Error::Validation(format!(
+                "Block {id} is a {ty} block; it has no text to change. {UNCHANGED}"
+            )));
+        }
+        if text.is_some_and(|t| t.contains('\n')) && ty != "code" {
+            return Err(Error::Validation(format!(
+                "The text has more than one line, and a {ty} block holds one line. Use `appf doc append` to add more blocks. {UNCHANGED}"
+            )));
+        }
+        let new_data = match checked {
+            None => None,
+            Some(_) if ty != "todo_list" => {
+                return Err(Error::Validation(format!(
+                    "--checked is for a to-do block; block {id} is a {ty} block. {UNCHANGED}"
+                )))
+            }
+            Some(value) => Some(checked_data(&block, &txn, id, value)?),
+        };
+        let mut text_key = None;
+        let mut make_text = false;
+        let mut link_text = false;
+        if text.is_some() {
+            let key = match map_str(&block, &txn, "external_id").filter(|k| !k.is_empty()) {
+                Some(key) => key,
+                None => {
+                    for field in ["external_id", "external_type"] {
+                        if let Some(value) = block.get(&txn, field) {
+                            let what = format!("The {field} of block {id}");
+                            refuse_nested_value(&value, &txn, &what)?;
+                        }
+                    }
+                    link_text = true;
+                    id.to_string()
+                }
+            };
+            match &p.text_map {
+                Some(texts) => make_text = texts.get(&txn, &key).is_none(),
+                None => {
+                    if let Some(existing) = p.meta.get(&txn, "text_map") {
+                        refuse_nested_value(&existing, &txn, "The document's text map")?;
+                    }
+                    make_text = true;
+                }
+            }
+            text_key = Some(key);
+        }
+        (block, ty, new_data, text_key, make_text, link_text)
+    };
+
+    if let (Some(text), Some(key)) = (text, &text_key) {
+        if make_text || link_text {
+            let mut txn = doc.transact_mut();
+            let texts = match &p.text_map {
+                Some(map) => map.clone(),
+                None => p.meta.insert(
+                    &mut txn,
+                    "text_map",
+                    MapPrelim::from_iter(Vec::<(&str, In)>::new()),
+                ),
+            };
+            if make_text {
+                texts.insert(&mut txn, key.as_str(), TextPrelim::new(""));
+            }
+            if link_text {
+                block.insert(&mut txn, "external_id", key.as_str());
+                block.insert(&mut txn, "external_type", "text");
+            }
+            txn.commit();
+        }
+        let ops = if ty == "code" {
+            vec![DeltaOp::plain(text)]
+        } else {
+            parse_rich_text(text)
+        };
+        replace_block_text(doc, id, &ops, &TEXT_TYPES)?;
+    }
+    if let Some(data) = new_data {
+        let mut txn = doc.transact_mut();
+        block.insert(&mut txn, "data", data);
+        txn.commit();
+    }
+    Ok(TextChange {
+        ty,
+        text_id: text_key,
+        checked,
+    })
+}
+
+fn checked_data(block: &MapRef, txn: &impl ReadTxn, id: &str, checked: bool) -> Result<String> {
+    let mut data = match block.get(txn, "data") {
+        None | Some(Out::Any(Any::Null)) => serde_json::Map::new(),
+        Some(Out::Any(Any::String(raw))) if raw.trim().is_empty() => serde_json::Map::new(),
+        Some(Out::Any(Any::String(raw))) => match serde_json::from_str::<Value>(&raw) {
+            Ok(Value::Object(map)) => map,
+            _ => {
+                return Err(Error::Validation(format!(
+                    "The data of block {id} is not a JSON object, and appf does not overwrite it. {UNCHANGED}"
+                )))
+            }
+        },
+        Some(other) => {
+            refuse_nested_value(&other, txn, &format!("The data of block {id}"))?;
+            return Err(Error::Validation(format!(
+                "The data of block {id} is not text, and appf does not overwrite it. {UNCHANGED}"
+            )));
+        }
+    };
+    data.insert("checked".into(), Value::Bool(checked));
+    Ok(serde_json::to_string(&Value::Object(data))?)
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Place {
+    Before(String),
+    After(String),
+    Into(String),
+    Top,
+    Bottom,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Moved {
+    pub block_id: String,
+    pub parent: String,
+    pub index: u32,
+    pub ids: Vec<(String, String)>,
+    pub changed: bool,
+}
+
+type Piece = (Any, Option<Box<Attrs>>);
+
+struct Source {
+    old_id: String,
+    new_id: String,
+    fields: Vec<(String, Any)>,
+    kids: Vec<String>,
+    text: Option<Vec<Piece>>,
+    has_text_id: bool,
+}
+
+fn child_list(p: &Parts, txn: &impl ReadTxn, block: &MapRef) -> Option<ArrayRef> {
+    let key = map_str(block, txn, "children")?;
+    match p.children_map.get(txn, &key) {
+        Some(Out::YArray(list)) => Some(list),
+        _ => None,
+    }
+}
+
+fn holder_of(p: &Parts, txn: &impl ReadTxn, id: &str) -> Option<(String, ArrayRef, u32)> {
+    let (key, list, index) = p.children_map.iter(txn).find_map(|(key, out)| match out {
+        Out::YArray(list) => list
+            .iter(txn)
+            .position(|o| plain_id(o).as_deref() == Some(id))
+            .map(|index| (key.to_string(), list, index as u32)),
+        _ => None,
+    })?;
+    let parent = p.blocks.iter(txn).find_map(|(block_id, out)| match out {
+        Out::YMap(block) => {
+            (map_str(&block, txn, "children").as_deref() == Some(key.as_str()))
+                .then(|| block_id.to_string())
+        }
+        _ => None,
+    })?;
+    Some((parent, list, index))
+}
+
+fn read_subtree(p: &Parts, txn: &impl ReadTxn, id: &str) -> Result<Vec<Source>> {
+    let mut seen: HashSet<String> = HashSet::from([id.to_string()]);
+    let mut stack = vec![id.to_string()];
+    let mut out = Vec::new();
+    while let Some(bid) = stack.pop() {
+        let Some(Out::YMap(block)) = p.blocks.get(txn, &bid) else {
+            continue;
+        };
+        refuse_nested_value(&Out::YMap(block.clone()), txn, &format!("Block {bid}"))?;
+        let fields: Vec<(String, Any)> = block
+            .iter(txn)
+            .filter_map(|(key, value)| match value {
+                Out::Any(any) => Some((key.to_string(), any)),
+                _ => None,
+            })
+            .collect();
+        let mut kids = Vec::new();
+        if let Some(key) = map_str(&block, txn, "children") {
+            if let Some(list) = p.children_map.get(txn, &key) {
+                let what = format!("The child list {key} of block {bid}");
+                refuse_nested_value(&list, txn, &what)?;
+                if let Out::YArray(list) = list {
+                    for kid in list.iter(txn).filter_map(plain_id) {
+                        let is_block = matches!(p.blocks.get(txn, &kid), Some(Out::YMap(_)));
+                        if is_block && seen.insert(kid.clone()) {
+                            kids.push(kid);
+                        }
+                    }
+                }
+            }
+        }
+        let text_id = map_str(&block, txn, "external_id").filter(|k| !k.is_empty());
+        let mut text = None;
+        if let (Some(texts), Some(key)) = (&p.text_map, &text_id) {
+            if let Some(value) = texts.get(txn, key) {
+                let what = format!("The text {key} of block {bid}");
+                refuse_nested_value(&value, txn, &what)?;
+                if let Out::YText(value) = value {
+                    text = Some(
+                        value
+                            .diff(txn, YChange::identity)
+                            .into_iter()
+                            .filter_map(|piece| match piece.insert {
+                                Out::Any(any) => Some((any, piece.attributes)),
+                                _ => None,
+                            })
+                            .collect(),
+                    );
+                }
+            }
+        }
+        stack.extend(kids.iter().rev().cloned());
+        out.push(Source {
+            old_id: bid,
+            new_id: edit::new_block_id(),
+            fields,
+            kids,
+            text,
+            has_text_id: text_id.is_some(),
+        });
+    }
+    Ok(out)
+}
+
+fn remap_reference(raw: &Any, ids: &HashMap<String, String>) -> Option<Any> {
+    let as_text = matches!(raw, Any::String(_));
+    let json = match raw {
+        Any::String(s) => s.to_string(),
+        other => {
+            let mut buf = String::new();
+            other.to_json(&mut buf);
+            buf
+        }
+    };
+    let mut reference: Value = serde_json::from_str(&json).ok()?;
+    let list = reference.get_mut("blockIds")?.as_array_mut()?;
+    let mut changed = false;
+    for item in list.iter_mut() {
+        if let Some(new_id) = item.as_str().and_then(|old| ids.get(old)) {
+            *item = Value::String(new_id.clone());
+            changed = true;
+        }
+    }
+    if !changed {
+        return None;
+    }
+    let json = serde_json::to_string(&reference).ok()?;
+    if as_text {
+        Some(Any::from(json.as_str()))
+    } else {
+        Any::from_json(&json).ok()
+    }
+}
+
+fn copied_text(pieces: &[Piece], ids: &HashMap<String, String>) -> Vec<Delta<In>> {
+    pieces
+        .iter()
+        .map(|(insert, attributes)| {
+            let mut attributes = attributes.clone();
+            if let Some(attrs) = attributes.as_mut() {
+                if let Some(remapped) = attrs.get("reference").and_then(|r| remap_reference(r, ids)) {
+                    attrs.insert("reference".into(), remapped);
+                }
+            }
+            Delta::Inserted(In::Any(insert.clone()), attributes)
+        })
+        .collect()
+}
+
+pub fn move_block(doc: &Doc, id: &str, place: &Place) -> Result<Moved> {
+    let p = parts(doc)?;
+    if id == p.page_id {
+        return Err(Error::Validation(format!(
+            "Block {id} is the page itself; it cannot be moved. {UNCHANGED}"
+        )));
+    }
+    let (sources, target, parent_id, at, final_index) = {
+        let txn = doc.transact();
+        let block = block_map(&p, &txn, id)?;
+        let ty = type_of(&block, &txn);
+        if FIXED_TYPES.contains(&ty.as_str()) {
+            return Err(Error::Validation(format!(
+                "Block {id} is a {ty} block, a fixed part of a table or of columns; it does not move on its own. {UNCHANGED}"
+            )));
+        }
+        let Some((from_parent, from_list, from_index)) = holder_of(&p, &txn, id) else {
+            return Err(Error::Validation(format!(
+                "Block {id} is in no child list, so it has no place in the document to move from. {UNCHANGED}"
+            )));
+        };
+        let (parent_id, beside) = match place {
+            Place::Top | Place::Bottom => (p.page_id.clone(), None),
+            Place::Into(target) => {
+                block_map(&p, &txn, target)?;
+                (target.clone(), None)
+            }
+            Place::Before(target) | Place::After(target) => {
+                block_map(&p, &txn, target)?;
+                if target == id {
+                    return Err(Error::Validation(format!(
+                        "A block cannot go before or after itself. {UNCHANGED}"
+                    )));
+                }
+                if *target == p.page_id {
+                    return Err(Error::Validation(format!(
+                        "Block {target} is the page itself; nothing goes before or after it. Use --top or --bottom. {UNCHANGED}"
+                    )));
+                }
+                let Some((parent, _, index)) = holder_of(&p, &txn, target) else {
+                    return Err(Error::Validation(format!(
+                        "Block {target} is in no child list, so nothing can go beside it. {UNCHANGED}"
+                    )));
+                };
+                (parent, Some((target, index)))
+            }
+        };
+        let sources = read_subtree(&p, &txn, id)?;
+        if sources.iter().any(|s| s.old_id == parent_id) {
+            return Err(Error::Validation(format!(
+                "Block {id} cannot move into itself or into a block inside it. {UNCHANGED}"
+            )));
+        }
+        let parent = block_map(&p, &txn, &parent_id)?;
+        let parent_ty = type_of(&parent, &txn);
+        if !HOLDER_TYPES.contains(&parent_ty.as_str()) {
+            return Err(Error::Validation(match beside {
+                Some((target, _)) => format!(
+                    "Block {target} sits inside a {parent_ty} block; other blocks do not go beside it. {UNCHANGED}"
+                ),
+                None => format!(
+                    "Block {parent_id} is a {parent_ty} block; blocks do not go inside it. {UNCHANGED}"
+                ),
+            }));
+        }
+        let Some(target) = child_list(&p, &txn, &parent) else {
+            return Err(Error::Validation(format!(
+                "Block {parent_id} has no child list in this document. {UNCHANGED}"
+            )));
+        };
+        let len = target.len(&txn);
+        let at = match (place, beside) {
+            (Place::Top, _) => 0,
+            (Place::Before(_), Some((_, index))) => index,
+            (Place::After(_), Some((_, index))) => index + 1,
+            _ => len,
+        };
+        let same_parent = from_parent == parent_id;
+        if same_parent && (at == from_index || at == from_index + 1) {
+            return Ok(Moved {
+                block_id: id.to_string(),
+                parent: parent_id,
+                index: from_index,
+                ids: Vec::new(),
+                changed: false,
+            });
+        }
+        let from_ty = block_map(&p, &txn, &from_parent).map(|b| type_of(&b, &txn))?;
+        if from_ty == "simple_column" && from_list.len(&txn) == 1 {
+            return Err(Error::Validation(format!(
+                "Block {id} is the only block of its column, and a column needs one block. Add another block to the column first. {UNCHANGED}"
+            )));
+        }
+        let final_index = if same_parent && from_index < at { at - 1 } else { at };
+        (sources, target, parent_id, at, final_index)
+    };
+
+    let ids: HashMap<String, String> = sources
+        .iter()
+        .map(|s| (s.old_id.clone(), s.new_id.clone()))
+        .collect();
+    let new_root = ids.get(id).cloned().unwrap_or_default();
+    let parent_of: HashMap<&str, &str> = sources
+        .iter()
+        .flat_map(|s| s.kids.iter().map(|kid| (kid.as_str(), s.new_id.as_str())))
+        .collect();
+    {
+        let mut txn = doc.transact_mut();
+        let texts = p.text_map.clone();
+        for source in &sources {
+            let new_id = source.new_id.as_str();
+            let new_parent = parent_of
+                .get(source.old_id.as_str())
+                .copied()
+                .unwrap_or(parent_id.as_str());
+            let mut fields: Vec<(&str, In)> = source
+                .fields
+                .iter()
+                .filter(|(key, _)| !matches!(key.as_str(), "id" | "children" | "parent"))
+                .map(|(key, value)| match key.as_str() {
+                    "external_id" if source.has_text_id => (key.as_str(), In::from(new_id)),
+                    _ => (key.as_str(), In::Any(value.clone())),
+                })
+                .collect();
+            fields.push(("id", In::from(new_id)));
+            fields.push(("children", In::from(new_id)));
+            fields.push(("parent", In::from(new_parent)));
+            p.blocks
+                .insert(&mut txn, new_id, MapPrelim::from_iter(fields));
+            let kids: Vec<In> = source
+                .kids
+                .iter()
+                .filter_map(|kid| ids.get(kid))
+                .map(|kid| In::from(kid.as_str()))
+                .collect();
+            p.children_map
+                .insert(&mut txn, new_id, ArrayPrelim::from(kids));
+            if let (Some(texts), Some(pieces)) = (&texts, &source.text) {
+                let text = texts.insert(&mut txn, new_id, TextPrelim::new(""));
+                let delta = copied_text(pieces, &ids);
+                if !delta.is_empty() {
+                    text.apply_delta(&mut txn, delta);
+                }
+            }
+        }
+        target.insert(&mut txn, at, In::from(new_root.as_str()));
+        txn.commit();
+    }
+    edit::remove_blocks(doc, &[id.to_string()])?;
+    Ok(Moved {
+        block_id: new_root,
+        parent: parent_id,
+        index: final_index,
+        ids: sources.into_iter().map(|s| (s.old_id, s.new_id)).collect(),
+        changed: true,
+    })
+}
+
+fn not_a_doc(id: &str, e: Error) -> Error {
+    match e.status() {
+        Some(404) => Error::Other(format!(
+            "No document with id {id}. Check the path with `appf ls`, or that it is a page and not a database. ({e})"
+        )),
+        _ => e,
+    }
+}
+
+pub async fn set_text(
+    ctx: &Ctx,
+    path: &str,
+    block_id: &str,
+    text: Option<&str>,
+    checked: Option<bool>,
+) -> Result<Value> {
+    let ws = ctx.workspace_id().await?;
+    let (id, _) = ops::resolve_doc(ctx, &ws, path).await?;
+    let doc = fetch_collab_doc(&ctx.client, &ws, &id, COLLAB_TYPE_DOCUMENT)
+        .await
+        .map_err(|e| not_a_doc(&id, e))?;
+    let before = doc.transact().state_vector();
+    let change = set_block_text(&doc, block_id, text, checked)?;
+    let bytes = push_web_update(&ctx.client, &ws, &id, COLLAB_TYPE_DOCUMENT, &doc, &before).await?;
+    if text.is_some_and(|t| !t.is_empty()) {
+        ops::mark_row_body_filled(ctx, &ws, path).await?;
+    }
+    Ok(json!({
+        "view_id": id, "block_id": block_id, "type": change.ty,
+        "text_changed": text.is_some(), "checked": change.checked, "update_bytes": bytes,
+    }))
+}
+
+pub async fn move_to(ctx: &Ctx, path: &str, block_id: &str, place: &Place) -> Result<Value> {
+    let ws = ctx.workspace_id().await?;
+    let (id, _) = ops::resolve_doc(ctx, &ws, path).await?;
+    let doc = fetch_collab_doc(&ctx.client, &ws, &id, COLLAB_TYPE_DOCUMENT)
+        .await
+        .map_err(|e| not_a_doc(&id, e))?;
+    let before = doc.transact().state_vector();
+    let moved = move_block(&doc, block_id, place)?;
+    let bytes = if moved.changed {
+        push_web_update(&ctx.client, &ws, &id, COLLAB_TYPE_DOCUMENT, &doc, &before).await?
+    } else {
+        0
+    };
+    let ids: serde_json::Map<String, Value> = moved
+        .ids
+        .into_iter()
+        .map(|(old, new)| (old, Value::String(new)))
+        .collect();
+    Ok(json!({
+        "view_id": id, "moved": moved.changed, "old_block_id": block_id,
+        "block_id": moved.block_id, "parent": moved.parent, "index": moved.index,
+        "ids": ids, "update_bytes": bytes,
+    }))
+}
+
+pub async fn blocks_all(ctx: &Ctx, path: &str) -> Result<Value> {
+    let ws = ctx.workspace_id().await?;
+    let (id, _) = ops::resolve_doc(ctx, &ws, path).await?;
+    let document = ops::fetch_document(ctx, &ws, &id).await?;
+    let rows: Vec<Value> = edit::all_blocks(&document)
+        .into_iter()
+        .map(|r| {
+            json!({
+                "index": r.index, "depth": r.depth, "id": r.id, "type": r.ty,
+                "parent": r.parent, "preview": r.preview,
+            })
+        })
+        .collect();
+    Ok(json!({
+        "view_id": id,
+        "page_id": document.page_id,
+        "blocks": rows,
+        "dangling_ids": edit::dangling_ids(&document),
+    }))
+}
+
+#[derive(Debug, Args)]
+pub struct SetTextArgs {
+    #[arg(help = "Space/Page path, document id, or row:<ROW_ID>")]
+    path: String,
+    #[arg(allow_hyphen_values = true, help = "Block id, as `appf doc blocks --all` shows it")]
+    block_id: String,
+    #[arg(help = "The new text, one line. Markdown marks such as **bold** and [a link](https://...) work. Left out or `-`: read standard input")]
+    text: Option<String>,
+    #[arg(long, value_name = "true|false", action = clap::ArgAction::Set, help = "To-do block: tick or untick the box. With no TEXT, only the box changes")]
+    checked: Option<bool>,
+}
+
+impl SetTextArgs {
+    fn new_text(&self) -> Result<Option<String>> {
+        match (self.text.as_deref(), self.checked) {
+            (Some("-"), _) | (None, None) => {
+                if std::io::stdin().is_terminal() {
+                    return Err(Error::Validation(
+                        "No text. Give TEXT, or pipe the text in.".into(),
+                    ));
+                }
+                let text = std::io::read_to_string(std::io::stdin())?;
+                let text = text.strip_suffix('\n').unwrap_or(&text);
+                Ok(Some(text.strip_suffix('\r').unwrap_or(text).to_string()))
+            }
+            (Some(text), _) => Ok(Some(text.to_string())),
+            (None, Some(_)) => Ok(None),
+        }
+    }
+}
+
+pub async fn run_set_text(ctx: &Ctx, args: SetTextArgs) -> Result<()> {
+    let text = args.new_text()?;
+    let out = set_text(ctx, &args.path, &args.block_id, text.as_deref(), args.checked).await?;
+    if ctx.json {
+        print_json(&out);
+        return Ok(());
+    }
+    let mut what = Vec::new();
+    if text.is_some() {
+        what.push("text".to_string());
+    }
+    if let Some(checked) = args.checked {
+        what.push(format!("checked = {checked}"));
+    }
+    println!(
+        "{}",
+        term_safe_line(&format!(
+            "Changed {} block {}: {}",
+            out.get("type").and_then(Value::as_str).unwrap_or(""),
+            args.block_id,
+            what.join(", ")
+        ))
+    );
+    Ok(())
+}
+
+#[derive(Debug, Args)]
+#[command(group(clap::ArgGroup::new("place").required(true).multiple(false).args(["before", "after", "into", "top", "bottom"])))]
+pub struct MoveArgs {
+    #[arg(help = "Space/Page path, document id, or row:<ROW_ID>")]
+    path: String,
+    #[arg(allow_hyphen_values = true, help = "Id of the block to move, as `appf doc blocks --all` shows it")]
+    block_id: String,
+    #[arg(long, value_name = "BLOCK_ID", allow_hyphen_values = true, help = "Put it just before this block, at the same level")]
+    before: Option<String>,
+    #[arg(long, value_name = "BLOCK_ID", allow_hyphen_values = true, help = "Put it just after this block, at the same level")]
+    after: Option<String>,
+    #[arg(long, value_name = "BLOCK_ID", allow_hyphen_values = true, help = "Put it inside this block, as its last child")]
+    into: Option<String>,
+    #[arg(long, help = "Put it at the top of the page")]
+    top: bool,
+    #[arg(long, help = "Put it at the bottom of the page")]
+    bottom: bool,
+}
+
+impl MoveArgs {
+    fn place(&self) -> Result<Place> {
+        match (&self.before, &self.after, &self.into, self.top, self.bottom) {
+            (Some(id), None, None, false, false) => Ok(Place::Before(id.clone())),
+            (None, Some(id), None, false, false) => Ok(Place::After(id.clone())),
+            (None, None, Some(id), false, false) => Ok(Place::Into(id.clone())),
+            (None, None, None, true, false) => Ok(Place::Top),
+            (None, None, None, false, true) => Ok(Place::Bottom),
+            _ => Err(Error::Validation(
+                "Give exactly one of --before, --after, --into, --top and --bottom.".into(),
+            )),
+        }
+    }
+}
+
+pub async fn run_move(ctx: &Ctx, args: MoveArgs) -> Result<()> {
+    let out = move_to(ctx, &args.path, &args.block_id, &args.place()?).await?;
+    if ctx.json {
+        print_json(&out);
+        return Ok(());
+    }
+    let s = |k: &str| out.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let index = out.get("index").and_then(Value::as_u64).unwrap_or(0);
+    if out.get("moved").and_then(Value::as_bool) != Some(true) {
+        println!(
+            "{}",
+            term_safe_line(&format!(
+                "Block {} is already there (index {index} of {}). Nothing was changed.",
+                args.block_id,
+                s("parent")
+            ))
+        );
+        return Ok(());
+    }
+    let inside = out
+        .get("ids")
+        .and_then(Value::as_object)
+        .map_or(0, |ids| ids.len().saturating_sub(1));
+    let tail = match inside {
+        0 => String::new(),
+        n => format!(" The {n} block(s) inside it have new ids too."),
+    };
+    println!(
+        "{}",
+        term_safe_line(&format!(
+            "Moved block {} to index {index} of {}. Its id is now {}.{tail}",
+            args.block_id,
+            s("parent"),
+            s("block_id")
+        ))
+    );
+    Ok(())
+}
+
+pub async fn run_blocks_all(ctx: &Ctx, path: &str) -> Result<()> {
+    let out = blocks_all(ctx, path).await?;
+    if ctx.json {
+        print_json(&out);
+        return Ok(());
+    }
+    let rows: Vec<Vec<String>> = out
+        .get("blocks")
+        .and_then(Value::as_array)
+        .map(|a| a.as_slice())
+        .unwrap_or(&[])
+        .iter()
+        .map(|b| {
+            let s = |k: &str| b.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+            let n = |k: &str| b.get(k).and_then(Value::as_u64).unwrap_or(0);
+            let indent = "  ".repeat(n("depth").min(40) as usize);
+            vec![
+                n("index").to_string(),
+                format!("{indent}{}", s("id")),
+                s("type"),
+                s("parent"),
+                s("preview"),
+            ]
+        })
+        .collect();
+    if rows.is_empty() {
+        println!("(no blocks)");
+    } else {
+        print_table(&["#", "BLOCK ID", "TYPE", "INSIDE", "PREVIEW"], &rows);
+    }
+    if let Some(d) = out.get("dangling_ids").and_then(Value::as_array) {
+        if !d.is_empty() {
+            eprintln!("warning: {} child id(s) point at no block: {d:?}", d.len());
+        }
+    }
+    Ok(())
+}

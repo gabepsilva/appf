@@ -51,6 +51,15 @@ fn document_map(doc: &Doc) -> Result<MapRef> {
 }
 
 pub fn update_block_text(doc: &Doc, block_id: &str, text: &str) -> Result<String> {
+    replace_block_text(doc, block_id, &parse_rich_text(text), &TEXT_BEARING_BLOCK_TYPES)
+}
+
+pub fn replace_block_text(
+    doc: &Doc,
+    block_id: &str,
+    ops: &[DeltaOp],
+    text_types: &[&str],
+) -> Result<String> {
     let document = document_map(doc)?;
     let (block, text_ref, external_id, stamp) = {
         let txn = doc.transact();
@@ -67,11 +76,11 @@ pub fn update_block_text(doc: &Doc, block_id: &str, text: &str) -> Result<String
             Some(Out::Any(Any::String(ty))) => ty.to_string(),
             _ => String::new(),
         };
-        if !TEXT_BEARING_BLOCK_TYPES.contains(&ty.as_str()) {
+        if !text_types.contains(&ty.as_str()) {
             return Err(Error::Validation(format!(
                 "Block {block_id} has type {ty:?}, which is not text-bearing; \
                  supported types: {} (no changes were written).",
-                TEXT_BEARING_BLOCK_TYPES.join(", ")
+                text_types.join(", ")
             )));
         }
         let external_id = match block.get(&txn, "external_id") {
@@ -120,7 +129,7 @@ pub fn update_block_text(doc: &Doc, block_id: &str, text: &str) -> Result<String
     if len > 0 {
         text_ref.remove_range(&mut txn, 0, len);
     }
-    apply_delta_ops(&text_ref, &mut txn, &parse_rich_text(text))?;
+    apply_delta_ops(&text_ref, &mut txn, ops)?;
     if let Some(stamp) = stamp {
         block.insert(&mut txn, "last_modified", In::from(stamp));
     }
