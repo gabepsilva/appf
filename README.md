@@ -58,6 +58,10 @@ appf -w Other ls             # another workspace for one command
 A page is named by a PATH: `Space/Page/Sub`. Each part is a name (case does not matter) or a view
 id. A view id alone also works. When a name matches twice, the error lists the ids to pick from.
 
+The `doc` commands also take `row:<ROW_ID>`: the body of a database row, the page you see when you
+open the row. `appf db rows <DATABASE>` lists the row ids. A row that has no body yet gets one on
+the first write.
+
 ## Options for every command
 
 | Option | Effect |
@@ -96,6 +100,7 @@ appf doc get General/Notes/Meeting
 echo "- one more point" | appf doc append General/Notes/Meeting
 appf doc video General/Notes/Meeting --file demo.mp4 --name "Demo"
 appf db row add QA/Bugs --cell 'Title=Crash on start' --cell 'Done=false'
+appf doc video row:a0000008-0000-4000-8000-000000000008 --file run.mp4   # into the row's body
 appf export General -o ./general-backup
 ```
 

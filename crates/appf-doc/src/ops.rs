@@ -4,24 +4,57 @@ use std::path::Path;
 
 use appf_core::collab::{decode_document, Document};
 use appf_core::collab_doc::COLLAB_TYPE_DOCUMENT;
-use appf_core::collab_edit::{decode_doc_state, fetch_collab_doc, push_web_update};
+use appf_core::collab_edit::{
+    decode_doc_state, fetch_collab_doc, push_web_update, COLLAB_TYPE_DATABASE_ROW,
+};
 use appf_core::ctx::is_uuid;
 use appf_core::markdown::{parse_content_to_blocks, Block};
 use appf_core::output::str_field;
 use appf_core::render::document_to_markdown;
 use appf_core::{Ctx, Error, Method, Result};
 use serde_json::{json, Value};
-use yrs::{ReadTxn, Transact};
+use yrs::{Any, In, Map, MapPrelim, MapRef, Out, ReadTxn, Transact};
 
 use crate::edit;
 
 /// Files at or above this size go up in parts (the server's single-PUT limit).
 pub const MULTIPART_THRESHOLD: usize = 5 * 1024 * 1024;
 
+/// The prefix that names a database row's body: `row:<ROW_ID>`.
+pub const ROW_PREFIX: &str = "row:";
+
+/// All-zero id: a database that was never restored from a backup.
+const ORIGINAL_RESTORE_ID: &str = "00000000-0000-0000-0000-000000000000";
+
+/// The row id when PATH has the form `row:<ROW_ID>`.
+pub fn row_id_of(path: &str) -> Result<Option<&str>> {
+    let Some(row) = path.trim().strip_prefix(ROW_PREFIX) else {
+        return Ok(None);
+    };
+    if is_uuid(row) {
+        Ok(Some(row))
+    } else {
+        Err(Error::Validation(format!(
+            "'{path}' is not a row. Write row:<ROW_ID>; `appf db rows <DATABASE>` lists the ids."
+        )))
+    }
+}
+
+/// The id of the document that holds a database row's body. The apps derive
+/// it from the row id the same way.
+pub fn row_document_id(row_id: &str) -> Result<String> {
+    let row = uuid::Uuid::parse_str(row_id)
+        .map_err(|e| Error::Validation(format!("'{row_id}' is not a row id: {e}")))?;
+    Ok(uuid::Uuid::new_v5(&row, b"document_id").to_string())
+}
+
 /// The document id for PATH, and the page name when PATH went through the
-/// folder tree. A bare id is used as given (database row documents are not
-/// in the tree).
+/// folder tree. A bare id is used as given. `row:<ROW_ID>` names the body of
+/// a database row (row documents are not in the tree).
 pub async fn resolve_doc(ctx: &Ctx, ws: &str, path: &str) -> Result<(String, Option<String>)> {
+    if let Some(row) = row_id_of(path)? {
+        return Ok((row_document_id(row)?, None));
+    }
     let trimmed = path.trim_matches('/');
     if is_uuid(trimmed) {
         return Ok((trimmed.to_string(), None));
@@ -33,6 +66,100 @@ pub async fn resolve_doc(ctx: &Ctx, ws: &str, path: &str) -> Result<(String, Opt
     }
     let name = Some(str_field(&node, "name", "").to_string()).filter(|n| !n.is_empty());
     Ok((id.to_string(), name))
+}
+
+/// Like `resolve_doc`, for commands that write: a row that has no body yet
+/// gets an empty one first.
+pub async fn resolve_doc_for_write(ctx: &Ctx, ws: &str, path: &str) -> Result<(String, Option<String>)> {
+    let resolved = resolve_doc(ctx, ws, path).await?;
+    if let Some(row) = row_id_of(path)? {
+        ensure_row_document(ctx, ws, row, &resolved.0).await?;
+    }
+    Ok(resolved)
+}
+
+/// Create the empty body of a row when the server has none. The request is
+/// the one the web app sends when a person first opens a row.
+async fn ensure_row_document(ctx: &Ctx, ws: &str, row_id: &str, doc_id: &str) -> Result<()> {
+    let exists = ctx
+        .get(&format!("/api/workspace/{ws}/collab/{doc_id}/collab-exists"), &[])
+        .await?;
+    if exists.get("exists").and_then(Value::as_bool) == Some(true) {
+        return Ok(());
+    }
+    let row = ctx
+        .get(
+            &format!("/api/workspace/v1/{ws}/collab/{row_id}/json"),
+            &[("collab_type", COLLAB_TYPE_DATABASE_ROW.to_string())],
+        )
+        .await
+        .map_err(|e| {
+            Error::Other(format!(
+                "Could not read row {row_id}. `appf db rows <DATABASE>` lists the row ids. ({e})"
+            ))
+        })?;
+    let database_id = row
+        .pointer("/collab/data/database_id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| Error::Other(format!("Row {row_id} does not name its database.")))?;
+    let databases = ctx.get(&format!("/api/workspace/{ws}/database"), &[]).await?;
+    let view_id = databases
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|db| db.get("id").and_then(Value::as_str) == Some(database_id))
+        .and_then(|db| db.pointer("/views/0/view_id"))
+        .and_then(Value::as_str)
+        .ok_or_else(|| Error::Other(format!("Database {database_id} has no view to create the row body from.")))?;
+    let body = json!({
+        "request_id": uuid::Uuid::new_v4().to_string(),
+        "database_id": database_id,
+        "database_restore_id": ORIGINAL_RESTORE_ID,
+        "row_id": row_id,
+        "source_view_id": view_id,
+        "name": "",
+        "contribution": {"kind": "default_schema", "schema_version": "v1"},
+    });
+    ctx.send(
+        Method::POST,
+        &format!("/api/workspace/{ws}/v2/page-view/row-document"),
+        Some(body),
+    )
+    .await
+    .map_err(|e| {
+        Error::Other(format!(
+            "The server did not create the body of row {row_id}. Open the row once in the app, then run this again. ({e})"
+        ))
+    })?;
+    Ok(())
+}
+
+/// After a write to a row's body: tell the database that the row has
+/// content, so the grid shows the page mark beside the row. Does nothing for
+/// a page.
+pub async fn mark_row_body_filled(ctx: &Ctx, ws: &str, path: &str) -> Result<()> {
+    let Some(row_id) = row_id_of(path)? else {
+        return Ok(());
+    };
+    let row = uuid::Uuid::parse_str(row_id)
+        .map_err(|e| Error::Validation(format!("'{row_id}' is not a row id: {e}")))?;
+    let key = uuid::Uuid::new_v5(&row, b"is_document_empty").to_string();
+    let doc = fetch_collab_doc(&ctx.client, ws, row_id, COLLAB_TYPE_DATABASE_ROW).await?;
+    // A row collab is `data: { data: {cells, ...}, meta: {...} }`.
+    let root = doc.get_or_insert_map("data");
+    let since = doc.transact().state_vector();
+    let mut txn = doc.transact_mut();
+    let meta: MapRef = match root.get(&txn, "meta") {
+        Some(Out::YMap(map)) => map,
+        _ => root.insert(&mut txn, "meta", MapPrelim::from_iter(Vec::<(&str, In)>::new())),
+    };
+    if matches!(meta.get(&txn, &key), Some(Out::Any(Any::Bool(false)))) {
+        return Ok(());
+    }
+    meta.insert(&mut txn, key, false);
+    drop(txn);
+    push_web_update(&ctx.client, ws, row_id, COLLAB_TYPE_DATABASE_ROW, &doc, &since).await?;
+    Ok(())
 }
 
 /// Read the document collab and decode it.
@@ -153,8 +280,9 @@ fn parse_markdown(content: &str) -> Result<Vec<Block>> {
 pub async fn append(ctx: &Ctx, path: &str, content: &str) -> Result<Value> {
     let blocks = parse_markdown(content)?;
     let ws = ctx.workspace_id().await?;
-    let (id, _) = resolve_doc(ctx, &ws, path).await?;
+    let (id, _) = resolve_doc_for_write(ctx, &ws, path).await?;
     let count = append_blocks(ctx, &ws, &id, blocks).await?;
+    mark_row_body_filled(ctx, &ws, path).await?;
     Ok(json!({"view_id": id, "block_count": count}))
 }
 
@@ -300,7 +428,7 @@ pub async fn insert_media(
         }
     }
     let ws = ctx.workspace_id().await?;
-    let (id, _) = resolve_doc(ctx, &ws, path).await?;
+    let (id, _) = resolve_doc_for_write(ctx, &ws, path).await?;
     // Read first, so a wrong id fails before anything is uploaded.
     let doc = fetch_collab_doc(&ctx.client, &ws, &id, COLLAB_TYPE_DOCUMENT)
         .await
@@ -320,6 +448,7 @@ pub async fn insert_media(
     let before = doc.transact().state_vector();
     let (block_id, at) = edit::insert_media_block(&doc, ty, &data, index)?;
     let bytes = push_web_update(&ctx.client, &ws, &id, COLLAB_TYPE_DOCUMENT, &doc, &before).await?;
+    mark_row_body_filled(ctx, &ws, path).await?;
     Ok(json!({
         "view_id": id, "block_id": block_id, "type": ty, "index": at,
         "data": data, "update_bytes": bytes,
