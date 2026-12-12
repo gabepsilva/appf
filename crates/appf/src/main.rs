@@ -214,6 +214,9 @@ async fn cmd_login(ctx: &Ctx, args: &LoginArgs) -> Result<()> {
         access_token: client.access_token().await,
         refresh_token: client.refresh_token_value().await,
     })?;
+    if let Some(warning) = config::missing_reader_check_warning(config::CHECKS_WHO_CAN_READ) {
+        eprintln!("warning: {warning}");
+    }
     let email = client.email().await.unwrap_or_default();
     let base_url = client.base_url().await;
     if ctx.json {

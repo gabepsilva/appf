@@ -11,7 +11,10 @@ use tokio::task::JoinSet;
 use uuid::Uuid;
 
 use appf_core::client::path_segment;
-use appf_core::local_file::{check_untrusted_file, read_untrusted_file, Refused};
+use appf_core::local_file::{
+    check_untrusted_file, missing_hard_link_check_warning, read_untrusted_file, Refused,
+    CHECKS_HARD_LINKS,
+};
 use appf_core::markdown::{parse_markdown_to_blocks, Block};
 use appf_core::{AppFlowyClient, Error, Result};
 
@@ -795,18 +798,24 @@ impl MarkdownImporter {
     }
 
     fn summary(&self, root_page: Option<CreatedPage>) -> ImportSummary {
+        let warnings = warnings_of_the_run(&self.warnings, CHECKS_HARD_LINKS);
         ImportSummary {
             root_page,
             created_page_count: self.created_pages.len(),
             uploaded_asset_count: self.uploaded_assets.len(),
             error_count: self.errors.len(),
-            warning_count: self.warnings.len(),
+            warning_count: warnings.len(),
             created_pages: self.created_pages.clone(),
             uploaded_assets: self.uploaded_assets.clone(),
-            warnings: self.warnings.clone(),
+            warnings,
             errors: self.errors.clone(),
         }
     }
+}
+
+fn warnings_of_the_run(found: &[String], checks_hard_links: bool) -> Vec<String> {
+    let missing = missing_hard_link_check_warning(checks_hard_links).map(str::to_string);
+    found.iter().cloned().chain(missing).collect()
 }
 
 fn strip_bom(bytes: &[u8]) -> &[u8] {
@@ -1137,6 +1146,22 @@ mod tests {
             std::env::temp_dir().join(format!("appflowy-rs-importer-{label}-{}", Uuid::new_v4()));
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_run_without_the_hard_link_check_adds_one_warning_after_the_others() {
+        let found = vec!["first".to_string(), "second".to_string()];
+
+        let warnings = warnings_of_the_run(&found, false);
+
+        assert_eq!(warnings[..2], found[..]);
+        assert_eq!(warnings.len(), 3);
+        assert!(warnings[2].contains("second name (hard link)"), "{warnings:?}");
+    }
+
+    #[test]
+    fn a_run_with_the_hard_link_check_adds_no_warning() {
+        assert!(warnings_of_the_run(&[], true).is_empty());
     }
 
     #[test]

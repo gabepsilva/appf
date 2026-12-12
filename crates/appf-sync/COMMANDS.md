@@ -91,7 +91,9 @@ is read. On Linux and macOS a Markdown file or an image with more than one hard 
 read: it may be a second name of a file kept outside the folder. A Markdown file like that is
 skipped with a warning (one single file: refused), an image is reported as an error and not
 uploaded. To import such a file, make a plain copy of it first (`cp linked.md copy.md`).
-On Windows the hard-link check is not made.
+Windows and other systems that are not Unix have no hard-link check: import only a folder whose
+files are your own. Each import there says so once, in its warnings: `this system has no check
+for files with a second name (hard link); import only a folder whose files are your own`.
 
 ```bash
 appf import General/Notes ./notes
