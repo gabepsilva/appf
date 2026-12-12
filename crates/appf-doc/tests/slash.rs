@@ -907,6 +907,33 @@ async fn new_databases_are_created_under_the_page_with_the_right_layout() {
     }
 }
 
+#[tokio::test]
+async fn a_view_whose_block_is_refused_is_named_with_the_way_to_remove_it() {
+    for (kind, advice) in [
+        (Kind::SubPage, format!("Remove it with `appf page trash {NEW_VIEW}`")),
+        (Kind::Grid, "find that database with `appf ls <PATH>`".to_string()),
+    ] {
+        let server = MockServer::start_async().await;
+        mock_collab_get(&server, &sample_doc(true)).await;
+        server
+            .mock_async(|when, then| {
+                when.method(POST).path(format!("/api/workspace/{WS}/page-view"));
+                then.status(200).json_body(ok(json!({"view_id": NEW_VIEW})));
+            })
+            .await;
+        server
+            .mock_async(|when, then| {
+                when.method(POST).path(format!("/api/workspace/v1/{WS}/collab/{DOC}/web-update"));
+                then.status(403).json_body(json!({"code": 1012, "message": "not allowed"}));
+            })
+            .await;
+        let ctx = ctx_for(&server).await;
+        let error = slash::add(&ctx, &args(kind)).await.unwrap_err().to_string();
+        assert!(error.contains(&format!("{NEW_VIEW} was created, but its block was not added")), "{error}");
+        assert!(error.contains(&advice), "{error}");
+    }
+}
+
 async fn mock_folder_with_database(server: &MockServer) {
     server
         .mock_async(|when, then| {

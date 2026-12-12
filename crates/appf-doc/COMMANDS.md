@@ -191,7 +191,7 @@ work. `--index` sets the top-level position (0 is the top); the default is the e
 | `page-link` | `--page PATH`, TEXT before it | A paragraph with a link to a page. |
 | `date` | `--date YYYY-MM-DD[THH:MM]` (default today), TEXT before it | A paragraph with a date. |
 | `inline-math` | `--formula F`, TEXT before it | A paragraph with an inline formula. |
-| `grid`, `board`, `calendar` | TEXT or `--name NAME` | A new database inside the page. |
+| `grid`, `board`, `calendar` | TEXT or `--name NAME` | A new database inside the page. The server puts the view in it and names that view after its kind, for example `Grid`: `created_view_id` is the view, and the name is on the database above it in `appf ls`. |
 | `linked-grid`, `linked-board`, `linked-calendar` | `--db PATH`, `--name NAME` | A new view of an existing database, shown inside the page. |
 
 An option that does not go with the kind is refused before anything is sent. `--db` takes the path

@@ -1241,6 +1241,13 @@ async fn build_database(ctx: &Ctx, ws: &str, doc_id: &str, args: &AddArgs, made:
     Ok(spec)
 }
 
+fn how_to_remove(kind: Kind, view: &str) -> String {
+    match kind.database() {
+        Some((_, _, false)) => "It is inside a new database under this page: find that database with `appf ls <PATH>` and remove it with `appf page trash`".into(),
+        _ => format!("Remove it with `appf page trash {view}`"),
+    }
+}
+
 pub async fn add(ctx: &Ctx, args: &AddArgs) -> Result<Value> {
     args.validate()?;
     if matches!(args.kind, Kind::Image | Kind::Video) {
@@ -1280,7 +1287,9 @@ pub async fn add(ctx: &Ctx, args: &AddArgs) -> Result<Value> {
         .await
         .map_err(|e| match &made.view_id {
             Some(view) => Error::Other(format!(
-                "The page {view} was created, but its block was not added to the document: {e}. Remove the page with `appf page trash {view}`, then run this again."
+                "The {} {view} was created, but its block was not added to the document: {e}. {}, then run this again.",
+                if args.kind.database().is_some() { "view" } else { "page" },
+                how_to_remove(args.kind, view)
             )),
             None => e,
         })?;
