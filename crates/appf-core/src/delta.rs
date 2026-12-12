@@ -24,4 +24,13 @@ impl DeltaOp {
             attributes: Some(attributes),
         }
     }
+
+    pub fn into_value(self) -> serde_json::Value {
+        let mut op = serde_json::Map::new();
+        op.insert("insert".to_string(), self.insert.into());
+        if let Some(attributes) = self.attributes {
+            op.insert("attributes".to_string(), attributes.into());
+        }
+        op.into()
+    }
 }

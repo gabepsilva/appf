@@ -572,17 +572,34 @@ fn try_italic(
     None
 }
 
-fn delta_data(ops: Vec<DeltaOp>) -> Value {
-    json!({ "delta": ops })
+fn object<const N: usize>(entries: [(&str, Value); N]) -> Value {
+    let mut object = Map::new();
+    for (key, value) in entries {
+        object.insert(key.to_string(), value);
+    }
+    Value::Object(object)
 }
 
-fn delta_ops_of(block: &Block) -> Vec<DeltaOp> {
-    block
-        .data
-        .get("delta")
-        .cloned()
-        .and_then(|delta| serde_json::from_value(delta).ok())
-        .unwrap_or_default()
+fn delta_data(ops: Vec<DeltaOp>) -> Value {
+    let mut delta = Vec::with_capacity(ops.len());
+    delta.extend(ops.into_iter().map(DeltaOp::into_value));
+    object([("delta", Value::Array(delta))])
+}
+
+fn rich_block(
+    ty: &str,
+    mut data: Value,
+    text: &str,
+    resolver: Option<&mut ImageUrlResolver<'_>>,
+) -> Block {
+    let mut run = parse_rich_blocks(text, resolver);
+    let after_head = if run.is_empty() { Vec::new() } else { run.split_off(1) };
+    let delta = match run.pop().map(|head| head.data) {
+        Some(Value::Object(mut head_data)) => head_data.remove("delta"),
+        _ => None,
+    };
+    data["delta"] = delta.unwrap_or_else(|| json!([]));
+    Block::with_children(ty, data, after_head)
 }
 
 pub fn heading_block(level: usize, text: &str) -> Block {
@@ -604,7 +621,8 @@ pub fn image_block(url: impl Into<String>, caption: impl Into<String>) -> Block 
 }
 
 pub fn math_block(formula: impl Into<String>) -> Block {
-    Block::new("math_equation", json!({ "formula": formula.into() }))
+    let formula = Value::String(formula.into());
+    Block::new("math_equation", object([("formula", formula)]))
 }
 
 pub fn table_block(header: &str, body: &[String]) -> Block {
@@ -619,11 +637,11 @@ pub fn table_block(header: &str, body: &[String]) -> Block {
     }
     Block::with_children(
         "simple_table",
-        json!({
-            "enable_header_row": true,
-            "enable_header_column": false,
-            "column_widths": Value::Object(column_widths),
-        }),
+        object([
+            ("enable_header_row", json!(true)),
+            ("enable_header_column", json!(false)),
+            ("column_widths", Value::Object(column_widths)),
+        ]),
         rows,
     )
 }
@@ -631,7 +649,6 @@ pub fn table_block(header: &str, body: &[String]) -> Block {
 pub fn table_row_block(row: &str, ncols: usize) -> Block {
     let mut cells = split_table_row(row);
     cells.resize(ncols, String::new());
-    cells.truncate(ncols);
     Block::with_children(
         "simple_table_row",
         json!({}),
@@ -962,34 +979,20 @@ pub fn parse_markdown_to_blocks(
             None => None,
         };
         if let Some((heading_level, text)) = heading {
-            let mut run = parse_rich_blocks(text, resolver.as_deref_mut());
-            let head = run.first().cloned().unwrap_or_else(|| paragraph_block(""));
-            let block = Block::with_children(
-                "heading",
-                json!({ "level": heading_level, "delta": head.data.get("delta").cloned().unwrap_or(json!([])) }),
-                run.drain(1..).collect(),
-            );
+            let data = json!({ "level": heading_level });
+            let block = rich_block("heading", data, text, resolver.as_deref_mut());
             push_non_list_block(&mut blocks, &mut list_stack, list_indent_level(line), block);
             i += 1;
             continue;
         }
 
         if let Some((checked, text)) = todo_item(stripped) {
-            let mut run = parse_rich_blocks(text, resolver.as_deref_mut());
-            let head = run.first().cloned().unwrap_or_else(|| paragraph_block(""));
-            let extra: Vec<Block> = run.drain(1..).collect();
+            let data = json!({ "checked": checked });
             push_list_item(
                 &mut blocks,
                 &mut list_stack,
                 list_indent_level(line),
-                Block::with_children(
-                    "todo_list",
-                    json!({
-                        "checked": checked,
-                        "delta": head.data.get("delta").cloned().unwrap_or(json!([])),
-                    }),
-                    extra,
-                ),
+                rich_block("todo_list", data, text, resolver.as_deref_mut()),
             );
             i += 1;
             continue;
@@ -997,14 +1000,11 @@ pub fn parse_markdown_to_blocks(
 
         if stripped == "-" || stripped.starts_with("- ") || stripped.starts_with("* ") {
             let text = stripped.get(2..).unwrap_or("");
-            let mut run = parse_rich_blocks(text, resolver.as_deref_mut());
-            let head = run.first().cloned().unwrap_or_else(|| paragraph_block(""));
-            let extra: Vec<Block> = run.drain(1..).collect();
             push_list_item(
                 &mut blocks,
                 &mut list_stack,
                 list_indent_level(line),
-                Block::with_children("bulleted_list", delta_data(delta_ops_of(&head)), extra),
+                rich_block("bulleted_list", json!({}), text, resolver.as_deref_mut()),
             );
             i += 1;
             continue;
@@ -1016,14 +1016,11 @@ pub fn parse_markdown_to_blocks(
             None => None,
         };
         if let Some(text) = ordered {
-            let mut run = parse_rich_blocks(text, resolver.as_deref_mut());
-            let head = run.first().cloned().unwrap_or_else(|| paragraph_block(""));
-            let extra: Vec<Block> = run.drain(1..).collect();
             push_list_item(
                 &mut blocks,
                 &mut list_stack,
                 list_indent_level(line),
-                Block::with_children("numbered_list", delta_data(delta_ops_of(&head)), extra),
+                rich_block("numbered_list", json!({}), text, resolver.as_deref_mut()),
             );
             i += 1;
             continue;
@@ -1046,11 +1043,7 @@ pub fn parse_markdown_to_blocks(
             None => None,
         };
         if let Some(quote_text) = quote_text {
-            let run = parse_rich_blocks(quote_text, resolver.as_deref_mut());
-            let mut run_iter = run.into_iter();
-            let head = run_iter.next().unwrap_or_else(|| paragraph_block(""));
-            let block =
-                Block::with_children("quote", delta_data(delta_ops_of(&head)), run_iter.collect());
+            let block = rich_block("quote", json!({}), quote_text, resolver.as_deref_mut());
             push_non_list_block(&mut blocks, &mut list_stack, list_indent_level(line), block);
             i += 1;
             continue;
