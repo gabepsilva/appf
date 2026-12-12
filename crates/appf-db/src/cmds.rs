@@ -96,9 +96,10 @@ pub async fn resolve_database(ctx: &Ctx, ws: &str, arg: &str) -> Result<String> 
 }
 
 async fn find_database(ctx: &Ctx, ws: &str, arg: &str) -> Result<String> {
-    let list = ctx.get(&format!("/api/workspace/{ws}/database"), &[]).await?;
-    let find = |token: &str| -> Option<String> {
-        items(&list).iter().find_map(|db| {
+    let list_path = format!("/api/workspace/{ws}/database");
+    let databases = ctx.get(&list_path, &[]);
+    let find = |list: &Value, token: &str| -> Option<String> {
+        items(list).iter().find_map(|db| {
             let id = str_field(db, "id", "");
             let by_id = id == token;
             let by_view = items(db.get("views").unwrap_or(&Value::Null))
@@ -115,7 +116,8 @@ async fn find_database(ctx: &Ctx, ws: &str, arg: &str) -> Result<String> {
             .map(str::to_string)
     };
     if is_uuid(trimmed) {
-        if let Some(id) = find(trimmed) {
+        let list = databases.await?;
+        if let Some(id) = find(&list, trimmed) {
             return Ok(id);
         }
         let Ok(node) = ctx.resolve_path(ws, Some(trimmed)).await else {
@@ -129,14 +131,15 @@ async fn find_database(ctx: &Ctx, ws: &str, arg: &str) -> Result<String> {
             ))
         });
     }
-    let node = ctx.resolve_path(ws, Some(arg)).await?;
+    let (list, node) = tokio::join!(databases, ctx.resolve_path(ws, Some(arg)));
+    let (list, node) = (list?, node?);
     let view_id = str_field(&node, "view_id", "");
     let from_children = || {
         items(node.get("children").unwrap_or(&Value::Null))
             .iter()
             .find_map(from_extra)
     };
-    find(view_id).or_else(|| from_extra(&node)).or_else(from_children).ok_or_else(|| {
+    find(&list, view_id).or_else(|| from_extra(&node)).or_else(from_children).ok_or_else(|| {
         Error::Other(format!(
             "'{arg}' is a {} and not a database view. Run `appf db list` to see the databases.",
             layout_name(&node)
@@ -206,26 +209,41 @@ async fn fields(ctx: &Ctx, ws: &str, db: &str) -> Result<()> {
     Ok(())
 }
 
+const ROWS_PER_DETAIL_READ: usize = 100;
+const DETAIL_READS_AT_ONCE: usize = 4;
+
 async fn details(ctx: &Ctx, ws: &str, db: &str, ids: &[String], with_doc: bool) -> Result<Vec<Value>> {
-    if ids.is_empty() {
-        return Ok(Vec::new());
-    }
-    let data = ctx.client.get_database_row_details(ws, db, ids, Some(with_doc)).await?;
-    Ok(items(&data).to_vec())
+    use futures::{StreamExt, TryStreamExt};
+    let batches: Vec<Vec<Value>> = futures::stream::iter(ids.chunks(ROWS_PER_DETAIL_READ))
+        .map(|batch| async move {
+            match ctx.client.get_database_row_details(ws, db, batch, Some(with_doc)).await? {
+                Value::Array(rows) => Ok::<_, Error>(rows),
+                _ => Ok(Vec::new()),
+            }
+        })
+        .buffered(DETAIL_READS_AT_ONCE)
+        .try_collect()
+        .await?;
+    Ok(batches.into_iter().flatten().collect())
 }
 
 async fn rows(ctx: &Ctx, ws: &str, db: &str, a: &RowsArgs) -> Result<()> {
-    let (raw_fields, _) = fetch_fields(ctx, ws, db).await?;
-    let mut ids: Vec<String> = match &a.updated_after {
-        Some(after) => {
-            let data = ctx.client.get_database_row_ids_updated(ws, db, Some(after)).await?;
-            items(&data).iter().map(|r| str_field(r, "row_id", "").to_string()).collect()
-        }
-        None => {
-            let data = ctx.client.get_database_row_ids(ws, db).await?;
-            items(&data).iter().map(|r| str_field(r, "id", "").to_string()).collect()
-        }
+    let row_ids = async {
+        let ids: Vec<String> = match &a.updated_after {
+            Some(after) => {
+                let data = ctx.client.get_database_row_ids_updated(ws, db, Some(after)).await?;
+                items(&data).iter().map(|r| str_field(r, "row_id", "").to_string()).collect()
+            }
+            None => {
+                let data = ctx.client.get_database_row_ids(ws, db).await?;
+                items(&data).iter().map(|r| str_field(r, "id", "").to_string()).collect()
+            }
+        };
+        Ok::<_, Error>(ids)
     };
+    let (fields, ids) = tokio::join!(fetch_fields(ctx, ws, db), row_ids);
+    let (raw_fields, _) = fields?;
+    let mut ids = ids?;
     ids.retain(|id| !id.is_empty());
     if let Some(limit) = a.limit {
         ids.truncate(limit);
@@ -633,11 +651,12 @@ async fn row_set(ctx: &Ctx, ws: &str, db: &str, row_id: &str, args: &CellArgs) -
     if args.cell.is_empty() {
         return Err(Error::Validation("No cells given. Use --cell 'Field name=value'.".into()));
     }
-    let found = details(ctx, ws, db, &[row_id.to_string()], false).await?;
-    if found.is_empty() {
+    let ids = [row_id.to_string()];
+    let (found, fields) = tokio::join!(details(ctx, ws, db, &ids, false), fetch_fields(ctx, ws, db));
+    if found?.is_empty() {
         return Err(Error::Other(format!("Row {row_id} was not found in database {db}.")));
     }
-    let (_, fields) = fetch_fields(ctx, ws, db).await?;
+    let (_, fields) = fields?;
     if fields.is_empty() {
         return Err(Error::Other(format!("Database {db} has no fields.")));
     }
@@ -860,7 +879,11 @@ fn print_notes(notes: &[String]) {
 }
 
 async fn field_rm(ctx: &Ctx, ws: &str, db: &str, token: &str, yes: bool) -> Result<()> {
-    let (raw_fields, _) = fetch_fields(ctx, ws, db).await?;
+    let (fields, doc) = tokio::join!(
+        fetch_fields(ctx, ws, db),
+        collab_edit::fetch_collab_doc(&ctx.client, ws, db, collab_edit::COLLAB_TYPE_DATABASE),
+    );
+    let (raw_fields, _) = fields?;
     let field = pick_field(&raw_fields, token)?;
     if field.primary {
         return Err(Error::Validation(format!(
@@ -868,7 +891,7 @@ async fn field_rm(ctx: &Ctx, ws: &str, db: &str, token: &str, yes: bool) -> Resu
             field.name
         )));
     }
-    let doc = collab_edit::fetch_collab_doc(&ctx.client, ws, db, collab_edit::COLLAB_TYPE_DATABASE).await?;
+    let doc = doc?;
     let since = doc.transact().state_vector();
     let removal = collab_edit::delete_database_field(&doc, db, &field.id)?;
     let summary = json!({
@@ -982,9 +1005,13 @@ async fn field_rename(ctx: &Ctx, ws: &str, db: &str, token: &str, new_name: &str
 }
 
 async fn option_add(ctx: &Ctx, ws: &str, db: &str, token: &str, names: &[String]) -> Result<()> {
-    let (raw_fields, _) = fetch_fields(ctx, ws, db).await?;
+    let (fields, doc) = tokio::join!(
+        fetch_fields(ctx, ws, db),
+        collab_edit::fetch_collab_doc(&ctx.client, ws, db, collab_edit::COLLAB_TYPE_DATABASE),
+    );
+    let (raw_fields, _) = fields?;
     let field = pick_field(&raw_fields, token)?;
-    let doc = collab_edit::fetch_collab_doc(&ctx.client, ws, db, collab_edit::COLLAB_TYPE_DATABASE).await?;
+    let doc = doc?;
     let since = doc.transact().state_vector();
     let outcome = collab_edit::add_select_options(&doc, db, &field.id, names)?;
     let mut bytes = 0;
@@ -1039,5 +1066,42 @@ mod tests {
         assert_eq!(field_type_id("7").unwrap(), 7);
         assert!(field_type_id("8").is_err());
         assert!(field_type_id("blob").is_err());
+    }
+
+    #[tokio::test]
+    async fn details_of_many_rows_are_read_a_hundred_at_a_time_and_stay_in_the_order_asked() {
+        use httpmock::prelude::*;
+
+        let (ws, db) = ("a0000001-0000-4000-8000-000000000001", "a0000002-0000-4000-8000-000000000002");
+        let ids: Vec<String> = (0..250).map(|n| format!("r{n}")).collect();
+        let server = MockServer::start_async().await;
+        let mut reads = Vec::new();
+        for (batch, wait_ms) in ids.chunks(ROWS_PER_DETAIL_READ).zip([120, 60, 0]) {
+            let rows: Vec<Value> = batch.iter().map(|id| json!({"id": id})).collect();
+            let read = server
+                .mock_async(|when, then| {
+                    when.method(GET)
+                        .path(format!("/api/workspace/{ws}/database/{db}/row/detail"))
+                        .query_param("ids", batch.join(","))
+                        .query_param("with_doc", "false");
+                    then.status(200)
+                        .delay(std::time::Duration::from_millis(wait_ms))
+                        .json_body(json!({"code": 0, "data": rows}));
+                })
+                .await;
+            reads.push(read);
+        }
+        let client = appf_core::AppFlowyClient::new(None, None, server.base_url());
+        client.set_access_token(Some("t".into())).await;
+        let ctx = Ctx::for_test(client, true, Some(ws.into()));
+        let found = details(&ctx, ws, db, &ids, false).await.unwrap();
+        let found: Vec<&str> = found.iter().map(|row| str_field(row, "id", "")).collect();
+        assert_eq!(found, ids);
+        for read in &reads {
+            assert_eq!(read.calls(), 1);
+        }
+        assert!(details(&ctx, ws, db, &[], false).await.unwrap().is_empty());
+        let missing = details(&ctx, ws, db, &["gone".to_string()], false).await;
+        assert!(missing.is_err());
     }
 }

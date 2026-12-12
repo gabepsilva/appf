@@ -244,3 +244,93 @@ async fn row_set_stops_when_the_row_is_missing() {
     let err = exec(&c, &format!("db row set {DB} r1 --cell Name=x")).await.unwrap_err();
     assert!(err.to_string().contains("was not found"), "{err}");
 }
+
+async fn mock_refusal(server: &MockServer, path: String, message: &str) {
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path(path);
+            then.status(400).json_body(json!({"code": 1000, "message": message}));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_database_given_by_its_path_is_found_with_one_folder_read_and_one_list_read() {
+    let server = MockServer::start_async().await;
+    let folder = server
+        .mock_async(|when, then| {
+            when.method(GET).path(format!("/api/workspace/{WS}/folder"));
+            then.status(200).json_body(ok(json!({
+                "view_id": WS, "name": "Workspace", "layout": 0,
+                "children": [{"view_id": VIEW, "name": "Tasks", "layout": 1, "children": []}]
+            })));
+        })
+        .await;
+    let list = server
+        .mock_async(|when, then| {
+            when.method(GET).path(format!("/api/workspace/{WS}/database"));
+            then.status(200).json_body(ok(json!([{"id": DB, "views": [{"view_id": VIEW}]}])));
+        })
+        .await;
+    let fields = server
+        .mock_async(|when, then| {
+            when.method(GET).path(format!("/api/workspace/{WS}/database/{DB}/fields"));
+            then.status(200).json_body(fields_body());
+        })
+        .await;
+    let c = ctx(&server).await;
+    exec(&c, "db fields tasks").await.unwrap();
+    assert_eq!((folder.calls(), list.calls(), fields.calls()), (1, 1, 1));
+    let err = exec(&c, "db fields Nope").await.unwrap_err();
+    assert!(err.to_string().starts_with("No 'Nope' under Workspace."), "{err}");
+    assert_eq!(fields.calls(), 1);
+}
+
+#[tokio::test]
+async fn a_database_list_that_cannot_be_read_is_reported_before_a_wrong_path() {
+    let server = MockServer::start_async().await;
+    mock_refusal(&server, format!("/api/workspace/{WS}/database"), "the list is closed").await;
+    mock_refusal(&server, format!("/api/workspace/{WS}/folder"), "the folder is closed").await;
+    let c = ctx(&server).await;
+    let err = exec(&c, "db fields Tasks").await.unwrap_err();
+    assert!(err.to_string().contains("the list is closed"), "{err}");
+}
+
+#[tokio::test]
+async fn rows_reports_unreadable_fields_before_unreadable_row_ids() {
+    let server = MockServer::start_async().await;
+    mock_db_list(&server).await;
+    mock_refusal(&server, format!("/api/workspace/{WS}/database/{DB}/fields"), "no fields today").await;
+    mock_refusal(&server, format!("/api/workspace/{WS}/database/{DB}/row"), "no rows today").await;
+    let c = ctx(&server).await;
+    let err = exec(&c, &format!("db rows {DB}")).await.unwrap_err();
+    assert!(err.to_string().contains("no fields today"), "{err}");
+}
+
+#[tokio::test]
+async fn row_set_reports_an_unreadable_row_before_unreadable_fields() {
+    let server = MockServer::start_async().await;
+    mock_db_list(&server).await;
+    mock_refusal(&server, format!("/api/workspace/{WS}/database/{DB}/row/detail"), "no row today").await;
+    mock_refusal(&server, format!("/api/workspace/{WS}/database/{DB}/fields"), "no fields today").await;
+    let c = ctx(&server).await;
+    let err = exec(&c, &format!("db row set {DB} r1 --cell Name=x")).await.unwrap_err();
+    assert!(err.to_string().contains("no row today"), "{err}");
+}
+
+#[tokio::test]
+async fn field_rm_and_option_add_name_an_unknown_field_before_an_unreadable_database() {
+    let server = MockServer::start_async().await;
+    mock_db_list(&server).await;
+    mock_fields(&server).await;
+    mock_refusal(&server, format!("/api/workspace/v1/{WS}/collab/{DB}"), "no collab today").await;
+    let c = ctx(&server).await;
+    let err = exec(&c, &format!("db field rm {DB} Nope --yes")).await.unwrap_err();
+    assert!(err.to_string().contains("No field \"Nope\""), "{err}");
+    let err = exec(&c, &format!("db field option add {DB} Nope red")).await.unwrap_err();
+    assert!(err.to_string().contains("No field \"Nope\""), "{err}");
+    let err = exec(&c, &format!("db field rm {DB} Name --yes")).await.unwrap_err();
+    assert!(err.to_string().contains("is the primary field"), "{err}");
+    let err = exec(&c, &format!("db field option add {DB} Tags blue")).await.unwrap_err();
+    assert!(err.to_string().contains("no collab today"), "{err}");
+}
