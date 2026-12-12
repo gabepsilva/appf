@@ -300,6 +300,24 @@ fn unix_seconds(value: &Value) -> std::result::Result<i64, String> {
     }
 }
 
+fn names_a_time_of_day(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| text.trim().contains(['T', ' ']))
+}
+
+fn is_blank(value: &Value) -> bool {
+    value.is_null() || value.as_str().is_some_and(|text| text.trim().is_empty())
+}
+
+fn cleared_date() -> JsonMap<String, Value> {
+    JsonMap::from_iter([
+        ("data".to_string(), json!("")),
+        ("include_time".to_string(), json!(false)),
+        ("is_range".to_string(), json!(false)),
+    ])
+}
+
 fn new_option_id() -> String {
     const CHARS: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-";
     uuid::Uuid::new_v4()
@@ -493,6 +511,7 @@ pub fn encode_cell(
             data_cell(Ok(if truthy { "Yes" } else { "No" }.to_string()))
         }
         FIELD_TYPE_CHECKLIST => data_cell(encode_checklist(value, current)),
+        FIELD_TYPE_DATE_TIME if is_blank(value) => Ok(cleared_date()),
         FIELD_TYPE_DATE_TIME => {
             let (start, end, include_time) = match value {
                 Value::Object(map) => {
@@ -503,10 +522,13 @@ pub fn encode_cell(
                     let include_time = map
                         .get("include_time")
                         .and_then(Value::as_bool)
-                        .unwrap_or(false);
+                        .unwrap_or_else(|| {
+                            names_a_time_of_day(&start)
+                                || end.as_ref().is_some_and(names_a_time_of_day)
+                        });
                     (start, end, include_time)
                 }
-                other => (other.clone(), None, false),
+                other => (other.clone(), None, names_a_time_of_day(other)),
             };
             let mut entries = JsonMap::new();
             entries.insert(
@@ -1443,6 +1465,40 @@ mod tests {
         assert_eq!(cell["end_timestamp"], json!("1790985600"));
         assert_eq!(cell["is_range"], json!(true));
         assert_eq!(cell["include_time"], json!(false));
+    }
+
+    #[test]
+    fn a_date_shows_its_time_only_when_the_value_has_one() {
+        let due = field("D", "Due", FIELD_TYPE_DATE_TIME, json!({}));
+        for (value, shown) in [
+            (json!("2026-12-24"), false),
+            (json!(" 2026-12-24 "), false),
+            (json!("2026-12-24T10:00:00"), true),
+            (json!("2026-12-24 10:00"), true),
+            (json!("2026-12-24T00:00:00Z"), true),
+            (json!({"start": "2026-12-24"}), false),
+            (json!({"start": "2026-12-24T10:00:00"}), true),
+            (json!({"start": "2026-12-24", "end": "2026-12-25T10:00"}), true),
+            (json!({"start": "2026-12-24T10:00", "include_time": false}), false),
+            (json!({"start": "2026-12-24", "include_time": true}), true),
+        ] {
+            let cell = encode_cell(&due, &value, None).unwrap();
+            assert_eq!(cell["include_time"], json!(shown), "{value}");
+        }
+    }
+
+    #[test]
+    fn an_empty_date_clears_the_cell() {
+        let due = field("D", "Due", FIELD_TYPE_DATE_TIME, json!({}));
+        for value in [json!(""), json!("  "), json!(null)] {
+            let cell = encode_cell(&due, &value, None).unwrap();
+            assert_eq!(
+                Value::Object(cell),
+                json!({"data": "", "include_time": false, "is_range": false})
+            );
+        }
+        assert!(encode_cell(&due, &json!({"start": ""}), None).is_err());
+        assert!(encode_cell(&due, &json!("soon"), None).is_err());
     }
 
     #[test]

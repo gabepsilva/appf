@@ -207,3 +207,36 @@ async fn an_empty_number_still_clears_the_cell() {
     let cell = cell_after_set(&[("f2", json!({"data": "7", "field_type": 1}))], "N=", "f2").await;
     assert_eq!(cell["data"], "");
 }
+
+fn due_with_range_and_reminder() -> Value {
+    json!({
+        "data": "1790812800",
+        "end_timestamp": "1790985600",
+        "include_time": false,
+        "is_range": true,
+        "reminder_id": "reminder-1",
+        "field_type": 2,
+    })
+}
+
+#[tokio::test]
+async fn set_shows_the_time_of_a_value_with_a_time_and_hides_it_for_a_date_alone() {
+    let start = [("f3", due_with_range_and_reminder())];
+    let timed = cell_after_set(&start, "Due=2026-12-24T10:00:00", "f3").await;
+    assert_eq!(timed["data"], "1798106400");
+    assert_eq!(timed["include_time"], true);
+    assert_eq!(timed["reminder_id"], "reminder-1");
+    let day = cell_after_set(&start, "Due=2026-12-24", "f3").await;
+    assert_eq!(day["data"], "1798070400");
+    assert_eq!(day["include_time"], false);
+    assert_eq!(day["reminder_id"], "reminder-1");
+}
+
+#[tokio::test]
+async fn set_with_an_empty_value_clears_a_date_and_its_end() {
+    let cell = cell_after_set(&[("f3", due_with_range_and_reminder())], "Due=", "f3").await;
+    assert_eq!(cell["data"], "");
+    assert_eq!(cell["include_time"], false);
+    assert_eq!(cell["is_range"], false);
+    assert_eq!(cell["end_timestamp"], Value::Null);
+}
