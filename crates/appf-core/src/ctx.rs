@@ -277,7 +277,7 @@ impl Ctx {
         .await
     }
 
-    async fn folder_for_resolving(&self, workspace_id: &str) -> Result<Arc<Value>> {
+    pub async fn folder_tree(&self, workspace_id: &str) -> Result<Arc<Value>> {
         let write_marks = self.client.write_marks();
         let kept = self.folder_snapshot.lock().ok().and_then(|kept| kept.clone());
         if let Some(kept) = kept
@@ -300,7 +300,7 @@ impl Ctx {
         if path.is_none_or(|path| path.split('/').all(str::is_empty)) {
             return self.folder(workspace_id, FOLDER_DEPTH).await;
         }
-        let root = self.folder_for_resolving(workspace_id).await?;
+        let root = self.folder_tree(workspace_id).await?;
         resolve_in_tree(&root, path)
     }
 
@@ -309,7 +309,7 @@ impl Ctx {
         if is_uuid(trimmed) {
             return Ok(trimmed.to_string());
         }
-        let root = self.folder_for_resolving(workspace_id).await?;
+        let root = self.folder_tree(workspace_id).await?;
         let node = locate_in_tree(&root, Some(path_or_id))?;
         match str_field(node, "view_id", "") {
             "" => Err(Error::Other(format!("'{path_or_id}' has no view id"))),

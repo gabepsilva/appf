@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use appf_core::client::{path_segment, ANSWER_TOO_LARGE};
@@ -8,7 +9,7 @@ use appf_core::collab_doc::COLLAB_TYPE_DOCUMENT;
 use appf_core::collab_edit::{
     decode_doc_state, fetch_collab_doc, push_web_update, COLLAB_TYPE_DATABASE_ROW,
 };
-use appf_core::ctx::{is_uuid, resolve_in_tree, view_names, FOLDER_DEPTH};
+use appf_core::ctx::{is_uuid, resolve_in_tree, view_names};
 use appf_core::markdown::{parse_content_to_blocks, Block};
 use appf_core::output::str_field;
 use appf_core::render::{document_to_markdown_with_names, names_other_views};
@@ -47,7 +48,7 @@ pub fn row_document_id(row_id: &str) -> Result<String> {
 struct FoundDoc {
     id: String,
     name: Option<String>,
-    tree: Option<Value>,
+    tree: Option<Arc<Value>>,
 }
 
 impl FoundDoc {
@@ -68,37 +69,27 @@ async fn find_doc(ctx: &Ctx, ws: &str, path: &str) -> Result<FoundDoc> {
     if is_uuid(trimmed) {
         return Ok(FoundDoc::by_id(trimmed.to_string()));
     }
-    let tree = ctx.folder(ws, FOLDER_DEPTH).await?;
+    let tree = ctx.folder_tree(ws).await?;
     let node = resolve_in_tree(&tree, Some(path))?;
-    let id = usable_view_id(&node, path)?
-        .ok_or_else(|| Error::Other(format!("'{path}' has no view id.")))?;
-    let name = Some(str_field(&node, "name", "").to_string()).filter(|n| !n.is_empty());
-    Ok(FoundDoc { id, name, tree: Some(tree) })
-}
-
-pub(crate) fn usable_view_id(node: &Value, path: &str) -> Result<Option<String>> {
-    let id = str_field(node, "view_id", "");
+    let id = str_field(&node, "view_id", "");
     if id.is_empty() {
-        return Ok(None);
+        return Err(Error::Other(format!("'{path}' has no view id.")));
     }
     if !path_segment(id).is_ok_and(|encoded| encoded == id) {
         return Err(Error::Other(format!(
             "The server sent a view id for '{path}' that cannot go into a request path; appf does not use it."
         )));
     }
-    Ok(Some(id.to_string()))
+    let name = Some(str_field(&node, "name", "").to_string()).filter(|n| !n.is_empty());
+    Ok(FoundDoc { id: id.to_string(), name, tree: Some(tree) })
 }
 
 pub async fn resolve_doc_for_write(ctx: &Ctx, ws: &str, path: &str) -> Result<(String, Option<String>)> {
-    find_doc_for_write(ctx, ws, path).await.map(|found| (found.id, found.name))
-}
-
-async fn find_doc_for_write(ctx: &Ctx, ws: &str, path: &str) -> Result<FoundDoc> {
-    let found = find_doc(ctx, ws, path).await?;
+    let resolved = resolve_doc(ctx, ws, path).await?;
     if let Some(row) = row_id_of(path)? {
-        ensure_row_document(ctx, ws, row, &found.id).await?;
+        ensure_row_document(ctx, ws, row, &resolved.0).await?;
     }
-    Ok(found)
+    Ok(resolved)
 }
 
 async fn ensure_row_document(ctx: &Ctx, ws: &str, row_id: &str, doc_id: &str) -> Result<()> {
@@ -266,13 +257,9 @@ impl OpenDoc {
     }
 
     pub(crate) async fn for_new_blocks(ctx: &Ctx, path: &str) -> Result<Self> {
-        Self::for_new_blocks_with_tree(ctx, path).await.map(|(open, _)| open)
-    }
-
-    pub(crate) async fn for_new_blocks_with_tree(ctx: &Ctx, path: &str) -> Result<(Self, Option<Value>)> {
         let ws = ctx.workspace_id().await?;
-        let found = find_doc_for_write(ctx, &ws, path).await?;
-        Ok((Self::fetch(ctx, ws, found.id).await?, found.tree))
+        let (id, _) = resolve_doc_for_write(ctx, &ws, path).await?;
+        Self::fetch(ctx, ws, id).await
     }
 
     async fn fetch(ctx: &Ctx, ws: String, id: String) -> Result<Self> {
@@ -302,7 +289,7 @@ pub async fn get_markdown_with_limit(ctx: &Ctx, path: &str, name_lookup: Duratio
     let names = match tree {
         _ if !names_other_views(&document) => HashMap::new(),
         Some(tree) => view_names(&tree),
-        None => match tokio::time::timeout(name_lookup, ctx.folder(&ws, FOLDER_DEPTH)).await {
+        None => match tokio::time::timeout(name_lookup, ctx.folder_tree(&ws)).await {
             Ok(Ok(tree)) => view_names(&tree),
             Ok(Err(_)) | Err(_) => HashMap::new(),
         },

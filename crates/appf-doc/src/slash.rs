@@ -5,7 +5,7 @@ use std::sync::Arc;
 use appf_core::collab::refuse_nested_value;
 use appf_core::delta::DeltaOp;
 use appf_core::markdown::{parse_content_to_blocks, parse_rich_text, Block};
-use appf_core::ctx::{is_uuid, resolve_in_tree};
+use appf_core::ctx::is_uuid;
 use appf_core::output::{print_json, str_field, term_safe_line};
 use appf_core::text_input::{read_text_file, read_text_from};
 use appf_core::{Ctx, Error, Method, Result};
@@ -1004,17 +1004,9 @@ fn view_id_of(answer: &Value, what: &str) -> Result<String> {
     }
 }
 
-fn page_id_in_tree(tree: &Value, page: &str) -> Result<String> {
-    let node = resolve_in_tree(tree, Some(page))?;
-    ops::usable_view_id(&node, page)?.ok_or_else(|| Error::Other(format!("'{page}' has no view id")))
-}
-
-async fn resolve_database(ctx: &Ctx, ws: &str, arg: &str, tree: Option<&Value>) -> Result<(String, String)> {
+async fn resolve_database(ctx: &Ctx, ws: &str, arg: &str) -> Result<(String, String)> {
     let list_path = format!("/api/workspace/{ws}/database");
-    let (list, node) = match tree {
-        Some(tree) => (ctx.get(&list_path, &[]).await, resolve_in_tree(tree, Some(arg))),
-        None => tokio::join!(ctx.get(&list_path, &[]), ctx.resolve_path(ws, Some(arg))),
-    };
+    let (list, node) = tokio::join!(ctx.get(&list_path, &[]), ctx.resolve_path(ws, Some(arg)));
     let list = list?;
     let find = |token: &str| -> Option<(String, String)> {
         for db in list.as_array().into_iter().flatten() {
@@ -1057,13 +1049,7 @@ async fn resolve_database(ctx: &Ctx, ws: &str, arg: &str, tree: Option<&Value>) 
     }
 }
 
-async fn build(
-    ctx: &Ctx,
-    ws: &str,
-    doc_id: &str,
-    args: &AddArgs,
-    tree: Option<&Value>,
-) -> Result<(BlockSpec, Made)> {
+async fn build(ctx: &Ctx, ws: &str, doc_id: &str, args: &AddArgs) -> Result<(BlockSpec, Made)> {
     let text = args.text.as_deref().unwrap_or("");
     let mut made = Made::default();
     let spec = match args.kind {
@@ -1111,10 +1097,7 @@ async fn build(
         }
         Kind::PageLink => {
             let page = args.page.as_deref().unwrap_or_default();
-            let page_id = match tree {
-                Some(tree) if !is_uuid(page.trim_matches('/')) => page_id_in_tree(tree, page)?,
-                _ => ctx.resolve_view_id(ws, page).await?,
-            };
+            let page_id = ctx.resolve_view_id(ws, page).await?;
             page_link_spec(text, &page_id)
         }
         Kind::Date => {
@@ -1123,7 +1106,7 @@ async fn build(
         }
         Kind::InlineMath => inline_math_spec(text, args.formula.as_deref().unwrap_or_default()),
         Kind::Grid | Kind::Board | Kind::Calendar | Kind::LinkedGrid | Kind::LinkedBoard | Kind::LinkedCalendar => {
-            build_database(ctx, ws, doc_id, args, tree, &mut made).await?
+            build_database(ctx, ws, doc_id, args, &mut made).await?
         }
         Kind::Image | Kind::Video => {
             return Err(Error::Other("Images and videos go through `insert_media`.".into()))
@@ -1134,21 +1117,14 @@ async fn build(
     Ok((spec, made))
 }
 
-async fn build_database(
-    ctx: &Ctx,
-    ws: &str,
-    doc_id: &str,
-    args: &AddArgs,
-    tree: Option<&Value>,
-    made: &mut Made,
-) -> Result<BlockSpec> {
+async fn build_database(ctx: &Ctx, ws: &str, doc_id: &str, args: &AddArgs, made: &mut Made) -> Result<BlockSpec> {
     let Some((ty, layout, linked)) = args.kind.database() else {
         return Err(Error::Other(format!("`{}` is not a database kind.", args.kind.name())));
     };
     let name = args.page_name()?;
     let (view_id, database_id) = if linked {
         let (database_id, source_name) =
-            resolve_database(ctx, ws, args.db.as_deref().unwrap_or_default(), tree).await?;
+            resolve_database(ctx, ws, args.db.as_deref().unwrap_or_default()).await?;
         let name = name
             .map(str::to_string)
             .unwrap_or_else(|| format!("View of {source_name}").trim_end().to_string());
@@ -1219,9 +1195,8 @@ pub async fn add(ctx: &Ctx, args: &AddArgs) -> Result<Value> {
             args.kind.name()
         )));
     }
-    let (open, tree) = ops::OpenDoc::for_new_blocks_with_tree(ctx, &args.path).await?;
-    let (spec, made) = build(ctx, &open.ws, &open.id, args, tree.as_ref()).await?;
-    drop(tree);
+    let open = ops::OpenDoc::for_new_blocks(ctx, &args.path).await?;
+    let (spec, made) = build(ctx, &open.ws, &open.id, args).await?;
     let (block_id, at, blank) = insert_in_place_of_blank_start(&open.doc, &spec, args.index)?;
     let bytes = open.push(ctx).await.map_err(|e| match &made.view_id {
         Some(view) => Error::Other(format!(
