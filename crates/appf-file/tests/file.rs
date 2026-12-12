@@ -173,6 +173,12 @@ async fn rm_needs_yes_then_sends_delete() {
             then.status(200).json_body(json!({"code": 0, "message": "ok"}));
         })
         .await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path(format!("/api/file_storage/{WS}/blobs"));
+            then.status(200).json_body(ok(json!([{"file_id": format!("{PAGE}_{FID}")}])));
+        })
+        .await;
     let ctx = ctx(&server).await;
     assert!(appf_file::rm(&ctx, PAGE, FID, false).await.is_err());
     assert_eq!(del.calls_async().await, 0);
@@ -354,6 +360,13 @@ async fn hostile_file_id_is_encoded_for_info_and_rm() {
             then.status(200).json_body(json!({"code": 0, "message": "ok"}));
         })
         .await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path(format!("/api/file_storage/{WS}/blobs"));
+            then.status(200)
+                .json_body(ok(json!([{"file_id": format!("{PAGE}_../../usage")}])));
+        })
+        .await;
     let ctx = ctx(&server).await;
 
     appf_file::info(&ctx, PAGE, "../../usage").await.unwrap();
@@ -362,4 +375,27 @@ async fn hostile_file_id_is_encoded_for_info_and_rm() {
 
     meta.assert_async().await;
     del.assert_async().await;
+}
+
+#[tokio::test]
+async fn rm_deletes_nothing_when_the_files_of_the_page_cannot_be_listed() {
+    let server = MockServer::start_async().await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path(format!("/api/file_storage/{WS}/blobs"));
+            then.status(404).json_body(json!({"code": 1, "message": "no list"}));
+        })
+        .await;
+    let del = server
+        .mock_async(|when, then| {
+            when.method(DELETE);
+            then.status(200).json_body(json!({"code": 0, "message": "ok"}));
+        })
+        .await;
+    let ctx = ctx(&server).await;
+
+    let error = appf_file::rm(&ctx, PAGE, "abc=.pdf", true).await.unwrap_err();
+
+    assert!(error.to_string().starts_with("Nothing was deleted"), "{error}");
+    assert_eq!(del.calls_async().await, 0);
 }

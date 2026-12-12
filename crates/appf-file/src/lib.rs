@@ -454,17 +454,17 @@ pub async fn rm(ctx: &Ctx, path: &str, file_id: &str, yes: bool) -> Result<()> {
     }
     let ws = ctx.workspace_id().await?;
     let parent = ctx.resolve_view_id(&ws, path).await?;
-    let stored = match files_of_page(ctx, &ws, &parent).await {
-        Ok(files) => match match_file_id(&files, file_id)? {
-            Some(stored) => stored.to_string(),
-            None => {
-                return Err(Error::Validation(format!(
-                    "This page holds no stored file '{file_id}'. Nothing was deleted. \
-                     `appf file ls` shows the file ids."
-                )));
-            }
-        },
-        Err(_) => file_id.to_string(),
+    let files = files_of_page(ctx, &ws, &parent).await.map_err(|e| {
+        Error::Other(format!(
+            "Nothing was deleted: the files of this page could not be listed, so '{file_id}' \
+             could not be checked. {e}"
+        ))
+    })?;
+    let Some(stored) = match_file_id(&files, file_id)?.map(str::to_string) else {
+        return Err(Error::Validation(format!(
+            "This page holds no stored file '{file_id}'. Nothing was deleted. \
+             `appf file ls` shows the file ids."
+        )));
     };
     ctx.send(Method::DELETE, &blob_path(&ws, &parent, &stored)?, None).await?;
     if ctx.json {
