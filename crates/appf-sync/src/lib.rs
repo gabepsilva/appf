@@ -166,13 +166,12 @@ pub async fn cmd_export(
 
     if is_tree {
         let directory = prepare_destination_directory(output, workspace_id)?;
-        let roots = if is_root {
+        let roots: &[Value] = if is_root {
             node.get("children")
                 .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default()
+                .map_or(&[], Vec::as_slice)
         } else {
-            vec![node.clone()]
+            std::slice::from_ref(&node)
         };
         let progress = if ctx.json {
             Progress::inactive()
@@ -186,7 +185,7 @@ pub async fn cmd_export(
         export_views_to_directory_with_losses(
             &ctx.client,
             workspace_id,
-            &roots,
+            roots,
             &directory,
             &names,
             &mut written,
@@ -197,7 +196,7 @@ pub async fn cmd_export(
         )
         .await?;
         let (skipped, failed, warnings) = split_warnings(warnings);
-        let failed_pages = count_pages(&roots).saturating_sub(written.len() + unchanged);
+        let failed_pages = count_pages(roots).saturating_sub(written.len() + unchanged);
         return Ok(ExportSummary {
             path: directory,
             tree: true,
