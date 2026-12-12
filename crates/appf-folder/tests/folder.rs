@@ -1,0 +1,155 @@
+use appf_core::{AppFlowyClient, Ctx};
+use appf_folder::{
+    layout_word, ls, page_create, page_delete, page_duplicate, page_move, page_rename,
+    page_restore, page_trash, search, space_list, trash_list, tree, Layout,
+};
+use httpmock::prelude::*;
+use serde_json::json;
+
+const WS: &str = "a0000001-0000-4000-8000-000000000001";
+const SPACE: &str = "a0000004-0000-4000-8000-000000000004";
+const PAGE: &str = "a0000005-0000-4000-8000-000000000005";
+const OTHER: &str = "a0000006-0000-4000-8000-000000000006";
+
+async fn ctx(server: &MockServer) -> Ctx {
+    let client = AppFlowyClient::new(None, None, server.base_url());
+    client.set_access_token(Some("t".into())).await;
+    Ctx::for_test(client, true, Some(WS.into()))
+}
+
+fn ok(data: serde_json::Value) -> serde_json::Value {
+    json!({"code": 0, "message": "ok", "data": data})
+}
+
+fn folder(server: &MockServer) {
+    server.mock(|when, then| {
+        when.method(GET).path(format!("/api/workspace/{WS}/folder"));
+        then.status(200).json_body(ok(json!({
+            "view_id": WS, "name": "Workspace", "layout": 0,
+            "children": [
+                {"view_id": SPACE, "name": "General", "is_space": true, "layout": 0, "children": [
+                    {"view_id": PAGE, "name": "Notes", "layout": 0, "children": [
+                        {"view_id": OTHER, "name": "Deep", "layout": 1, "children": []}
+                    ]}
+                ]}
+            ]
+        })));
+    });
+}
+
+#[test]
+fn layout_words() {
+    assert_eq!(layout_word(&json!({"is_space": true})), "space");
+    assert_eq!(layout_word(&json!({"extra": {"is_space": true}})), "space");
+    assert_eq!(layout_word(&json!({})), "page");
+    assert_eq!(layout_word(&json!({"layout": 2})), "board");
+    assert_eq!(layout_word(&json!({"layout": 4})), "chat");
+    assert_eq!(layout_word(&json!({"layout": 9})), "layout9");
+}
+
+#[tokio::test]
+async fn read_commands_resolve_paths() {
+    let server = MockServer::start_async().await;
+    folder(&server);
+    let c = ctx(&server).await;
+    ls(&c, None).await.unwrap();
+    ls(&c, Some("general/notes")).await.unwrap();
+    tree(&c, Some("General"), Some(1)).await.unwrap();
+    space_list(&c).await.unwrap();
+    assert!(ls(&c, Some("General/Nope")).await.is_err());
+}
+
+#[tokio::test]
+async fn search_sends_query_and_limit() {
+    let server = MockServer::start_async().await;
+    let m = server.mock(|when, then| {
+        when.method(GET)
+            .path(format!("/api/search/{WS}"))
+            .query_param("query", "hello")
+            .query_param("limit", "3");
+        then.status(200).json_body(ok(json!([{"object_id": PAGE, "preview": "hi"}])));
+    });
+    search(&ctx(&server).await, "hello", 3).await.unwrap();
+    m.assert();
+}
+
+#[tokio::test]
+async fn create_sends_parent_name_layout() {
+    let server = MockServer::start_async().await;
+    folder(&server);
+    let m = server.mock(|when, then| {
+        when.method(POST)
+            .path(format!("/api/workspace/{WS}/page-view"))
+            .json_body(json!({"parent_view_id": SPACE, "name": "New", "layout": 1}));
+        then.status(200).json_body(ok(json!({"view_id": PAGE, "database_id": OTHER})));
+    });
+    page_create(&ctx(&server).await, "General", "New", Layout::Grid).await.unwrap();
+    m.assert();
+}
+
+#[tokio::test]
+async fn create_under_workspace_root_is_refused() {
+    let server = MockServer::start_async().await;
+    let err = page_create(&ctx(&server).await, WS, "New", Layout::Document).await;
+    assert!(err.is_err());
+}
+
+#[tokio::test]
+async fn rename_move_trash_restore_duplicate_shapes() {
+    let server = MockServer::start_async().await;
+    folder(&server);
+    let base = format!("/api/workspace/{WS}/page-view/{PAGE}");
+    let rename = server.mock(|when, then| {
+        when.method(PATCH).path(&base).json_body(json!({"name": "Renamed"}));
+        then.status(200).json_body(ok(json!(null)));
+    });
+    let mv = server.mock(|when, then| {
+        when.method(POST)
+            .path(format!("{base}/move"))
+            .json_body(json!({"new_parent_view_id": SPACE, "prev_view_id": OTHER}));
+        then.status(200).json_body(ok(json!(null)));
+    });
+    let trash = server.mock(|when, then| {
+        when.method(POST).path(format!("{base}/move-to-trash"));
+        then.status(200).json_body(ok(json!(null)));
+    });
+    let restore = server.mock(|when, then| {
+        when.method(POST).path(format!("{base}/restore-from-trash"));
+        then.status(200).json_body(ok(json!(null)));
+    });
+    let dup = server.mock(|when, then| {
+        when.method(POST).path(format!("{base}/duplicate")).json_body(json!({"suffix": " 2"}));
+        then.status(200).json_body(ok(json!(null)));
+    });
+    let c = ctx(&server).await;
+    page_rename(&c, PAGE, "Renamed").await.unwrap();
+    page_move(&c, PAGE, "General", Some(OTHER)).await.unwrap();
+    page_trash(&c, PAGE).await.unwrap();
+    page_restore(&c, PAGE).await.unwrap();
+    page_duplicate(&c, PAGE, Some(" 2")).await.unwrap();
+    for m in [rename, mv, trash, restore, dup] {
+        m.assert();
+    }
+}
+
+#[tokio::test]
+async fn delete_needs_yes_and_a_trashed_page() {
+    let server = MockServer::start_async().await;
+    let list = server.mock(|when, then| {
+        when.method(GET).path(format!("/api/workspace/{WS}/trash"));
+        then.status(200).json_body(ok(json!({"views": [{"view_id": PAGE, "name": "x", "deleted_at": "2026-01-01"}]})));
+    });
+    let del = server.mock(|when, then| {
+        when.method(DELETE).path(format!("/api/workspace/{WS}/trash/{PAGE}"));
+        then.status(200).json_body(ok(json!(null)));
+    });
+    let c = ctx(&server).await;
+    assert!(page_delete(&c, PAGE, false).await.is_err());
+    assert_eq!(del.calls(), 0);
+    assert!(page_delete(&c, OTHER, true).await.is_err());
+    assert_eq!(del.calls(), 0);
+    page_delete(&c, PAGE, true).await.unwrap();
+    del.assert();
+    trash_list(&c).await.unwrap();
+    assert!(list.calls() >= 2);
+}
