@@ -10,55 +10,53 @@ use crate::losses::Losses;
 use crate::markdown::{has_no_inline_markup, parse_rich_text};
 
 fn escape_inline(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(ch) = rest.chars().next() {
-        let tail = &rest[ch.len_utf8()..];
-        match ch {
-            '\\' | '`' | '*' | '[' | ']' | '~' => {
-                out.push('\\');
-                out.push(ch);
-            }
-            '<' if tail.starts_with("u>") || tail.starts_with("/u>") || tail.starts_with("br") => {
-                out.push_str("\\<");
-            }
-            '\n' => out.push_str("<br>"),
-            '\r' => {}
-            _ => out.push(ch),
-        }
-        rest = tail;
-    }
+    let mut out = String::new();
+    push_escaped(&mut out, text);
     out
 }
 
-fn escape_leading_block_markers(text: &str) -> String {
+fn push_escaped(out: &mut String, text: &str) {
+    out.reserve(text.len());
     let bytes = text.as_bytes();
-    let Some(&first) = bytes.first() else {
-        return String::new();
-    };
-    if first.is_ascii_digit() {
-        if let Some(dot) = bytes.iter().position(|&b| !b.is_ascii_digit()) {
-            if bytes.get(dot) == Some(&b'.') {
-                let mut out = String::with_capacity(text.len() + 1);
-                out.push_str(&text[..dot]);
+    let mut copied = 0;
+    for (at, &byte) in bytes.iter().enumerate() {
+        if !matches!(byte, b'\\' | b'`' | b'*' | b'[' | b']' | b'~' | b'<' | b'\n' | b'\r') {
+            continue;
+        }
+        if copied < at {
+            out.push_str(&text[copied..at]);
+        }
+        copied = at + 1;
+        let tail = &bytes[copied..];
+        match byte {
+            b'<' if tail.starts_with(b"u>") || tail.starts_with(b"/u>") || tail.starts_with(b"br") => {
+                out.push_str("\\<");
+            }
+            b'<' => out.push('<'),
+            b'\n' => out.push_str("<br>"),
+            b'\r' => {}
+            marker => {
                 out.push('\\');
-                out.push_str(&text[dot..]);
-                return out;
+                out.push(char::from(marker));
             }
         }
-        return text.to_string();
     }
-    let mut out = String::with_capacity(text.len() + 2);
-    let escapes = |first: u8| match first {
+    out.push_str(&text[copied..]);
+}
+
+fn leading_block_marker(text: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let first = *bytes.first()?;
+    if first.is_ascii_digit() {
+        let dot = bytes.iter().position(|&b| !b.is_ascii_digit())?;
+        return (bytes[dot] == b'.').then_some(dot);
+    }
+    let escapes = match first {
         b'#' | b'>' | b'$' => true,
         b'-' => matches!(bytes.get(1), None | Some(b' ') | Some(b'-')),
         _ => false,
     };
-    if escapes(first) {
-        out.push('\\');
-    }
-    out.push_str(text);
-    out
+    escapes.then_some(0)
 }
 
 fn link_target(url: &str) -> String {
@@ -215,14 +213,17 @@ impl InlineWriter {
 
     fn text(&mut self, text: &str) {
         if !self.at_start {
-            self.out.push_str(&escape_inline(text));
+            push_escaped(&mut self.out, text);
             return;
         }
         let rest = text.trim_start_matches([' ', '\t']);
         self.out.push_str(&text[..text.len() - rest.len()]);
         if !rest.is_empty() {
-            self.out
-                .push_str(&escape_leading_block_markers(&escape_inline(rest)));
+            let start = self.out.len();
+            push_escaped(&mut self.out, rest);
+            if let Some(marker) = leading_block_marker(&self.out[start..]) {
+                self.out.insert(start + marker, '\\');
+            }
             self.at_start = false;
         }
     }
