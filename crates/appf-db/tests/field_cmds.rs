@@ -1,3 +1,5 @@
+mod printed;
+
 use std::sync::{Arc, Mutex};
 
 use appf_core::{AppFlowyClient, Ctx};
@@ -335,6 +337,8 @@ async fn field_rename_refuses_a_name_another_field_has_and_an_empty_name() {
     let c = ctx(&server).await;
     let taken = exec(&c, &["field", "rename", DB, "Count", "NOTE"]).await.expect_err("refused");
     assert!(taken.to_string().contains("already named"), "{taken}");
+    assert!(taken.to_string().contains("\"Note\" (field id F3)"), "{taken}");
+    assert!(taken.to_string().contains("Give another name, or rename that field first."), "{taken}");
     let empty = exec(&c, &["field", "rename", DB, "Count", "  "]).await.expect_err("refused");
     assert!(empty.to_string().contains("must not be empty"), "{empty}");
     let unknown = exec(&c, &["field", "rename", DB, "Price", "Cost"]).await.expect_err("refused");
@@ -493,4 +497,63 @@ async fn row_add_and_row_upsert_refuse_an_option_the_field_does_not_have_before_
         .unwrap_err();
     assert!(upserted.to_string().contains("has no option \"later\""), "{upserted}");
     assert_eq!(writes.calls_async().await, 0);
+}
+
+const CELLS_STAY: &str = "The cells of this field would stay in the stored rows, but no longer show.";
+const GROUPING_WOULD_STAY: &str = "1 grouping(s) of a board would still name this field. After deleting, choose another \"Group by\" field for that board in the app.";
+const GROUPING_STAYS: &str = "1 grouping(s) of a board still name this field; the web app leaves them too. To fix that, choose another \"Group by\" field for that board in the app.";
+
+async fn field_rm_to_print(json: bool, doc: Doc, args: &[&str]) {
+    let server = MockServer::start_async().await;
+    mock_database(&server, select_fields_body()).await;
+    mock_collab(&server, &doc).await;
+    mock_web_update(&server).await;
+    let client = AppFlowyClient::new(None, None, server.base_url());
+    client.set_access_token(Some("t".into())).await;
+    let c = Ctx::for_test(client, json, Some(WS.into()));
+    let mut line = vec!["field", "rm", DB, "F2"];
+    line.extend(args);
+    assert_eq!(exec(&c, &line).await.is_ok(), args.contains(&"--yes"));
+}
+
+#[tokio::test]
+async fn field_rm_without_yes_says_what_would_stay() {
+    if let Some(json) = printed::json_wanted() {
+        field_rm_to_print(json, select_collab(), &[]).await;
+        return;
+    }
+    let name = "field_rm_without_yes_says_what_would_stay";
+    let text = printed::run_again(name, false);
+    assert!(text.stderr.contains(&format!("note: {CELLS_STAY}")), "{}", text.stderr);
+    assert!(text.stderr.contains(&format!("note: {GROUPING_WOULD_STAY}")), "{}", text.stderr);
+    assert!(!text.stdout.contains("grouping(s)"), "{}", text.stdout);
+    assert!(!text.stdout.contains("stored rows"), "{}", text.stdout);
+    let answer = printed::run_again(name, true).json();
+    assert_eq!(answer["notes"], json!([CELLS_STAY, GROUPING_WOULD_STAY]));
+}
+
+#[tokio::test]
+async fn field_rm_with_yes_says_how_to_fix_a_grouping_that_stays() {
+    if let Some(json) = printed::json_wanted() {
+        field_rm_to_print(json, select_collab(), &["--yes"]).await;
+        return;
+    }
+    let name = "field_rm_with_yes_says_how_to_fix_a_grouping_that_stays";
+    let text = printed::run_again(name, false);
+    assert!(text.stderr.contains(&format!("note: {GROUPING_STAYS}")), "{}", text.stderr);
+    assert!(!text.stdout.contains("grouping(s)"), "{}", text.stdout);
+    assert_eq!(printed::run_again(name, true).json()["notes"], json!([GROUPING_STAYS]));
+}
+
+#[tokio::test]
+async fn field_rm_says_nothing_of_groupings_when_no_board_is_grouped_by_the_field() {
+    if let Some(json) = printed::json_wanted() {
+        field_rm_to_print(json, database_collab(), &[]).await;
+        field_rm_to_print(json, database_collab(), &["--yes"]).await;
+        return;
+    }
+    let name = "field_rm_says_nothing_of_groupings_when_no_board_is_grouped_by_the_field";
+    let text = printed::run_again(name, false);
+    assert!(!text.stderr.contains("grouping"), "{}", text.stderr);
+    assert_eq!(text.stderr.matches("note:").count(), 1, "{}", text.stderr);
 }

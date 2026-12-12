@@ -6,6 +6,7 @@ use appf_core::output::{
 };
 use appf_core::{Ctx, Error, Method, Result};
 use serde_json::{json, Map, Value};
+use uuid::Uuid;
 use yrs::{ReadTxn, Transact};
 
 use crate::cells::{cell_value, display_cell, normalize_fields, parse_cell_arg, short};
@@ -368,6 +369,15 @@ async fn old_style_row_exists(ctx: &Ctx, ws: &str, db: &str, target: &UpsertKey)
     }
 }
 
+fn raw_key_note(row_id: &str) -> Option<String> {
+    let id = Uuid::parse_str(row_id).ok()?;
+    (!upsert_key::shown_by_the_web_app(&id)).then(|| {
+        "The web app may not show this row. Leave out --raw-key so that appf picks a key form that shows; \
+         that addresses a different row."
+            .to_string()
+    })
+}
+
 async fn row_upsert(
     ctx: &Ctx,
     ws: &str,
@@ -379,7 +389,7 @@ async fn row_upsert(
 ) -> Result<()> {
     let target = if raw {
         if key.is_empty() {
-            return Err(Error::Validation("The upsert key must not be empty.".into()));
+            return Err(Error::Validation(upsert_key::EMPTY_KEY.into()));
         }
         None
     } else {
@@ -393,6 +403,9 @@ async fn row_upsert(
     let answer = ctx.client.upsert_database_row(ws, db, pre_hash, Some(cells), doc).await?;
     let id = id_text(&answer);
     let mut notes = Vec::new();
+    if raw {
+        notes.extend(raw_key_note(&id));
+    }
     if let Some(target) = &target {
         let expected = target.row_id.to_string();
         if id != expected {
@@ -425,9 +438,7 @@ async fn row_upsert(
         if check.restored > 0 {
             println!("The row was deleted earlier; it is shown again in {} view(s).", check.restored);
         }
-        for note in &notes {
-            eprintln!("note: {note}");
-        }
+        print_notes(&notes);
     }
     Ok(())
 }
@@ -627,6 +638,33 @@ fn pick_field(raw_fields: &Value, token: &str) -> Result<FieldPick> {
     }
 }
 
+const CHOOSE_GROUP_BY: &str = "choose another \"Group by\" field for that board in the app";
+
+fn grouping_left(groups: usize) -> Option<String> {
+    (groups > 0).then(|| {
+        format!(
+            "{groups} grouping(s) of a board still name this field; the web app leaves them too. \
+             To fix that, {CHOOSE_GROUP_BY}."
+        )
+    })
+}
+
+fn kept_by_field_rm(groups: usize) -> Vec<String> {
+    let cells = "The cells of this field would stay in the stored rows, but no longer show.";
+    let grouping = (groups > 0).then(|| {
+        format!(
+            "{groups} grouping(s) of a board would still name this field. After deleting, {CHOOSE_GROUP_BY}."
+        )
+    });
+    std::iter::once(cells.to_string()).chain(grouping).collect()
+}
+
+fn print_notes(notes: &[String]) {
+    for note in notes {
+        eprintln!("note: {note}");
+    }
+}
+
 async fn field_rm(ctx: &Ctx, ws: &str, db: &str, token: &str, yes: bool) -> Result<()> {
     let (raw_fields, _) = fetch_fields(ctx, ws, db).await?;
     let field = pick_field(&raw_fields, token)?;
@@ -662,11 +700,13 @@ async fn field_rm(ctx: &Ctx, ws: &str, db: &str, token: &str, yes: bool) -> Resu
         term_safe_line(&field.type_name)
     );
     if !yes {
+        let notes = kept_by_field_rm(removal.groups_left);
         if ctx.json {
-            print_json(&json!({"would_delete": summary}));
+            print_json(&json!({"would_delete": summary, "notes": notes}));
         } else {
             println!("Would delete {label} of database {db} for good.");
             println!("It would go from {parts}.");
+            print_notes(&notes);
         }
         return Err(Error::Validation(
             "Nothing was deleted. Run it again with --yes to delete this field for good.".into(),
@@ -681,17 +721,13 @@ async fn field_rm(ctx: &Ctx, ws: &str, db: &str, token: &str, yes: bool) -> Resu
         &since,
     )
     .await?;
+    let notes: Vec<String> = grouping_left(removal.groups_left).into_iter().collect();
     if ctx.json {
-        print_json(&json!({"deleted": summary, "update_bytes": bytes}));
+        print_json(&json!({"deleted": summary, "update_bytes": bytes, "notes": notes}));
     } else {
         println!("Deleted {label}");
         println!("Removed from {parts}.");
-        if removal.groups_left > 0 {
-            eprintln!(
-                "note: {} grouping(s) of a board still name this field; the web app leaves them too.",
-                removal.groups_left
-            );
-        }
+        print_notes(&notes);
     }
     Ok(())
 }
@@ -703,13 +739,16 @@ async fn field_rename(ctx: &Ctx, ws: &str, db: &str, token: &str, new_name: &str
     }
     let (raw_fields, _) = fetch_fields(ctx, ws, db).await?;
     let field = pick_field(&raw_fields, token)?;
-    let taken = items(&raw_fields).iter().any(|f| {
+    let holder = items(&raw_fields).iter().find(|f| {
         str_field(f, "id", "") != field.id
             && str_field(f, "name", "").trim().to_lowercase() == new_name.to_lowercase()
     });
-    if taken {
+    if let Some(holder) = holder {
         return Err(Error::Validation(format!(
-            "Another field of database {db} is already named {new_name:?}. Nothing was changed."
+            "Another field of database {db} is already named {new_name:?}: {} (field id {}). \
+             Nothing was changed. Give another name, or rename that field first.",
+            term_safe_line(&format!("{:?}", str_field(holder, "name", ""))),
+            term_safe_line(str_field(holder, "id", "?"))
         )));
     }
     let changed = field.name != new_name;

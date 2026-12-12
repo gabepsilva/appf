@@ -3,6 +3,8 @@ use uuid::Uuid;
 
 pub const SALT_MARK: char = '\u{1f}';
 const MAX_SALTS: u32 = 100_000;
+pub const EMPTY_KEY: &str = "The upsert key must not be empty. \
+     Give --key a text that stays the same for this row, for example a ticket number.";
 
 const ROUND: [u32; 64] = [
     0x428a_2f98, 0x7137_4491, 0xb5c0_fbcf, 0xe9b5_dba5, 0x3956_c25b, 0x59f1_11f1, 0x923f_82a4, 0xab1c_5ed5,
@@ -108,11 +110,13 @@ fn parse_id(text: &str, what: &str) -> Result<Uuid> {
 
 pub fn refuse_bad_key(key: &str) -> Result<()> {
     if key.is_empty() {
-        return Err(Error::Validation("The upsert key must not be empty.".into()));
+        return Err(Error::Validation(EMPTY_KEY.into()));
     }
     if key.contains(SALT_MARK) {
         return Err(Error::Validation(
-            "The upsert key must not hold the control character U+001F; appf uses it to mark its own suffix.".into(),
+            "The upsert key must not hold the control character U+001F; appf uses it to mark its own suffix. \
+             Remove that character from the key."
+                .into(),
         ));
     }
     Ok(())

@@ -80,7 +80,11 @@ pub enum RowCmd {
     Upsert {
         #[arg(help = "Database id, or PATH / view id of a grid, board or calendar view")]
         db: String,
-        #[arg(long, help = "The upsert key; the same key addresses the same row")]
+        #[arg(
+            long,
+            help = "The upsert key; the same key addresses the same row. appf may add an ending to it, \
+                    so another program that sends the plain key reaches a different row"
+        )]
         key: String,
         #[arg(
             long,

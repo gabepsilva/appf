@@ -1,3 +1,5 @@
+mod printed;
+
 use std::sync::{Arc, Mutex};
 
 use appf_core::{AppFlowyClient, Ctx};
@@ -288,6 +290,10 @@ async fn upsert_with_a_suffixed_key_looks_for_the_older_row_of_the_plain_key() {
     assert_eq!(update.calls_async().await, 0);
 }
 
+async fn empty_raw_text(c: &Ctx) -> String {
+    exec(c, &["--key", "", "--raw-key"]).await.expect_err("refused").to_string()
+}
+
 #[tokio::test]
 async fn a_key_that_is_empty_or_holds_the_suffix_mark_is_refused_before_any_write() {
     let server = MockServer::start_async().await;
@@ -301,9 +307,73 @@ async fn a_key_that_is_empty_or_holds_the_suffix_mark_is_refused_before_any_writ
     let c = ctx(&server).await;
     let marked = exec(&c, &["--key", "k1\u{1f}86"]).await.expect_err("refused");
     assert!(marked.to_string().contains("U+001F"), "{marked}");
+    assert!(marked.to_string().contains("Remove that character from the key."), "{marked}");
     let empty = exec(&c, &["--key", ""]).await.expect_err("refused");
     assert!(empty.to_string().contains("must not be empty"), "{empty}");
-    let empty_raw = exec(&c, &["--key", "", "--raw-key"]).await.expect_err("refused");
-    assert!(empty_raw.to_string().contains("must not be empty"), "{empty_raw}");
+    assert!(empty.to_string().contains("for example a ticket number"), "{empty}");
+    assert_eq!(empty.to_string(), empty_raw_text(&c).await);
     assert_eq!(put.calls_async().await, 0);
+}
+
+const RAW_NOTE: &str = "The web app may not show this row. Leave out --raw-key so that appf picks a key form that shows; that addresses a different row.";
+
+async fn upsert_to_print(json: bool, args: &[&str], sent: &str, row_id: &'static str) {
+    let server = MockServer::start_async().await;
+    mock_database(&server).await;
+    mock_collab(&server, &database_collab(&[(row_id, false)])).await;
+    let put = mock_put(&server, json!({"pre_hash": sent, "cells": {}}), row_id).await;
+    let client = AppFlowyClient::new(None, None, server.base_url());
+    client.set_access_token(Some("t".into())).await;
+    exec(&Ctx::for_test(client, json, Some(WS.into())), args).await.unwrap();
+    put.assert_async().await;
+}
+
+#[tokio::test]
+async fn raw_key_says_when_the_web_app_may_not_show_the_row() {
+    if let Some(json) = printed::json_wanted() {
+        upsert_to_print(json, &["--key", "k1", "--raw-key"], "k1", K1_OLD_ROW).await;
+        return;
+    }
+    let name = "raw_key_says_when_the_web_app_may_not_show_the_row";
+    let text = printed::run_again(name, false);
+    assert!(text.stderr.contains(&format!("note: {RAW_NOTE}")), "{}", text.stderr);
+    assert!(text.stdout.contains(&format!("Upserted row {K1_OLD_ROW}")), "{}", text.stdout);
+    assert!(!text.stdout.contains("may not show"), "{}", text.stdout);
+    assert_eq!(printed::run_again(name, true).json()["notes"], json!([RAW_NOTE]));
+}
+
+#[tokio::test]
+async fn raw_key_says_nothing_when_the_web_app_shows_the_row() {
+    if let Some(json) = printed::json_wanted() {
+        upsert_to_print(json, &["--key", "key-116", "--raw-key"], "key-116", PLAIN_KEY_ROW).await;
+        return;
+    }
+    let name = "raw_key_says_nothing_when_the_web_app_shows_the_row";
+    let text = printed::run_again(name, false);
+    assert!(!text.stderr.contains("note:"), "{}", text.stderr);
+    assert_eq!(printed::run_again(name, true).json()["notes"], json!([]));
+}
+
+#[tokio::test]
+async fn a_suffixed_key_is_reported_in_json_and_prints_no_note() {
+    if let Some(json) = printed::json_wanted() {
+        upsert_to_print(json, &["--key", "k1"], K1_SENT, K1_ROW).await;
+        return;
+    }
+    let name = "a_suffixed_key_is_reported_in_json_and_prints_no_note";
+    let text = printed::run_again(name, false);
+    assert!(!text.stderr.contains("note:"), "{}", text.stderr);
+    let answer = printed::run_again(name, true).json();
+    assert_eq!(answer["pre_hash"], K1_SENT);
+    assert_eq!(answer["notes"], json!([]));
+}
+
+#[test]
+fn the_help_says_that_the_plain_key_reaches_a_different_row() {
+    let help = Cli::try_parse_from(["appf", "db", "row", "upsert", "--help"])
+        .err()
+        .expect("help")
+        .to_string();
+    let words = help.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(words.contains("another program that sends the plain key reaches a different row"), "{help}");
 }

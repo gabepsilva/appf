@@ -37,10 +37,14 @@ Creates or updates a row by its key. The same key twice gives one row, updated.
 The row is in every view, like a row made by `db row add`.
 The server makes the row id from the key. The web app shows a row only when its id has the
 form of a random id. So appf adds a hidden ending to the key when the plain key gives another form.
+Another program that upserts with the plain key then reaches a different row.
 The ending starts with the character U+001F, so a key must not hold that character.
 `--json` shows the key that was sent as `pre_hash`.
-`--raw-key` sends the key as it is. Use it for a row another program made with the plain key;
-the web app may not show such a row.
+`--raw-key` sends the key as it is. Use it for a row another program made with the plain key.
+When the web app may not show that row, appf adds a note. Without `--raw-key` appf picks a key form
+that shows, which addresses a different row.
+A key must not be empty.
+Notes go to standard error, or into the `notes` list with `--json`.
 When an older row exists under the plain key, appf says so and names the command that deletes it.
 When the row was deleted before, the upsert shows it again in every view.
 
@@ -66,7 +70,7 @@ Adds a field. Types: text, number, date, select, multiselect, checkbox, url, che
 ## appf db field rename
 Usage: `appf db field rename <DB> <FIELD> <NEW_NAME>`.
 Gives a field a new name. `<FIELD>` is the field name (case does not matter) or the field id.
-A name that another field has is refused.
+A name that another field has is refused, and appf names that field. Give another name, or rename that field first.
 
     appf db field rename QA/Bugs Count Amount
 
@@ -75,7 +79,10 @@ Usage: `appf db field rm <DB> <FIELD> --yes`.
 Deletes a field for good, with its place, its settings, its filters and its sorts in every view.
 `<FIELD>` is the field name (case does not matter) or the field id.
 Needs `--yes`. Without it, appf says what it would delete and ends with an error.
-The primary field cannot be deleted. A board grouped by the field keeps its grouping, as in the web app.
+The cells of the field stay in the stored rows, but no longer show.
+The primary field cannot be deleted. A board grouped by the field keeps its grouping, as in the web app;
+choose another "Group by" field for that board in the app. appf says so in a note on standard error,
+or in the `notes` list with `--json`.
 
     appf db field rm QA/Bugs Amount --yes
 
