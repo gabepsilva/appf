@@ -1,4 +1,4 @@
-// From weironz/appflowy_mcp (Apache-2.0), src/render.rs at commit 4a76756. Changed here: crate-private items are public.
+// From weironz/appflowy_mcp (Apache-2.0), src/render.rs at commit 4a76756. Changed here: crate-private items are public; video and file blocks render as links.
 
 //! Render a decoded AppFlowy document as Markdown (port of export.py).
 
@@ -260,6 +260,15 @@ impl<'a> Renderer<'a> {
                         .map(json_to_display)
                         .unwrap_or_default();
                     self.lines.push(format!("{prefix}![{caption}]({url})"));
+                    self.lines.push(String::new());
+                }
+                // Not in the source project: a video or file block becomes a
+                // plain link, so its address is not lost in the Markdown.
+                "video" | "file" => {
+                    let url = data_str(data, "url");
+                    let name = data_str(data, "name");
+                    let label = if name.is_empty() { ty.to_string() } else { name.to_string() };
+                    self.lines.push(format!("{prefix}[{label}]({url})"));
                     self.lines.push(String::new());
                 }
                 "callout" => {

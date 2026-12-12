@@ -77,6 +77,13 @@ struct LoginArgs {
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    // Let a closed pipe (`appf tree | head`) end the program quietly, the
+    // way other command-line tools do, instead of a panic in `println!`.
+    #[cfg(unix)]
+    // SAFETY: called once at start, before any other thread prints.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
     let cli = Cli::parse();
     let json_out = cli.json;
     let ctx = Ctx::connect(GlobalOpts {
