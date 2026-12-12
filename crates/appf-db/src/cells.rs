@@ -157,10 +157,31 @@ pub fn short(text: &str, max: usize) -> String {
     }
 }
 
+fn checklist_tasks(value: &Value) -> Option<String> {
+    let tasks = value.get("options")?.as_array()?;
+    let ticked = value.get("selected_option_ids")?.as_array()?;
+    let shown: Vec<String> = tasks
+        .iter()
+        .map(|task| {
+            let is_ticked = task.get("id").is_some_and(|id| ticked.contains(id));
+            let name = task.get("name").and_then(Value::as_str).unwrap_or_default();
+            format!("[{}] {name}", if is_ticked { "x" } else { " " })
+        })
+        .collect();
+    Some(shown.join(", "))
+}
+
+fn checklist_tasks_in_text(text: &str) -> Option<String> {
+    if !text.starts_with('{') {
+        return None;
+    }
+    checklist_tasks(&serde_json::from_str(text).ok()?)
+}
+
 pub fn display_cell(value: &Value) -> String {
     match value {
         Value::Null => String::new(),
-        Value::String(s) => s.clone(),
+        Value::String(s) => checklist_tasks_in_text(s).unwrap_or_else(|| s.clone()),
         Value::Bool(b) => b.to_string(),
         Value::Number(n) => n.to_string(),
         Value::Array(items) => items.iter().map(display_cell).collect::<Vec<_>>().join(", "),
@@ -177,7 +198,7 @@ pub fn display_cell(value: &Value) -> String {
                 _ => start,
             }
         }
-        Value::Object(_) => value.to_string(),
+        Value::Object(_) => checklist_tasks(value).unwrap_or_else(|| value.to_string()),
     }
 }
 

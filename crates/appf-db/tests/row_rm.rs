@@ -269,8 +269,32 @@ async fn row_rm_of_a_row_the_database_does_not_have_fails_with_and_without_yes()
 
 async fn refused_rm_to_print(json: bool) {
     let server = MockServer::start_async().await;
-    mock_database(&server, fields_body()).await;
-    mock_rows(&server).await;
+    let mut fields = fields_body();
+    fields.as_array_mut().expect("fields").splice(
+        1..1,
+        [
+            json!({"id": "F4", "name": "Done", "field_type": "Checkbox", "field_type_id": 5, "type_option": {}}),
+            json!({"id": "F5", "name": "Ok", "field_type": "Checkbox", "field_type_id": 5, "type_option": {}}),
+            json!({"id": "F6", "name": "Empty", "field_type": "Checklist", "field_type_id": 7, "type_option": {}}),
+            json!({"id": "F7", "name": "Steps", "field_type": "Checklist", "field_type_id": 7, "type_option": {}}),
+        ],
+    );
+    mock_database(&server, fields).await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path(format!("/api/workspace/{WS}/database/{DB}/row/detail"));
+            then.status(200).json_body(ok(json!([
+                {"id": "R1", "cells": {
+                    "Name": "first", "Count": 1, "Done": false, "Ok": true, "Note": "false",
+                    "Empty": {"options": [], "selected_option_ids": []}
+                }},
+                {"id": "R2", "cells": {
+                    "Name": "second", "Count": 2, "Done": false, "Ok": "No",
+                    "Steps": {"options": [{"id": "1", "name": "a", "color": "Purple"}], "selected_option_ids": ["1"]}
+                }}
+            ])));
+        })
+        .await;
     let client = AppFlowyClient::new(None, None, server.base_url());
     client.set_access_token(Some("t".into())).await;
     let c = Ctx::for_test(client, json, Some(WS.into()));
@@ -291,9 +315,9 @@ async fn row_rm_without_yes_shows_the_primary_cell_and_other_filled_cells() {
         line.split_whitespace().collect::<Vec<_>>().join(" ")
     };
     assert_eq!(line("ROW"), "ROW Name OTHER CELLS");
-    assert_eq!(line("R1"), "R1 first Count: 1");
+    assert_eq!(line("R1"), "R1 first Ok: true; Count: 1; Note: false");
     assert_eq!(
         printed::run_again(name, true).json()["would_delete"][1],
-        json!({"row_id": "R2", "primary_cell": "second", "other_cells": "Count: 2"})
+        json!({"row_id": "R2", "primary_cell": "second", "other_cells": "Steps: [x] a; Count: 2"})
     );
 }

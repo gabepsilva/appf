@@ -50,3 +50,58 @@ async fn ordinary_database_id_from_the_server_still_resolves() {
     assert_eq!(resolve_database(&ctx, WS, VIEW).await.unwrap(), DB);
     assert_eq!(resolve_database(&ctx, WS, DB).await.unwrap(), DB);
 }
+
+const CONTAINER: &str = "5d7b1c1e-0a57-4a5c-9a5e-3f1f6a1d2b01";
+const PAGE: &str = "5d7b1c1e-0a57-4a5c-9a5e-3f1f6a1d2b02";
+const UNKNOWN: &str = "5d7b1c1e-0a57-4a5c-9a5e-3f1f6a1d2b03";
+
+async fn mock_folder(server: &MockServer, container_extra: Value) {
+    let inner = json!({"view_id": VIEW, "name": "Grid", "layout": 1, "extra": {"database_id": DB}, "children": []});
+    server
+        .mock_async(move |when, then| {
+            when.method(GET).path(format!("/api/workspace/{WS}/folder"));
+            then.status(200).json_body(ok(json!({
+                "view_id": WS, "name": "Workspace", "layout": 0, "children": [
+                    {"view_id": PAGE, "name": "Notes", "layout": 0, "extra": {}, "children": [inner.clone()]},
+                    {"view_id": CONTAINER, "name": "Bugs", "layout": 1, "extra": container_extra, "children": [inner]}
+                ]
+            })));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn the_view_id_of_the_database_above_its_grid_leads_to_the_database() {
+    let server = MockServer::start_async().await;
+    mock_db_list(&server, DB).await;
+    mock_folder(&server, json!({"is_database_container": true, "database_id": DB})).await;
+    let ctx = ctx(&server).await;
+    assert_eq!(resolve_database(&ctx, WS, CONTAINER).await.unwrap(), DB);
+}
+
+#[tokio::test]
+async fn the_id_of_a_view_that_names_no_database_is_refused_and_not_guessed() {
+    let server = MockServer::start_async().await;
+    mock_db_list(&server, DB).await;
+    mock_folder(&server, json!({})).await;
+    let ctx = ctx(&server).await;
+    for (id, layout) in [(PAGE, "page"), (CONTAINER, "grid")] {
+        let err = resolve_database(&ctx, WS, id).await.expect_err("refused").to_string();
+        assert_eq!(
+            err,
+            format!(
+                "'{id}' is the id of a {layout}, and it names no database. Give the PATH of the database, \
+                 or an id from `appf db list`."
+            )
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_id_that_is_in_no_list_is_still_sent_as_a_database_id() {
+    let server = MockServer::start_async().await;
+    mock_db_list(&server, DB).await;
+    mock_folder(&server, json!({})).await;
+    let ctx = ctx(&server).await;
+    assert_eq!(resolve_database(&ctx, WS, UNKNOWN).await.unwrap(), UNKNOWN);
+}

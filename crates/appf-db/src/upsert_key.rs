@@ -122,6 +122,12 @@ pub fn refuse_bad_key(key: &str) -> Result<()> {
     Ok(())
 }
 
+pub fn raw_key_row_id(workspace: &str, database: &str, key: &str) -> Result<Uuid> {
+    let workspace = parse_id(workspace, "workspace")?;
+    let database = parse_id(database, "database")?;
+    Ok(server_row_id(&workspace, &database, key))
+}
+
 pub fn web_safe_key(workspace: &str, database: &str, key: &str) -> Result<UpsertKey> {
     refuse_bad_key(key)?;
     let workspace = parse_id(workspace, "workspace")?;

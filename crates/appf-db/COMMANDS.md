@@ -1,7 +1,8 @@
 # appf db
 
 `<DB>` is a database id, or the PATH or view id of a grid, board or calendar view
-(for example `QA/Bugs` or a view id). Add `--json` for raw JSON.
+(for example `QA/Bugs` or a view id). The id that `appf ls` shows for a database works too.
+Add `--json` for raw JSON.
 
 ## appf db list
 Lists the databases of the workspace with the names of their views.
@@ -15,6 +16,7 @@ Shows the id, name and type of each field. The primary field is marked.
 
 ## appf db rows
 Lists rows as a table, one column per field. Long values are cut at 40 characters.
+A checklist shows as `[x] done task, [ ] open task`.
 `--limit N` shows the first N rows. `--updated-after` keeps rows changed after an ISO time.
 
     appf db rows QA/Bugs --limit 20 --updated-after 2026-12-01T00:00:00Z
@@ -54,6 +56,7 @@ When the web app may not show that row, appf adds a note. Without `--raw-key` ap
 that shows, which addresses a different row.
 A key must not be empty.
 Cells take the values of `db row add`. An empty date (`Due=`) clears the date of the row.
+On a row that exists, a checklist also takes the changes of `db row set`, such as `Tasks={"check":["a"]}`.
 When the checklist or date cells cannot be written after the row, the error gives the row id, the cells that
 are not set and the `appf db row set` command. Running the same upsert again also works.
 Notes go to standard error, or into the `notes` list with `--json`.
@@ -66,7 +69,9 @@ When the row was deleted before, the upsert shows it again in every view.
 Changes cells of an existing row. Written through the collab, like the web app does.
 Nothing is written when one value is wrong. Select cells need an existing option name.
 The values are those of `db row add`. An empty value clears the cell, a date too (`Due=`).
-A checklist list replaces the whole checklist: a task not marked as done is unticked.
+A checklist list replaces the whole checklist: a task not marked as done is unticked. To change single
+tasks, give an object with one or more of `add`, `remove`, `check` and `uncheck`:
+`Tasks={"check":["a"],"add":["c"]}`.
 A date replaces the start, the end and the shown time of the cell; a reminder stays.
 
     appf db row set QA/Bugs a0000007-0000-4000-8000-000000000007 --cell 'Done=true'
@@ -74,7 +79,8 @@ A date replaces the start, the end and the shown time of the cell; a reminder st
 ## appf db row rm
 Deletes rows the way the web app does: hidden in every view.
 Needs `--yes`. Without it, appf lists the rows it would delete and ends with an error. The list shows
-the id, the primary cell and up to three other filled cells of each row.
+the id, the primary cell and up to three other filled cells of each row. An unticked checkbox and an
+empty checklist do not count as filled.
 
     appf db row rm QA/Bugs a0000007-0000-4000-8000-000000000007 --yes
 

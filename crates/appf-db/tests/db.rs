@@ -83,6 +83,14 @@ fn values_follow_the_field_type() {
 fn cells_show_as_one_line() {
     assert_eq!(display_cell(&json!(["a", "b"])), "a, b");
     assert_eq!(display_cell(&json!(null)), "");
+    let checklist = json!({
+        "options": [{"id": "1", "name": "a", "color": "Purple"}, {"id": "2", "name": "b", "color": "Purple"}],
+        "selected_option_ids": ["2"]
+    });
+    assert_eq!(display_cell(&checklist), "[ ] a, [x] b");
+    assert_eq!(display_cell(&json!(checklist.to_string())), "[ ] a, [x] b");
+    assert_eq!(display_cell(&json!({"options": [], "selected_option_ids": []})), "");
+    assert_eq!(display_cell(&json!("{not json}")), "{not json}");
     assert_eq!(
         display_cell(&json!({"start": "2026-12-24T10:00:00+00:00", "pretty_start_date": "2026-12-24", "end": null})),
         "2026-12-24"

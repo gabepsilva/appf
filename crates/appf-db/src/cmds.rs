@@ -7,7 +7,7 @@ use appf_core::output::{
 use appf_core::{Ctx, Error, Method, Result};
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
-use yrs::{ReadTxn, Transact};
+use yrs::{Doc, ReadTxn, Transact};
 
 use crate::cells::{cell_value, display_cell, normalize_fields, parse_cell_arg, short};
 use crate::upsert_key::{self, UpsertKey};
@@ -108,17 +108,29 @@ async fn find_database(ctx: &Ctx, ws: &str, arg: &str) -> Result<String> {
         })
     };
     let trimmed = arg.trim_matches('/');
-    if is_uuid(trimmed) {
-        return Ok(find(trimmed).unwrap_or_else(|| trimmed.to_string()));
-    }
-    let node = ctx.resolve_path(ws, Some(arg)).await?;
-    let view_id = str_field(&node, "view_id", "");
     let from_extra = |n: &Value| {
         n.get("extra")
             .and_then(|e| e.get("database_id"))
             .and_then(Value::as_str)
             .map(str::to_string)
     };
+    if is_uuid(trimmed) {
+        if let Some(id) = find(trimmed) {
+            return Ok(id);
+        }
+        let Ok(node) = ctx.resolve_path(ws, Some(trimmed)).await else {
+            return Ok(trimmed.to_string());
+        };
+        return from_extra(&node).ok_or_else(|| {
+            Error::Other(format!(
+                "'{trimmed}' is the id of a {}, and it names no database. Give the PATH of the database, \
+                 or an id from `appf db list`.",
+                layout_name(&node)
+            ))
+        });
+    }
+    let node = ctx.resolve_path(ws, Some(arg)).await?;
+    let view_id = str_field(&node, "view_id", "");
     let from_children = || {
         items(node.get("children").unwrap_or(&Value::Null))
             .iter()
@@ -320,11 +332,21 @@ struct NewRowCells {
     through_collab: Vec<GivenCell>,
 }
 
+fn changes_tasks_of_a_checklist(cell: &GivenCell) -> bool {
+    cell.field.field_type == collab_edit::FIELD_TYPE_CHECKLIST
+        && ["check", "uncheck", "remove"].iter().any(|change| cell.value.get(change).is_some())
+}
+
 fn new_row_cells(fields: &[CellField], args: &CellArgs) -> Result<NewRowCells> {
+    row_cells(fields, args, None)
+}
+
+fn row_cells(fields: &[CellField], args: &CellArgs, row: Option<&Doc>) -> Result<NewRowCells> {
     let given = given_cells(fields, args)?;
     let mut cells = NewRowCells::default();
     for (index, cell) in given.iter().enumerate() {
-        let encoded = collab_edit::encode_cell(&cell.field, &cell.value, None).map_err(|e| {
+        let current = row.and_then(|row| collab_edit::current_cell_data(row, &cell.field.id));
+        let encoded = collab_edit::encode_cell(&cell.field, &cell.value, current.as_deref()).map_err(|e| {
             let hint = if is_select(&cell.field) {
                 " Add an option with `appf db field option add`."
             } else {
@@ -482,15 +504,33 @@ async fn show_row_in_views(ctx: &Ctx, ws: &str, db: &str, row_id: &str) -> Resul
     Ok(ViewCheck { shown: state.shown + restored, restored, note: None })
 }
 
+async fn row_exists(ctx: &Ctx, ws: &str, db: &str, id: &str) -> Result<bool> {
+    let found = details(ctx, ws, db, &[id.to_string()], false).await?;
+    Ok(found.iter().any(|row| str_field(row, "id", "") == id))
+}
+
 async fn old_style_row_exists(ctx: &Ctx, ws: &str, db: &str, target: &UpsertKey) -> bool {
-    if target.salt == 0 {
-        return false;
+    target.salt != 0
+        && row_exists(ctx, ws, db, &target.plain_row_id.to_string()).await.unwrap_or(false)
+}
+
+async fn upsert_cells(
+    ctx: &Ctx,
+    ws: &str,
+    db: &str,
+    row_id: &str,
+    fields: &[CellField],
+    args: &CellArgs,
+) -> Result<NewRowCells> {
+    let for_a_new_row = new_row_cells(fields, args);
+    let needs_the_row = for_a_new_row.is_err()
+        && given_cells(fields, args)?.iter().any(changes_tasks_of_a_checklist);
+    if !needs_the_row || !row_exists(ctx, ws, db, row_id).await? {
+        return for_a_new_row;
     }
-    let id = target.plain_row_id.to_string();
-    match details(ctx, ws, db, std::slice::from_ref(&id), false).await {
-        Ok(found) => found.iter().any(|row| str_field(row, "id", "") == id),
-        Err(_) => false,
-    }
+    let row_type = collab_edit::COLLAB_TYPE_DATABASE_ROW;
+    let row = collab_edit::fetch_collab_doc(&ctx.client, ws, row_id, row_type).await?;
+    row_cells(fields, args, Some(&row))
 }
 
 fn raw_key_note(row_id: &str) -> Option<String> {
@@ -521,7 +561,11 @@ async fn row_upsert(
     };
     let pre_hash = target.as_ref().map_or(key, |t| t.pre_hash.as_str());
     let (_, fields) = fetch_fields(ctx, ws, db).await?;
-    let cells = new_row_cells(&fields, args)?;
+    let row_id = match &target {
+        Some(target) => target.row_id,
+        None => upsert_key::raw_key_row_id(ws, db, key)?,
+    };
+    let cells = upsert_cells(ctx, ws, db, &row_id.to_string(), &fields, args).await?;
     let doc = doc.filter(|d| !d.is_empty());
     let initialized = doc.is_some();
     let by_name = Value::Object(cells.by_name);
@@ -617,12 +661,20 @@ fn primary_name(raw_fields: &Value) -> Option<&str> {
 
 const OTHER_CELLS_SHOWN: usize = 3;
 
+fn is_unticked_checkbox(field: &Value, cell: &Value) -> bool {
+    field.get("field_type_id").and_then(Value::as_i64) == Some(collab_edit::FIELD_TYPE_CHECKBOX)
+        && matches!(display_cell(cell).to_lowercase().as_str(), "false" | "no" | "0")
+}
+
 fn other_filled_cells(raw_fields: &Value, cells: &Value, primary: Option<&str>) -> String {
     let shown: Vec<String> = items(raw_fields)
         .iter()
-        .filter_map(|field| field.get("name").and_then(Value::as_str))
-        .filter(|name| Some(*name) != primary)
-        .filter_map(|name| Some((name, short(&display_cell(cells.get(name)?), CELL_WIDTH))))
+        .filter_map(|field| Some((field, field.get("name").and_then(Value::as_str)?)))
+        .filter(|(_, name)| Some(*name) != primary)
+        .filter_map(|(field, name)| {
+            let cell = cells.get(name)?;
+            (!is_unticked_checkbox(field, cell)).then(|| (name, short(&display_cell(cell), CELL_WIDTH)))
+        })
         .filter(|(_, text)| !text.trim().is_empty())
         .take(OTHER_CELLS_SHOWN)
         .map(|(name, text)| format!("{name}: {text}"))

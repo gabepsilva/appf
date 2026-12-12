@@ -13,6 +13,8 @@ const WS: &str = "a0000001-0000-4000-8000-000000000001";
 const DB: &str = "a0000002-0000-4000-8000-000000000002";
 const VIEW: &str = "a0000003-0000-4000-8000-000000000003";
 const ROW: &str = "a0000007-0000-4000-8000-000000000007";
+const ROW_OF_KEY_K1: &str = "9a403098-445c-4b4f-a936-2fc7c64dc738";
+const ROW_OF_RAW_KEY_K1: &str = "23a5c7ae-d371-ee8d-e39a-1fd7542f5091";
 
 #[derive(Parser)]
 struct Cli {
@@ -385,6 +387,7 @@ async fn cells_the_server_stores_itself_need_no_second_write() {
 async fn add_and_upsert_refuse_what_set_refuses_before_any_write() {
     let server = MockServer::start_async().await;
     mock_database(&server).await;
+    mock_row_of_key(&server, ROW_OF_KEY_K1, false, &row_collab(&[])).await;
     let (post, _) = mock_row_write(&server, POST).await;
     let (put, _) = mock_row_write(&server, PUT).await;
     for (cell, reason) in [
@@ -458,4 +461,83 @@ async fn upsert_says_how_to_finish_when_the_cells_cannot_be_written_after_the_ro
              appf db row set {DB} {ROW} --cell 'Tasks=a' -w {WS}"
         )
     );
+}
+
+async fn mock_row_of_key(server: &MockServer, row_id: &str, exists: bool, doc: &Doc) -> Bodies {
+    let found = if exists { json!([{"id": row_id, "cells": {}}]) } else { json!([]) };
+    let wanted = row_id.to_string();
+    server
+        .mock_async(move |when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/database/{DB}/row/detail"))
+                .query_param("ids", wanted);
+            then.status(200).json_body(ok(found));
+        })
+        .await;
+    let bytes = doc.transact().encode_state_as_update_v1(&StateVector::default());
+    let collab = format!("/api/workspace/v1/{WS}/collab/{row_id}");
+    let read = collab.clone();
+    server
+        .mock_async(move |when, then| {
+            when.method(GET).path(read);
+            then.status(200).json_body(ok(json!({"doc_state": bytes, "state_vector": []})));
+        })
+        .await;
+    mock_keeping_bodies(server, POST, format!("{collab}/web-update"), Value::Null).await.1
+}
+
+fn tasks_a_and_b() -> Value {
+    let data = json!({
+        "options": [
+            {"id": "task-a", "name": "a", "color": "Purple"},
+            {"id": "task-b", "name": "b", "color": "Purple"}
+        ],
+        "selected_option_ids": ["task-b"]
+    });
+    json!({"data": data.to_string(), "field_type": 7})
+}
+
+#[tokio::test]
+async fn upsert_changes_the_tasks_the_row_of_the_key_has() {
+    let keys = [
+        (vec!["--key", "k1"], ROW_OF_KEY_K1),
+        (vec!["--key", "k1", "--raw-key"], ROW_OF_RAW_KEY_K1),
+    ];
+    for (key_args, row_id) in keys {
+        for (change, ids, ticked) in [
+            (r#"Tasks={"check": ["a"]}"#, json!(["task-a", "task-b"]), json!(["task-b", "task-a"])),
+            (r#"Tasks={"uncheck": ["b"]}"#, json!(["task-a", "task-b"]), json!([])),
+            (r#"Tasks={"remove": ["b"]}"#, json!(["task-a"]), json!([])),
+        ] {
+            let server = MockServer::start_async().await;
+            mock_database(&server).await;
+            let doc = row_collab(&[("f4", tasks_a_and_b())]);
+            let pushed = mock_row_of_key(&server, row_id, true, &doc).await;
+            let path = format!("/api/workspace/{WS}/database/{DB}/row");
+            mock_keeping_bodies(&server, PUT, path, json!(row_id)).await;
+            let mut args = vec!["upsert", DB, "--cell", change];
+            args.extend(&key_args);
+            exec(&server, &args).await.unwrap();
+            let cell = cell_after(&doc, &only(&pushed), "f4");
+            let data: Value = serde_json::from_str(cell["data"].as_str().expect("text")).expect("json");
+            let left: Vec<&Value> = data["options"].as_array().expect("tasks").iter().map(|t| &t["id"]).collect();
+            assert_eq!(json!(left), ids, "{change}");
+            assert_eq!(data["selected_option_ids"], ticked, "{change}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn upsert_refuses_a_change_of_a_task_that_does_not_exist_before_any_write() {
+    for (exists, tasks) in [(true, r#""a", "b""#), (false, "")] {
+        let server = MockServer::start_async().await;
+        mock_database(&server).await;
+        mock_row_of_key(&server, ROW_OF_KEY_K1, exists, &row_collab(&[("f4", tasks_a_and_b())])).await;
+        let (put, _) = mock_row_write(&server, PUT).await;
+        let args = ["upsert", DB, "--key", "k1", "--cell", r#"Tasks={"check": ["z"]}"#];
+        let err = exec(&server, &args).await.expect_err("refused").to_string();
+        let reason = format!("no checklist task \"z\" (tasks: {tasks}). Nothing was written.");
+        assert!(err.ends_with(&reason), "{err}");
+        assert_eq!(put.calls_async().await, 0);
+    }
 }
