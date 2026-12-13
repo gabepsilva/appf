@@ -75,7 +75,7 @@ jobs:
           - { name: Windows, runner: windows-2025, file: windows-x86_64.zip }
     env:
       APPF_COMMIT: ${{ needs.version.outputs.commit }}
-      FILE: appf-${{ needs.version.outputs.number }}-${{ matrix.file }}
+      FILE: appf-${{ matrix.file }}
       # Debian 12 has an older C library than the runner. A file built here starts there and on newer systems.
       DEBIAN_12_RUST: rust:1.100.1-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85
     steps:
@@ -148,7 +148,7 @@ jobs:
           - { name: macOS, runner: macos-15, file: macos-arm64.tar.gz }
           - { name: Windows, runner: windows-2025, file: windows-x86_64.zip }
     env:
-      FILE: appf-${{ needs.version.outputs.number }}-${{ matrix.file }}
+      FILE: appf-${{ matrix.file }}
       VERSION: appf ${{ needs.version.outputs.number }} (${{ needs.version.outputs.commit }})
       DEBIAN_12: debian:12-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
     steps:
@@ -164,7 +164,7 @@ jobs:
           mkdir unpacked
           if [ "$RUNNER_OS" = Windows ]; then
             (cd files && sha256sum --check SHA256SUMS)
-            7z x -ounpacked "files/$FILE"
+            /c/Windows/System32/tar.exe -xf "files/$FILE" -C unpacked
           else
             (cd files && shasum -a 256 --check SHA256SUMS)
             tar -xzf "files/$FILE" -C unpacked

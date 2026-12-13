@@ -1,0 +1,119 @@
+name: Release
+
+# Publishes the files of a tested candidate. Nothing is built here.
+on:
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: "The candidate to release, for example v0.2.0-rc.1"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CANDIDATE: ${{ inputs.candidate }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  check:
+    name: Check the candidate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      commit: ${{ steps.check.outputs.commit }}
+    steps:
+      - name: It is the newest tested candidate and not released yet
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          stop() { echo "::error::$1"; exit 1; }
+          [[ "$CANDIDATE" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[1-9][0-9]*$ ]] \
+            || stop "$CANDIDATE does not look like v0.2.0-rc.1."
+          tag="${CANDIDATE%-rc.*}"
+          gh release list --limit 1000 --json tagName,isPrerelease,isDraft \
+            --jq '.[] | select(.isDraft | not) | "\(.tagName) \(.isPrerelease)"' > releases
+          if grep -q "^$tag " releases; then stop "$tag is already released."; fi
+          newest=$(sed -n "s/^\(${tag//./\\.}-rc\.[0-9]*\) true$/\1/p" releases | sort -V | tail -n 1)
+          [ -n "$newest" ] || stop "$CANDIDATE is not a pre-release, so its tests did not pass."
+          [ "$newest" = "$CANDIDATE" ] || stop "$CANDIDATE is not the newest candidate. That is $newest."
+          commit=$(gh api "repos/$GH_REPO/commits/$CANDIDATE" --jq .sha)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "$CANDIDATE, commit $commit, waits for the approval to become $tag." >> "$GITHUB_STEP_SUMMARY"
+
+  # The environment "release" makes this job wait until the owner approves it.
+  publish:
+    name: Publish the same files
+    needs: check
+    environment: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.check.outputs.tag }}
+      COMMIT: ${{ needs.check.outputs.commit }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Take the files of the candidate and compare their checksums
+        run: |
+          gh release download "$CANDIDATE" --dir files
+          cd files
+          sha256sum --strict --check SHA256SUMS
+          diff <(ls | grep -v '^SHA256SUMS$') <(cut -c67- SHA256SUMS | sort)
+      - name: Publish
+        run: |
+          gh release create "$TAG" files/* --target "$COMMIT" --latest \
+            --title "appf ${TAG#v}" --generate-notes
+          mkdir published
+          gh release download "$TAG" --dir published
+          diff -r files published
+
+  # The install commands, as a user runs them.
+  install:
+    name: Install it (${{ matrix.name }})
+    needs: [check, publish]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, runner: ubuntu-24.04 }
+          - { name: macOS, runner: macos-15 }
+          - { name: Windows, runner: windows-2025 }
+    env:
+      TAG: ${{ needs.check.outputs.tag }}
+      COMMIT: ${{ needs.check.outputs.commit }}
+    steps:
+      - name: Linux
+        if: matrix.name == 'Linux'
+        run: mkdir -p ~/.local/bin && curl -fsSL https://github.com/gabepsilva/appf/releases/latest/download/appf-linux-x86_64.tar.gz | tar -xz -C ~/.local/bin appf
+      - name: macOS
+        if: matrix.name == 'macOS'
+        run: mkdir -p ~/.local/bin && curl -fsSL https://github.com/gabepsilva/appf/releases/latest/download/appf-macos-arm64.tar.gz | tar -xz -C ~/.local/bin appf
+      - name: Windows
+        if: matrix.name == 'Windows'
+        shell: powershell
+        run: curl.exe -fsSL -o "$env:TEMP\appf.zip" https://github.com/gabepsilva/appf/releases/latest/download/appf-windows-x86_64.zip; tar.exe -xf "$env:TEMP\appf.zip" -C "$env:LOCALAPPDATA\Microsoft\WindowsApps" appf.exe
+      - name: The installed file is this release
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            appf="$LOCALAPPDATA/Microsoft/WindowsApps/appf.exe"
+          else
+            appf="$HOME/.local/bin/appf"
+          fi
+          shown=$("$appf" --version | tr -d '\r')
+          echo "$shown"
+          test "$shown" = "appf ${TAG#v} (${COMMIT::9})"
