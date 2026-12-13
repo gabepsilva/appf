@@ -1,4 +1,3 @@
-
 use appf_core::{AppFlowyClient, Ctx};
 use appf_doc::edit::{remove_blocks, top_level_blocks};
 use appf_doc::ops::{self, Source};
@@ -20,7 +19,10 @@ fn block(id: &str, ty: &str, parent: &str, children: &str, ext: Option<&str>) ->
         ("children", In::from(children)),
         ("data", In::from("{}")),
         ("external_id", ext.map_or(In::Any(Any::Null), In::from)),
-        ("external_type", ext.map_or(In::Any(Any::Null), |_| In::from("text"))),
+        (
+            "external_type",
+            ext.map_or(In::Any(Any::Null), |_| In::from("text")),
+        ),
     ])
 }
 
@@ -42,12 +44,20 @@ fn cyclic_doc() -> Doc {
         ("p4", "k4", "Last", "page", vec![]),
     ] {
         let ext = format!("t{id}");
-        blocks.insert(&mut txn, id, block(id, "paragraph", parent, kids, Some(&ext)));
+        blocks.insert(
+            &mut txn,
+            id,
+            block(id, "paragraph", parent, kids, Some(&ext)),
+        );
         tm.insert(&mut txn, ext.as_str(), TextPrelim::new(text));
         let list: Vec<In> = listed.into_iter().map(In::from).collect();
         cm.insert(&mut txn, kids, ArrayPrelim::from(list));
     }
-    cm.insert(&mut txn, "page", ArrayPrelim::from(vec![In::from("p1"), In::from("p4")]));
+    cm.insert(
+        &mut txn,
+        "page",
+        ArrayPrelim::from(vec![In::from("p1"), In::from("p4")]),
+    );
     drop(txn);
     doc
 }
@@ -62,7 +72,8 @@ async fn mock_upload_answer(server: &MockServer, file_id: &str) {
     let file_id = file_id.to_string();
     server
         .mock_async(move |when, then| {
-            when.method(PUT).path(format!("/api/file_storage/{WS}/v1/blob/{DOC}"));
+            when.method(PUT)
+                .path(format!("/api/file_storage/{WS}/v1/blob/{DOC}"));
             then.status(200).json_body(ok(json!({"file_id": file_id})));
         })
         .await;
@@ -94,10 +105,16 @@ fn rm_block_on_a_block_cycle_ends_and_removes_each_block_once() {
         assert!(!after.blocks.contains_key(gone), "{gone} still in blocks");
     }
     for gone in ["k1", "k2", "k3"] {
-        assert!(!after.children_map.contains_key(gone), "{gone} still in children_map");
+        assert!(
+            !after.children_map.contains_key(gone),
+            "{gone} still in children_map"
+        );
     }
     for gone in ["tp1", "tp2", "tp3"] {
-        assert!(!after.text_map.contains_key(gone), "{gone} still in text_map");
+        assert!(
+            !after.text_map.contains_key(gone),
+            "{gone} still in text_map"
+        );
     }
 }
 
@@ -117,7 +134,12 @@ fn rm_block_never_removes_the_page_block_through_a_cycle() {
 #[test]
 fn rm_block_given_ids_that_reach_each_other_removes_each_once() {
     let doc = cyclic_doc();
-    let ids = ["p3".to_string(), "p1".to_string(), "p3".to_string(), "p2".to_string()];
+    let ids = [
+        "p3".to_string(),
+        "p1".to_string(),
+        "p3".to_string(),
+        "p2".to_string(),
+    ];
     let mut removed = remove_blocks(&doc, &ids).expect("remove");
     removed.sort();
     assert_eq!(removed, vec!["p1", "p2", "p3"]);
@@ -138,7 +160,11 @@ fn rm_block_on_a_block_that_lists_itself_ends() {
         let Some(yrs::Out::YMap(cm)) = meta.get(&txn, "children_map") else {
             panic!("no children_map");
         };
-        cm.insert(&mut txn, "k4", ArrayPrelim::from(vec![In::from("p4"), In::from("p4")]));
+        cm.insert(
+            &mut txn,
+            "k4",
+            ArrayPrelim::from(vec![In::from("p4"), In::from("p4")]),
+        );
     }
     let removed = remove_blocks(&doc, &["p4".to_string()]).expect("remove");
     assert_eq!(removed, vec!["p4"]);
@@ -150,7 +176,9 @@ async fn rm_block_on_a_cyclic_document_from_the_server_ends_and_pushes_one_updat
     mock_collab_get(&server, &cyclic_doc()).await;
     let bodies = mock_web_update(&server).await;
     let ctx = ctx_for(&server).await;
-    let out = ops::remove(&ctx, DOC, &["p1".to_string()]).await.expect("remove");
+    let out = ops::remove(&ctx, DOC, &["p1".to_string()])
+        .await
+        .expect("remove");
     assert_eq!(out["removed"], json!(["p1", "p2", "p3"]));
     assert_eq!(bodies.lock().unwrap().len(), 1);
 }
@@ -187,9 +215,14 @@ async fn file_id_from_the_server_that_would_leave_its_url_segment_is_refused() {
         let server = MockServer::start_async().await;
         mock_upload_answer(&server, hostile).await;
         let ctx = ctx_for(&server).await;
-        let err = ops::upload(&ctx, WS, DOC, &file).await.expect_err("refused");
+        let err = ops::upload(&ctx, WS, DOC, &file)
+            .await
+            .expect_err("refused");
         let text = err.to_string();
-        assert!(text.contains("file_id that cannot go into a URL"), "{hostile:?}: {text}");
+        assert!(
+            text.contains("file_id that cannot go into a URL"),
+            "{hostile:?}: {text}"
+        );
         assert!(!text.chars().any(char::is_control), "{hostile:?}: {text:?}");
     }
 }
@@ -219,7 +252,10 @@ async fn ordinary_file_id_goes_into_the_url_unchanged() {
         mock_upload_answer(&server, file_id).await;
         let ctx = ctx_for(&server).await;
         let (url, size) = ops::upload(&ctx, WS, DOC, &file).await.expect("upload");
-        let want = format!("{}/api/file_storage/{WS}/v1/blob/{DOC}/{file_id}", server.base_url());
+        let want = format!(
+            "{}/api/file_storage/{WS}/v1/blob/{DOC}/{file_id}",
+            server.base_url()
+        );
         assert_eq!(url, want);
         assert_eq!(size, 10);
     }
@@ -233,7 +269,8 @@ async fn view_id_from_the_server_that_would_leave_its_path_segment_is_refused_fo
         let elsewhere = server
             .mock_async(|when, then| {
                 when.path_includes("/collab/");
-                then.status(200).json_body(ok(json!({"doc_state": full_state(&cyclic_doc())})));
+                then.status(200)
+                    .json_body(ok(json!({"doc_state": full_state(&cyclic_doc())})));
             })
             .await;
         let ctx = ctx_for(&server).await;
@@ -244,7 +281,10 @@ async fn view_id_from_the_server_that_would_leave_its_path_segment_is_refused_fo
             ops::remove(&ctx, "General/Notes", &["p1".to_string()]).await,
         ] {
             let text = result.expect_err("refused").to_string();
-            assert!(text.contains("cannot go into a request path"), "{hostile:?}: {text}");
+            assert!(
+                text.contains("cannot go into a request path"),
+                "{hostile:?}: {text}"
+            );
         }
         elsewhere.assert_calls_async(0).await;
     }
@@ -256,7 +296,9 @@ async fn ordinary_view_id_from_the_server_still_resolves_a_document() {
     mock_folder_with_view_id(&server, DOC).await;
     mock_collab_get(&server, &cyclic_doc()).await;
     let ctx = ctx_for(&server).await;
-    let markdown = ops::get_markdown(&ctx, "General/Notes").await.expect("markdown");
+    let markdown = ops::get_markdown(&ctx, "General/Notes")
+        .await
+        .expect("markdown");
     assert_eq!(markdown["view_id"], DOC);
     assert_eq!(markdown["name"], "Notes");
 }

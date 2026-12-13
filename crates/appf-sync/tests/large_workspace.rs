@@ -57,7 +57,10 @@ fn page_update(paragraphs: usize) -> Vec<u8> {
         block.insert(&mut txn, "external_id", format!("t_{id}"));
         root_children.push_back(&mut txn, id.as_str());
         children.insert(&mut txn, format!("c_{id}"), ArrayPrelim::default());
-        let text = format!("Paragraph {index} of a made-up page. {}", "word ".repeat(20));
+        let text = format!(
+            "Paragraph {index} of a made-up page. {}",
+            "word ".repeat(20)
+        );
         text_map.insert(&mut txn, format!("t_{id}"), TextPrelim::new(text));
     }
     drop(txn);
@@ -148,7 +151,10 @@ struct Counters {
 }
 
 async fn local_server(paragraphs: usize, latency: Duration) -> LocalServer {
-    let bytes: Vec<u64> = page_update(paragraphs).iter().map(|b| u64::from(*b)).collect();
+    let bytes: Vec<u64> = page_update(paragraphs)
+        .iter()
+        .map(|b| u64::from(*b))
+        .collect();
     let responses = Arc::new(Responses {
         page: http_response(&json!({"code": 0, "data": {"data": {"encoded_collab": bytes}}})),
         created: http_response(&json!({"code": 0, "data": {"view_id": "x"}})),
@@ -199,8 +205,11 @@ fn made_up_views(pages: usize) -> Vec<Value> {
         .step_by(per_folder)
         .map(|first| {
             let mut folder = page(first);
-            folder["children"] =
-                Value::Array((first + 1..(first + per_folder).min(pages)).map(page).collect());
+            folder["children"] = Value::Array(
+                (first + 1..(first + per_folder).min(pages))
+                    .map(page)
+                    .collect(),
+            );
             folder
         })
         .collect();

@@ -3,7 +3,9 @@ use std::collections::HashSet;
 use appf_core::collab::{refuse_nested_value, Document};
 use appf_core::{Error, Result};
 use serde_json::Value;
-use yrs::{Any, Array, ArrayPrelim, ArrayRef, Doc, In, Map, MapPrelim, MapRef, Out, ReadTxn, Transact};
+use yrs::{
+    Any, Array, ArrayPrelim, ArrayRef, Doc, In, Map, MapPrelim, MapRef, Out, ReadTxn, Transact,
+};
 
 pub(crate) fn ymap(out: Option<Out>, what: &str) -> Result<MapRef> {
     match out {
@@ -283,7 +285,12 @@ fn preview_of(document: &Document, block: &appf_core::collab::BlockEntry) -> Str
         .unwrap_or_default();
     if text.trim().is_empty() {
         for key in ["name", "url", "formula", "caption"] {
-            if let Some(s) = block.data.get(key).and_then(Value::as_str).filter(|s| !s.is_empty()) {
+            if let Some(s) = block
+                .data
+                .get(key)
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
                 text = s.to_string();
                 break;
             }

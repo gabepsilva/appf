@@ -87,6 +87,27 @@ impl ExportManifest {
             && self.manifest_version == MANIFEST_VERSION
             && self.workspace_id == workspace_id
     }
+
+    fn with_portable_paths(mut self) -> Self {
+        for page in self.pages.values_mut() {
+            page.path = page.path.replace('\\', "/");
+        }
+        self
+    }
+}
+
+fn portable_path(path: &Path) -> String {
+    let parts: Vec<_> = path
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy())
+        .collect();
+    parts.join("/")
+}
+
+fn path_on_this_system(base: &Path, portable: &str) -> PathBuf {
+    let mut path = base.to_path_buf();
+    path.extend(portable.split('/'));
+    path
 }
 
 fn digest_of(text: &[u8]) -> String {
@@ -94,7 +115,9 @@ fn digest_of(text: &[u8]) -> String {
 }
 
 fn modified_at(path: &Path) -> Option<SystemTime> {
-    path.metadata().and_then(|metadata| metadata.modified()).ok()
+    path.metadata()
+        .and_then(|metadata| metadata.modified())
+        .ok()
 }
 
 fn load_manifest(
@@ -107,7 +130,7 @@ fn load_manifest(
         Err(_) => return ExportManifest::empty(workspace_id),
     };
     match serde_json::from_str::<ExportManifest>(&text) {
-        Ok(manifest) if manifest.is_usable_for(workspace_id) => manifest,
+        Ok(manifest) if manifest.is_usable_for(workspace_id) => manifest.with_portable_paths(),
         Ok(_) | Err(_) => {
             warnings.push(
                 "existing export manifest is invalid or from another workspace; \
@@ -172,7 +195,6 @@ pub fn view_last_edited_time(view: &Value) -> Option<String> {
         .and_then(|extra| serde_json::from_str::<Value>(extra).ok())
         .and_then(|extra| as_timestamp(extra.get("last_edited_time")?))
 }
-
 
 fn is_json_falsy(value: &Value) -> bool {
     match value {
@@ -334,9 +356,17 @@ pub async fn fetch_page_markdown(
     backoff_secs: f64,
 ) -> Result<String> {
     let names = ViewNames::new();
-    fetch_page_rendered(client, workspace_id, view_id, title, &names, retries, backoff_secs)
-        .await
-        .map(|page| page.markdown)
+    fetch_page_rendered(
+        client,
+        workspace_id,
+        view_id,
+        title,
+        &names,
+        retries,
+        backoff_secs,
+    )
+    .await
+    .map(|page| page.markdown)
 }
 
 pub async fn fetch_page_rendered(
@@ -720,7 +750,9 @@ fn is_space(view: &Value) -> bool {
 pub fn count_pages(views: &[Value]) -> usize {
     views
         .iter()
-        .map(|view| usize::from(is_document(view) && !is_space(view)) + count_pages(children_of(view)))
+        .map(|view| {
+            usize::from(is_document(view) && !is_space(view)) + count_pages(children_of(view))
+        })
         .sum()
 }
 
@@ -736,7 +768,7 @@ impl EarlierExport<'_> {
     }
 
     fn file(&self, view: &Value) -> Option<PathBuf> {
-        Some(self.base.join(&self.record(view)?.path))
+        Some(path_on_this_system(self.base, &self.record(view)?.path))
     }
 
     fn folder(&self, view: &Value) -> Option<PathBuf> {
@@ -786,7 +818,14 @@ fn plan_export<'a>(
     let mut earlier_folders = TakenPaths::default();
     earlier.folders(views, &mut earlier_folders);
     let mut taken = TakenPaths::default();
-    plan_views(views, base, &earlier, &earlier_folders, &mut taken, warnings)
+    plan_views(
+        views,
+        base,
+        &earlier,
+        &earlier_folders,
+        &mut taken,
+        warnings,
+    )
 }
 
 fn plan_views<'a>(
@@ -817,7 +856,12 @@ fn plan_views<'a>(
                 "skipped non-document view '{name}' (layout {layout_display})"
             ));
             plans.extend(plan_views(
-                children, directory, earlier, earlier_folders, taken, warnings,
+                children,
+                directory,
+                earlier,
+                earlier_folders,
+                taken,
+                warnings,
             ));
             continue;
         }
@@ -834,17 +878,15 @@ fn plan_views<'a>(
 
         let unmarked_folder = directory.join(&plain_filename);
         let unmarked_file = directory.join(format!("{plain_filename}.md"));
-        let reusable = |natural: &Path,
-                        unmarked: &Path,
-                        earlier: Option<PathBuf>,
-                        taken: &TakenPaths| {
-            earlier
-                .filter(|path| {
-                    is_this_path_or_a_numbered_variant(natural, path)
-                        || is_this_path_or_a_numbered_variant(unmarked, path)
-                })
-                .filter(|path| !taken.contains(path))
-        };
+        let reusable =
+            |natural: &Path, unmarked: &Path, earlier: Option<PathBuf>, taken: &TakenPaths| {
+                earlier
+                    .filter(|path| {
+                        is_this_path_or_a_numbered_variant(natural, path)
+                            || is_this_path_or_a_numbered_variant(unmarked, path)
+                    })
+                    .filter(|path| !taken.contains(path))
+            };
 
         let mut subdir = None;
         if !children.is_empty() {
@@ -888,7 +930,7 @@ fn plan_views<'a>(
             taken.take(&target);
             earlier_file = earlier
                 .record(view)
-                .filter(|old| base.join(&old.path) == target)
+                .filter(|old| path_on_this_system(base, &old.path) == target)
                 .map(|old| EarlierFile {
                     text_digest: old.text_digest.clone(),
                     manifest_saved_at: earlier.saved_at,
@@ -896,11 +938,7 @@ fn plan_views<'a>(
             if view.get("view_id").is_some_and(Value::is_string) {
                 record = Some(ManifestPage {
                     last_edited_time: view_last_edited_time(view).unwrap_or_default(),
-                    path: target
-                        .strip_prefix(base)
-                        .unwrap_or(&target)
-                        .to_string_lossy()
-                        .into_owned(),
+                    path: portable_path(target.strip_prefix(base).unwrap_or(&target)),
                     title: name.to_string(),
                     text_digest: None,
                 });
@@ -1106,7 +1144,13 @@ fn execute_page_plans<'a>(
                             .map_err(|e| e.to_string()),
                         };
                         match (page, &plan.file) {
-                            (Ok(Rendered { markdown, losses: lost }), Some(file)) => {
+                            (
+                                Ok(Rendered {
+                                    markdown,
+                                    losses: lost,
+                                }),
+                                Some(file),
+                            ) => {
                                 let earlier = plan.earlier.as_ref();
                                 match update_page_file(base, file, &markdown, earlier, warnings) {
                                     Ok(outcome) => {
@@ -1373,7 +1417,17 @@ mod tests {
         let base = Path::new("out");
         let nested = base.join("Space");
         for name in [
-            "", ".", "..", "/", "/etc", "../x", "a/../../x", "a/b", "a/.", "a/", "./a",
+            "",
+            ".",
+            "..",
+            "/",
+            "/etc",
+            "../x",
+            "a/../../x",
+            "a/b",
+            "a/.",
+            "a/",
+            "./a",
         ] {
             assert_eq!(planned_path_inside_base(base, base, name), None, "{name}");
             assert_eq!(
@@ -1597,11 +1651,21 @@ mod tests {
         let client = AppFlowyClient::new(Some("e".into()), Some("p".into()), server.base_url());
         client.set_access_token(Some("t".into())).await;
         client.set_refresh_token(Some("r".into())).await;
-        let err = fetch_page_markdown(&client, "ws", "00000000-0000-4000-8000-00000000000f", Some("T"), 1, 0.0)
-            .await
-            .unwrap_err();
+        let err = fetch_page_markdown(
+            &client,
+            "ws",
+            "00000000-0000-4000-8000-00000000000f",
+            Some("T"),
+            1,
+            0.0,
+        )
+        .await
+        .unwrap_err();
         let message = err.to_string();
-        assert!(message.contains("Could not fetch page 00000000-0000-4000-8000-00000000000f"), "{message}");
+        assert!(
+            message.contains("Could not fetch page 00000000-0000-4000-8000-00000000000f"),
+            "{message}"
+        );
         assert!(message.contains("root cause:"), "{message}");
         assert!(message.contains("page-view GET"), "{message}");
         assert!(message.contains("attempt 1"), "{message}");
@@ -1779,7 +1843,11 @@ mod tests {
     #[tokio::test]
     async fn a_second_run_fetches_every_page_and_writes_none_that_is_unchanged() {
         let server = httpmock::MockServer::start_async().await;
-        let pages = [("00000000-0000-4000-8000-0000000000a1", "body-p1"), ("00000000-0000-4000-8000-0000000000f1", "body-f1"), ("00000000-0000-4000-8000-0000000000a2", "body-p2")];
+        let pages = [
+            ("00000000-0000-4000-8000-0000000000a1", "body-p1"),
+            ("00000000-0000-4000-8000-0000000000f1", "body-f1"),
+            ("00000000-0000-4000-8000-0000000000a2", "body-p2"),
+        ];
         let mocks = mock_page_views(&server, &pages).await;
         let client = httpmock_client(&server).await;
 
@@ -1921,7 +1989,9 @@ mod tests {
         assert_eq!(skipped, 0);
         assert_eq!(exported.len(), 3);
 
-        mocks["00000000-0000-4000-8000-0000000000c2"].delete_async().await;
+        mocks["00000000-0000-4000-8000-0000000000c2"]
+            .delete_async()
+            .await;
         let edited = [("00000000-0000-4000-8000-0000000000c2", "body-edit-again")];
         mock_page_views(&server, &edited).await;
 
@@ -1959,9 +2029,18 @@ mod tests {
         let manifest: ExportManifest =
             serde_json::from_str(&std::fs::read_to_string(dir.join(MANIFEST_FILE_NAME)).unwrap())
                 .unwrap();
-        assert_eq!(manifest.pages["00000000-0000-4000-8000-0000000000c1"].last_edited_time, "1");
-        assert_eq!(manifest.pages["00000000-0000-4000-8000-0000000000c2"].last_edited_time, "11");
-        assert_eq!(manifest.pages["00000000-0000-4000-8000-0000000000c3"].title, "New");
+        assert_eq!(
+            manifest.pages["00000000-0000-4000-8000-0000000000c1"].last_edited_time,
+            "1"
+        );
+        assert_eq!(
+            manifest.pages["00000000-0000-4000-8000-0000000000c2"].last_edited_time,
+            "11"
+        );
+        assert_eq!(
+            manifest.pages["00000000-0000-4000-8000-0000000000c3"].title,
+            "New"
+        );
         assert_eq!(
             Path::new(&manifest.pages["00000000-0000-4000-8000-0000000000c3"].path),
             Path::new("Space").join("New.md")

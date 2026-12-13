@@ -183,10 +183,9 @@ impl MarkdownImporter {
         };
         self.asset_root = Some(canonical_dir(path.parent().unwrap_or(&path)).await?);
         let (checked, folder) = (path.clone(), self.asset_root.clone());
-        let check = tokio::task::spawn_blocking(move || {
-            check_untrusted_file(&checked, folder.as_deref())
-        })
-        .await;
+        let check =
+            tokio::task::spawn_blocking(move || check_untrusted_file(&checked, folder.as_deref()))
+                .await;
         if let Ok(Err(refused)) = check {
             if !refused.is_read_failure() {
                 return Err(Error::Validation(format!(
@@ -760,10 +759,9 @@ impl MarkdownImporter {
     async fn read_markdown_checked(&mut self, path: &Path) -> Option<String> {
         let owned = path.to_path_buf();
         let folder = self.asset_root.clone();
-        let read = tokio::task::spawn_blocking(move || {
-            read_untrusted_file(&owned, folder.as_deref())
-        })
-        .await;
+        let read =
+            tokio::task::spawn_blocking(move || read_untrusted_file(&owned, folder.as_deref()))
+                .await;
         let read = read.unwrap_or_else(|join_error| {
             Err(Refused::Unreadable(std::io::Error::other(join_error)))
         });
@@ -1157,7 +1155,10 @@ mod tests {
 
         assert_eq!(warnings[..2], found[..]);
         assert_eq!(warnings.len(), 3);
-        assert!(warnings[2].contains("second name (hard link)"), "{warnings:?}");
+        assert!(
+            warnings[2].contains("second name (hard link)"),
+            "{warnings:?}"
+        );
     }
 
     #[test]
@@ -1271,9 +1272,7 @@ mod tests {
         let worker_thread = blocking_probe::thread_hash();
         let urls = ["a.png".to_string(), "missing.png".to_string()];
         let root = strip_verbatim_prefix(fs::canonicalize(&dir).unwrap());
-        let resolved = resolve_local_assets(&dir, Some(root), &urls)
-            .await
-            .unwrap();
+        let resolved = resolve_local_assets(&dir, Some(root), &urls).await.unwrap();
         assert!(resolved.get("a.png").expect("resolved").is_file());
         assert!(!resolved.contains_key("missing.png"));
         assert_ne!(
@@ -1356,7 +1355,8 @@ mod tests {
     }
 
     fn urls(content: &str) -> Vec<String> {
-        parse_with_image_references(content).1
+        parse_with_image_references(content)
+            .1
             .into_iter()
             .map(|(url, _)| url)
             .collect()
@@ -1600,7 +1600,8 @@ mod tests {
     }
 
     fn scanned_urls(content: &str) -> Vec<String> {
-        parse_with_image_references(content).1
+        parse_with_image_references(content)
+            .1
             .into_iter()
             .map(|(url, _)| url)
             .collect()

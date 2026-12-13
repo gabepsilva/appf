@@ -45,7 +45,9 @@ mod tests {
         let path = dir.path().join("page.md");
         std::fs::write(&path, "\u{feff}# New\n").unwrap();
         assert_eq!(read_text_file(&path).unwrap(), "# New\n");
-        let missing = read_text_file(&dir.path().join("none.md")).unwrap_err().to_string();
+        let missing = read_text_file(&dir.path().join("none.md"))
+            .unwrap_err()
+            .to_string();
         assert!(missing.starts_with("Cannot read "), "{missing}");
     }
 }

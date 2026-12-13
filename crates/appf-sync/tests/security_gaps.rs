@@ -9,7 +9,7 @@ use serde_json::json;
 
 mod common;
 
-use common::{ctx, ok, paragraph_update};
+use common::{ctx, ok, paragraph_update, warnings_about_the_files};
 
 const PARENT: &str = "11111111-2222-3333-4444-555555555555";
 const PAGE: &str = "00000000-0000-4000-8000-000000000001";
@@ -20,6 +20,7 @@ fn write(path: &Path, text: &str) {
     std::fs::write(path, text).unwrap();
 }
 
+#[cfg_attr(not(unix), allow(dead_code))]
 struct Sandbox {
     _dir: tempfile::TempDir,
     home: PathBuf,
@@ -38,6 +39,7 @@ fn sandbox() -> Sandbox {
     }
 }
 
+#[cfg_attr(not(unix), allow(dead_code))]
 struct ImportRun {
     result: appf_core::Result<ImportSummary>,
     uploads: usize,
@@ -56,12 +58,14 @@ async fn import(local: &Path) -> ImportRun {
     let with_secret = server
         .mock_async(|when, then| {
             when.body_includes(SECRET_MARKER);
-            then.status(200).json_body(ok(json!({"file_id": "f1", "view_id": "x"})));
+            then.status(200)
+                .json_body(ok(json!({"file_id": "f1", "view_id": "x"})));
         })
         .await;
     let upload = server
         .mock_async(|when, then| {
-            when.method(PUT).path_includes("/api/file_storage/ws/v1/blob/");
+            when.method(PUT)
+                .path_includes("/api/file_storage/ws/v1/blob/");
             then.status(200).json_body(ok(json!({"file_id": "f1"})));
         })
         .await;
@@ -100,13 +104,28 @@ async fn import_skips_a_markdown_file_that_is_a_second_name_of_a_file_outside_th
 
     let run = import(&sandbox.folder).await;
 
-    assert_eq!(run.requests_with_secret, 0, "a private file left the machine");
+    assert_eq!(
+        run.requests_with_secret, 0,
+        "a private file left the machine"
+    );
     let summary = run.summary();
     assert_eq!(titles(summary), ["untrusted", "real"]);
     assert_eq!(summary.warning_count, 1, "{:?}", summary.warnings);
-    assert!(summary.warnings[0].contains("Skipped Markdown file"), "{:?}", summary.warnings);
-    assert!(summary.warnings[0].contains("more than one hard link"), "{:?}", summary.warnings);
-    assert!(summary.warnings[0].contains("zz.md"), "{:?}", summary.warnings);
+    assert!(
+        summary.warnings[0].contains("Skipped Markdown file"),
+        "{:?}",
+        summary.warnings
+    );
+    assert!(
+        summary.warnings[0].contains("more than one hard link"),
+        "{:?}",
+        summary.warnings
+    );
+    assert!(
+        summary.warnings[0].contains("zz.md"),
+        "{:?}",
+        summary.warnings
+    );
 }
 
 #[cfg(unix)]
@@ -115,15 +134,25 @@ async fn import_does_not_read_an_index_file_that_is_a_second_name_of_a_file_outs
     let sandbox = sandbox();
     write(&sandbox.home.join("diary.txt"), "MADE-UP-SECRET-INDEX");
     write(&sandbox.folder.join("real.md"), "Plain text.\n");
-    std::fs::hard_link(sandbox.home.join("diary.txt"), sandbox.folder.join("README.md")).unwrap();
+    std::fs::hard_link(
+        sandbox.home.join("diary.txt"),
+        sandbox.folder.join("README.md"),
+    )
+    .unwrap();
 
     let run = import(&sandbox.folder).await;
 
-    assert_eq!(run.requests_with_secret, 0, "a private file left the machine");
+    assert_eq!(
+        run.requests_with_secret, 0,
+        "a private file left the machine"
+    );
     let summary = run.summary();
     assert_eq!(titles(summary), ["untrusted", "real"]);
     assert!(
-        summary.warnings.iter().any(|w| w.contains("more than one hard link") && w.contains("README.md")),
+        summary
+            .warnings
+            .iter()
+            .any(|w| w.contains("more than one hard link") && w.contains("README.md")),
         "{:?}",
         summary.warnings
     );
@@ -151,11 +180,18 @@ async fn import_does_not_upload_an_image_that_is_a_second_name_of_a_file_outside
     let sandbox = sandbox();
     write(&sandbox.home.join("notes.txt"), "MADE-UP-SECRET-IMAGE");
     write(&sandbox.folder.join("page.md"), "# Hi\n\n![c](pic.png)\n");
-    std::fs::hard_link(sandbox.home.join("notes.txt"), sandbox.folder.join("pic.png")).unwrap();
+    std::fs::hard_link(
+        sandbox.home.join("notes.txt"),
+        sandbox.folder.join("pic.png"),
+    )
+    .unwrap();
 
     let run = import(&sandbox.folder).await;
 
-    assert_eq!(run.requests_with_secret, 0, "a private file left the machine");
+    assert_eq!(
+        run.requests_with_secret, 0,
+        "a private file left the machine"
+    );
     assert_eq!(run.uploads, 0);
     let summary = run.summary();
     assert_eq!(summary.uploaded_asset_count, 0);
@@ -173,7 +209,10 @@ async fn import_does_not_upload_an_image_that_is_a_second_name_of_a_file_outside
 #[tokio::test]
 async fn import_still_reads_plain_files_and_uploads_plain_images() {
     let sandbox = sandbox();
-    write(&sandbox.folder.join("page.md"), "Text of the page.\n\n![c](img/a.png)\n");
+    write(
+        &sandbox.folder.join("page.md"),
+        "Text of the page.\n\n![c](img/a.png)\n",
+    );
     write(&sandbox.folder.join("img/a.png"), "made-up image bytes");
 
     let run = import(&sandbox.folder).await;
@@ -182,9 +221,13 @@ async fn import_still_reads_plain_files_and_uploads_plain_images() {
     assert_eq!(titles(summary), ["untrusted", "page"]);
     assert_eq!(run.uploads, 1);
     assert_eq!(summary.uploaded_asset_count, 1);
-    assert_eq!(summary.warning_count, 0, "{:?}", summary.warnings);
+    assert_eq!(warnings_about_the_files(summary), Vec::<&str>::new());
     assert_eq!(summary.error_count, 0, "{:?}", summary.errors);
-    assert_eq!(summary.created_pages[1].block_count, 2, "{:?}", summary.created_pages[1]);
+    assert_eq!(
+        summary.created_pages[1].block_count, 2,
+        "{:?}",
+        summary.created_pages[1]
+    );
 }
 
 #[tokio::test]
@@ -260,7 +303,10 @@ async fn page_and_collab_fetches_send_no_request_when_the_workspace_id_is_dots()
         assert!(error.is_err(), "{hostile:?}");
         let (markdown, attempts) = fetch_collab_markdown(&client, hostile, PAGE, Some("T")).await;
         assert!(markdown.is_none(), "{hostile:?}");
-        assert!(attempts[0].contains("not sent"), "{hostile:?}: {attempts:?}");
+        assert!(
+            attempts[0].contains("not sent"),
+            "{hostile:?}: {attempts:?}"
+        );
     }
     assert_eq!(requests.calls_async().await, 0);
 }
@@ -269,9 +315,22 @@ async fn page_and_collab_fetches_send_no_request_when_the_workspace_id_is_dots()
 fn a_file_name_that_would_leave_the_export_directory_is_refused() {
     let directory = Path::new("/made-up/export");
 
-    for name in ["../x.md", "a/b.md", "..", ".", "", "/abs.md", "a/../../x.md"] {
-        let error = file_inside_directory(directory, name).unwrap_err().to_string();
-        assert!(error.contains("would leave the export directory"), "{name}: {error}");
+    for name in [
+        "../x.md",
+        "a/b.md",
+        "..",
+        ".",
+        "",
+        "/abs.md",
+        "a/../../x.md",
+    ] {
+        let error = file_inside_directory(directory, name)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("would leave the export directory"),
+            "{name}: {error}"
+        );
     }
     assert_eq!(
         file_inside_directory(directory, "Page.md").unwrap(),
@@ -287,10 +346,28 @@ fn a_file_name_that_would_leave_the_export_directory_is_refused() {
 fn a_page_exported_into_a_directory_stays_in_it_whatever_the_server_names_the_page() {
     let dir = tempfile::tempdir().unwrap();
 
-    for name in ["../../evil", "..", ".", "a/b", "/etc/made-up", "..\\..\\evil", "", "x/../../y"] {
+    for name in [
+        "../../evil",
+        "..",
+        ".",
+        "a/b",
+        "/etc/made-up",
+        "..\\..\\evil",
+        "",
+        "x/../../y",
+    ] {
         let file = leaf_file_path(dir.path().to_path_buf(), name).unwrap();
-        assert_eq!(file.parent(), Some(dir.path()), "{name}: {}", file.display());
-        assert_eq!(file.extension().and_then(|e| e.to_str()), Some("md"), "{name}");
+        assert_eq!(
+            file.parent(),
+            Some(dir.path()),
+            "{name}: {}",
+            file.display()
+        );
+        assert_eq!(
+            file.extension().and_then(|e| e.to_str()),
+            Some("md"),
+            "{name}"
+        );
     }
 }
 
@@ -328,8 +405,12 @@ async fn export_of_one_page_writes_the_file_and_takes_a_new_name_when_it_exists(
     let ctx = ctx(&server).await;
     let out = dir.path().to_str().unwrap();
 
-    let first = cmd_export(&ctx, "ws", Some("General/Note"), out).await.unwrap();
-    let second = cmd_export(&ctx, "ws", Some("General/Note"), out).await.unwrap();
+    let first = cmd_export(&ctx, "ws", Some("General/Note"), out)
+        .await
+        .unwrap();
+    let second = cmd_export(&ctx, "ws", Some("General/Note"), out)
+        .await
+        .unwrap();
 
     assert_eq!(first.path, dir.path().join("Note.md"));
     assert_ne!(second.path, first.path);
@@ -355,7 +436,10 @@ async fn export_of_one_page_does_not_write_through_a_link_that_points_outside() 
 
     assert!(!outside.exists(), "the export wrote through the link");
     let error = result.unwrap_err().to_string();
-    assert!(error.contains("does not write over a file or through a link"), "{error}");
+    assert!(
+        error.contains("does not write over a file or through a link"),
+        "{error}"
+    );
 }
 
 fn names_in(folder: &Path) -> Vec<String> {
@@ -398,7 +482,10 @@ fn a_page_file_of_a_folder_export_takes_the_place_of_a_link_and_leaves_its_targe
     assert!(!never.exists());
     for (name, text) in [("Page.md", "page text"), ("Other.md", "other text")] {
         let file = export.join(name);
-        assert!(!file.symlink_metadata().unwrap().file_type().is_symlink(), "{name}");
+        assert!(
+            !file.symlink_metadata().unwrap().file_type().is_symlink(),
+            "{name}"
+        );
         assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
     }
     assert_eq!(names_in(&export), ["Other.md", "Page.md"]);

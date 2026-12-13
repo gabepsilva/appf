@@ -43,13 +43,19 @@ fn commands_with(file_id: &str) -> [Vec<&str>; 4] {
 #[test]
 fn a_stored_file_id_that_starts_like_an_option_needs_no_two_hyphens() {
     let hash_rest = "Zx9_qR2-mNbVcXsDfGhJkLpOiUyTrEwQaSdFgHjKl";
-    for start in ["-h", "-o", "-w", "-ho", "-ow", "-V", "--", "-_", "--yes", "--json"] {
+    for start in [
+        "-h", "-o", "-w", "-ho", "-ow", "-V", "--", "-_", "--yes", "--json",
+    ] {
         for ending in ["=.pdf", "=.", "="] {
             let file_id = format!("{start}{hash_rest}{ending}");
             for args in commands_with(&file_id) {
                 let parsed = parse(&args).unwrap_or_else(|error| panic!("{args:?}: {error}"));
 
-                assert_eq!(file_id_of(parsed).as_deref(), Some(file_id.as_str()), "{args:?}");
+                assert_eq!(
+                    file_id_of(parsed).as_deref(),
+                    Some(file_id.as_str()),
+                    "{args:?}"
+                );
             }
         }
     }
@@ -57,11 +63,21 @@ fn a_stored_file_id_that_starts_like_an_option_needs_no_two_hyphens() {
 
 #[test]
 fn an_option_joined_to_its_value_is_never_taken_for_the_file_id() {
-    for option in ["-oout.pdf", "-o=out.pdf", "-oreport", "-wOther", "-w=Other", "-wMy.Team"] {
+    for option in [
+        "-oout.pdf",
+        "-o=out.pdf",
+        "-oreport",
+        "-wOther",
+        "-w=Other",
+        "-wMy.Team",
+    ] {
         for args in commands_with(option) {
             let error = parse(&args).unwrap_err();
 
-            assert!(error.contains("where the file id belongs"), "{args:?}: {error}");
+            assert!(
+                error.contains("where the file id belongs"),
+                "{args:?}: {error}"
+            );
         }
     }
 }
@@ -80,7 +96,10 @@ fn an_option_joined_to_its_value_before_the_file_id_is_explained() {
     ] {
         let error = parse(args).unwrap_err();
 
-        assert!(error.contains("where the file id belongs"), "{args:?}: {error}");
+        assert!(
+            error.contains("where the file id belongs"),
+            "{args:?}: {error}"
+        );
         assert!(error.contains("with a space"), "{args:?}: {error}");
     }
 }
@@ -115,7 +134,14 @@ fn the_workspace_and_json_options_are_still_read_as_options() {
         &["rm", "-wOther", "--json", "PAGE", "abc=.pdf", "--yes"],
         &["rm", "PAGE", "-w", "Other", "--json", "--yes", "abc=.pdf"],
         &["rm", "PAGE", "abc=.pdf", "-wOther", "--json", "--yes"],
-        &["rm", "PAGE", "--json", "abc=.pdf", "--yes", "--workspace=Other"],
+        &[
+            "rm",
+            "PAGE",
+            "--json",
+            "abc=.pdf",
+            "--yes",
+            "--workspace=Other",
+        ],
     ] {
         let cli = parse(args).unwrap();
 

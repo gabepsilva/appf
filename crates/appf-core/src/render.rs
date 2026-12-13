@@ -20,7 +20,10 @@ fn push_escaped(out: &mut String, text: &str) {
     let bytes = text.as_bytes();
     let mut copied = 0;
     for (at, &byte) in bytes.iter().enumerate() {
-        if !matches!(byte, b'\\' | b'`' | b'*' | b'[' | b']' | b'~' | b'<' | b'\n' | b'\r') {
+        if !matches!(
+            byte,
+            b'\\' | b'`' | b'*' | b'[' | b']' | b'~' | b'<' | b'\n' | b'\r'
+        ) {
             continue;
         }
         if copied < at {
@@ -29,7 +32,10 @@ fn push_escaped(out: &mut String, text: &str) {
         copied = at + 1;
         let tail = &bytes[copied..];
         match byte {
-            b'<' if tail.starts_with(b"u>") || tail.starts_with(b"/u>") || tail.starts_with(b"br") => {
+            b'<' if tail.starts_with(b"u>")
+                || tail.starts_with(b"/u>")
+                || tail.starts_with(b"br") =>
+            {
                 out.push_str("\\<");
             }
             b'<' => out.push('<'),
@@ -103,7 +109,11 @@ fn unsupported(kind: &str) -> String {
 }
 
 fn link(label: &str, target: &str) -> String {
-    format!("[{}]({})", escape_inline(&one_line(label)), link_target(target))
+    format!(
+        "[{}]({})",
+        escape_inline(&one_line(label)),
+        link_target(target)
+    )
 }
 
 type Names = HashMap<String, String>;
@@ -329,12 +339,13 @@ fn time_part(raw: &str) -> Option<&str> {
     let bytes = raw.as_bytes();
     let shape = bytes.len() >= 16
         && matches!(bytes.get(10), Some(b'T') | Some(b' '))
-        && bytes
-            .iter()
-            .skip(11)
-            .take(5)
-            .enumerate()
-            .all(|(at, b)| if at == 2 { *b == b':' } else { b.is_ascii_digit() });
+        && bytes.iter().skip(11).take(5).enumerate().all(|(at, b)| {
+            if at == 2 {
+                *b == b':'
+            } else {
+                b.is_ascii_digit()
+            }
+        });
     if shape {
         raw.get(11..16)
     } else {
@@ -375,7 +386,11 @@ fn mention_markdown(mention: &Value, names: Option<&Names>) -> String {
                 .and_then(|data| data.get("title"))
                 .and_then(Value::as_str)
                 .filter(|title| !title.trim().is_empty());
-            let fallback = if kind == "childPage" { "Sub-page" } else { "Page" };
+            let fallback = if kind == "childPage" {
+                "Sub-page"
+            } else {
+                "Page"
+            };
             let name = known_name(names, target)
                 .or(stored)
                 .or(Some(label).filter(|label| !label.trim().is_empty()))
@@ -485,17 +500,24 @@ fn expected_segments(segments: &[Segment]) -> Vec<Segment> {
     for segment in segments {
         let href = segment.href.as_deref().map(link_target);
         if !segment.literal {
-            expected.push(Segment { href, ..segment.clone() });
+            expected.push(Segment {
+                href,
+                ..segment.clone()
+            });
             continue;
         }
-        expected.extend(parsed_segments(&segment.text).into_iter().map(|part| Segment {
-            href: part.href.or_else(|| href.clone()),
-            strike: part.strike || segment.strike,
-            underline: part.underline || segment.underline,
-            bold: part.bold || segment.bold,
-            italic: part.italic || segment.italic,
-            ..part
-        }));
+        expected.extend(
+            parsed_segments(&segment.text)
+                .into_iter()
+                .map(|part| Segment {
+                    href: part.href.or_else(|| href.clone()),
+                    strike: part.strike || segment.strike,
+                    underline: part.underline || segment.underline,
+                    bold: part.bold || segment.bold,
+                    italic: part.italic || segment.italic,
+                    ..part
+                }),
+        );
     }
     expected
 }
@@ -523,12 +545,21 @@ fn link_numbers<'s>(segments: &'s [Segment], known: &mut HashMap<&'s str, usize>
 
 fn glyphs<'s>(segments: &'s [Segment], links: &'s [usize]) -> impl Iterator<Item = Glyph> + 's {
     segments.iter().zip(links).flat_map(|(segment, link)| {
-        let visible_marks = [segment.strike, segment.underline, segment.bold, segment.italic];
+        let visible_marks = [
+            segment.strike,
+            segment.underline,
+            segment.bold,
+            segment.italic,
+        ];
         shown_chars(&segment.text).map(move |ch| Glyph {
             ch,
             link: *link,
             code: segment.code,
-            marks: if ch.is_whitespace() { [false; 4] } else { visible_marks },
+            marks: if ch.is_whitespace() {
+                [false; 4]
+            } else {
+                visible_marks
+            },
         })
     })
 }
@@ -540,11 +571,12 @@ fn shown_chars(text: &str) -> impl Iterator<Item = char> + '_ {
 }
 
 fn style_comes_back(segments: &[Segment], markdown: &str) -> bool {
-    let unstyled = |segment: &Segment| {
-        segment.plain() && !MARK_ORDER.iter().any(|mark| mark.on(segment))
-    };
+    let unstyled =
+        |segment: &Segment| segment.plain() && !MARK_ORDER.iter().any(|mark| mark.on(segment));
     if has_no_inline_markup(markdown) && segments.iter().all(unstyled) {
-        let written = segments.iter().flat_map(|segment| shown_chars(&segment.text));
+        let written = segments
+            .iter()
+            .flat_map(|segment| shown_chars(&segment.text));
         return written.eq(shown_chars(markdown));
     }
     let expected = expected_segments(segments);
@@ -556,7 +588,10 @@ fn style_comes_back(segments: &[Segment], markdown: &str) -> bool {
 }
 
 fn attribute<'d>(op: &'d DeltaOp, key: &str) -> Option<&'d Value> {
-    op.attributes.as_ref()?.get(key).filter(|value| py_truthy(value))
+    op.attributes
+        .as_ref()?
+        .get(key)
+        .filter(|value| py_truthy(value))
 }
 
 fn runs<'d, K: PartialEq + Copy>(
@@ -727,9 +762,8 @@ pub fn render_with_losses(
 }
 
 pub fn names_other_views(document: &Document) -> bool {
-    let is_view_block = |ty: &str| {
-        matches!(ty, "sub_page" | "linked_page") || is_database_block(ty)
-    };
+    let is_view_block =
+        |ty: &str| matches!(ty, "sub_page" | "linked_page") || is_database_block(ty);
     let mentions_a_page = |op: &DeltaOp| {
         op.attributes
             .as_ref()
@@ -941,7 +975,11 @@ fn table_losses(ty: &str, data: &Value) -> Vec<&'static str> {
     if any_entry(data, &["column_widths"], has_own_width) {
         lost.push("table with its own column widths");
     }
-    if any_entry(data, &["row_bold_attributes", "column_bold_attributes"], py_truthy) {
+    if any_entry(
+        data,
+        &["row_bold_attributes", "column_bold_attributes"],
+        py_truthy,
+    ) {
         lost.push("table with bold rows or columns");
     }
     lost
@@ -954,12 +992,19 @@ fn image_losses(data: &Value) -> Vec<&'static str> {
     if data_str(data, "caption").contains(']') {
         return vec!["image with a bracket in its caption"];
     }
-    let sized = |key: &str| data.get(key).and_then(Value::as_f64).is_some_and(|size| size > 0.0);
+    let sized = |key: &str| {
+        data.get(key)
+            .and_then(Value::as_f64)
+            .is_some_and(|size| size > 0.0)
+    };
     let mut lost = Vec::new();
     if sized("width") || sized("height") {
         lost.push("image size");
     }
-    if data.get("align").is_some_and(|align| set_away_from("center", align)) {
+    if data
+        .get("align")
+        .is_some_and(|align| set_away_from("center", align))
+    {
         lost.push("image alignment");
     }
     if has_text(data, "link") {
@@ -1085,7 +1130,14 @@ impl<'a> Renderer<'a> {
     }
 
     fn code_text(&mut self, block: &'a BlockEntry) -> String {
-        const STYLES: [&str; 6] = ["bold", "italic", "underline", "strikethrough", "code", "href"];
+        const STYLES: [&str; 6] = [
+            "bold",
+            "italic",
+            "underline",
+            "strikethrough",
+            "code",
+            "href",
+        ];
         let delta = self.block_delta(block);
         let styled = |op: &DeltaOp| {
             !op.insert.trim().is_empty() && STYLES.iter().any(|key| attribute(op, key).is_some())
@@ -1236,7 +1288,11 @@ impl<'a> Renderer<'a> {
             "video" | "file" | "audio" | "pdf" | "google_drive" => {
                 let url = data_str(data, "url");
                 let name = data_str(data, "name");
-                let label = if name.trim().is_empty() { ty } else { name.as_str() };
+                let label = if name.trim().is_empty() {
+                    ty
+                } else {
+                    name.as_str()
+                };
                 if url.trim().is_empty() {
                     let note = if name.trim().is_empty() {
                         "no address".to_string()
@@ -1251,7 +1307,11 @@ impl<'a> Renderer<'a> {
             "link_preview" => {
                 let url = data_str(data, "url");
                 let name = data_str(data, "link_name");
-                let label = if name.trim().is_empty() { url.as_str() } else { name.as_str() };
+                let label = if name.trim().is_empty() {
+                    url.as_str()
+                } else {
+                    name.as_str()
+                };
                 if url.trim().is_empty() {
                     out.push(comment("link_preview", "no address"));
                 } else {
@@ -1261,7 +1321,11 @@ impl<'a> Renderer<'a> {
             "outline" => out.push(comment("outline", "table of contents of this page")),
             "sub_page" | "linked_page" => {
                 let id = data_str(data, "view_id");
-                let fallback = if ty == "sub_page" { "Sub-page" } else { "Linked page" };
+                let fallback = if ty == "sub_page" {
+                    "Sub-page"
+                } else {
+                    "Linked page"
+                };
                 if id.trim().is_empty() {
                     out.push(comment(ty, "no page id"));
                 } else {
@@ -1309,7 +1373,11 @@ impl<'a> Renderer<'a> {
                     && !url.trim().is_empty()
                 {
                     let name = data_str(data, "name");
-                    let label = if name.trim().is_empty() { ty } else { name.as_str() };
+                    let label = if name.trim().is_empty() {
+                        ty
+                    } else {
+                        name.as_str()
+                    };
                     out.push(link(label, &url));
                 } else if ty != "paragraph" {
                     out.push(unsupported(ty));
@@ -1379,9 +1447,7 @@ impl<'a> Renderer<'a> {
             let row = data_index(&cell.data, "rowPosition");
             let col = data_index(&cell.data, "colPosition");
             let place = match (row, col) {
-                (Some(row), Some(col)) if !cells.contains_key(&(row, col)) => {
-                    (row, col)
-                }
+                (Some(row), Some(col)) if !cells.contains_key(&(row, col)) => (row, col),
                 _ => {
                     unplaced += 1;
                     (u64::MAX, unplaced)
@@ -1390,7 +1456,11 @@ impl<'a> Renderer<'a> {
             cells.insert(place, text);
         }
         let columns: BTreeSet<u64> = cells.keys().map(|(_, col)| *col).collect();
-        let row_count = cells.keys().map(|(row, _)| *row).collect::<BTreeSet<_>>().len();
+        let row_count = cells
+            .keys()
+            .map(|(row, _)| *row)
+            .collect::<BTreeSet<_>>()
+            .len();
         let aligned = fits_a_grid(row_count, columns.len(), cells.len());
         let column_at: HashMap<u64, usize> = columns
             .iter()

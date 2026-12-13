@@ -177,7 +177,10 @@ mod tests {
     }
 
     fn text(seen: &Seen, key: &str) -> String {
-        seen.lock().unwrap()[key].as_str().unwrap_or_default().to_string()
+        seen.lock().unwrap()[key]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
     }
 
     async fn provider(server: &MockServer, url: &str) -> Seen {
@@ -217,21 +220,31 @@ mod tests {
         let client = AppFlowyClient::new(None, None, server.base_url());
 
         let redirect = asked.clone();
-        sign_in(&client, "User@Example.COM", Duration::from_secs(30), |url| {
-            assert_eq!(url, "https://idp.example.com/saml");
-            let redirect_to = text(&redirect, "redirect_to");
-            tokio::spawn(async move {
-                let other = redirect_to.split("/callback").next().unwrap().to_string();
-                let stray = reqwest::get(format!("{other}/favicon.ico")).await.unwrap();
-                assert_eq!(stray.status().as_u16(), 404);
-                reqwest::get(format!("{redirect_to}?code=one-time")).await.unwrap();
-            });
-        })
+        sign_in(
+            &client,
+            "User@Example.COM",
+            Duration::from_secs(30),
+            |url| {
+                assert_eq!(url, "https://idp.example.com/saml");
+                let redirect_to = text(&redirect, "redirect_to");
+                tokio::spawn(async move {
+                    let other = redirect_to.split("/callback").next().unwrap().to_string();
+                    let stray = reqwest::get(format!("{other}/favicon.ico")).await.unwrap();
+                    assert_eq!(stray.status().as_u16(), 404);
+                    reqwest::get(format!("{redirect_to}?code=one-time"))
+                        .await
+                        .unwrap();
+                });
+            },
+        )
         .await
         .unwrap();
 
         assert_eq!(client.access_token().await.as_deref(), Some("access"));
-        assert_eq!(client.refresh_token_value().await.as_deref(), Some("refresh"));
+        assert_eq!(
+            client.refresh_token_value().await.as_deref(),
+            Some("refresh")
+        );
         assert_eq!(client.email().await.as_deref(), Some("user@example.com"));
         assert_eq!(text(&asked, "domain"), "example.com");
         assert_eq!(text(&asked, "code_challenge_method"), "s256");
@@ -270,9 +283,14 @@ mod tests {
         let server = MockServer::start_async().await;
         provider(&server, "https://idp.example.com/saml").await;
         let client = AppFlowyClient::new(None, None, server.base_url());
-        let err = sign_in(&client, "user@example.com", Duration::from_millis(50), |_| {})
-            .await
-            .unwrap_err();
+        let err = sign_in(
+            &client,
+            "user@example.com",
+            Duration::from_millis(50),
+            |_| {},
+        )
+        .await
+        .unwrap_err();
         assert!(err.to_string().contains("GOTRUE_URI_ALLOW_LIST"), "{err}");
     }
 

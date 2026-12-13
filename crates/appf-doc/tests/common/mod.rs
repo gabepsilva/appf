@@ -17,7 +17,8 @@ pub fn empty_map() -> MapPrelim {
 }
 
 pub fn full_state(doc: &Doc) -> Vec<u8> {
-    doc.transact().encode_state_as_update_v1(&StateVector::default())
+    doc.transact()
+        .encode_state_as_update_v1(&StateVector::default())
 }
 
 pub fn decoded(doc: &Doc) -> Document {
@@ -41,7 +42,8 @@ pub async fn mock_collab_get(server: &MockServer, doc: &Doc) {
             when.method(GET)
                 .path(format!("/api/workspace/v1/{WS}/collab/{DOC}"))
                 .query_param("collab_type", "0");
-            then.status(200).json_body(ok(json!({"doc_state": bytes, "state_vector": []})));
+            then.status(200)
+                .json_body(ok(json!({"doc_state": bytes, "state_vector": []})));
         })
         .await;
 }
@@ -75,8 +77,10 @@ pub fn apply_pushed(original: &Doc, body: &Value) -> Doc {
         .collect();
     let copy = Doc::new();
     let mut txn = copy.transact_mut();
-    txn.apply_update(Update::decode_v1(&full_state(original)).unwrap()).unwrap();
-    txn.apply_update(Update::decode_v1(&bytes).unwrap()).unwrap();
+    txn.apply_update(Update::decode_v1(&full_state(original)).unwrap())
+        .unwrap();
+    txn.apply_update(Update::decode_v1(&bytes).unwrap())
+        .unwrap();
     drop(txn);
     copy
 }

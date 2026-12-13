@@ -147,7 +147,10 @@ fn simple_table_cell_shows_a_list_and_an_image_it_holds() {
 #[test]
 fn simple_table_without_rows_is_named_and_a_stray_child_is_still_shown() {
     let table = block("simple_table", json!({}), vec![text("paragraph", "stray")]);
-    assert_eq!(render(vec![table]), "<!-- simple_table: empty -->\n\nstray\n");
+    assert_eq!(
+        render(vec![table]),
+        "<!-- simple_table: empty -->\n\nstray\n"
+    );
 }
 
 #[test]
@@ -171,7 +174,11 @@ fn old_table_with_huge_positions_stays_small() {
     let table = block(
         "table",
         json!({}),
-        vec![old_cell(0, 0, "a"), old_cell(far, far, "z"), old_cell(far, 0, "y")],
+        vec![
+            old_cell(0, 0, "a"),
+            old_cell(far, far, "z"),
+            old_cell(far, 0, "y"),
+        ],
     );
     assert_eq!(render(vec![table]), "| a |  |\n| --- | --- |\n| y | z |\n");
 }
@@ -188,7 +195,9 @@ fn old_table_with_cells_on_a_long_diagonal_does_not_build_a_square_grid() {
 
 #[test]
 fn simple_table_with_one_very_wide_row_does_not_pad_every_row() {
-    let wide = row((0..3000).map(|_| cell(vec![text("paragraph", "w")])).collect());
+    let wide = row((0..3000)
+        .map(|_| cell(vec![text("paragraph", "w")]))
+        .collect());
     let mut rows = vec![wide];
     rows.extend((0..3000).map(|_| row(vec![cell(vec![text("paragraph", "n")])])));
     let started = Instant::now();
@@ -222,7 +231,10 @@ fn table_cell_that_points_back_at_its_table_ends() {
         .get_mut(&cell_children)
         .expect("cell children")
         .push(table_id);
-    assert_eq!(document_to_markdown(&document, None), "| inside |\n| --- |\n");
+    assert_eq!(
+        document_to_markdown(&document, None),
+        "| inside |\n| --- |\n"
+    );
 }
 
 #[test]
@@ -231,11 +243,18 @@ fn columns_show_their_content_one_after_another() {
         "simple_columns",
         json!({}),
         vec![
-            block("simple_column", json!({ "ratio": 0.5 }), vec![text("paragraph", "left")]),
             block(
                 "simple_column",
                 json!({ "ratio": 0.5 }),
-                vec![text("bulleted_list", "right one"), text("bulleted_list", "right two")],
+                vec![text("paragraph", "left")],
+            ),
+            block(
+                "simple_column",
+                json!({ "ratio": 0.5 }),
+                vec![
+                    text("bulleted_list", "right one"),
+                    text("bulleted_list", "right two"),
+                ],
             ),
         ],
     );
@@ -253,7 +272,11 @@ fn columns_that_hold_nothing_are_named() {
         ],
     );
     assert_eq!(
-        render(vec![text("paragraph", "before"), columns, text("paragraph", "after")]),
+        render(vec![
+            text("paragraph", "before"),
+            columns,
+            text("paragraph", "after")
+        ]),
         "before\n\n<!-- simple_columns: empty -->\n\nafter\n"
     );
 }
@@ -264,9 +287,15 @@ fn toggle_shows_its_title_and_then_its_children() {
         "toggle_list",
         json!({ "collapsed": true }),
         json!([{ "insert": "Details" }]),
-        vec![text("paragraph", "hidden text"), text("bulleted_list", "hidden item")],
+        vec![
+            text("paragraph", "hidden text"),
+            text("bulleted_list", "hidden item"),
+        ],
     );
-    assert_eq!(render(vec![toggle]), "Details\n\nhidden text\n\n- hidden item\n");
+    assert_eq!(
+        render(vec![toggle]),
+        "Details\n\nhidden text\n\n- hidden item\n"
+    );
 }
 
 #[test]
@@ -286,7 +315,10 @@ fn callout_is_a_quote_with_its_emoji_and_its_children_stay_inside_the_quote() {
         "callout",
         json!({ "icon": "💡" }),
         json!([{ "insert": "Remember" }]),
-        vec![text("paragraph", "the details"), text("bulleted_list", "a point")],
+        vec![
+            text("paragraph", "the details"),
+            text("bulleted_list", "a point"),
+        ],
     );
     assert_eq!(
         render(vec![callout, text("paragraph", "after")]),
@@ -323,7 +355,11 @@ fn link_preview_is_a_link_with_its_name_or_its_address() {
         json!({ "url": "https://x.example/a", "link_name": "Example" }),
         vec![],
     );
-    let bare = block("link_preview", json!({ "url": "https://x.example/b" }), vec![]);
+    let bare = block(
+        "link_preview",
+        json!({ "url": "https://x.example/b" }),
+        vec![],
+    );
     let empty = block("link_preview", json!({}), vec![]);
     assert_eq!(
         render(vec![named, bare, empty]),
@@ -334,10 +370,22 @@ fn link_preview_is_a_link_with_its_name_or_its_address() {
 #[test]
 fn file_video_audio_and_pdf_are_links_with_their_names() {
     let nodes = vec![
-        block("file", json!({ "name": "Report.pdf", "url": "https://x.example/r.pdf" }), vec![]),
+        block(
+            "file",
+            json!({ "name": "Report.pdf", "url": "https://x.example/r.pdf" }),
+            vec![],
+        ),
         block("video", json!({ "url": "https://x.example/v.mp4" }), vec![]),
-        block("audio", json!({ "name": "Talk", "url": "https://x.example/t.mp3" }), vec![]),
-        block("pdf", json!({ "name": "Paper", "url": "https://x.example/p (1).pdf" }), vec![]),
+        block(
+            "audio",
+            json!({ "name": "Talk", "url": "https://x.example/t.mp3" }),
+            vec![],
+        ),
+        block(
+            "pdf",
+            json!({ "name": "Paper", "url": "https://x.example/p (1).pdf" }),
+            vec![],
+        ),
         block("file", json!({ "name": "Pending" }), vec![]),
     ];
     assert_eq!(
@@ -383,8 +431,16 @@ fn outline_is_a_short_note() {
 #[test]
 fn sub_page_and_linked_page_are_link_lines_with_the_page_id() {
     let nodes = vec![
-        block("sub_page", json!({ "view_id": "11111111-1111-4111-8111-111111111111" }), vec![]),
-        block("linked_page", json!({ "view_id": "22222222-2222-4222-8222-222222222222" }), vec![]),
+        block(
+            "sub_page",
+            json!({ "view_id": "11111111-1111-4111-8111-111111111111" }),
+            vec![],
+        ),
+        block(
+            "linked_page",
+            json!({ "view_id": "22222222-2222-4222-8222-222222222222" }),
+            vec![],
+        ),
         block("sub_page", json!({}), vec![]),
     ];
     assert_eq!(
@@ -582,7 +638,12 @@ fn code_block_that_holds_a_fence_gets_a_longer_fence() {
 #[test]
 fn numbered_list_starts_at_its_stored_number() {
     let nodes = vec![
-        rich("numbered_list", json!({ "number": 4 }), json!([{ "insert": "four" }]), vec![]),
+        rich(
+            "numbered_list",
+            json!({ "number": 4 }),
+            json!([{ "insert": "four" }]),
+            vec![],
+        ),
         text("numbered_list", "five"),
     ];
     assert_eq!(render(nodes), "4. four\n5. five\n");
@@ -605,7 +666,10 @@ fn unknown_kind_is_named_and_its_children_are_still_shown() {
     let unknown = block(
         "ai_meeting",
         json!({}),
-        vec![text("paragraph", "kept"), block("brand-->new", json!({}), vec![])],
+        vec![
+            text("paragraph", "kept"),
+            block("brand-->new", json!({}), vec![]),
+        ],
     );
     assert_eq!(
         render(vec![unknown]),
@@ -617,9 +681,16 @@ fn unknown_kind_is_named_and_its_children_are_still_shown() {
 fn unknown_kind_with_text_or_an_address_shows_them() {
     let nodes = vec![
         text("future_text", "still readable"),
-        block("future_embed", json!({ "url": "https://x.example/e", "name": "Embed" }), vec![]),
+        block(
+            "future_embed",
+            json!({ "url": "https://x.example/e", "name": "Embed" }),
+            vec![],
+        ),
     ];
-    assert_eq!(render(nodes), "still readable\n\n[Embed](https://x.example/e)\n");
+    assert_eq!(
+        render(nodes),
+        "still readable\n\n[Embed](https://x.example/e)\n"
+    );
 }
 
 #[test]
@@ -627,27 +698,93 @@ fn every_kind_doc_add_can_make_renders_without_a_placeholder() {
     let view = json!({ "view_id": "v-1" });
     let nodes = vec![
         text("paragraph", "text"),
-        rich("heading", json!({ "level": 1 }), json!([{ "insert": "h1" }]), vec![]),
-        rich("heading", json!({ "level": 2 }), json!([{ "insert": "h2" }]), vec![]),
-        rich("heading", json!({ "level": 3 }), json!([{ "insert": "h3" }]), vec![]),
+        rich(
+            "heading",
+            json!({ "level": 1 }),
+            json!([{ "insert": "h1" }]),
+            vec![],
+        ),
+        rich(
+            "heading",
+            json!({ "level": 2 }),
+            json!([{ "insert": "h2" }]),
+            vec![],
+        ),
+        rich(
+            "heading",
+            json!({ "level": 3 }),
+            json!([{ "insert": "h3" }]),
+            vec![],
+        ),
         text("bulleted_list", "bullet"),
         text("numbered_list", "number"),
-        rich("todo_list", json!({ "checked": false }), json!([{ "insert": "todo" }]), vec![]),
+        rich(
+            "todo_list",
+            json!({ "checked": false }),
+            json!([{ "insert": "todo" }]),
+            vec![],
+        ),
         text("toggle_list", "toggle"),
-        rich("toggle_list", json!({ "level": 1 }), json!([{ "insert": "toggle h1" }]), vec![]),
-        rich("toggle_list", json!({ "level": 2 }), json!([{ "insert": "toggle h2" }]), vec![]),
-        rich("toggle_list", json!({ "level": 3 }), json!([{ "insert": "toggle h3" }]), vec![]),
+        rich(
+            "toggle_list",
+            json!({ "level": 1 }),
+            json!([{ "insert": "toggle h1" }]),
+            vec![],
+        ),
+        rich(
+            "toggle_list",
+            json!({ "level": 2 }),
+            json!([{ "insert": "toggle h2" }]),
+            vec![],
+        ),
+        rich(
+            "toggle_list",
+            json!({ "level": 3 }),
+            json!([{ "insert": "toggle h3" }]),
+            vec![],
+        ),
         text("quote", "quote"),
-        rich("callout", json!({ "icon": "📌" }), json!([{ "insert": "callout" }]), vec![]),
-        rich("code", json!({ "language": "rust" }), json!([{ "insert": "fn f() {}" }]), vec![]),
-        rich("code", json!({ "language": "mermaid" }), json!([{ "insert": "graph TD" }]), vec![]),
+        rich(
+            "callout",
+            json!({ "icon": "📌" }),
+            json!([{ "insert": "callout" }]),
+            vec![],
+        ),
+        rich(
+            "code",
+            json!({ "language": "rust" }),
+            json!([{ "insert": "fn f() {}" }]),
+            vec![],
+        ),
+        rich(
+            "code",
+            json!({ "language": "mermaid" }),
+            json!([{ "insert": "graph TD" }]),
+            vec![],
+        ),
         block("divider", json!({}), vec![]),
         block("math_equation", json!({ "formula": "x^2" }), vec![]),
         block("image", json!({ "url": "https://x.example/i.png" }), vec![]),
-        block("video", json!({ "url": "https://x.example/v.mp4", "name": "Clip" }), vec![]),
-        block("file", json!({ "url": "https://x.example/f.pdf", "name": "Report" }), vec![]),
-        block("link_preview", json!({ "url": "https://x.example" }), vec![]),
-        block("multi_image", json!({ "images": [{ "url": "https://x.example/1.png" }] }), vec![]),
+        block(
+            "video",
+            json!({ "url": "https://x.example/v.mp4", "name": "Clip" }),
+            vec![],
+        ),
+        block(
+            "file",
+            json!({ "url": "https://x.example/f.pdf", "name": "Report" }),
+            vec![],
+        ),
+        block(
+            "link_preview",
+            json!({ "url": "https://x.example" }),
+            vec![],
+        ),
+        block(
+            "multi_image",
+            json!({ "images": [{ "url": "https://x.example/1.png" }] }),
+            vec![],
+        ),
         block("outline", json!({}), vec![]),
         block(
             "simple_table",
@@ -657,7 +794,11 @@ fn every_kind_doc_add_can_make_renders_without_a_placeholder() {
         block(
             "simple_columns",
             json!({}),
-            vec![block("simple_column", json!({}), vec![text("paragraph", "column")])],
+            vec![block(
+                "simple_column",
+                json!({}),
+                vec![text("paragraph", "column")],
+            )],
         ),
         block("sub_page", view.clone(), vec![]),
         block("grid", view.clone(), vec![]),
@@ -676,7 +817,10 @@ fn every_kind_doc_add_can_make_renders_without_a_placeholder() {
     ];
     let markdown = render(nodes);
     assert!(!markdown.contains("unsupported block"), "{markdown}");
-    assert!(!markdown.contains('$') || markdown.contains("$a^2$"), "{markdown}");
+    assert!(
+        !markdown.contains('$') || markdown.contains("$a^2$"),
+        "{markdown}"
+    );
     for expected in [
         "toggle h3",
         "> 📌 callout",
@@ -687,7 +831,10 @@ fn every_kind_doc_add_can_make_renders_without_a_placeholder() {
         "[Page](p-1)2026-01-02$a^2$",
         "<!-- outline:",
     ] {
-        assert!(markdown.contains(expected), "missing {expected} in:\n{markdown}");
+        assert!(
+            markdown.contains(expected),
+            "missing {expected} in:\n{markdown}"
+        );
     }
 }
 
@@ -697,10 +844,17 @@ fn nested_list_is_followed_by_one_blank_line_and_no_more() {
         "bulleted_list",
         json!({}),
         json!([{ "insert": "item" }]),
-        vec![text("bulleted_list", "sub one"), text("bulleted_list", "sub two")],
+        vec![
+            text("bulleted_list", "sub one"),
+            text("bulleted_list", "sub two"),
+        ],
     );
     assert_eq!(
-        render(vec![list, text("bulleted_list", "next"), text("paragraph", "after")]),
+        render(vec![
+            list,
+            text("bulleted_list", "next"),
+            text("paragraph", "after")
+        ]),
         "- item\n  - sub one\n  - sub two\n- next\n\nafter\n"
     );
 }
@@ -750,7 +904,10 @@ fn one_link_over_several_marks_is_written_once() {
 
 #[test]
 fn text_that_looks_like_a_block_marker_after_leading_spaces_is_escaped() {
-    assert_eq!(inline(json!([{ "insert": "  # not a heading" }])), "  \\# not a heading");
+    assert_eq!(
+        inline(json!([{ "insert": "  # not a heading" }])),
+        "  \\# not a heading"
+    );
     assert_eq!(
         inline(json!([
             { "insert": " ", "attributes": { "bold": true } },
@@ -791,7 +948,10 @@ fn characters_that_start_markup_are_escaped_and_the_text_around_them_is_kept() {
         inline(json!([{ "insert": "x <u>a</u> <br> <b> 1 < 2 <" }])),
         "x \\<u>a\\</u> \\<br> <b> 1 < 2 <"
     );
-    assert_eq!(inline(json!([{ "insert": "one\r\ntwo\rthree" }])), "one<br>twothree");
+    assert_eq!(
+        inline(json!([{ "insert": "one\r\ntwo\rthree" }])),
+        "one<br>twothree"
+    );
 }
 
 #[test]

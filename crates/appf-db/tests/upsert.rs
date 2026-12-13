@@ -48,7 +48,8 @@ fn ok(data: Value) -> Value {
 async fn mock_database(server: &MockServer) {
     server
         .mock_async(|when, then| {
-            when.method(GET).path(format!("/api/workspace/{WS}/database"));
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/database"));
             then.status(200).json_body(ok(json!([
                 {"id": DB, "views": [{"view_id": VIEW, "name": "Grid", "layout": 1}]}
             ])));
@@ -102,13 +103,16 @@ fn database_collab(rows: &[(&str, bool)]) -> Doc {
 }
 
 async fn mock_collab(server: &MockServer, doc: &Doc) {
-    let bytes = doc.transact().encode_state_as_update_v1(&StateVector::default());
+    let bytes = doc
+        .transact()
+        .encode_state_as_update_v1(&StateVector::default());
     server
         .mock_async(move |when, then| {
             when.method(GET)
                 .path(format!("/api/workspace/v1/{WS}/collab/{DB}"))
                 .query_param("collab_type", "1");
-            then.status(200).json_body(ok(json!({"doc_state": bytes, "state_vector": []})));
+            then.status(200)
+                .json_body(ok(json!({"doc_state": bytes, "state_vector": []})));
         })
         .await;
 }
@@ -142,7 +146,8 @@ fn apply_pushed(doc: &Doc, body: &Value) {
         .map(|b| b.as_u64().expect("a byte") as u8)
         .collect();
     let mut txn = doc.transact_mut();
-    txn.apply_update(Update::decode_v1(&pushed).expect("an update")).expect("applied");
+    txn.apply_update(Update::decode_v1(&pushed).expect("an update"))
+        .expect("applied");
 }
 
 fn row_orders(doc: &Doc) -> Vec<Vec<Value>> {
@@ -181,9 +186,16 @@ async fn a_key_whose_plain_row_id_the_web_app_cannot_show_is_sent_with_a_fixed_s
     let server = MockServer::start_async().await;
     mock_database(&server).await;
     mock_collab(&server, &database_collab(&[(K1_ROW, false)])).await;
-    let put = mock_put(&server, json!({"pre_hash": K1_SENT, "cells": {"Name": "x"}}), K1_ROW).await;
+    let put = mock_put(
+        &server,
+        json!({"pre_hash": K1_SENT, "cells": {"Name": "x"}}),
+        K1_ROW,
+    )
+    .await;
     let c = ctx(&server).await;
-    exec(&c, &["--key", "k1", "--cell", "Name=x"]).await.unwrap();
+    exec(&c, &["--key", "k1", "--cell", "Name=x"])
+        .await
+        .unwrap();
     put.assert_async().await;
 }
 
@@ -192,11 +204,25 @@ async fn the_same_key_twice_addresses_the_same_row_both_times() {
     let server = MockServer::start_async().await;
     mock_database(&server).await;
     mock_collab(&server, &database_collab(&[(K1_ROW, false)])).await;
-    let first = mock_put(&server, json!({"pre_hash": K1_SENT, "cells": {"Name": "x"}}), K1_ROW).await;
-    let second = mock_put(&server, json!({"pre_hash": K1_SENT, "cells": {"Name": "y"}}), K1_ROW).await;
+    let first = mock_put(
+        &server,
+        json!({"pre_hash": K1_SENT, "cells": {"Name": "x"}}),
+        K1_ROW,
+    )
+    .await;
+    let second = mock_put(
+        &server,
+        json!({"pre_hash": K1_SENT, "cells": {"Name": "y"}}),
+        K1_ROW,
+    )
+    .await;
     let c = ctx(&server).await;
-    exec(&c, &["--key", "k1", "--cell", "Name=x"]).await.unwrap();
-    exec(&c, &["--key", "k1", "--cell", "Name=y"]).await.unwrap();
+    exec(&c, &["--key", "k1", "--cell", "Name=x"])
+        .await
+        .unwrap();
+    exec(&c, &["--key", "k1", "--cell", "Name=y"])
+        .await
+        .unwrap();
     first.assert_async().await;
     second.assert_async().await;
 }
@@ -206,7 +232,12 @@ async fn a_key_whose_plain_row_id_the_web_app_shows_is_sent_unchanged() {
     let server = MockServer::start_async().await;
     mock_database(&server).await;
     mock_collab(&server, &database_collab(&[(PLAIN_KEY_ROW, false)])).await;
-    let put = mock_put(&server, json!({"pre_hash": "key-116", "cells": {}}), PLAIN_KEY_ROW).await;
+    let put = mock_put(
+        &server,
+        json!({"pre_hash": "key-116", "cells": {}}),
+        PLAIN_KEY_ROW,
+    )
+    .await;
     let c = ctx(&server).await;
     exec(&c, &["--key", "key-116"]).await.unwrap();
     put.assert_async().await;
@@ -217,9 +248,16 @@ async fn raw_key_sends_the_key_unchanged() {
     let server = MockServer::start_async().await;
     mock_database(&server).await;
     mock_collab(&server, &database_collab(&[(K1_OLD_ROW, false)])).await;
-    let put = mock_put(&server, json!({"pre_hash": "k1", "cells": {"Name": "x"}}), K1_OLD_ROW).await;
+    let put = mock_put(
+        &server,
+        json!({"pre_hash": "k1", "cells": {"Name": "x"}}),
+        K1_OLD_ROW,
+    )
+    .await;
     let c = ctx(&server).await;
-    exec(&c, &["--key", "k1", "--raw-key", "--cell", "Name=x"]).await.unwrap();
+    exec(&c, &["--key", "k1", "--raw-key", "--cell", "Name=x"])
+        .await
+        .unwrap();
     put.assert_async().await;
 }
 
@@ -227,7 +265,11 @@ async fn raw_key_sends_the_key_unchanged() {
 async fn upsert_of_a_row_the_views_show_changes_no_view() {
     let server = MockServer::start_async().await;
     mock_database(&server).await;
-    mock_collab(&server, &database_collab(&[(OTHER_ROW, true), (K1_ROW, false)])).await;
+    mock_collab(
+        &server,
+        &database_collab(&[(OTHER_ROW, true), (K1_ROW, false)]),
+    )
+    .await;
     mock_put(&server, json!({"pre_hash": K1_SENT, "cells": {}}), K1_ROW).await;
     let (update, _) = mock_web_update(&server).await;
     let c = ctx(&server).await;
@@ -273,14 +315,19 @@ async fn upsert_succeeds_when_the_views_cannot_be_read_afterwards() {
 async fn upsert_with_a_suffixed_key_looks_for_the_older_row_of_the_plain_key() {
     let server = MockServer::start_async().await;
     mock_database(&server).await;
-    mock_collab(&server, &database_collab(&[(K1_OLD_ROW, false), (K1_ROW, false)])).await;
+    mock_collab(
+        &server,
+        &database_collab(&[(K1_OLD_ROW, false), (K1_ROW, false)]),
+    )
+    .await;
     mock_put(&server, json!({"pre_hash": K1_SENT, "cells": {}}), K1_ROW).await;
     let detail = server
         .mock_async(|when, then| {
             when.method(GET)
                 .path(format!("/api/workspace/{WS}/database/{DB}/row/detail"))
                 .query_param("ids", K1_OLD_ROW);
-            then.status(200).json_body(ok(json!([{"id": K1_OLD_ROW, "cells": {}}])));
+            then.status(200)
+                .json_body(ok(json!([{"id": K1_OLD_ROW, "cells": {}}])));
         })
         .await;
     let (update, _) = mock_web_update(&server).await;
@@ -291,7 +338,10 @@ async fn upsert_with_a_suffixed_key_looks_for_the_older_row_of_the_plain_key() {
 }
 
 async fn empty_raw_text(c: &Ctx) -> String {
-    exec(c, &["--key", "", "--raw-key"]).await.expect_err("refused").to_string()
+    exec(c, &["--key", "", "--raw-key"])
+        .await
+        .expect_err("refused")
+        .to_string()
 }
 
 #[tokio::test]
@@ -300,17 +350,28 @@ async fn a_key_that_is_empty_or_holds_the_suffix_mark_is_refused_before_any_writ
     mock_database(&server).await;
     let put = server
         .mock_async(|when, then| {
-            when.method(PUT).path(format!("/api/workspace/{WS}/database/{DB}/row"));
+            when.method(PUT)
+                .path(format!("/api/workspace/{WS}/database/{DB}/row"));
             then.status(200).json_body(ok(json!(K1_ROW)));
         })
         .await;
     let c = ctx(&server).await;
-    let marked = exec(&c, &["--key", "k1\u{1f}86"]).await.expect_err("refused");
+    let marked = exec(&c, &["--key", "k1\u{1f}86"])
+        .await
+        .expect_err("refused");
     assert!(marked.to_string().contains("U+001F"), "{marked}");
-    assert!(marked.to_string().contains("Remove that character from the key."), "{marked}");
+    assert!(
+        marked
+            .to_string()
+            .contains("Remove that character from the key."),
+        "{marked}"
+    );
     let empty = exec(&c, &["--key", ""]).await.expect_err("refused");
     assert!(empty.to_string().contains("must not be empty"), "{empty}");
-    assert!(empty.to_string().contains("for example a ticket number"), "{empty}");
+    assert!(
+        empty.to_string().contains("for example a ticket number"),
+        "{empty}"
+    );
     assert_eq!(empty.to_string(), empty_raw_text(&c).await);
     assert_eq!(put.calls_async().await, 0);
 }
@@ -324,7 +385,9 @@ async fn upsert_to_print(json: bool, args: &[&str], sent: &str, row_id: &'static
     let put = mock_put(&server, json!({"pre_hash": sent, "cells": {}}), row_id).await;
     let client = AppFlowyClient::new(None, None, server.base_url());
     client.set_access_token(Some("t".into())).await;
-    exec(&Ctx::for_test(client, json, Some(WS.into())), args).await.unwrap();
+    exec(&Ctx::for_test(client, json, Some(WS.into())), args)
+        .await
+        .unwrap();
     put.assert_async().await;
 }
 
@@ -336,16 +399,33 @@ async fn raw_key_says_when_the_web_app_may_not_show_the_row() {
     }
     let name = "raw_key_says_when_the_web_app_may_not_show_the_row";
     let text = printed::run_again(name, false);
-    assert!(text.stderr.contains(&format!("note: {RAW_NOTE}")), "{}", text.stderr);
-    assert!(text.stdout.contains(&format!("Upserted row {K1_OLD_ROW}")), "{}", text.stdout);
+    assert!(
+        text.stderr.contains(&format!("note: {RAW_NOTE}")),
+        "{}",
+        text.stderr
+    );
+    assert!(
+        text.stdout.contains(&format!("Upserted row {K1_OLD_ROW}")),
+        "{}",
+        text.stdout
+    );
     assert!(!text.stdout.contains("may not show"), "{}", text.stdout);
-    assert_eq!(printed::run_again(name, true).json()["notes"], json!([RAW_NOTE]));
+    assert_eq!(
+        printed::run_again(name, true).json()["notes"],
+        json!([RAW_NOTE])
+    );
 }
 
 #[tokio::test]
 async fn raw_key_says_nothing_when_the_web_app_shows_the_row() {
     if let Some(json) = printed::json_wanted() {
-        upsert_to_print(json, &["--key", "key-116", "--raw-key"], "key-116", PLAIN_KEY_ROW).await;
+        upsert_to_print(
+            json,
+            &["--key", "key-116", "--raw-key"],
+            "key-116",
+            PLAIN_KEY_ROW,
+        )
+        .await;
         return;
     }
     let name = "raw_key_says_nothing_when_the_web_app_shows_the_row";
@@ -375,5 +455,8 @@ fn the_help_says_that_the_plain_key_reaches_a_different_row() {
         .expect("help")
         .to_string();
     let words = help.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(words.contains("another program that sends the plain key reaches a different row"), "{help}");
+    assert!(
+        words.contains("another program that sends the plain key reaches a different row"),
+        "{help}"
+    );
 }

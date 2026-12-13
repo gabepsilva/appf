@@ -9,13 +9,32 @@ use clap::{Args, Parser, Subcommand};
 use serde_json::{json, Value};
 
 #[derive(Debug, Parser)]
-#[command(name = "appf", version, about = "Command-line client for AppFlowy Cloud")]
+#[command(
+    name = "appf",
+    version,
+    about = "Command-line client for AppFlowy Cloud"
+)]
 struct Cli {
-    #[arg(long, global = true, help = "Print raw JSON instead of the summary for people")]
+    #[arg(
+        long,
+        global = true,
+        help = "Print raw JSON instead of the summary for people"
+    )]
     json: bool,
-    #[arg(short = 'w', long, global = true, value_name = "NAME_OR_ID", help = "Workspace name or id for this one command")]
+    #[arg(
+        short = 'w',
+        long,
+        global = true,
+        value_name = "NAME_OR_ID",
+        help = "Workspace name or id for this one command"
+    )]
     workspace: Option<String>,
-    #[arg(long, global = true, value_name = "URL", help = "Server address, for a self-hosted AppFlowy")]
+    #[arg(
+        long,
+        global = true,
+        value_name = "URL",
+        help = "Server address, for a self-hosted AppFlowy"
+    )]
     base_url: Option<String>,
     #[arg(
         long,
@@ -86,7 +105,8 @@ struct LoginArgs {
 }
 
 fn asks_for_json(args: impl Iterator<Item = std::ffi::OsString>) -> bool {
-    args.take_while(|arg| arg != "--").any(|arg| arg == "--json")
+    args.take_while(|arg| arg != "--")
+        .any(|arg| arg == "--json")
 }
 
 fn usage_error(err: &clap::Error) -> String {
@@ -220,7 +240,12 @@ async fn sign_in_with_token(client: &AppFlowyClient, source: &str) -> Result<()>
         .request(Method::GET, "/api/user/profile", None, None)
         .await?;
     client
-        .set_email(profile.get("email").and_then(Value::as_str).map(str::to_string))
+        .set_email(
+            profile
+                .get("email")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+        )
         .await;
     Ok(())
 }
@@ -238,7 +263,10 @@ async fn sign_in_with_password(client: &AppFlowyClient, args: &LoginArgs) -> Res
     Ok(())
 }
 
-async fn sign_in_with_browser(current: &AppFlowyClient, args: &LoginArgs) -> Result<AppFlowyClient> {
+async fn sign_in_with_browser(
+    current: &AppFlowyClient,
+    args: &LoginArgs,
+) -> Result<AppFlowyClient> {
     let email = login_email(current, args).await?;
     let client = AppFlowyClient::new(None, None, current.base_url().await);
     client.set_email(Some(email.clone())).await;
@@ -384,16 +412,19 @@ async fn cmd_workspaces(ctx: &Ctx) -> Result<()> {
         .map(|ws| {
             let id = str_field(ws, "workspace_id", "");
             let name = str_field(ws, "workspace_name", "");
-            let mark = if !current.is_empty() && (current == id || current.eq_ignore_ascii_case(name)) {
-                "*"
-            } else {
-                ""
-            };
+            let mark =
+                if !current.is_empty() && (current == id || current.eq_ignore_ascii_case(name)) {
+                    "*"
+                } else {
+                    ""
+                };
             vec![
                 mark.to_string(),
                 name.to_string(),
                 id.to_string(),
-                ws.get("member_count").map(Value::to_string).unwrap_or_default(),
+                ws.get("member_count")
+                    .map(Value::to_string)
+                    .unwrap_or_default(),
             ]
         })
         .collect();
@@ -404,7 +435,8 @@ async fn cmd_workspaces(ctx: &Ctx) -> Result<()> {
 async fn cmd_health(ctx: &Ctx) -> Result<()> {
     let base_url = ctx.client.base_url().await;
     let (api, auth, info) = tokio::join!(
-        ctx.client.request_bytes_ext(Method::GET, "/api/health", None, None, &[]),
+        ctx.client
+            .request_bytes_ext(Method::GET, "/api/health", None, None, &[]),
         ctx.get("/gotrue/health", &[]),
         ctx.get("/api/server-info", &[]),
     );
@@ -435,8 +467,14 @@ async fn cmd_health(ctx: &Ctx) -> Result<()> {
     if api_ok && auth_ok {
         Ok(())
     } else {
-        let detail = api.err().or(auth.err()).map(|e| e.to_string()).unwrap_or_default();
-        Err(Error::Other(format!("the server at {base_url} is not healthy. {detail}")))
+        let detail = api
+            .err()
+            .or(auth.err())
+            .map(|e| e.to_string())
+            .unwrap_or_default();
+        Err(Error::Other(format!(
+            "the server at {base_url} is not healthy. {detail}"
+        )))
     }
 }
 
@@ -445,7 +483,8 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn health_is_ok_when_the_api_and_the_sign_in_service_answer_and_fails_when_one_does_not() {
+    async fn health_is_ok_when_the_api_and_the_sign_in_service_answer_and_fails_when_one_does_not()
+    {
         use httpmock::prelude::*;
 
         let server = MockServer::start_async().await;
@@ -464,7 +503,8 @@ mod tests {
         server
             .mock_async(|when, then| {
                 when.method(GET).path("/api/server-info");
-                then.status(200).json_body(json!({"code": 0, "data": {"version": "1.2.3"}}));
+                then.status(200)
+                    .json_body(json!({"code": 0, "data": {"version": "1.2.3"}}));
             })
             .await;
         let client = appf_core::AppFlowyClient::new(None, None, server.base_url());
@@ -486,7 +526,8 @@ mod tests {
     #[test]
     fn token_input_web_json() {
         let (access, refresh) =
-            parse_token_input(r#"{"access_token":"a.b.c","refresh_token":"r1","expires_at":1}"#).unwrap();
+            parse_token_input(r#"{"access_token":"a.b.c","refresh_token":"r1","expires_at":1}"#)
+                .unwrap();
         assert_eq!(access, "a.b.c");
         assert_eq!(refresh.as_deref(), Some("r1"));
     }
@@ -515,7 +556,9 @@ mod tests {
 
     #[test]
     fn single_sign_on_and_a_token_file_exclude_each_other() {
-        assert!(Cli::try_parse_from(["appf", "login", "--sso", "--email", "user@example.com"]).is_ok());
+        assert!(
+            Cli::try_parse_from(["appf", "login", "--sso", "--email", "user@example.com"]).is_ok()
+        );
         assert!(Cli::try_parse_from(["appf", "login", "--sso", "--token-file", "-"]).is_err());
     }
 

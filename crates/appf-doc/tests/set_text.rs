@@ -20,7 +20,10 @@ fn block(id: &str, ty: &str, parent: &str, data: &str, ext: Option<&str>) -> Map
         ("children", In::from(format!("k-{id}"))),
         ("data", In::from(data)),
         ("external_id", ext.map_or(In::Any(Any::Null), In::from)),
-        ("external_type", ext.map_or(In::Any(Any::Null), |_| In::from("text"))),
+        (
+            "external_type",
+            ext.map_or(In::Any(Any::Null), |_| In::from("text")),
+        ),
     ])
 }
 
@@ -36,13 +39,37 @@ fn sample_doc() -> Doc {
     let tm = meta.insert(&mut txn, "text_map", empty_map());
     blocks.insert(&mut txn, "page", block("page", "page", "", "{}", None));
     for (id, ty, parent, data, text) in [
-        ("head", "heading", "page", r#"{"level":2}"#, Some("Old title")),
+        (
+            "head",
+            "heading",
+            "page",
+            r#"{"level":2}"#,
+            Some("Old title"),
+        ),
         ("para", "paragraph", "page", "{}", Some("First")),
-        ("todo", "todo_list", "page", r#"{"checked":false,"align":"left"}"#, Some("Task")),
+        (
+            "todo",
+            "todo_list",
+            "page",
+            r#"{"checked":false,"align":"left"}"#,
+            Some("Task"),
+        ),
         ("list", "bulleted_list", "page", "{}", Some("Fruit")),
         ("item", "bulleted_list", "list", "{}", Some("Apple")),
-        ("code", "code", "page", r#"{"language":"rust"}"#, Some("let a = 1;")),
-        ("pic", "image", "page", r#"{"url":"https://example.com/a.png"}"#, None),
+        (
+            "code",
+            "code",
+            "page",
+            r#"{"language":"rust"}"#,
+            Some("let a = 1;"),
+        ),
+        (
+            "pic",
+            "image",
+            "page",
+            r#"{"url":"https://example.com/a.png"}"#,
+            None,
+        ),
         ("bare", "paragraph", "page", "{}", None),
     ] {
         let ext = text.map(|_| format!("t-{id}"));
@@ -50,14 +77,20 @@ fn sample_doc() -> Doc {
         if let (Some(ext), Some(text)) = (&ext, text) {
             tm.insert(&mut txn, ext.as_str(), TextPrelim::new(text));
         }
-        let kids: Vec<In> = if id == "list" { vec![In::from("item")] } else { vec![] };
+        let kids: Vec<In> = if id == "list" {
+            vec![In::from("item")]
+        } else {
+            vec![]
+        };
         cm.insert(&mut txn, format!("k-{id}"), ArrayPrelim::from(kids));
     }
     cm.insert(
         &mut txn,
         "k-page",
         ArrayPrelim::from(
-            ["head", "para", "todo", "list", "code", "pic", "bare"].map(In::from).to_vec(),
+            ["head", "para", "todo", "list", "code", "pic", "bare"]
+                .map(In::from)
+                .to_vec(),
         ),
     );
     drop(txn);
@@ -67,9 +100,15 @@ fn sample_doc() -> Doc {
 fn block_ref(doc: &Doc, id: &str) -> MapRef {
     let root = doc.get_or_insert_map("data");
     let txn = doc.transact();
-    let Some(Out::YMap(document)) = root.get(&txn, "document") else { panic!("document") };
-    let Some(Out::YMap(blocks)) = document.get(&txn, "blocks") else { panic!("blocks") };
-    let Some(Out::YMap(block)) = blocks.get(&txn, id) else { panic!("block {id}") };
+    let Some(Out::YMap(document)) = root.get(&txn, "document") else {
+        panic!("document")
+    };
+    let Some(Out::YMap(blocks)) = document.get(&txn, "blocks") else {
+        panic!("blocks")
+    };
+    let Some(Out::YMap(block)) = blocks.get(&txn, id) else {
+        panic!("block {id}")
+    };
     block
 }
 
@@ -83,13 +122,22 @@ fn field(doc: &Doc, id: &str, key: &str) -> Option<String> {
 }
 
 fn attrs(pairs: &[(&str, Value)]) -> JsonMap<String, Value> {
-    pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()
+    pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.clone()))
+        .collect()
 }
 
 fn refused(doc: &Doc, id: &str, text: Option<&str>, checked: Option<bool>) -> String {
     let before = decoded(doc);
-    let message = set_block_text(doc, id, text, checked).unwrap_err().to_string();
-    assert_eq!(decoded(doc), before, "a refusal must leave the document as it was");
+    let message = set_block_text(doc, id, text, checked)
+        .unwrap_err()
+        .to_string();
+    assert_eq!(
+        decoded(doc),
+        before,
+        "a refusal must leave the document as it was"
+    );
     message
 }
 
@@ -97,9 +145,13 @@ fn refused(doc: &Doc, id: &str, text: Option<&str>, checked: Option<bool>) -> St
 fn set_text_replaces_the_whole_text_with_bold_and_a_link() {
     let doc = sample_doc();
     let before = decoded(&doc);
-    let change =
-        set_block_text(&doc, "head", Some("The **new** plan, see [the site](https://example.com)"), None)
-            .unwrap();
+    let change = set_block_text(
+        &doc,
+        "head",
+        Some("The **new** plan, see [the site](https://example.com)"),
+        None,
+    )
+    .unwrap();
     assert_eq!(change.ty, "heading");
     assert_eq!(change.text_id.as_deref(), Some("t-head"));
     let after = decoded(&doc);
@@ -113,8 +165,13 @@ fn set_text_replaces_the_whole_text_with_bold_and_a_link() {
         ]
     );
     let mut expected = before.clone();
-    expected.text_map.insert("t-head".into(), after.text_map["t-head"].clone());
-    assert_eq!(after, expected, "kind, data, children and every other block stay as they were");
+    expected
+        .text_map
+        .insert("t-head".into(), after.text_map["t-head"].clone());
+    assert_eq!(
+        after, expected,
+        "kind, data, children and every other block stay as they were"
+    );
     assert_eq!(after.blocks["head"].data, json!({"level": 2}));
     assert_eq!(field(&doc, "head", "parent").as_deref(), Some("page"));
 }
@@ -141,8 +198,14 @@ fn set_text_with_checked_changes_the_text_and_ticks_the_box() {
     let change = set_block_text(&doc, "todo", Some("Write the tests"), Some(true)).unwrap();
     assert_eq!(change.checked, Some(true));
     let after = decoded(&doc);
-    assert_eq!(after.text_map["t-todo"], vec![DeltaOp::plain("Write the tests")]);
-    assert_eq!(after.blocks["todo"].data, json!({"checked": true, "align": "left"}));
+    assert_eq!(
+        after.text_map["t-todo"],
+        vec![DeltaOp::plain("Write the tests")]
+    );
+    assert_eq!(
+        after.blocks["todo"].data,
+        json!({"checked": true, "align": "left"})
+    );
     assert_eq!(after.blocks["todo"].ty, "todo_list");
 }
 
@@ -172,7 +235,13 @@ fn empty_text_clears_the_text_and_keeps_the_block() {
 #[test]
 fn a_code_block_takes_several_lines_and_keeps_them_raw() {
     let doc = sample_doc();
-    set_block_text(&doc, "code", Some("fn main() {\n    let **b** = 2;\n}"), None).unwrap();
+    set_block_text(
+        &doc,
+        "code",
+        Some("fn main() {\n    let **b** = 2;\n}"),
+        None,
+    )
+    .unwrap();
     let after = decoded(&doc);
     assert_eq!(
         after.text_map["t-code"],
@@ -187,7 +256,10 @@ fn a_text_block_without_a_text_entry_gets_one_under_its_own_id() {
     let change = set_block_text(&doc, "bare", Some("Now with `text`"), None).unwrap();
     assert_eq!(change.text_id.as_deref(), Some("bare"));
     assert_eq!(field(&doc, "bare", "external_id").as_deref(), Some("bare"));
-    assert_eq!(field(&doc, "bare", "external_type").as_deref(), Some("text"));
+    assert_eq!(
+        field(&doc, "bare", "external_type").as_deref(),
+        Some("text")
+    );
     assert_eq!(
         decoded(&doc).text_map["bare"],
         vec![
@@ -203,30 +275,56 @@ fn old_formatting_does_not_leak_into_the_new_text() {
     {
         let root = doc.get_or_insert_map("data");
         let mut txn = doc.transact_mut();
-        let Some(Out::YMap(document)) = root.get(&txn, "document") else { panic!("document") };
-        let Some(Out::YMap(meta)) = document.get(&txn, "meta") else { panic!("meta") };
-        let Some(Out::YMap(texts)) = meta.get(&txn, "text_map") else { panic!("text_map") };
-        let Some(Out::YText(text)) = texts.get(&txn, "t-para") else { panic!("text") };
+        let Some(Out::YMap(document)) = root.get(&txn, "document") else {
+            panic!("document")
+        };
+        let Some(Out::YMap(meta)) = document.get(&txn, "meta") else {
+            panic!("meta")
+        };
+        let Some(Out::YMap(texts)) = meta.get(&txn, "text_map") else {
+            panic!("text_map")
+        };
+        let Some(Out::YText(text)) = texts.get(&txn, "t-para") else {
+            panic!("text")
+        };
         let bold = Attrs::from([(Arc::from("bold"), Any::Bool(true))]);
         text.format(&mut txn, 0, 5, bold);
     }
     assert_eq!(
         decoded(&doc).text_map["t-para"],
-        vec![DeltaOp::with_attributes("First", attrs(&[("bold", json!(true))]))]
+        vec![DeltaOp::with_attributes(
+            "First",
+            attrs(&[("bold", json!(true))])
+        )]
     );
     set_block_text(&doc, "para", Some("Plain again"), None).unwrap();
-    assert_eq!(decoded(&doc).text_map["t-para"], vec![DeltaOp::plain("Plain again")]);
+    assert_eq!(
+        decoded(&doc).text_map["t-para"],
+        vec![DeltaOp::plain("Plain again")]
+    );
 }
 
 #[test]
 fn a_block_without_text_is_refused_and_the_message_says_so() {
     let doc = sample_doc();
     let message = refused(&doc, "pic", Some("caption"), None);
-    assert!(message.contains("image block; it has no text to change"), "{message}");
-    assert!(message.contains("`appf doc rm-block <PATH> pic`, then `appf doc add <PATH> <KIND>`"), "{message}");
+    assert!(
+        message.contains("image block; it has no text to change"),
+        "{message}"
+    );
+    assert!(
+        message.contains("`appf doc rm-block <PATH> pic`, then `appf doc add <PATH> <KIND>`"),
+        "{message}"
+    );
     let message = refused(&doc, "page", Some("title"), None);
-    assert!(message.contains("page block; it has no text to change"), "{message}");
-    assert!(message.contains("`appf page rename <PATH> <NEW_NAME>`"), "{message}");
+    assert!(
+        message.contains("page block; it has no text to change"),
+        "{message}"
+    );
+    assert!(
+        message.contains("`appf page rename <PATH> <NEW_NAME>`"),
+        "{message}"
+    );
     assert!(message.contains("`appf db row set`"), "{message}");
 }
 
@@ -234,14 +332,38 @@ fn a_block_without_text_is_refused_and_the_message_says_so() {
 fn the_next_step_for_a_block_without_text_depends_on_its_type() {
     let doc = sample_doc();
     for (ty, want) in [
-        ("simple_table", "take the id of one from `appf doc blocks <PATH> --all`"),
-        ("simple_table_cell", "take the id of one from `appf doc blocks <PATH> --all`"),
-        ("simple_columns", "take the id of one from `appf doc blocks <PATH> --all`"),
-        ("sub_page", "To rename the page it shows, use `appf page rename <PATH> <NEW_NAME>`"),
-        ("linked_page", "To rename the page it shows, use `appf page rename <PATH> <NEW_NAME>`"),
-        ("grid", "To rename the database it shows, do it in the AppFlowy app."),
-        ("gallery", "To rename the database it shows, do it in the AppFlowy app."),
-        ("timeline", "To rename the database it shows, do it in the AppFlowy app."),
+        (
+            "simple_table",
+            "take the id of one from `appf doc blocks <PATH> --all`",
+        ),
+        (
+            "simple_table_cell",
+            "take the id of one from `appf doc blocks <PATH> --all`",
+        ),
+        (
+            "simple_columns",
+            "take the id of one from `appf doc blocks <PATH> --all`",
+        ),
+        (
+            "sub_page",
+            "To rename the page it shows, use `appf page rename <PATH> <NEW_NAME>`",
+        ),
+        (
+            "linked_page",
+            "To rename the page it shows, use `appf page rename <PATH> <NEW_NAME>`",
+        ),
+        (
+            "grid",
+            "To rename the database it shows, do it in the AppFlowy app.",
+        ),
+        (
+            "gallery",
+            "To rename the database it shows, do it in the AppFlowy app.",
+        ),
+        (
+            "timeline",
+            "To rename the database it shows, do it in the AppFlowy app.",
+        ),
         ("divider", "`appf doc rm-block <PATH> pic`"),
     ] {
         let block = block_ref(&doc, "pic");
@@ -259,7 +381,10 @@ fn a_block_appf_cannot_make_is_not_suggested_for_removal() {
         let block = block_ref(&doc, "pic");
         block.insert(&mut doc.transact_mut(), "ty", ty);
         let message = refused(&doc, "pic", Some("x"), None);
-        assert!(message.contains("Change it in the AppFlowy app."), "{ty}: {message}");
+        assert!(
+            message.contains("Change it in the AppFlowy app."),
+            "{ty}: {message}"
+        );
         assert!(!message.contains("rm-block"), "{ty}: {message}");
     }
 }
@@ -270,26 +395,41 @@ fn a_block_id_that_starts_with_a_hyphen_is_suggested_after_two_hyphens() {
     {
         let root = doc.get_or_insert_map("data");
         let mut txn = doc.transact_mut();
-        let Some(Out::YMap(document)) = root.get(&txn, "document") else { panic!("document") };
-        let Some(Out::YMap(blocks)) = document.get(&txn, "blocks") else { panic!("blocks") };
+        let Some(Out::YMap(document)) = root.get(&txn, "document") else {
+            panic!("document")
+        };
+        let Some(Out::YMap(blocks)) = document.get(&txn, "blocks") else {
+            panic!("blocks")
+        };
         blocks.insert(&mut txn, "-pic", block("-pic", "image", "page", "{}", None));
     }
-    let message = set_block_text(&doc, "-pic", Some("x"), None).unwrap_err().to_string();
-    assert!(message.contains("`appf doc rm-block <PATH> -- -pic`"), "{message}");
+    let message = set_block_text(&doc, "-pic", Some("x"), None)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        message.contains("`appf doc rm-block <PATH> -- -pic`"),
+        "{message}"
+    );
 }
 
 #[test]
 fn br_makes_a_line_break_inside_one_block() {
     let doc = sample_doc();
     set_block_text(&doc, "para", Some("one<br>two"), None).unwrap();
-    assert_eq!(decoded(&doc).text_map["t-para"], vec![DeltaOp::plain("one\ntwo")]);
+    assert_eq!(
+        decoded(&doc).text_map["t-para"],
+        vec![DeltaOp::plain("one\ntwo")]
+    );
 }
 
 #[test]
 fn an_unknown_block_id_is_refused() {
     let doc = sample_doc();
     let message = refused(&doc, "nope", Some("x"), None);
-    assert!(message.contains("Block nope is not in this document"), "{message}");
+    assert!(
+        message.contains("Block nope is not in this document"),
+        "{message}"
+    );
     assert!(message.contains("appf doc blocks --all"), "{message}");
 }
 
@@ -306,14 +446,20 @@ fn several_lines_are_refused_outside_a_code_block() {
 fn checked_is_refused_on_a_block_that_is_not_a_to_do() {
     let doc = sample_doc();
     let message = refused(&doc, "para", Some("x"), Some(true));
-    assert!(message.contains("--checked is for a to-do block"), "{message}");
+    assert!(
+        message.contains("--checked is for a to-do block"),
+        "{message}"
+    );
 }
 
 #[test]
 fn neither_text_nor_checked_is_refused() {
     let doc = sample_doc();
     let message = refused(&doc, "para", None, None);
-    assert!(message.contains("Give the new text, or --checked"), "{message}");
+    assert!(
+        message.contains("Give the new text, or --checked"),
+        "{message}"
+    );
 }
 
 #[test]
@@ -334,7 +480,11 @@ fn checked_does_not_overwrite_data_that_holds_a_shared_value() {
     {
         let block = block_ref(&doc, "todo");
         let mut txn = doc.transact_mut();
-        block.insert(&mut txn, "data", MapPrelim::from_iter(vec![("checked", In::from(false))]));
+        block.insert(
+            &mut txn,
+            "data",
+            MapPrelim::from_iter(vec![("checked", In::from(false))]),
+        );
     }
     let before = full_state(&doc);
     assert!(set_block_text(&doc, "todo", None, Some(true)).is_err());
@@ -348,7 +498,9 @@ async fn set_text_pushes_one_update_that_changes_only_that_block() {
     mock_collab_get(&server, &original).await;
     let bodies = mock_web_update(&server).await;
     let ctx = ctx_for(&server).await;
-    let out = modify::set_text(&ctx, DOC, "todo", Some("Ship **it**"), Some(true), false).await.unwrap();
+    let out = modify::set_text(&ctx, DOC, "todo", Some("Ship **it**"), Some(true), false)
+        .await
+        .unwrap();
     assert_eq!(out["view_id"], DOC);
     assert_eq!(out["block_id"], "todo");
     assert_eq!(out["type"], "todo_list");
@@ -376,12 +528,18 @@ async fn a_refused_set_text_sends_no_update() {
     mock_collab_get(&server, &original).await;
     let bodies = mock_web_update(&server).await;
     let ctx = ctx_for(&server).await;
-    let err = modify::set_text(&ctx, DOC, "pic", Some("x"), None, false).await.unwrap_err();
-    assert!(err.to_string().contains("it has no text to change"), "{err}");
+    let err = modify::set_text(&ctx, DOC, "pic", Some("x"), None, false)
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("it has no text to change"),
+        "{err}"
+    );
     assert!(bodies.lock().unwrap().is_empty());
 }
 
-const READ_AS_JSON: &str = "To read it, try `appf doc get 22222222-2222-2222-2222-222222222222 --format json`";
+const READ_AS_JSON: &str =
+    "To read it, try `appf doc get 22222222-2222-2222-2222-222222222222 --format json`";
 const SPLIT: &str = "Split the page into smaller pages in the AppFlowy app.";
 
 #[tokio::test]
@@ -397,7 +555,10 @@ async fn a_document_appf_will_not_decode_can_still_be_read_as_json() {
     mock_collab_get(&server, &doc).await;
     let ctx = ctx_for(&server).await;
     let message = ops::blocks(&ctx, DOC).await.unwrap_err().to_string();
-    assert!(message.contains("Open and edit it in the AppFlowy app."), "{message}");
+    assert!(
+        message.contains("Open and edit it in the AppFlowy app."),
+        "{message}"
+    );
     assert!(message.contains(READ_AS_JSON), "{message}");
 }
 
@@ -406,16 +567,23 @@ async fn an_answer_too_large_to_read_says_to_split_the_page() {
     let server = MockServer::start_async().await;
     server
         .mock_async(|when, then| {
-            when.method(GET).path(format!("/api/workspace/v1/{WS}/collab/{DOC}"));
+            when.method(GET)
+                .path(format!("/api/workspace/v1/{WS}/collab/{DOC}"));
             then.status(200).body(vec![b' '; 64 * 1024 * 1024 + 1]);
         })
         .await;
     let ctx = ctx_for(&server).await;
     let message = ops::blocks(&ctx, DOC).await.unwrap_err().to_string();
-    assert!(message.contains("more than 64 MB in one answer"), "{message}");
+    assert!(
+        message.contains("more than 64 MB in one answer"),
+        "{message}"
+    );
     assert!(message.contains(SPLIT), "{message}");
     assert!(message.contains(READ_AS_JSON), "{message}");
-    let message = modify::set_text(&ctx, DOC, "para", Some("x"), None, false).await.unwrap_err().to_string();
+    let message = modify::set_text(&ctx, DOC, "para", Some("x"), None, false)
+        .await
+        .unwrap_err()
+        .to_string();
     assert!(message.contains(SPLIT), "{message}");
     assert!(!message.contains("--format json"), "{message}");
 }
@@ -433,10 +601,18 @@ fn with_inline_object(attributes: Attrs) -> Doc {
     let doc = sample_doc();
     let root = doc.get_or_insert_map("data");
     let mut txn = doc.transact_mut();
-    let Some(Out::YMap(document)) = root.get(&txn, "document") else { panic!("document") };
-    let Some(Out::YMap(meta)) = document.get(&txn, "meta") else { panic!("meta") };
-    let Some(Out::YMap(texts)) = meta.get(&txn, "text_map") else { panic!("texts") };
-    let Some(Out::YText(text)) = texts.get(&txn, "t-para") else { panic!("text") };
+    let Some(Out::YMap(document)) = root.get(&txn, "document") else {
+        panic!("document")
+    };
+    let Some(Out::YMap(meta)) = document.get(&txn, "meta") else {
+        panic!("meta")
+    };
+    let Some(Out::YMap(texts)) = meta.get(&txn, "text_map") else {
+        panic!("texts")
+    };
+    let Some(Out::YText(text)) = texts.get(&txn, "t-para") else {
+        panic!("text")
+    };
     text.insert_with_attributes(&mut txn, 0, "$", attributes);
     drop(txn);
     doc
@@ -454,22 +630,35 @@ fn date_mention() -> Attrs {
 async fn text_with_a_mention_or_a_formula_is_replaced_only_when_asked() {
     for (attributes, held) in [
         (date_mention(), "1 date mention"),
-        (Attrs::from([("formula".into(), Any::from("x^2"))]), "1 formula in text"),
+        (
+            Attrs::from([("formula".into(), Any::from("x^2"))]),
+            "1 formula in text",
+        ),
     ] {
         let doc = with_inline_object(attributes);
         let server = MockServer::start_async().await;
         mock_collab_get(&server, &doc).await;
         let pushes = mock_web_update(&server).await;
         let ctx = ctx_for(&server).await;
-        let message =
-            modify::set_text(&ctx, DOC, "para", Some("New"), None, false).await.unwrap_err().to_string();
-        assert!(message.contains(&format!("holds {held}, which set-text cannot write")), "{message}");
+        let message = modify::set_text(&ctx, DOC, "para", Some("New"), None, false)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            message.contains(&format!("holds {held}, which set-text cannot write")),
+            "{message}"
+        );
         assert!(message.contains("--replace-all"), "{message}");
         assert!(message.ends_with("Nothing was changed."), "{message}");
         assert!(pushes.lock().unwrap().is_empty());
 
-        modify::set_text(&ctx, DOC, "para", Some("New"), None, true).await.unwrap();
+        modify::set_text(&ctx, DOC, "para", Some("New"), None, true)
+            .await
+            .unwrap();
         let pushed = pushes.lock().unwrap()[0].clone();
-        assert_eq!(decoded(&apply_pushed(&doc, &pushed)).text_map["t-para"], vec![DeltaOp::plain("New")]);
+        assert_eq!(
+            decoded(&apply_pushed(&doc, &pushed)).text_map["t-para"],
+            vec![DeltaOp::plain("New")]
+        );
     }
 }

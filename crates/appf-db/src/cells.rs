@@ -1,12 +1,15 @@
 use appf_core::collab_edit::{
-    CellField, FIELD_TYPE_CHECKBOX, FIELD_TYPE_CHECKLIST, FIELD_TYPE_MULTI_SELECT, FIELD_TYPE_NUMBER,
+    CellField, FIELD_TYPE_CHECKBOX, FIELD_TYPE_CHECKLIST, FIELD_TYPE_MULTI_SELECT,
+    FIELD_TYPE_NUMBER,
 };
 use appf_core::{Error, Result};
 use serde_json::{json, Value};
 
 pub fn parse_cell_arg(arg: &str) -> Result<(String, String)> {
     match arg.split_once('=') {
-        Some((key, value)) if !key.trim().is_empty() => Ok((key.trim().to_string(), value.to_string())),
+        Some((key, value)) if !key.trim().is_empty() => {
+            Ok((key.trim().to_string(), value.to_string()))
+        }
         _ => Err(Error::Validation(format!(
             "'{arg}' is not a cell. Write it as 'Field name=value'."
         ))),
@@ -148,7 +151,10 @@ pub fn normalize_fields(data: &Value) -> Value {
 }
 
 pub fn short(text: &str, max: usize) -> String {
-    let flat: String = text.chars().map(|c| if c == '\n' { ' ' } else { c }).collect();
+    let flat: String = text
+        .chars()
+        .map(|c| if c == '\n' { ' ' } else { c })
+        .collect();
     if flat.chars().count() <= max {
         flat
     } else {
@@ -184,16 +190,25 @@ pub fn display_cell(value: &Value) -> String {
         Value::String(s) => checklist_tasks_in_text(s).unwrap_or_else(|| s.clone()),
         Value::Bool(b) => b.to_string(),
         Value::Number(n) => n.to_string(),
-        Value::Array(items) => items.iter().map(display_cell).collect::<Vec<_>>().join(", "),
+        Value::Array(items) => items
+            .iter()
+            .map(display_cell)
+            .collect::<Vec<_>>()
+            .join(", "),
         Value::Object(map) if map.contains_key("start") => {
             let day_alone = map.get("include_time").and_then(Value::as_bool) == Some(false);
             let pick = |datetime: &str, date: &str, raw: &str| {
                 [if day_alone { date } else { datetime }, date, raw]
                     .iter()
-                    .find_map(|k| map.get(*k).and_then(Value::as_str).filter(|s| !s.is_empty()))
+                    .find_map(|k| {
+                        map.get(*k)
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.is_empty())
+                    })
                     .map(str::to_string)
             };
-            let start = pick("pretty_start_datetime", "pretty_start_date", "start").unwrap_or_default();
+            let start =
+                pick("pretty_start_datetime", "pretty_start_date", "start").unwrap_or_default();
             match pick("pretty_end_datetime", "pretty_end_date", "end") {
                 Some(end) if !start.is_empty() => format!("{start} -> {end}"),
                 _ => start,
@@ -236,22 +251,53 @@ mod tests {
             ("12.345e1", "123.45"),
             ("12.345e+3", "12345"),
             ("123e-2", "1.23"),
-            ("1234567890123456789012345678", "1234567890123456789012345678"),
+            (
+                "1234567890123456789012345678",
+                "1234567890123456789012345678",
+            ),
             ("", ""),
             ("  ", ""),
         ] {
-            assert_eq!(cell_value(&number(), given).expect(given), json!(stored), "{given:?}");
+            assert_eq!(
+                cell_value(&number(), given).expect(given),
+                json!(stored),
+                "{given:?}"
+            );
         }
     }
 
     #[test]
     fn text_that_would_be_stored_as_another_number_is_refused() {
         for given in [
-            "abc", "12abc", "1,234", "3,5", "1.234.567", "1 000", "$5", "5 €", "50%", "--1", "-", ".", "e5",
-            "1e", "1e+", "1e2.5", "NaN", "inf", "0x10", "1_000", "−5", "５", "{\"a\":1}",
+            "abc",
+            "12abc",
+            "1,234",
+            "3,5",
+            "1.234.567",
+            "1 000",
+            "$5",
+            "5 €",
+            "50%",
+            "--1",
+            "-",
+            ".",
+            "e5",
+            "1e",
+            "1e+",
+            "1e2.5",
+            "NaN",
+            "inf",
+            "0x10",
+            "1_000",
+            "−5",
+            "５",
+            "{\"a\":1}",
         ] {
             let err = cell_value(&number(), given).expect_err(given).to_string();
-            assert!(err.contains("use digits such as 42, -3.5 or 1.5e3"), "{err}");
+            assert!(
+                err.contains("use digits such as 42, -3.5 or 1.5e3"),
+                "{err}"
+            );
             assert!(err.contains(&format!("{given:?}")), "{err}");
         }
     }

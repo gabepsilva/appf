@@ -50,7 +50,8 @@ pub fn fields_body() -> Value {
 pub async fn mock_database(server: &MockServer, fields: Value) {
     server
         .mock_async(|when, then| {
-            when.method(GET).path(format!("/api/workspace/{WS}/database"));
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/database"));
             then.status(200).json_body(ok(json!([
                 {"id": DB, "views": [{"view_id": VIEW, "name": "Grid", "layout": 1}]}
             ])));
@@ -58,7 +59,8 @@ pub async fn mock_database(server: &MockServer, fields: Value) {
         .await;
     server
         .mock_async(move |when, then| {
-            when.method(GET).path(format!("/api/workspace/{WS}/database/{DB}/fields"));
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/database/{DB}/fields"));
             then.status(200).json_body(ok(fields));
         })
         .await;
@@ -110,8 +112,18 @@ pub fn database_collab() -> Doc {
                 let setting = settings.insert(&mut txn, field, MapPrelim::default());
                 setting.insert(&mut txn, "width", In::from(Any::from(150i64)));
             }
-            put_rule(&mut txn, &view, "filters", &[("filter-1", "F2"), ("filter-2", "F3")]);
-            put_rule(&mut txn, &view, "sorts", &[("sort-1", "F1"), ("sort-2", "F2")]);
+            put_rule(
+                &mut txn,
+                &view,
+                "filters",
+                &[("filter-1", "F2"), ("filter-2", "F3")],
+            );
+            put_rule(
+                &mut txn,
+                &view,
+                "sorts",
+                &[("sort-1", "F1"), ("sort-2", "F2")],
+            );
             let rows = view.insert(&mut txn, "row_orders", ArrayPrelim::default());
             rows.push_back(&mut txn, plain(json!({"id": "R1", "height": 30})));
             rows.push_back(&mut txn, plain(json!({"id": "R2", "height": 30})));
@@ -121,13 +133,16 @@ pub fn database_collab() -> Doc {
 }
 
 pub async fn mock_collab(server: &MockServer, doc: &Doc) {
-    let bytes = doc.transact().encode_state_as_update_v1(&StateVector::default());
+    let bytes = doc
+        .transact()
+        .encode_state_as_update_v1(&StateVector::default());
     server
         .mock_async(move |when, then| {
             when.method(GET)
                 .path(format!("/api/workspace/v1/{WS}/collab/{DB}"))
                 .query_param("collab_type", "1");
-            then.status(200).json_body(ok(json!({"doc_state": bytes, "state_vector": []})));
+            then.status(200)
+                .json_body(ok(json!({"doc_state": bytes, "state_vector": []})));
         })
         .await;
 }
@@ -164,16 +179,21 @@ pub fn apply_pushed(doc: &Doc, bodies: &Bodies) {
         .map(|b| b.as_u64().expect("a byte") as u8)
         .collect();
     let mut txn = doc.transact_mut();
-    txn.apply_update(Update::decode_v1(&pushed).expect("an update")).expect("applied");
+    txn.apply_update(Update::decode_v1(&pushed).expect("an update"))
+        .expect("applied");
 }
 
 pub fn as_json(out: Out, txn: &impl ReadTxn) -> Value {
     match out {
         Out::Any(any) => serde_json::to_value(&any).expect("json"),
         Out::YMap(map) => Value::Object(
-            map.iter(txn).map(|(key, value)| (key.to_string(), as_json(value, txn))).collect(),
+            map.iter(txn)
+                .map(|(key, value)| (key.to_string(), as_json(value, txn)))
+                .collect(),
         ),
-        Out::YArray(array) => Value::Array(array.iter(txn).map(|value| as_json(value, txn)).collect()),
+        Out::YArray(array) => {
+            Value::Array(array.iter(txn).map(|value| as_json(value, txn)).collect())
+        }
         other => panic!("unknown value: {other:?}"),
     }
 }

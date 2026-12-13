@@ -300,8 +300,15 @@ tools/install /some/dir                 # ... or into another folder
 tools/install --skill                   # ... and link the skill for AI agents
 tools/cargo build --release -p appf     # only build: the binary is target/release/appf
 tools/cargo test --workspace            # offline tests, no server needed
+tools/cargo fmt --all                   # the standard format
 tools/cargo clippy --workspace --all-targets
+tools/check-no-comments                 # no comments in Rust code
 ```
+
+Every pull request to `main` runs these checks in GitHub Actions, with the offline tests on Linux, macOS
+and Windows. It also scans the dependencies, with the rules in `deny.toml`, and looks for secrets in
+every commit. The workflow is `.github/workflows/quick-checks.yml`, and `rust-toolchain.toml` sets the
+Rust version.
 
 | Crate | Job |
 |---|---|

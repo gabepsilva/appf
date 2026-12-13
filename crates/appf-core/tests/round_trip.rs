@@ -139,11 +139,22 @@ fn every_order_of_plain_bold_italic_and_both_parses_back_to_the_same_pieces() {
 fn strikethrough_underline_code_and_links_inside_bold_parse_back() {
     let samples: Vec<Vec<DeltaOp>> = vec![
         vec![op("a", &["bold"]), op("b", &["bold", "strikethrough"])],
-        vec![op("a", &["underline"]), op("b", &["underline", "bold", "italic"])],
-        vec![op("a", &["bold"]), op("b", &["bold", "code"]), op("c", &["bold"])],
+        vec![
+            op("a", &["underline"]),
+            op("b", &["underline", "bold", "italic"]),
+        ],
+        vec![
+            op("a", &["bold"]),
+            op("b", &["bold", "code"]),
+            op("c", &["bold"]),
+        ],
         vec![op("x", &["strikethrough", "underline", "bold", "italic"])],
         vec![op("*", &["bold"])],
-        vec![op("*", &["italic"]), op(" ", &[]), op("~", &["strikethrough"])],
+        vec![
+            op("*", &["italic"]),
+            op(" ", &[]),
+            op("~", &["strikethrough"]),
+        ],
     ];
     for ops in samples {
         let markdown = delta_to_markdown(&ops);
@@ -218,7 +229,12 @@ fn quote_lines_split_by_a_bare_marker_come_back_without_an_empty_quote() {
         .collect();
     assert_eq!(
         kinds,
-        vec![("quote", "one"), ("quote", "two"), ("quote", ""), ("paragraph", "end")]
+        vec![
+            ("quote", "one"),
+            ("quote", "two"),
+            ("quote", ""),
+            ("paragraph", "end")
+        ]
     );
 }
 
@@ -382,11 +398,31 @@ fn a_heading_or_list_item_with_an_image_keeps_the_text_before_it_and_holds_the_r
         {"type": "paragraph", "data": {"delta": [{"insert": " b"}]}}
     ]);
     for (line, ty, data) in [
-        ("## *a* ![p](https://example.com/p.png) b", "heading", json!({"level": 2})),
-        ("- [x] *a* ![p](https://example.com/p.png) b", "todo_list", json!({"checked": true})),
-        ("- *a* ![p](https://example.com/p.png) b", "bulleted_list", json!({})),
-        ("1. *a* ![p](https://example.com/p.png) b", "numbered_list", json!({})),
-        ("> *a* ![p](https://example.com/p.png) b", "quote", json!({})),
+        (
+            "## *a* ![p](https://example.com/p.png) b",
+            "heading",
+            json!({"level": 2}),
+        ),
+        (
+            "- [x] *a* ![p](https://example.com/p.png) b",
+            "todo_list",
+            json!({"checked": true}),
+        ),
+        (
+            "- *a* ![p](https://example.com/p.png) b",
+            "bulleted_list",
+            json!({}),
+        ),
+        (
+            "1. *a* ![p](https://example.com/p.png) b",
+            "numbered_list",
+            json!({}),
+        ),
+        (
+            "> *a* ![p](https://example.com/p.png) b",
+            "quote",
+            json!({}),
+        ),
     ] {
         let mut data = data;
         data["delta"] = json!([
@@ -443,10 +479,7 @@ fn a_numbered_item_may_start_with_a_digit_of_another_script() {
 #[test]
 fn a_fence_that_never_closes_is_a_code_block_only_when_a_line_follows_it() {
     assert_eq!(parsed("```rust"), json!([]));
-    assert_eq!(
-        parsed("  ```rust\n"),
-        json!([]),
-    );
+    assert_eq!(parsed("  ```rust\n"), json!([]),);
     assert_eq!(
         parsed("```\n\n"),
         json!([{"type": "code", "data": {"language": "text", "delta": [{"insert": ""}]}}])
@@ -479,7 +512,16 @@ fn a_formula_block_keeps_its_lines_and_drops_the_indent_of_its_opening_line() {
             {"type": "paragraph", "data": {"delta": [{"insert": "after"}]}}
         ])
     );
-    assert_eq!(parsed("$$"), json!([{"type": "math_equation", "data": {"formula": ""}}]));
-    assert_eq!(parsed("$$\n"), json!([{"type": "math_equation", "data": {"formula": ""}}]));
-    assert_eq!(parsed("$$\n\n"), json!([{"type": "math_equation", "data": {"formula": ""}}]));
+    assert_eq!(
+        parsed("$$"),
+        json!([{"type": "math_equation", "data": {"formula": ""}}])
+    );
+    assert_eq!(
+        parsed("$$\n"),
+        json!([{"type": "math_equation", "data": {"formula": ""}}])
+    );
+    assert_eq!(
+        parsed("$$\n\n"),
+        json!([{"type": "math_equation", "data": {"formula": ""}}])
+    );
 }

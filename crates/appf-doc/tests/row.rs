@@ -34,7 +34,9 @@ fn only_a_full_row_id_is_a_row() {
 async fn reading_a_row_asks_the_server_nothing() {
     let server = MockServer::start_async().await;
     let ctx = ctx_for(&server).await;
-    let (id, name) = ops::resolve_doc(&ctx, WS, &format!("row:{ROW}")).await.unwrap();
+    let (id, name) = ops::resolve_doc(&ctx, WS, &format!("row:{ROW}"))
+        .await
+        .unwrap();
     assert_eq!(id, ROW_DOC);
     assert_eq!(name, None);
 }
@@ -44,8 +46,9 @@ async fn writing_to_a_row_with_a_body_creates_nothing() {
     let server = MockServer::start_async().await;
     let exists = server
         .mock_async(|when, then| {
-            when.method(GET)
-                .path(format!("/api/workspace/{WS}/collab/{ROW_DOC}/collab-exists"));
+            when.method(GET).path(format!(
+                "/api/workspace/{WS}/collab/{ROW_DOC}/collab-exists"
+            ));
             then.status(200).json_body(ok(json!({"exists": true})));
         })
         .await;
@@ -56,7 +59,9 @@ async fn writing_to_a_row_with_a_body_creates_nothing() {
         })
         .await;
     let ctx = ctx_for(&server).await;
-    let (id, _) = ops::resolve_doc_for_write(&ctx, WS, &format!("row:{ROW}")).await.unwrap();
+    let (id, _) = ops::resolve_doc_for_write(&ctx, WS, &format!("row:{ROW}"))
+        .await
+        .unwrap();
     assert_eq!(id, ROW_DOC);
     exists.assert_async().await;
     create.assert_calls_async(0).await;
@@ -67,8 +72,9 @@ async fn writing_to_a_row_without_a_body_creates_it_first() {
     let server = MockServer::start_async().await;
     server
         .mock_async(|when, then| {
-            when.method(GET)
-                .path(format!("/api/workspace/{WS}/collab/{ROW_DOC}/collab-exists"));
+            when.method(GET).path(format!(
+                "/api/workspace/{WS}/collab/{ROW_DOC}/collab-exists"
+            ));
             then.status(200).json_body(ok(json!({"exists": false})));
         })
         .await;
@@ -77,13 +83,15 @@ async fn writing_to_a_row_without_a_body_creates_it_first() {
             when.method(GET)
                 .path(format!("/api/workspace/v1/{WS}/collab/{ROW}/json"))
                 .query_param("collab_type", "4");
-            then.status(200)
-                .json_body(ok(json!({"collab": {"data": {"id": ROW, "database_id": DB}, "meta": {}}})));
+            then.status(200).json_body(ok(
+                json!({"collab": {"data": {"id": ROW, "database_id": DB}, "meta": {}}}),
+            ));
         })
         .await;
     server
         .mock_async(|when, then| {
-            when.method(GET).path(format!("/api/workspace/{WS}/database"));
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/database"));
             then.status(200).json_body(ok(json!([
                 {"id": "55555555-5555-5555-5555-555555555555", "views": [{"view_id": "x"}]},
                 {"id": DB, "views": [{"view_id": VIEW, "name": "Grid"}]},
@@ -104,12 +112,15 @@ async fn writing_to_a_row_without_a_body_creates_it_first() {
                     })
                     .to_string(),
                 );
-            then.status(200)
-                .json_body(ok(json!({"outcome": "applied", "result": {"document_id": ROW_DOC}})));
+            then.status(200).json_body(ok(
+                json!({"outcome": "applied", "result": {"document_id": ROW_DOC}}),
+            ));
         })
         .await;
     let ctx = ctx_for(&server).await;
-    let (id, _) = ops::resolve_doc_for_write(&ctx, WS, &format!("row:{ROW}")).await.unwrap();
+    let (id, _) = ops::resolve_doc_for_write(&ctx, WS, &format!("row:{ROW}"))
+        .await
+        .unwrap();
     assert_eq!(id, ROW_DOC);
     create.assert_async().await;
 }
@@ -119,8 +130,9 @@ async fn a_row_that_cannot_be_read_is_named_before_a_database_list_that_fails() 
     let server = MockServer::start_async().await;
     server
         .mock_async(|when, then| {
-            when.method(GET)
-                .path(format!("/api/workspace/{WS}/collab/{ROW_DOC}/collab-exists"));
+            when.method(GET).path(format!(
+                "/api/workspace/{WS}/collab/{ROW_DOC}/collab-exists"
+            ));
             then.status(200).json_body(ok(json!({"exists": false})));
         })
         .await;
@@ -128,13 +140,16 @@ async fn a_row_that_cannot_be_read_is_named_before_a_database_list_that_fails() 
         .mock_async(|when, then| {
             when.method(GET)
                 .path(format!("/api/workspace/v1/{WS}/collab/{ROW}/json"));
-            then.status(404).json_body(json!({"code": 1012, "message": "not found"}));
+            then.status(404)
+                .json_body(json!({"code": 1012, "message": "not found"}));
         })
         .await;
     server
         .mock_async(|when, then| {
-            when.method(GET).path(format!("/api/workspace/{WS}/database"));
-            then.status(403).json_body(json!({"code": 1013, "message": "not allowed"}));
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/database"));
+            then.status(403)
+                .json_body(json!({"code": 1013, "message": "not allowed"}));
         })
         .await;
     let create = server
@@ -158,8 +173,9 @@ async fn a_database_list_that_fails_stops_the_row_body_from_being_created() {
     let server = MockServer::start_async().await;
     server
         .mock_async(|when, then| {
-            when.method(GET)
-                .path(format!("/api/workspace/{WS}/collab/{ROW_DOC}/collab-exists"));
+            when.method(GET).path(format!(
+                "/api/workspace/{WS}/collab/{ROW_DOC}/collab-exists"
+            ));
             then.status(200).json_body(ok(json!({"exists": false})));
         })
         .await;
@@ -167,14 +183,17 @@ async fn a_database_list_that_fails_stops_the_row_body_from_being_created() {
         .mock_async(|when, then| {
             when.method(GET)
                 .path(format!("/api/workspace/v1/{WS}/collab/{ROW}/json"));
-            then.status(200)
-                .json_body(ok(json!({"collab": {"data": {"id": ROW, "database_id": DB}, "meta": {}}})));
+            then.status(200).json_body(ok(
+                json!({"collab": {"data": {"id": ROW, "database_id": DB}, "meta": {}}}),
+            ));
         })
         .await;
     server
         .mock_async(|when, then| {
-            when.method(GET).path(format!("/api/workspace/{WS}/database"));
-            then.status(403).json_body(json!({"code": 1013, "message": "not allowed"}));
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/database"));
+            then.status(403)
+                .json_body(json!({"code": 1013, "message": "not allowed"}));
         })
         .await;
     let create = server
@@ -235,7 +254,9 @@ async fn a_write_to_a_row_marks_the_row_as_not_empty() {
         })
         .await;
     let ctx = ctx_for(&server).await;
-    ops::mark_row_body_filled(&ctx, WS, &format!("row:{ROW}")).await.unwrap();
+    ops::mark_row_body_filled(&ctx, WS, &format!("row:{ROW}"))
+        .await
+        .unwrap();
 
     let bodies = bodies.lock().unwrap();
     let body = bodies.last().expect("a web-update");
@@ -247,21 +268,31 @@ async fn a_write_to_a_row_marks_the_row_as_not_empty() {
         .map(|b| b.as_u64().unwrap() as u8)
         .collect();
     let mut txn = original.transact_mut();
-    txn.apply_update(Update::decode_v1(&pushed).unwrap()).unwrap();
+    txn.apply_update(Update::decode_v1(&pushed).unwrap())
+        .unwrap();
     drop(txn);
     let root = original.get_or_insert_map("data");
     let txn = original.transact();
     let Some(Out::YMap(meta)) = root.get(&txn, "meta") else {
         panic!("no meta map beside the row data");
     };
-    let key = uuid::Uuid::new_v5(&uuid::Uuid::parse_str(ROW).unwrap(), b"is_document_empty").to_string();
-    assert!(matches!(meta.get(&txn, &key), Some(Out::Any(Any::Bool(false)))));
-    assert!(matches!(root.get(&txn, "data"), Some(Out::YMap(_))), "the row data is kept");
+    let key =
+        uuid::Uuid::new_v5(&uuid::Uuid::parse_str(ROW).unwrap(), b"is_document_empty").to_string();
+    assert!(matches!(
+        meta.get(&txn, &key),
+        Some(Out::Any(Any::Bool(false)))
+    ));
+    assert!(
+        matches!(root.get(&txn, "data"), Some(Out::YMap(_))),
+        "the row data is kept"
+    );
 }
 
 #[tokio::test]
 async fn a_write_to_a_page_marks_nothing() {
     let server = MockServer::start_async().await;
     let ctx = ctx_for(&server).await;
-    ops::mark_row_body_filled(&ctx, WS, "Space/Page").await.unwrap();
+    ops::mark_row_body_filled(&ctx, WS, "Space/Page")
+        .await
+        .unwrap();
 }

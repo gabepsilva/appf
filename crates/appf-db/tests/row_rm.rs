@@ -10,7 +10,8 @@ use collab_database::*;
 async fn mock_rows(server: &MockServer) {
     server
         .mock_async(|when, then| {
-            when.method(GET).path(format!("/api/workspace/{WS}/database/{DB}/row/detail"));
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/database/{DB}/row/detail"));
             then.status(200).json_body(ok(json!([
                 {"id": "R1", "cells": {"Name": "first", "Count": 1}},
                 {"id": "R2", "cells": {"Name": "second", "Count": 2}}
@@ -27,7 +28,9 @@ async fn row_rm_without_yes_fails_and_pushes_nothing() {
     mock_collab(&server, &database_collab()).await;
     let (update, _) = mock_web_update(&server).await;
     let c = ctx(&server).await;
-    let err = exec(&c, &["row", "rm", DB, "R1", "R2"]).await.expect_err("refused");
+    let err = exec(&c, &["row", "rm", DB, "R1", "R2"])
+        .await
+        .expect_err("refused");
     assert!(err.to_string().contains("Nothing was deleted"), "{err}");
     assert!(err.to_string().contains("--yes"), "{err}");
     assert_eq!(update.calls_async().await, 0);
@@ -66,10 +69,17 @@ async fn row_rm_of_a_row_the_database_does_not_have_fails_with_and_without_yes()
     mock_collab(&server, &database_collab()).await;
     let (update, _) = mock_web_update(&server).await;
     let c = ctx(&server).await;
-    let with = exec(&c, &["row", "rm", DB, "R1", "R9", "--yes"]).await.expect_err("refused");
+    let with = exec(&c, &["row", "rm", DB, "R1", "R9", "--yes"])
+        .await
+        .expect_err("refused");
     assert!(with.to_string().contains("Row R9 was not found"), "{with}");
-    let without = exec(&c, &["row", "rm", DB, "R9"]).await.expect_err("refused");
-    assert!(without.to_string().contains("Row R9 was not found"), "{without}");
+    let without = exec(&c, &["row", "rm", DB, "R9"])
+        .await
+        .expect_err("refused");
+    assert!(
+        without.to_string().contains("Row R9 was not found"),
+        "{without}"
+    );
     assert_eq!(update.calls_async().await, 0);
 }
 
@@ -104,7 +114,9 @@ async fn refused_rm_to_print(json: bool) {
     let client = AppFlowyClient::new(None, None, server.base_url());
     client.set_access_token(Some("t".into())).await;
     let c = Ctx::for_test(client, json, Some(WS.into()));
-    exec(&c, &["row", "rm", DB, "R1", "R2"]).await.expect_err("refused");
+    exec(&c, &["row", "rm", DB, "R1", "R2"])
+        .await
+        .expect_err("refused");
 }
 
 #[tokio::test]
@@ -114,10 +126,16 @@ async fn row_rm_without_yes_shows_the_primary_cell_and_other_filled_cells() {
         return;
     }
     let name = "row_rm_without_yes_shows_the_primary_cell_and_other_filled_cells";
-    let printed::Printed { stdout: text, stderr } = printed::run_again(name, false);
+    let printed::Printed {
+        stdout: text,
+        stderr,
+    } = printed::run_again(name, false);
     assert!(!stderr.contains("note:"), "{stderr}");
     let line = |start: &str| {
-        let line = text.lines().find(|line| line.starts_with(start)).expect("a line");
+        let line = text
+            .lines()
+            .find(|line| line.starts_with(start))
+            .expect("a line");
         line.split_whitespace().collect::<Vec<_>>().join(" ")
     };
     assert_eq!(line("ROW"), "ROW Name OTHER CELLS");

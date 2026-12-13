@@ -40,7 +40,10 @@ pub struct RowsArgs {
     pub db: String,
     #[arg(long, help = "Show at most this many rows")]
     pub limit: Option<usize>,
-    #[arg(long, help = "Only rows updated after this time (ISO 8601, for example 2026-12-01T00:00:00Z)")]
+    #[arg(
+        long,
+        help = "Only rows updated after this time (ISO 8601, for example 2026-12-01T00:00:00Z)"
+    )]
     pub updated_after: Option<String>,
 }
 
@@ -72,12 +75,18 @@ pub enum RowCmd {
         db: String,
         #[command(flatten)]
         cells: CellArgs,
-        #[arg(long, conflicts_with = "doc", help = "Read the row's document (Markdown) from this file")]
+        #[arg(
+            long,
+            conflicts_with = "doc",
+            help = "Read the row's document (Markdown) from this file"
+        )]
         doc_file: Option<std::path::PathBuf>,
         #[arg(long, help = "The row's document (Markdown) as text")]
         doc: Option<String>,
     },
-    #[command(about = "Create or update a row by its upsert key (the same key always addresses the same row)")]
+    #[command(
+        about = "Create or update a row by its upsert key (the same key always addresses the same row)"
+    )]
     Upsert {
         #[arg(help = "Database id, or PATH / view id of a grid, board or calendar view")]
         db: String,
@@ -95,7 +104,11 @@ pub enum RowCmd {
         raw_key: bool,
         #[command(flatten)]
         cells: CellArgs,
-        #[arg(long, conflicts_with = "doc", help = "Read the row's document (Markdown) from this file")]
+        #[arg(
+            long,
+            conflicts_with = "doc",
+            help = "Read the row's document (Markdown) from this file"
+        )]
         doc_file: Option<std::path::PathBuf>,
         #[arg(long, help = "The row's document (Markdown) as text")]
         doc: Option<String>,
@@ -115,7 +128,10 @@ pub enum RowCmd {
         db: String,
         #[arg(required = true, help = "Row ids")]
         row_ids: Vec<String>,
-        #[arg(long, help = "Really delete; without it the command only says what it would delete")]
+        #[arg(
+            long,
+            help = "Really delete; without it the command only says what it would delete"
+        )]
         yes: bool,
     },
 }
@@ -128,7 +144,11 @@ pub enum FieldCmd {
         db: String,
         #[arg(help = "Name of the new field")]
         name: String,
-        #[arg(long = "type", default_value = "text", help = "Field type: text, number, date, select, multiselect, checkbox, url, checklist (or 0 to 7)")]
+        #[arg(
+            long = "type",
+            default_value = "text",
+            help = "Field type: text, number, date, select, multiselect, checkbox, url, checklist (or 0 to 7)"
+        )]
         field_type: String,
     },
     #[command(about = "Delete a field (column) for good, with its settings in every view")]
@@ -137,10 +157,16 @@ pub enum FieldCmd {
         db: String,
         #[arg(help = "Field name (case does not matter) or field id")]
         field: String,
-        #[arg(long, help = "Really delete; without it the command only says what it would delete")]
+        #[arg(
+            long,
+            help = "Really delete; without it the command only says what it would delete"
+        )]
         yes: bool,
     },
-    #[command(subcommand, about = "Work on the options of a select or multi select field")]
+    #[command(
+        subcommand,
+        about = "Work on the options of a select or multi select field"
+    )]
     Option(OptionCmd),
     #[command(about = "Give a field (column) a new name")]
     Rename {

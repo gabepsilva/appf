@@ -40,7 +40,12 @@ fn page(view_id: &str, name: &str, edited: &str, children: Value) -> Value {
 }
 
 fn workspace_tree(edited: &str) -> Value {
-    let deep = page(DEEP, "Deep", edited, json!([page(BOTTOM, "Bottom", edited, json!([]))]));
+    let deep = page(
+        DEEP,
+        "Deep",
+        edited,
+        json!([page(BOTTOM, "Bottom", edited, json!([]))]),
+    );
     let folder = page(
         FOLDER,
         "Folder",
@@ -82,10 +87,12 @@ async fn export_while(
         .collect();
     let fetches = server
         .mock_async(|when, then| {
-            when.method(GET).path_includes("/page-view/").is_true(move |_| {
-                during_the_fetches();
-                true
-            });
+            when.method(GET)
+                .path_includes("/page-view/")
+                .is_true(move |_| {
+                    during_the_fetches();
+                    true
+                });
             then.status(200)
                 .json_body(ok(json!({"data": {"encoded_collab": bytes}})));
         })
@@ -188,14 +195,24 @@ fn assert_link_is_the_one_failure(run: &Run, link: &Path) {
     );
     assert!(failure.contains("Remove or rename the link"), "{failure}");
     assert!(failure.contains("export into a new folder"), "{failure}");
-    assert!(run.summary.warnings.is_empty(), "{:?}", run.summary.warnings);
+    assert!(
+        run.summary.warnings.is_empty(),
+        "{:?}",
+        run.summary.warnings
+    );
     assert!(link.symlink_metadata().unwrap().file_type().is_symlink());
 }
 
 fn assert_only_pages_outside_folder_were_written(run: &Run, destination: &Path) {
-    assert_eq!(written_names(run, destination), names(&FILES_OUTSIDE_FOLDER));
+    assert_eq!(
+        written_names(run, destination),
+        names(&FILES_OUTSIDE_FOLDER)
+    );
     assert_eq!(run.summary.unchanged, 0);
-    assert_eq!(up_to_date_pages_in_manifest(destination), names(&PAGES_OUTSIDE_FOLDER));
+    assert_eq!(
+        up_to_date_pages_in_manifest(destination),
+        names(&PAGES_OUTSIDE_FOLDER)
+    );
 }
 
 #[tokio::test]
@@ -227,8 +244,14 @@ async fn a_linked_space_folder_keeps_every_page_below_it_unwritten() {
     assert_link_is_the_one_failure(&run, &link);
     assert_eq!(run.summary.failed_pages, 6);
     assert_eq!(run.summary.to_json()["failed"], 6);
-    assert_eq!(written_names(&run, &sandbox.export), names(&["Other/Note.md"]));
-    assert_eq!(up_to_date_pages_in_manifest(&sandbox.export), names(&[NOTE]));
+    assert_eq!(
+        written_names(&run, &sandbox.export),
+        names(&["Other/Note.md"])
+    );
+    assert_eq!(
+        up_to_date_pages_in_manifest(&sandbox.export),
+        names(&[NOTE])
+    );
 }
 
 #[tokio::test]
@@ -243,7 +266,10 @@ async fn a_link_deep_in_the_tree_leaves_the_pages_above_it_exported() {
     assert_eq!(std::fs::read_dir(&sandbox.outside).unwrap().count(), 0);
     assert_link_is_the_one_failure(&run, &link);
     let mut expected = names(&FILES_OUTSIDE_FOLDER);
-    expected.extend(names(&["General/Folder/README.md", "General/Folder/Inner.md"]));
+    expected.extend(names(&[
+        "General/Folder/README.md",
+        "General/Folder/Inner.md",
+    ]));
     assert_eq!(written_names(&run, &sandbox.export), expected);
 }
 
@@ -295,7 +321,10 @@ async fn unchanged_pages_below_a_link_are_a_failure_and_keep_their_files_once_it
     assert_link_is_the_one_failure(&run, &link);
     assert!(run.summary.written.is_empty(), "{:?}", run.summary.written);
     assert_eq!(run.summary.unchanged, PAGES_OUTSIDE_FOLDER.len());
-    assert_eq!(up_to_date_pages_in_manifest(&sandbox.export), names(&PAGES_OUTSIDE_FOLDER));
+    assert_eq!(
+        up_to_date_pages_in_manifest(&sandbox.export),
+        names(&PAGES_OUTSIDE_FOLDER)
+    );
 
     std::fs::remove_file(&link).unwrap();
     let after_the_link_is_gone = export(&sandbox.export, "t1").await;
@@ -358,7 +387,10 @@ async fn an_unchanged_page_in_a_folder_swapped_for_a_link_during_the_run_is_not_
     assert_eq!(run.page_fetches, ALL_FILES.len());
     assert_link_is_the_one_failure(&run, &link);
     assert_eq!(run.summary.unchanged, 0);
-    assert_eq!(up_to_date_pages_in_manifest(&sandbox.export), names(&[NOTE]));
+    assert_eq!(
+        up_to_date_pages_in_manifest(&sandbox.export),
+        names(&[NOTE])
+    );
 }
 
 #[tokio::test]
@@ -373,11 +405,19 @@ async fn a_destination_that_is_a_link_or_sits_below_one_still_works() {
 
     for destination in [itself, parent.join("below")] {
         let first = export(&destination, "t1").await;
-        assert!(first.summary.failed.is_empty(), "{:?}", first.summary.failed);
+        assert!(
+            first.summary.failed.is_empty(),
+            "{:?}",
+            first.summary.failed
+        );
         assert_eq!(written_names(&first, &destination), names(&ALL_FILES));
 
         let second = export(&destination, "t1").await;
-        assert!(second.summary.failed.is_empty(), "{:?}", second.summary.failed);
+        assert!(
+            second.summary.failed.is_empty(),
+            "{:?}",
+            second.summary.failed
+        );
         assert_eq!(second.summary.unchanged, ALL_FILES.len());
     }
 }
@@ -396,7 +436,10 @@ async fn an_export_again_into_plain_folders_writes_changed_pages_and_skips_the_o
     assert!(changed.summary.failed.is_empty());
     assert_eq!(written_names(&changed, &sandbox.export), names(&ALL_FILES));
     for (file, text) in files_with_text(&sandbox.export) {
-        assert!(file == MANIFEST_FILE_NAME || text.contains("body of t2"), "{file}");
+        assert!(
+            file == MANIFEST_FILE_NAME || text.contains("body of t2"),
+            "{file}"
+        );
     }
 }
 

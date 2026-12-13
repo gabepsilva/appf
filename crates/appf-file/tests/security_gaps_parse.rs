@@ -34,7 +34,8 @@ fn download(args: &[&str]) -> (String, Option<String>, PathBuf, bool) {
 
 #[test]
 fn download_takes_a_file_id_that_starts_with_a_hyphen() {
-    let (path, file_id, output, force) = download(&["download", "PAGE", "-ignH=.", "-o", "out.txt"]);
+    let (path, file_id, output, force) =
+        download(&["download", "PAGE", "-ignH=.", "-o", "out.txt"]);
 
     assert_eq!(path, "PAGE");
     assert_eq!(file_id.as_deref(), Some("-ignH=."));

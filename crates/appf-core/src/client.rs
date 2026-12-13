@@ -137,7 +137,8 @@ fn content_type_of(response: &Response) -> Option<String> {
 }
 
 fn raw_body_error(status: u16, content_type: Option<&str>, body: &[u8]) -> Option<Error> {
-    let looks_json = content_type.is_some_and(|ct| ct.contains("json")) || body.first() == Some(&b'{');
+    let looks_json =
+        content_type.is_some_and(|ct| ct.contains("json")) || body.first() == Some(&b'{');
     if looks_json {
         if let Ok(Value::Object(map)) = serde_json::from_slice::<Value>(body) {
             let code = map.get("code").and_then(Value::as_i64);
@@ -313,7 +314,12 @@ impl AppFlowyClient {
         Ok(token)
     }
 
-    pub async fn sso_url(&self, domain: &str, redirect_to: &str, code_challenge: &str) -> Result<String> {
+    pub async fn sso_url(
+        &self,
+        domain: &str,
+        redirect_to: &str,
+        code_challenge: &str,
+    ) -> Result<String> {
         let body = self
             .request_inner(
                 Method::POST,
@@ -386,10 +392,7 @@ impl AppFlowyClient {
         self.login().await
     }
 
-    pub async fn refresh_token_with(
-        &self,
-        candidate: Option<String>,
-    ) -> Result<TokenResponse> {
+    pub async fn refresh_token_with(&self, candidate: Option<String>) -> Result<TokenResponse> {
         let _guard = self.inner.reauth_lock.lock().await;
         match candidate.filter(|token| !token.is_empty()) {
             Some(candidate) => {
@@ -481,8 +484,7 @@ impl AppFlowyClient {
                 self.request(Method::GET, path, Some(&params), None).await
             });
         }
-        let mut answers =
-            futures::stream::iter(batches).buffered(ROW_DETAIL_MAX_CONCURRENCY);
+        let mut answers = futures::stream::iter(batches).buffered(ROW_DETAIL_MAX_CONCURRENCY);
         let mut results = Vec::new();
         while let Some(body) = answers.next().await {
             match body? {
@@ -838,7 +840,9 @@ impl AppFlowyClient {
             .await?;
         let status = response.status().as_u16();
         let content_type = content_type_of(&response);
-        let declared_json = content_type.as_deref().is_some_and(|ct| ct.contains("json"));
+        let declared_json = content_type
+            .as_deref()
+            .is_some_and(|ct| ct.contains("json"));
         let mut held: Vec<u8> = Vec::new();
         let mut holding = true;
         let mut bytes = 0u64;
@@ -940,9 +944,7 @@ impl AppFlowyClient {
             let separator = if url.contains('?') { '&' } else { '?' };
             let encoded: Vec<String> = params
                 .iter()
-                .map(|(name, value)| {
-                    format!("{name}={}", encode_segment(value))
-                })
+                .map(|(name, value)| format!("{name}={}", encode_segment(value)))
                 .collect();
             if !encoded.is_empty() {
                 url.push(separator);
@@ -1316,11 +1318,17 @@ mod tests {
         client.set_refresh_token(Some("r".into())).await;
         let before = client.write_marks();
 
-        client.request(reqwest::Method::GET, "/x", None, None).await.unwrap();
+        client
+            .request(reqwest::Method::GET, "/x", None, None)
+            .await
+            .unwrap();
         client.refresh_token().await.unwrap();
         assert_eq!(client.write_marks(), before);
 
-        client.request(reqwest::Method::POST, "/x", None, None).await.unwrap();
+        client
+            .request(reqwest::Method::POST, "/x", None, None)
+            .await
+            .unwrap();
         assert_ne!(client.write_marks(), before);
     }
 
@@ -1375,10 +1383,7 @@ mod tests {
             .refresh_token_with(Some("candidate".into()))
             .await
             .expect("refresh succeeds");
-        assert_eq!(
-            client.access_token().await.as_deref(),
-            Some("new-access")
-        );
+        assert_eq!(client.access_token().await.as_deref(), Some("new-access"));
         assert_eq!(
             client.refresh_token_value().await.as_deref(),
             Some("new-refresh")

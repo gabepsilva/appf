@@ -19,7 +19,10 @@ fn block(id: &str, ty: &str, parent: &str, children: &str, ext: Option<&str>) ->
         ("children", In::from(children)),
         ("data", In::from("{}")),
         ("external_id", ext.map_or(In::Any(Any::Null), In::from)),
-        ("external_type", ext.map_or(In::Any(Any::Null), |_| In::from("text"))),
+        (
+            "external_type",
+            ext.map_or(In::Any(Any::Null), |_| In::from("text")),
+        ),
     ])
 }
 
@@ -41,9 +44,17 @@ fn sample_doc() -> Doc {
         ("p4", "k4", "Last", "page"),
     ] {
         let ext = format!("t{id}");
-        blocks.insert(&mut txn, id, block(id, "paragraph", parent, kids, Some(&ext)));
+        blocks.insert(
+            &mut txn,
+            id,
+            block(id, "paragraph", parent, kids, Some(&ext)),
+        );
         tm.insert(&mut txn, ext.as_str(), TextPrelim::new(text));
-        let list: Vec<In> = if id == "p2" { vec![In::from("p3")] } else { vec![] };
+        let list: Vec<In> = if id == "p2" {
+            vec![In::from("p3")]
+        } else {
+            vec![]
+        };
         cm.insert(&mut txn, kids, ArrayPrelim::from(list));
     }
     cm.insert(
@@ -56,7 +67,10 @@ fn sample_doc() -> Doc {
 }
 
 fn root_ids(doc: &Doc) -> Vec<String> {
-    top_level_blocks(&decoded(doc)).into_iter().map(|r| r.id).collect()
+    top_level_blocks(&decoded(doc))
+        .into_iter()
+        .map(|r| r.id)
+        .collect()
 }
 
 #[test]
@@ -88,7 +102,10 @@ fn rm_block_leaves_no_dangling_id() {
         assert!(!d.blocks.contains_key(gone), "{gone} still in blocks");
     }
     for gone in ["k1", "k2", "k3"] {
-        assert!(!d.children_map.contains_key(gone), "{gone} still in children_map");
+        assert!(
+            !d.children_map.contains_key(gone),
+            "{gone} still in children_map"
+        );
     }
     for gone in ["tp1", "tp2", "tp3"] {
         assert!(!d.text_map.contains_key(gone), "{gone} still in text_map");
@@ -180,9 +197,16 @@ async fn video_file_uploads_then_links_the_raw_file_id() {
     let file = dir.path().join("tiny.mp4");
     std::fs::write(&file, b"0123456789").unwrap();
 
-    let out = ops::insert_media(&ctx, DOC, "video", Source::File(&file), Some("Clip"), Some(1))
-        .await
-        .expect("video upload");
+    let out = ops::insert_media(
+        &ctx,
+        DOC,
+        "video",
+        Source::File(&file),
+        Some("Clip"),
+        Some(1),
+    )
+    .await
+    .expect("video upload");
     put.assert_async().await;
     let block_id = out["block_id"].as_str().unwrap().to_string();
 
@@ -190,7 +214,10 @@ async fn video_file_uploads_then_links_the_raw_file_id() {
     let after = apply_pushed(&original, &bodies[0]);
     assert_eq!(root_ids(&after), vec!["p1", &block_id, "p2", "p4"]);
     let data = &decoded(&after).blocks[&block_id].data;
-    let want = format!("{}/api/file_storage/{WS}/v1/blob/{DOC}/{file_id}", server.base_url());
+    let want = format!(
+        "{}/api/file_storage/{WS}/v1/blob/{DOC}/{file_id}",
+        server.base_url()
+    );
     assert_eq!(data["url"], want);
     assert_eq!(data["name"], "Clip");
     assert_eq!(data["file_size"], 10);
@@ -207,9 +234,16 @@ async fn image_url_pushes_an_image_block() {
     mock_collab_get(&server, &original).await;
     let bodies = mock_web_update(&server).await;
     let ctx = ctx_for(&server).await;
-    let out = ops::insert_media(&ctx, DOC, "image", Source::Url("https://example.com/a.png"), None, Some(0))
-        .await
-        .unwrap();
+    let out = ops::insert_media(
+        &ctx,
+        DOC,
+        "image",
+        Source::Url("https://example.com/a.png"),
+        None,
+        Some(0),
+    )
+    .await
+    .unwrap();
     let id = out["block_id"].as_str().unwrap().to_string();
     let after = apply_pushed(&original, &bodies.lock().unwrap()[0]);
     let d = decoded(&after);
@@ -223,9 +257,16 @@ async fn image_url_pushes_an_image_block() {
 async fn video_rejects_a_missing_file_before_any_request() {
     let server = MockServer::start_async().await;
     let ctx = ctx_for(&server).await;
-    let err = ops::insert_media(&ctx, DOC, "video", Source::File(Path::new("/no/such.mp4")), None, None)
-        .await
-        .unwrap_err();
+    let err = ops::insert_media(
+        &ctx,
+        DOC,
+        "video",
+        Source::File(Path::new("/no/such.mp4")),
+        None,
+        None,
+    )
+    .await
+    .unwrap_err();
     assert!(err.to_string().contains("No file"), "{err}");
 }
 
@@ -253,7 +294,10 @@ async fn get_markdown_and_blocks_decode_the_collab() {
     let md = ops::get_markdown(&ctx, DOC).await.unwrap();
     assert_eq!(md["markdown"], "First\n\nSecond\n\nInside\n\nLast\n");
     let blocks = ops::blocks(&ctx, DOC).await.unwrap();
-    assert_eq!(blocks["blocks"][1], json!({"index": 1, "id": "p2", "type": "paragraph", "preview": "Second"}));
+    assert_eq!(
+        blocks["blocks"][1],
+        json!({"index": 1, "id": "p2", "type": "paragraph", "preview": "Second"})
+    );
     assert_eq!(blocks["dangling_ids"], json!([]));
 }
 
@@ -265,7 +309,8 @@ async fn get_json_calls_the_json_endpoint() {
             when.method(GET)
                 .path(format!("/api/workspace/v1/{WS}/collab/{DOC}/json"))
                 .query_param("collab_type", "0");
-            then.status(200).json_body(ok(json!({"collab": {"document": {"page_id": "x"}}})));
+            then.status(200)
+                .json_body(ok(json!({"collab": {"document": {"page_id": "x"}}})));
         })
         .await;
     let ctx = ctx_for(&server).await;
@@ -292,9 +337,13 @@ async fn append_sends_one_call_per_block_in_order() {
         })
         .await;
     let ctx = ctx_for(&server).await;
-    let out = ops::append(&ctx, DOC, "# Title\n\nHello **there**\n\n- a\n  - b\n  - c\n")
-        .await
-        .unwrap();
+    let out = ops::append(
+        &ctx,
+        DOC,
+        "# Title\n\nHello **there**\n\n- a\n  - b\n  - c\n",
+    )
+    .await
+    .unwrap();
     assert_eq!(out["block_count"], 3);
     m.assert_calls_async(3).await;
     let bodies = bodies.lock().unwrap().clone();
@@ -336,7 +385,8 @@ async fn save_creates_a_page_with_blocks() {
                     ]}})
                     .to_string(),
                 );
-            then.status(200).json_body(ok(json!({"view_id": "new-view"})));
+            then.status(200)
+                .json_body(ok(json!({"view_id": "new-view"})));
         })
         .await;
     let ctx = ctx_for(&server).await;
@@ -361,7 +411,12 @@ fn server_order_reverses_only_tables() {
         "markdown",
     )
     .unwrap();
-    let text = |v: &Value| v["data"]["delta"][0]["insert"].as_str().unwrap_or("").to_string();
+    let text = |v: &Value| {
+        v["data"]["delta"][0]["insert"]
+            .as_str()
+            .unwrap_or("")
+            .to_string()
+    };
     let table = ops::server_order(serde_json::to_value(&blocks[0]).unwrap());
     let rows = table["children"].as_array().unwrap();
     let first_row_cells: Vec<String> = rows[0]["children"]
@@ -372,6 +427,11 @@ fn server_order_reverses_only_tables() {
         .collect();
     assert_eq!(first_row_cells, vec!["2", "1"]);
     let list = ops::server_order(serde_json::to_value(&blocks[1]).unwrap());
-    let kids: Vec<String> = list["children"].as_array().unwrap().iter().map(text).collect();
+    let kids: Vec<String> = list["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(text)
+        .collect();
     assert_eq!(kids, vec!["y", "z"]);
 }

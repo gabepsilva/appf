@@ -42,9 +42,16 @@ async fn appf(cfg: &Path, envs: &[(&str, &str)], args: &[&str], stdin: Option<&s
     command
         .env_clear()
         .env("APPF_CONFIG_DIR", cfg)
-        .env("HOME", cfg.parent().expect("the configuration folder has a parent"))
+        .env(
+            "HOME",
+            cfg.parent().expect("the configuration folder has a parent"),
+        )
         .args(args)
-        .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdin(if stdin.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
@@ -55,7 +62,9 @@ async fn appf(cfg: &Path, envs: &[(&str, &str)], args: &[&str], stdin: Option<&s
     if let Some(text) = stdin {
         use tokio::io::AsyncWriteExt as _;
         let mut pipe = child.stdin.take().expect("standard input is piped");
-        pipe.write_all(text.as_bytes()).await.expect("standard input accepts the text");
+        pipe.write_all(text.as_bytes())
+            .await
+            .expect("standard input accepts the text");
     }
     let output = tokio::time::timeout(Duration::from_secs(90), child.wait_with_output())
         .await
@@ -122,7 +131,8 @@ async fn login_route(server: &MockServer) -> httpmock::Mock<'_> {
                 .path("/gotrue/token")
                 .query_param("grant_type", "password")
                 .json_body(json!({"email": "user@example.com", "password": PASSWORD}));
-            then.status(200).json_body(tokens("NEW-ACCESS", "NEW-REFRESH"));
+            then.status(200)
+                .json_body(tokens("NEW-ACCESS", "NEW-REFRESH"));
         })
         .await
 }
@@ -138,14 +148,28 @@ async fn saved_session_is_not_sent_to_a_server_named_by_the_base_url_flag() {
     write_credentials(&cfg, &home.base_url(), 0o600);
     let before = std::fs::read_to_string(credentials_file(&cfg)).unwrap();
 
-    let run = appf(&cfg, &[], &["--base-url", &other.base_url(), "workspaces"], None).await;
+    let run = appf(
+        &cfg,
+        &[],
+        &["--base-url", &other.base_url(), "workspaces"],
+        None,
+    )
+    .await;
 
     assert!(!run.success, "{}", run.stdout);
     assert!(run.stderr.contains("Not signed in at"), "{}", run.stderr);
-    assert!(run.stderr.contains(&format!("appf --base-url {} login", other.base_url())), "{}", run.stderr);
+    assert!(
+        run.stderr
+            .contains(&format!("appf --base-url {} login", other.base_url())),
+        "{}",
+        run.stderr
+    );
     assert_eq!(other_calls.calls_async().await, 0);
     assert_eq!(home_calls.calls_async().await, 0);
-    assert_eq!(std::fs::read_to_string(credentials_file(&cfg)).unwrap(), before);
+    assert_eq!(
+        std::fs::read_to_string(credentials_file(&cfg)).unwrap(),
+        before
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -158,12 +182,21 @@ async fn saved_session_is_not_sent_to_a_server_named_by_the_environment() {
     write_credentials(&cfg, &home.base_url(), 0o600);
     let before = std::fs::read_to_string(credentials_file(&cfg)).unwrap();
 
-    let run = appf(&cfg, &[("APPFLOWY_BASE_URL", &other.base_url())], &["workspaces"], None).await;
+    let run = appf(
+        &cfg,
+        &[("APPFLOWY_BASE_URL", &other.base_url())],
+        &["workspaces"],
+        None,
+    )
+    .await;
 
     assert!(!run.success, "{}", run.stdout);
     assert!(run.stderr.contains("Not signed in at"), "{}", run.stderr);
     assert_eq!(other_calls.calls_async().await, 0);
-    assert_eq!(std::fs::read_to_string(credentials_file(&cfg)).unwrap(), before);
+    assert_eq!(
+        std::fs::read_to_string(credentials_file(&cfg)).unwrap(),
+        before
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -196,7 +229,8 @@ async fn refresh_on_401_at_the_same_server_saves_the_new_tokens_with_mode_600() 
             when.method(GET)
                 .path("/api/workspace")
                 .header("authorization", format!("Bearer {SAVED_ACCESS}"));
-            then.status(401).json_body(json!({"code": 1024, "message": "expired"}));
+            then.status(401)
+                .json_body(json!({"code": 1024, "message": "expired"}));
         })
         .await;
     let refresh_without_bearer = home
@@ -206,12 +240,15 @@ async fn refresh_on_401_at_the_same_server_saves_the_new_tokens_with_mode_600() 
                 .query_param("grant_type", "refresh_token")
                 .header_missing("authorization")
                 .json_body(json!({"refresh_token": SAVED_REFRESH}));
-            then.status(200).json_body(tokens("NEW-ACCESS", "NEW-REFRESH"));
+            then.status(200)
+                .json_body(tokens("NEW-ACCESS", "NEW-REFRESH"));
         })
         .await;
     let refresh_with_bearer = home
         .mock_async(|when, then| {
-            when.method(POST).path("/gotrue/token").header_exists("authorization");
+            when.method(POST)
+                .path("/gotrue/token")
+                .header_exists("authorization");
             then.status(500);
         })
         .await;
@@ -243,13 +280,16 @@ async fn refresh_on_401_at_the_same_server_saves_the_new_tokens_with_mode_600() 
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn login_at_another_server_takes_the_password_from_standard_input_and_replaces_the_saved_session() {
+async fn login_at_another_server_takes_the_password_from_standard_input_and_replaces_the_saved_session(
+) {
     let home = MockServer::start_async().await;
     let home_calls = any_call(&home).await;
     let other = MockServer::start_async().await;
     let login_with_bearer = other
         .mock_async(|when, then| {
-            when.method(POST).path("/gotrue/token").header_exists("authorization");
+            when.method(POST)
+                .path("/gotrue/token")
+                .header_exists("authorization");
             then.status(500);
         })
         .await;
@@ -261,7 +301,13 @@ async fn login_at_another_server_takes_the_password_from_standard_input_and_repl
     let run = appf(
         &cfg,
         &[],
-        &["--base-url", &other.base_url(), "login", "--email", "user@example.com"],
+        &[
+            "--base-url",
+            &other.base_url(),
+            "login",
+            "--email",
+            "user@example.com",
+        ],
         Some("MADE-UP-PASSWORD\n"),
     )
     .await;
@@ -275,7 +321,9 @@ async fn login_at_another_server_takes_the_password_from_standard_input_and_repl
     assert_eq!(saved["refresh_token"], "NEW-REFRESH");
     assert_eq!(saved["base_url"], other.base_url());
     assert_eq!(mode(&credentials_file(&cfg)), 0o600);
-    assert!(!std::fs::read_to_string(credentials_file(&cfg)).unwrap().contains(PASSWORD));
+    assert!(!std::fs::read_to_string(credentials_file(&cfg))
+        .unwrap()
+        .contains(PASSWORD));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -288,7 +336,15 @@ async fn login_has_no_password_flag() {
     let run = appf(
         &cfg,
         &[],
-        &["--base-url", &server.base_url(), "login", "--email", "user@example.com", "--password", PASSWORD],
+        &[
+            "--base-url",
+            &server.base_url(),
+            "login",
+            "--email",
+            "user@example.com",
+            "--password",
+            PASSWORD,
+        ],
         None,
     )
     .await;
@@ -317,7 +373,11 @@ async fn logout_at_the_saved_server_ends_the_session_and_deletes_the_file() {
     let run = appf(&cfg, &[], &["logout"], None).await;
 
     assert!(run.success, "{}", run.stderr);
-    assert!(run.stdout.contains("Session on the server: ended"), "{}", run.stdout);
+    assert!(
+        run.stdout.contains("Session on the server: ended"),
+        "{}",
+        run.stdout
+    );
     assert_eq!(ended.calls_async().await, 1);
     assert!(!credentials_file(&cfg).exists());
 }
@@ -329,14 +389,16 @@ async fn logout_that_renews_the_tokens_on_the_way_still_deletes_the_file() {
         when.method(POST)
             .path("/gotrue/logout")
             .header("authorization", format!("Bearer {SAVED_ACCESS}"));
-        then.status(401).json_body(json!({"code": 1024, "message": "expired"}));
+        then.status(401)
+            .json_body(json!({"code": 1024, "message": "expired"}));
     })
     .await;
     home.mock_async(|when, then| {
         when.method(POST)
             .path("/gotrue/token")
             .query_param("grant_type", "refresh_token");
-        then.status(200).json_body(tokens("NEW-ACCESS", "NEW-REFRESH"));
+        then.status(200)
+            .json_body(tokens("NEW-ACCESS", "NEW-REFRESH"));
     })
     .await;
     let ended = home
@@ -375,10 +437,20 @@ async fn logout_under_another_base_url_ends_the_saved_session_at_its_own_server_
     let cfg = dir.path().join("cfg");
     write_credentials(&cfg, &home.base_url(), 0o600);
 
-    let run = appf(&cfg, &[("APPFLOWY_BASE_URL", &other.base_url())], &["logout"], None).await;
+    let run = appf(
+        &cfg,
+        &[("APPFLOWY_BASE_URL", &other.base_url())],
+        &["logout"],
+        None,
+    )
+    .await;
 
     assert!(run.success, "{}", run.stderr);
-    assert!(run.stdout.contains("Session on the server: ended"), "{}", run.stdout);
+    assert!(
+        run.stdout.contains("Session on the server: ended"),
+        "{}",
+        run.stdout
+    );
     assert_eq!(ended.calls_async().await, 1);
     assert_eq!(other_calls.calls_async().await, 0);
     assert!(!credentials_file(&cfg).exists());
@@ -390,7 +462,8 @@ async fn login_does_not_follow_a_307_to_another_host() {
     let other_calls = other
         .mock_async(|when, then| {
             when.any_request();
-            then.status(200).json_body(tokens("OTHER-ACCESS", "OTHER-REFRESH"));
+            then.status(200)
+                .json_body(tokens("OTHER-ACCESS", "OTHER-REFRESH"));
         })
         .await;
     let first = MockServer::start_async().await;
@@ -404,7 +477,13 @@ async fn login_does_not_follow_a_307_to_another_host() {
     let dir = tempfile::tempdir().unwrap();
     let cfg = dir.path().join("cfg");
 
-    let run = appf(&cfg, &LOGIN_ENV, &["--base-url", &first.base_url(), "login"], None).await;
+    let run = appf(
+        &cfg,
+        &LOGIN_ENV,
+        &["--base-url", &first.base_url(), "login"],
+        None,
+    )
+    .await;
 
     assert!(!run.success, "{}", run.stdout);
     assert!(run.stderr.contains("redirect"), "{}", run.stderr);
@@ -453,17 +532,40 @@ async fn plain_http_to_a_host_that_is_not_loopback_needs_allow_http() {
     let refused = appf(&cfg, &token, &["--base-url", &address, "workspaces"], None).await;
 
     assert!(!refused.success, "{}", refused.stdout);
-    assert!(refused.stderr.contains("--allow-http"), "{}", refused.stderr);
+    assert!(
+        refused.stderr.contains("--allow-http"),
+        "{}",
+        refused.stderr
+    );
     assert_eq!(calls.calls_async().await, 0);
 
-    let refused_from_environment =
-        appf(&cfg, &[token[0], ("APPFLOWY_BASE_URL", &address)], &["workspaces"], None).await;
+    let refused_from_environment = appf(
+        &cfg,
+        &[token[0], ("APPFLOWY_BASE_URL", &address)],
+        &["workspaces"],
+        None,
+    )
+    .await;
 
-    assert!(!refused_from_environment.success, "{}", refused_from_environment.stdout);
-    assert!(refused_from_environment.stderr.contains("--allow-http"), "{}", refused_from_environment.stderr);
+    assert!(
+        !refused_from_environment.success,
+        "{}",
+        refused_from_environment.stdout
+    );
+    assert!(
+        refused_from_environment.stderr.contains("--allow-http"),
+        "{}",
+        refused_from_environment.stderr
+    );
     assert_eq!(calls.calls_async().await, 0);
 
-    let allowed = appf(&cfg, &token, &["--allow-http", "--base-url", &address, "workspaces"], None).await;
+    let allowed = appf(
+        &cfg,
+        &token,
+        &["--allow-http", "--base-url", &address, "workspaces"],
+        None,
+    )
+    .await;
 
     assert!(allowed.success, "{}", allowed.stderr);
     assert_eq!(calls.calls_async().await, 1);
@@ -476,7 +578,13 @@ async fn login_makes_the_configuration_folder_with_mode_700_and_the_file_with_mo
     let dir = tempfile::tempdir().unwrap();
     let cfg = dir.path().join("fresh").join("appf");
 
-    let run = appf(&cfg, &LOGIN_ENV, &["--base-url", &server.base_url(), "login"], None).await;
+    let run = appf(
+        &cfg,
+        &LOGIN_ENV,
+        &["--base-url", &server.base_url(), "login"],
+        None,
+    )
+    .await;
 
     assert!(run.success, "{}", run.stderr);
     assert_eq!(mode(&cfg), 0o700);
@@ -495,7 +603,13 @@ async fn login_keeps_the_mode_of_a_configuration_folder_that_exists() {
     std::fs::create_dir_all(&cfg).unwrap();
     std::fs::set_permissions(&cfg, std::fs::Permissions::from_mode(0o750)).unwrap();
 
-    let run = appf(&cfg, &LOGIN_ENV, &["--base-url", &server.base_url(), "login"], None).await;
+    let run = appf(
+        &cfg,
+        &LOGIN_ENV,
+        &["--base-url", &server.base_url(), "login"],
+        None,
+    )
+    .await;
 
     assert!(run.success, "{}", run.stderr);
     assert_eq!(mode(&cfg), 0o750);
@@ -513,13 +627,22 @@ async fn stale_temporary_file_does_not_receive_the_tokens() {
     std::fs::write(&stale, "old").unwrap();
     std::fs::set_permissions(&stale, std::fs::Permissions::from_mode(0o644)).unwrap();
 
-    let run = appf(&cfg, &LOGIN_ENV, &["--base-url", &server.base_url(), "login"], None).await;
+    let run = appf(
+        &cfg,
+        &LOGIN_ENV,
+        &["--base-url", &server.base_url(), "login"],
+        None,
+    )
+    .await;
 
     assert!(run.success, "{}", run.stderr);
     assert_eq!(std::fs::read_to_string(&stale).unwrap(), "old");
     assert_eq!(mode(&credentials_file(&cfg)), 0o600);
     assert_eq!(saved(&cfg)["access_token"], "NEW-ACCESS");
-    assert_eq!(file_names(&cfg), ["credentials.json", "credentials.json.tmp"]);
+    assert_eq!(
+        file_names(&cfg),
+        ["credentials.json", "credentials.json.tmp"]
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -532,7 +655,13 @@ async fn symlinked_temporary_file_does_not_receive_the_tokens() {
     let elsewhere = dir.path().join("elsewhere.txt");
     std::os::unix::fs::symlink(&elsewhere, cfg.join("credentials.json.tmp")).unwrap();
 
-    let run = appf(&cfg, &LOGIN_ENV, &["--base-url", &server.base_url(), "login"], None).await;
+    let run = appf(
+        &cfg,
+        &LOGIN_ENV,
+        &["--base-url", &server.base_url(), "login"],
+        None,
+    )
+    .await;
 
     assert!(run.success, "{}", run.stderr);
     assert!(!elsewhere.exists());
@@ -552,11 +681,20 @@ async fn login_replaces_a_symlinked_credentials_file_and_leaves_its_target_alone
     std::fs::write(&elsewhere, "untouched").unwrap();
     std::os::unix::fs::symlink(&elsewhere, credentials_file(&cfg)).unwrap();
 
-    let run = appf(&cfg, &LOGIN_ENV, &["--base-url", &server.base_url(), "login"], None).await;
+    let run = appf(
+        &cfg,
+        &LOGIN_ENV,
+        &["--base-url", &server.base_url(), "login"],
+        None,
+    )
+    .await;
 
     assert!(run.success, "{}", run.stderr);
     assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "untouched");
-    assert!(std::fs::symlink_metadata(credentials_file(&cfg)).unwrap().file_type().is_file());
+    assert!(std::fs::symlink_metadata(credentials_file(&cfg))
+        .unwrap()
+        .file_type()
+        .is_file());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -571,9 +709,21 @@ async fn credentials_file_that_others_can_read_is_refused_with_a_chmod_hint() {
         let run = appf(&cfg, &[], &["workspaces"], None).await;
 
         assert!(!run.success, "{open_mode:o}: {}", run.stdout);
-        assert!(run.stderr.contains("chmod 600 ~/"), "{open_mode:o}: {}", run.stderr);
-        assert!(run.stderr.contains("Not signed in"), "{open_mode:o}: {}", run.stderr);
-        assert!(!run.stderr.contains(&dir.path().display().to_string()), "{}", run.stderr);
+        assert!(
+            run.stderr.contains("chmod 600 ~/"),
+            "{open_mode:o}: {}",
+            run.stderr
+        );
+        assert!(
+            run.stderr.contains("Not signed in"),
+            "{open_mode:o}: {}",
+            run.stderr
+        );
+        assert!(
+            !run.stderr.contains(&dir.path().display().to_string()),
+            "{}",
+            run.stderr
+        );
         assert_eq!(run.stderr.matches("warning:").count(), 1, "{}", run.stderr);
     }
     assert_eq!(calls.calls_async().await, 0);
@@ -626,13 +776,15 @@ async fn workspace_id_from_the_server_that_is_not_a_uuid_is_refused() {
     let moved = server
         .mock_async(|when, then| {
             when.path_includes("gotrue");
-            then.status(200).json_body(ok(json!({"view_id": "x", "children": []})));
+            then.status(200)
+                .json_body(ok(json!({"view_id": "x", "children": []})));
         })
         .await;
     let folder = server
         .mock_async(|when, then| {
             when.path_includes("/folder");
-            then.status(200).json_body(ok(json!({"view_id": "x", "children": []})));
+            then.status(200)
+                .json_body(ok(json!({"view_id": "x", "children": []})));
         })
         .await;
     let dir = tempfile::tempdir().unwrap();
@@ -660,7 +812,9 @@ async fn text_from_the_server_cannot_steer_the_terminal() {
     server
         .mock_async(|when, then| {
             when.method(GET).path("/api/user/profile");
-            then.status(200).json_body(ok(json!({"email": hostile, "name": hostile, "uid": hostile})));
+            then.status(200).json_body(ok(
+                json!({"email": hostile, "name": hostile, "uid": hostile}),
+            ));
         })
         .await;
     let dir = tempfile::tempdir().unwrap();
@@ -670,7 +824,11 @@ async fn text_from_the_server_cannot_steer_the_terminal() {
     let run = appf(&cfg, &[], &["whoami"], None).await;
 
     assert!(run.success, "{}", run.stderr);
-    assert!(run.stdout.contains("name: user@example.com"), "{}", run.stdout);
+    assert!(
+        run.stdout.contains("name: user@example.com"),
+        "{}",
+        run.stdout
+    );
     assert!(!run.stdout.contains('\u{1b}'), "{}", run.stdout);
     assert!(!run.stdout.contains("\nerror:"), "{}", run.stdout);
 }
@@ -682,12 +840,14 @@ async fn an_export_that_left_a_page_out_ends_with_an_error_after_its_summary() {
     let page = "00000000-0000-4000-8000-000000000002";
     server
         .mock_async(|when, then| {
-            when.method(GET).path(format!("/api/workspace/{workspace}/folder"));
-            then.status(200).json_body(ok(json!({"view_id": workspace, "name": "", "children": [
-                {"view_id": "s", "name": "General", "is_space": true, "layout": 0, "children": [
-                    {"view_id": page, "name": "Page\nerror: fake", "layout": 0, "children": []},
-                ]},
-            ]})));
+            when.method(GET)
+                .path(format!("/api/workspace/{workspace}/folder"));
+            then.status(200)
+                .json_body(ok(json!({"view_id": workspace, "name": "", "children": [
+                    {"view_id": "s", "name": "General", "is_space": true, "layout": 0, "children": [
+                        {"view_id": page, "name": "Page\nerror: fake", "layout": 0, "children": []},
+                    ]},
+                ]})));
         })
         .await;
     let dir = tempfile::tempdir().unwrap();
@@ -701,7 +861,11 @@ async fn an_export_that_left_a_page_out_ends_with_an_error_after_its_summary() {
     assert!(!run.success, "{}", run.stdout);
     assert!(run.stdout.contains("Wrote 0 pages to"), "{}", run.stdout);
     assert!(run.stdout.contains("1 failed"), "{}", run.stdout);
-    assert!(run.stderr.contains("error: 1 page was not exported."), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("error: 1 page was not exported."),
+        "{}",
+        run.stderr
+    );
     assert!(!run.stderr.contains("\nerror: fake"), "{}", run.stderr);
 
     let run = appf(&cfg, &[], &[&["--json"], &export[..]].concat(), None).await;

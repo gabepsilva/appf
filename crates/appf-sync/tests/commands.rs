@@ -7,7 +7,7 @@ use yrs::{Array, ArrayPrelim, Doc, Map, MapPrelim, ReadTxn, StateVector, TextPre
 
 mod common;
 
-use common::{ctx, ok};
+use common::{ctx, ok, warnings_about_the_files};
 
 const PARENT: &str = "11111111-2222-3333-4444-555555555555";
 
@@ -74,7 +74,8 @@ async fn export_leaf_page_writes_one_markdown_file() {
         .await;
     let view = server
         .mock_async(|when, then| {
-            when.method(GET).path("/api/workspace/ws/page-view/00000000-0000-4000-8000-0000000000a1");
+            when.method(GET)
+                .path("/api/workspace/ws/page-view/00000000-0000-4000-8000-0000000000a1");
             then.status(200).json_body(page_view(&["Hello there"]));
         })
         .await;
@@ -118,21 +119,24 @@ async fn export_tree_skips_non_documents_and_reports_failures() {
     ] {
         server
             .mock_async(|when, then| {
-                when.method(GET).path(format!("/api/workspace/ws/page-view/{id}"));
+                when.method(GET)
+                    .path(format!("/api/workspace/ws/page-view/{id}"));
                 then.status(200).json_body(page_view(&[text]));
             })
             .await;
     }
     let broken = server
         .mock_async(|when, then| {
-            when.method(GET).path("/api/workspace/ws/page-view/00000000-0000-4000-8000-00000000000b");
+            when.method(GET)
+                .path("/api/workspace/ws/page-view/00000000-0000-4000-8000-00000000000b");
             then.status(404)
                 .json_body(json!({"code": -2, "message": "Collab not found"}));
         })
         .await;
     server
         .mock_async(|when, then| {
-            when.method(GET).path("/api/workspace/v1/ws/collab/00000000-0000-4000-8000-00000000000b");
+            when.method(GET)
+                .path("/api/workspace/v1/ws/collab/00000000-0000-4000-8000-00000000000b");
             then.status(404)
                 .json_body(json!({"code": -2, "message": "Collab not found"}));
         })
@@ -195,7 +199,10 @@ async fn export_tree_refuses_a_non_empty_destination() {
         .unwrap_err();
     assert!(err.to_string().contains("not empty"), "{err}");
     assert_eq!(pages.calls_async().await, 0);
-    assert_eq!(std::fs::read_to_string(dir.path().join("keep.txt")).unwrap(), "mine");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("keep.txt")).unwrap(),
+        "mine"
+    );
 }
 
 #[tokio::test]
@@ -211,9 +218,14 @@ async fn export_leaf_refuses_a_grid() {
         .await;
     let dir = tempfile::tempdir().unwrap();
     let ctx = ctx(&server).await;
-    let err = cmd_export(&ctx, "ws", Some("Tasks"), dir.path().join("t.md").to_str().unwrap())
-        .await
-        .unwrap_err();
+    let err = cmd_export(
+        &ctx,
+        "ws",
+        Some("Tasks"),
+        dir.path().join("t.md").to_str().unwrap(),
+    )
+    .await
+    .unwrap_err();
     assert!(err.to_string().contains("grid"), "{err}");
 }
 
@@ -227,7 +239,9 @@ async fn import_refuses_the_workspace_root() {
         })
         .await;
     let ctx = ctx(&server).await;
-    let err = cmd_import(&ctx, "ws", "/", ".", false, None).await.unwrap_err();
+    let err = cmd_import(&ctx, "ws", "/", ".", false, None)
+        .await
+        .unwrap_err();
     assert!(err.to_string().contains("appf ls"), "{err}");
     assert_eq!(any.calls_async().await, 0);
 }
@@ -248,11 +262,21 @@ async fn a_title_for_a_folder_is_refused_before_any_request() {
     let ctx = ctx(&server).await;
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.md"), "text").unwrap();
-    let error = cmd_import(&ctx, "ws", PARENT, dir.path().to_str().unwrap(), false, Some("Name"))
-        .await
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("--title is for a single Markdown file"), "{error}");
+    let error = cmd_import(
+        &ctx,
+        "ws",
+        PARENT,
+        dir.path().to_str().unwrap(),
+        false,
+        Some("Name"),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(
+        error.contains("--title is for a single Markdown file"),
+        "{error}"
+    );
     any.assert_calls_async(0).await;
 }
 
@@ -314,9 +338,14 @@ async fn import_directory_creates_pages_and_uploads_images() {
     assert_eq!(summary.created_page_count, 4, "{:?}", summary.errors);
     assert_eq!(summary.uploaded_asset_count, 1);
     assert_eq!(summary.error_count, 0, "{:?}", summary.errors);
-    assert_eq!(summary.warning_count, 1);
-    assert!(summary.warnings[0].contains("missing.png"));
-    let titles: Vec<&str> = summary.created_pages.iter().map(|p| p.title.as_str()).collect();
+    let warnings = warnings_about_the_files(&summary);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("missing.png"), "{warnings:?}");
+    let titles: Vec<&str> = summary
+        .created_pages
+        .iter()
+        .map(|p| p.title.as_str())
+        .collect();
     assert_eq!(titles, ["notes", "alpha", "sub", "beta"]);
     assert!(!titles.contains(&"README"));
 }
@@ -345,9 +374,16 @@ async fn import_file_with_no_assets_and_a_title() {
         })
         .await;
     let ctx = ctx(&server).await;
-    let summary = cmd_import(&ctx, "ws", PARENT, file.to_str().unwrap(), true, Some("My title"))
-        .await
-        .unwrap();
+    let summary = cmd_import(
+        &ctx,
+        "ws",
+        PARENT,
+        file.to_str().unwrap(),
+        true,
+        Some("My title"),
+    )
+    .await
+    .unwrap();
     page.assert_async().await;
     assert_eq!(upload.calls_async().await, 0);
     assert_eq!(summary.created_page_count, 1);
@@ -385,6 +421,7 @@ async fn import_keeps_the_link_of_an_image_that_is_not_found() {
     assert_eq!(upload.calls_async().await, 0);
     assert_eq!(summary.created_page_count, 1, "{:?}", summary.errors);
     assert_eq!(summary.uploaded_asset_count, 0);
-    assert_eq!(summary.warning_count, 1);
-    assert!(summary.warnings[0].contains("missing.png"));
+    let warnings = warnings_about_the_files(&summary);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("missing.png"), "{warnings:?}");
 }

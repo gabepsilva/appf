@@ -666,9 +666,7 @@ fn test_export_reimports_cleanly() {
 use std::time::Duration;
 
 use appf_core::client::AppFlowyClient;
-use appf_sync::export::{
-    export_views_to_directory, fetch_collab_markdown, fetch_page_markdown,
-};
+use appf_sync::export::{export_views_to_directory, fetch_collab_markdown, fetch_page_markdown};
 use httpmock::prelude::*;
 
 fn collab_payload(update: &[u8]) -> Value {
@@ -758,7 +756,8 @@ async fn wait_hits(mock: &httpmock::Mock<'_>, n: usize) {
 async fn mock_collab_not_found(server: &MockServer) -> httpmock::Mock<'_> {
     server
         .mock_async(|when, then| {
-            when.method(GET).path("/api/workspace/ws/page-view/00000000-0000-4000-8000-0000000000b1");
+            when.method(GET)
+                .path("/api/workspace/ws/page-view/00000000-0000-4000-8000-0000000000b1");
             then.status(404).json_body(
                 json!({"code": -2, "message": "Record not found:Collab not found (code -2)"}),
             );
@@ -774,7 +773,17 @@ async fn fetch_page_markdown_retries_on_collab_not_found() {
     let client = httpmock_client(&server).await;
     let pending = tokio::spawn({
         let client = client.clone();
-        async move { fetch_page_markdown(&client, "ws", "00000000-0000-4000-8000-0000000000b1", Some("T"), 2, 0.5).await }
+        async move {
+            fetch_page_markdown(
+                &client,
+                "ws",
+                "00000000-0000-4000-8000-0000000000b1",
+                Some("T"),
+                2,
+                0.5,
+            )
+            .await
+        }
     });
 
     wait_hits(&boom1, 1).await;
@@ -801,7 +810,8 @@ async fn fetch_page_markdown_retries_on_empty_body() {
     let server = MockServer::start_async().await;
     let empty = server
         .mock_async(|when, then| {
-            when.method(GET).path("/api/workspace/ws/page-view/00000000-0000-4000-8000-0000000000b1");
+            when.method(GET)
+                .path("/api/workspace/ws/page-view/00000000-0000-4000-8000-0000000000b1");
             then.status(200)
                 .json_body(page_view_body(&collab_update(&[])));
         })
@@ -809,14 +819,25 @@ async fn fetch_page_markdown_retries_on_empty_body() {
     let client = httpmock_client(&server).await;
     let pending = tokio::spawn({
         let client = client.clone();
-        async move { fetch_page_markdown(&client, "ws", "00000000-0000-4000-8000-0000000000b1", Some("T"), 2, 0.5).await }
+        async move {
+            fetch_page_markdown(
+                &client,
+                "ws",
+                "00000000-0000-4000-8000-0000000000b1",
+                Some("T"),
+                2,
+                0.5,
+            )
+            .await
+        }
     });
 
     wait_hits(&empty, 1).await;
     empty.delete_async().await;
     let full = server
         .mock_async(|when, then| {
-            when.method(GET).path("/api/workspace/ws/page-view/00000000-0000-4000-8000-0000000000b1");
+            when.method(GET)
+                .path("/api/workspace/ws/page-view/00000000-0000-4000-8000-0000000000b1");
             then.status(200)
                 .json_body(page_view_body(&collab_update(&["body"])));
         })
@@ -851,7 +872,13 @@ async fn fetch_collab_markdown_tries_both_collab_types() {
         .await;
     let client = httpmock_client(&server).await;
 
-    let (markdown, attempts) = fetch_collab_markdown(&client, "ws", "00000000-0000-4000-8000-0000000000b2", Some("T")).await;
+    let (markdown, attempts) = fetch_collab_markdown(
+        &client,
+        "ws",
+        "00000000-0000-4000-8000-0000000000b2",
+        Some("T"),
+    )
+    .await;
     let md = markdown.expect("Document collab_type succeeds");
     assert!(md.starts_with("# T"));
     assert!(md.contains("x"));
@@ -866,7 +893,8 @@ async fn page_markdown_falls_back_to_raw_collab() {
     let server = MockServer::start_async().await;
     let page_view = server
         .mock_async(|when, then| {
-            when.method(GET).path("/api/workspace/ws/page-view/00000000-0000-4000-8000-0000000000b1");
+            when.method(GET)
+                .path("/api/workspace/ws/page-view/00000000-0000-4000-8000-0000000000b1");
             then.status(404).json_body(
                 json!({"code": -2, "message": "Record not found:Collab not found (code -2)"}),
             );
@@ -882,9 +910,16 @@ async fn page_markdown_falls_back_to_raw_collab() {
         .await;
     let client = httpmock_client(&server).await;
 
-    let md = fetch_page_markdown(&client, "ws", "00000000-0000-4000-8000-0000000000b1", Some("T"), 1, 0.0)
-        .await
-        .expect("raw collab fallback succeeds");
+    let md = fetch_page_markdown(
+        &client,
+        "ws",
+        "00000000-0000-4000-8000-0000000000b1",
+        Some("T"),
+        1,
+        0.0,
+    )
+    .await
+    .expect("raw collab fallback succeeds");
     assert!(md.starts_with("# T"));
     assert!(md.contains("recovered"));
     page_view.assert_calls_async(2).await;
@@ -895,7 +930,11 @@ async fn page_markdown_falls_back_to_raw_collab() {
 async fn export_prefetches_and_writes_directory() {
     let server = MockServer::start_async().await;
     let mut mocks = Vec::new();
-    for (view_id, text) in [("00000000-0000-4000-8000-0000000000d1", "body-d1"), ("00000000-0000-4000-8000-0000000000d2", "body-d2"), ("00000000-0000-4000-8000-0000000000f1", "body-f1")] {
+    for (view_id, text) in [
+        ("00000000-0000-4000-8000-0000000000d1", "body-d1"),
+        ("00000000-0000-4000-8000-0000000000d2", "body-d2"),
+        ("00000000-0000-4000-8000-0000000000f1", "body-f1"),
+    ] {
         let update = collab_update(&[text]);
         mocks.push(
             server

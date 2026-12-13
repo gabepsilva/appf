@@ -42,15 +42,20 @@ impl Export<'_> {
                 then.status(200).json_body(tree);
             })
             .await;
-        let bytes: Vec<u64> = paragraph_update(self.text).iter().map(|b| u64::from(*b)).collect();
+        let bytes: Vec<u64> = paragraph_update(self.text)
+            .iter()
+            .map(|b| u64::from(*b))
+            .collect();
         for view_id in [A, B, C, D] {
             let broken = view_id == self.broken;
             let body = ok(json!({"data": {"encoded_collab": bytes}}));
             server
                 .mock_async(|when, then| {
-                    when.method(GET).path_includes(format!("/page-view/{view_id}"));
+                    when.method(GET)
+                        .path_includes(format!("/page-view/{view_id}"));
                     if broken {
-                        then.status(404).json_body(json!({"code": 1, "message": "gone"}));
+                        then.status(404)
+                            .json_body(json!({"code": 1, "message": "gone"}));
                     } else {
                         then.status(200).json_body(body);
                     }
@@ -82,7 +87,9 @@ fn files(root: &Path) -> Vec<String> {
             if path.is_dir() {
                 walk(root, &path, out);
             } else if !path.ends_with(MANIFEST_FILE_NAME) {
-                out.push(path.strip_prefix(root).unwrap().display().to_string());
+                let below_root = path.strip_prefix(root).unwrap();
+                let parts: Vec<_> = below_root.iter().map(|p| p.to_str().unwrap()).collect();
+                out.push(parts.join("/"));
             }
         }
     }
@@ -132,7 +139,11 @@ async fn folders_with_the_same_name_stay_apart_when_their_order_changes() {
     let spaces = [space("General", &[two, one])];
     let swapped = export(&spaces).write_to(destination.path()).await;
 
-    assert_eq!((swapped.written.len(), swapped.unchanged), (0, 4), "{swapped:?}");
+    assert_eq!(
+        (swapped.written.len(), swapped.unchanged),
+        (0, 4),
+        "{swapped:?}"
+    );
     assert_eq!(files(destination.path()), expected);
 }
 
@@ -141,13 +152,19 @@ async fn spaces_with_the_same_name_keep_their_folders() {
     let destination = tempfile::tempdir().unwrap();
     let one = space("General", &[page(A, "One", "t1", &[])]);
     let two = space("General", &[page(B, "Two", "t1", &[])]);
-    export(&[one.clone(), two.clone()]).write_to(destination.path()).await;
+    export(&[one.clone(), two.clone()])
+        .write_to(destination.path())
+        .await;
     let expected = ["General (2)/Two.md", "General/One.md"];
     assert_eq!(files(destination.path()), expected);
 
     let swapped = export(&[two, one]).write_to(destination.path()).await;
 
-    assert_eq!((swapped.written.len(), swapped.unchanged), (0, 2), "{swapped:?}");
+    assert_eq!(
+        (swapped.written.len(), swapped.unchanged),
+        (0, 2),
+        "{swapped:?}"
+    );
     assert_eq!(files(destination.path()), expected);
 }
 
@@ -193,7 +210,11 @@ async fn a_page_that_failed_once_is_written_over_its_own_file_later() {
     }
     .write_to(destination.path())
     .await;
-    assert_eq!((failed.written.len(), failed.failed_pages), (1, 1), "{failed:?}");
+    assert_eq!(
+        (failed.written.len(), failed.failed_pages),
+        (1, 1),
+        "{failed:?}"
+    );
 
     let later = Export {
         text: "third",
@@ -203,7 +224,10 @@ async fn a_page_that_failed_once_is_written_over_its_own_file_later() {
     .await;
 
     assert_eq!((later.written.len(), later.unchanged), (2, 0), "{later:?}");
-    assert_eq!(files(destination.path()), ["General/Other.md", "General/Page.md"]);
+    assert_eq!(
+        files(destination.path()),
+        ["General/Other.md", "General/Page.md"]
+    );
     let text = std::fs::read_to_string(destination.path().join("General/Page.md")).unwrap();
     assert!(text.contains("third"), "{text}");
 }
@@ -230,18 +254,29 @@ async fn exports_of_different_pages_into_one_folder_do_not_forget_each_other() {
     assert_eq!((again.written.len(), again.unchanged), (0, 2), "{again:?}");
     assert_eq!(
         files(destination.path()),
-        ["One/Inner.md", "One/README.md", "Two/Inner.md", "Two/README.md"]
+        [
+            "One/Inner.md",
+            "One/README.md",
+            "Two/Inner.md",
+            "Two/README.md"
+        ]
     );
 }
 
 #[tokio::test]
 async fn names_that_differ_only_in_case_get_different_files_on_every_disk() {
     let destination = tempfile::tempdir().unwrap();
-    let spaces = [space("General", &[page(A, "Page", "t1", &[]), page(B, "page", "t1", &[])])];
+    let spaces = [space(
+        "General",
+        &[page(A, "Page", "t1", &[]), page(B, "page", "t1", &[])],
+    )];
 
     for _ in 0..2 {
         export(&spaces).write_to(destination.path()).await;
-        assert_eq!(files(destination.path()), ["General/Page.md", "General/page (2).md"]);
+        assert_eq!(
+            files(destination.path()),
+            ["General/Page.md", "General/page (2).md"]
+        );
     }
 }
 
@@ -269,8 +304,17 @@ fn one_page(edited: &str) -> [Value; 1] {
 
 async fn export_text(destination: &Path, edited: &str, text: &str) -> ExportSummary {
     let spaces = one_page(edited);
-    let run = Export { text, ..export(&spaces) }.write_to(destination).await;
-    assert_eq!((run.failed_pages, run.written.len() + run.unchanged), (0, 1), "{run:?}");
+    let run = Export {
+        text,
+        ..export(&spaces)
+    }
+    .write_to(destination)
+    .await;
+    assert_eq!(
+        (run.failed_pages, run.written.len() + run.unchanged),
+        (0, 1),
+        "{run:?}"
+    );
     run
 }
 
@@ -354,6 +398,47 @@ async fn a_manifest_of_an_earlier_version_leaves_the_same_text_alone_and_is_brou
 }
 
 #[tokio::test]
+async fn a_manifest_names_its_files_in_the_same_way_on_every_system() {
+    let destination = tempfile::tempdir().unwrap();
+    let root = destination.path();
+
+    let first = export_text(root, "t1", "body").await;
+
+    let file = root.join("General").join("Page.md").display().to_string();
+    assert_eq!(first.written, [file]);
+    let paths: Vec<String> = read_manifest(root)
+        .pages
+        .into_values()
+        .map(|page| page.path)
+        .collect();
+    assert_eq!(paths, ["General/Page.md"]);
+}
+
+#[tokio::test]
+async fn a_manifest_with_windows_paths_still_finds_its_files() {
+    let destination = tempfile::tempdir().unwrap();
+    let root = destination.path();
+    export_text(root, "t1", "body").await;
+    let portable = read_manifest(root);
+    let mut windows = portable.clone();
+    for page in windows.pages.values_mut() {
+        page.path = page.path.replace('/', "\\");
+    }
+    write_manifest(root, &windows);
+
+    let same = export_text(root, "t1", "body").await;
+    let saved_again = read_manifest(root);
+    write_manifest(root, &windows);
+    let changed = export_text(root, "t1", "second").await;
+
+    assert_eq!((same.written.len(), same.unchanged), (0, 1), "{same:?}");
+    assert_eq!(saved_again, portable);
+    let file = root.join("General").join("Page.md").display().to_string();
+    assert_eq!(changed.written, [file]);
+    assert_eq!(files(root), ["General/Page.md"]);
+}
+
+#[tokio::test]
 async fn a_manifest_of_an_earlier_version_does_not_hide_a_changed_text() {
     let destination = tempfile::tempdir().unwrap();
     let root = destination.path();
@@ -412,7 +497,7 @@ async fn a_file_changed_by_hand_is_kept_as_a_copy_when_the_page_changed_too() {
     let run = export_text(root, "t1", "second").await;
 
     assert_eq!((run.written.len(), run.unchanged), (1, 0), "{run:?}");
-    let file = root.join("General/Page.md").display().to_string();
+    let file = root.join("General").join("Page.md").display().to_string();
     assert_eq!(
         run.warnings,
         [format!(
@@ -484,9 +569,18 @@ async fn a_page_that_cannot_be_fetched_is_a_failure_and_never_unchanged() {
     export_text(root, "t1", "body").await;
     let spaces = one_page("t1");
 
-    let failed = Export { broken: A, ..export(&spaces) }.write_to(root).await;
+    let failed = Export {
+        broken: A,
+        ..export(&spaces)
+    }
+    .write_to(root)
+    .await;
 
-    assert_eq!((failed.failed_pages, failed.unchanged), (1, 0), "{failed:?}");
+    assert_eq!(
+        (failed.failed_pages, failed.unchanged),
+        (1, 0),
+        "{failed:?}"
+    );
     assert_eq!(read(root, "General/Page.md"), "# Page\n\nbody\n");
     assert_eq!(export_text(root, "t1", "body").await.unchanged, 1);
 }
@@ -495,14 +589,21 @@ async fn a_page_that_cannot_be_fetched_is_a_failure_and_never_unchanged() {
 async fn a_page_with_a_name_windows_reserves_gets_another_file_name() {
     let destination = tempfile::tempdir().unwrap();
     let root = destination.path();
-    let pages = [page(A, "CON", "t1", &[]), page(B, "aux", "t1", &[page(C, "Nul.txt", "t1", &[])])];
+    let pages = [
+        page(A, "CON", "t1", &[]),
+        page(B, "aux", "t1", &[page(C, "Nul.txt", "t1", &[])]),
+    ];
     let spaces = [space("General", &pages)];
 
     for _ in 0..2 {
         export(&spaces).write_to(root).await;
         assert_eq!(
             files(root),
-            ["General/CON_.md", "General/aux_/Nul_.txt.md", "General/aux_/README.md"]
+            [
+                "General/CON_.md",
+                "General/aux_/Nul_.txt.md",
+                "General/aux_/README.md"
+            ]
         );
     }
 }
@@ -511,7 +612,10 @@ async fn a_page_with_a_name_windows_reserves_gets_another_file_name() {
 async fn a_reserved_name_written_by_an_earlier_version_keeps_its_place() {
     let destination = tempfile::tempdir().unwrap();
     let root = destination.path();
-    let pages = [page(A, "CON", "t1", &[]), page(B, "aux", "t1", &[page(C, "In", "t1", &[])])];
+    let pages = [
+        page(A, "CON", "t1", &[]),
+        page(B, "aux", "t1", &[page(C, "In", "t1", &[])]),
+    ];
     let spaces = [space("General", &pages)];
     export(&spaces).write_to(root).await;
     std::fs::rename(root.join("General/CON_.md"), root.join("General/CON.md")).unwrap();
@@ -523,18 +627,37 @@ async fn a_reserved_name_written_by_an_earlier_version_keeps_its_place() {
     write_manifest(root, &manifest);
 
     let same = export(&spaces).write_to(root).await;
-    let changed = Export { text: "second", ..export(&spaces) }.write_to(root).await;
+    let changed = Export {
+        text: "second",
+        ..export(&spaces)
+    }
+    .write_to(root)
+    .await;
 
-    assert_eq!((same.unchanged, changed.written.len()), (3, 3), "{same:?} {changed:?}");
-    assert_eq!(files(root), ["General/CON.md", "General/aux/In.md", "General/aux/README.md"]);
+    assert_eq!(
+        (same.unchanged, changed.written.len()),
+        (3, 3),
+        "{same:?} {changed:?}"
+    );
+    assert_eq!(
+        files(root),
+        [
+            "General/CON.md",
+            "General/aux/In.md",
+            "General/aux/README.md"
+        ]
+    );
 }
 
 #[tokio::test]
 async fn one_page_with_a_reserved_name_gets_another_file_name_in_a_folder() {
     let destination = tempfile::tempdir().unwrap();
     let spaces = [space("General", &[page(A, "CON", "t1", &[])])];
-    let run = Export { path: Some("General/CON"), ..export(&spaces) }
-        .write_to(destination.path())
-        .await;
+    let run = Export {
+        path: Some("General/CON"),
+        ..export(&spaces)
+    }
+    .write_to(destination.path())
+    .await;
     assert_eq!(run.path, destination.path().join("CON_.md"));
 }

@@ -53,12 +53,18 @@ struct FoundDoc {
 
 impl FoundDoc {
     fn by_id(id: String) -> Self {
-        Self { id, name: None, tree: None }
+        Self {
+            id,
+            name: None,
+            tree: None,
+        }
     }
 }
 
 pub async fn resolve_doc(ctx: &Ctx, ws: &str, path: &str) -> Result<(String, Option<String>)> {
-    find_doc(ctx, ws, path).await.map(|found| (found.id, found.name))
+    find_doc(ctx, ws, path)
+        .await
+        .map(|found| (found.id, found.name))
 }
 
 async fn find_doc(ctx: &Ctx, ws: &str, path: &str) -> Result<FoundDoc> {
@@ -81,10 +87,18 @@ async fn find_doc(ctx: &Ctx, ws: &str, path: &str) -> Result<FoundDoc> {
         )));
     }
     let name = Some(str_field(&node, "name", "").to_string()).filter(|n| !n.is_empty());
-    Ok(FoundDoc { id: id.to_string(), name, tree: Some(tree) })
+    Ok(FoundDoc {
+        id: id.to_string(),
+        name,
+        tree: Some(tree),
+    })
 }
 
-pub async fn resolve_doc_for_write(ctx: &Ctx, ws: &str, path: &str) -> Result<(String, Option<String>)> {
+pub async fn resolve_doc_for_write(
+    ctx: &Ctx,
+    ws: &str,
+    path: &str,
+) -> Result<(String, Option<String>)> {
     let resolved = resolve_doc(ctx, ws, path).await?;
     if let Some(row) = row_id_of(path)? {
         ensure_row_document(ctx, ws, row, &resolved.0).await?;
@@ -94,7 +108,10 @@ pub async fn resolve_doc_for_write(ctx: &Ctx, ws: &str, path: &str) -> Result<(S
 
 async fn ensure_row_document(ctx: &Ctx, ws: &str, row_id: &str, doc_id: &str) -> Result<()> {
     let exists = ctx
-        .get(&format!("/api/workspace/{ws}/collab/{doc_id}/collab-exists"), &[])
+        .get(
+            &format!("/api/workspace/{ws}/collab/{doc_id}/collab-exists"),
+            &[],
+        )
         .await?;
     if exists.get("exists").and_then(Value::as_bool) == Some(true) {
         return Ok(());
@@ -121,7 +138,11 @@ async fn ensure_row_document(ctx: &Ctx, ws: &str, row_id: &str, doc_id: &str) ->
         .find(|db| db.get("id").and_then(Value::as_str) == Some(database_id))
         .and_then(|db| db.pointer("/views/0/view_id"))
         .and_then(Value::as_str)
-        .ok_or_else(|| Error::Other(format!("Database {database_id} has no view to create the row body from.")))?;
+        .ok_or_else(|| {
+            Error::Other(format!(
+                "Database {database_id} has no view to create the row body from."
+            ))
+        })?;
     let body = json!({
         "request_id": uuid::Uuid::new_v4().to_string(),
         "database_id": database_id,
@@ -180,14 +201,26 @@ async fn write_filled_flag(ctx: &Ctx, ws: &str, row_id: &str) -> Result<()> {
     let mut txn = doc.transact_mut();
     let meta: MapRef = match root.get(&txn, "meta") {
         Some(Out::YMap(map)) => map,
-        _ => root.insert(&mut txn, "meta", MapPrelim::from_iter(Vec::<(&str, In)>::new())),
+        _ => root.insert(
+            &mut txn,
+            "meta",
+            MapPrelim::from_iter(Vec::<(&str, In)>::new()),
+        ),
     };
     if matches!(meta.get(&txn, &key), Some(Out::Any(Any::Bool(false)))) {
         return Ok(());
     }
     meta.insert(&mut txn, key, false);
     drop(txn);
-    push_web_update(&ctx.client, ws, row_id, COLLAB_TYPE_DATABASE_ROW, &doc, &since).await?;
+    push_web_update(
+        &ctx.client,
+        ws,
+        row_id,
+        COLLAB_TYPE_DATABASE_ROW,
+        &doc,
+        &since,
+    )
+    .await?;
     Ok(())
 }
 
@@ -218,7 +251,8 @@ fn read_as_json_instead(id: &str, e: Error) -> Error {
     if !(message.contains(IN_THE_APP) || message.starts_with(ANSWER_TOO_LARGE)) {
         return e;
     }
-    let advice = format!("To read it, try `appf doc get {id} --format json`, which the server decodes.");
+    let advice =
+        format!("To read it, try `appf doc get {id} --format json`, which the server decodes.");
     match e {
         Error::Validation(refusal) => Error::Validation(format!("{refusal} {advice}")),
         _ => Error::Other(format!("{message} {advice}")),
@@ -228,7 +262,9 @@ fn read_as_json_instead(id: &str, e: Error) -> Error {
 pub(crate) fn split_if_too_large(e: Error) -> Error {
     let message = e.to_string();
     if message.starts_with(ANSWER_TOO_LARGE) {
-        Error::Other(format!("{message} Split the page into smaller pages {IN_THE_APP}."))
+        Error::Other(format!(
+            "{message} Split the page into smaller pages {IN_THE_APP}."
+        ))
     } else {
         e
     }
@@ -268,12 +304,25 @@ impl OpenDoc {
             .await
             .map_err(|e| not_a_doc(&id, e))?;
         let before = doc.transact().state_vector();
-        Ok(Self { ws, id, doc, before })
+        Ok(Self {
+            ws,
+            id,
+            doc,
+            before,
+        })
     }
 
     pub(crate) async fn push(&self, ctx: &Ctx) -> Result<usize> {
         let (ws, id) = (&self.ws, &self.id);
-        push_web_update(&ctx.client, ws, id, COLLAB_TYPE_DOCUMENT, &self.doc, &self.before).await
+        push_web_update(
+            &ctx.client,
+            ws,
+            id,
+            COLLAB_TYPE_DOCUMENT,
+            &self.doc,
+            &self.before,
+        )
+        .await
     }
 }
 
@@ -283,7 +332,11 @@ pub async fn get_markdown(ctx: &Ctx, path: &str) -> Result<Value> {
     get_markdown_with_limit(ctx, path, NAME_LOOKUP_LIMIT).await
 }
 
-pub async fn get_markdown_with_limit(ctx: &Ctx, path: &str, name_lookup: Duration) -> Result<Value> {
+pub async fn get_markdown_with_limit(
+    ctx: &Ctx,
+    path: &str,
+    name_lookup: Duration,
+) -> Result<Value> {
     let ws = ctx.workspace_id().await?;
     let FoundDoc { id, name, tree } = find_doc(ctx, &ws, path).await?;
     let document = fetch_document(ctx, &ws, &id).await?;
@@ -344,7 +397,11 @@ struct Stopped {
 
 impl Stopped {
     fn into_error(self) -> Error {
-        let Stopped { written, total, cause } = self;
+        let Stopped {
+            written,
+            total,
+            cause,
+        } = self;
         let stopped = format!("Append stopped after {written} of {total} block(s): {cause}");
         if written == 0 {
             return Error::Other(stopped);
@@ -369,7 +426,11 @@ async fn append_blocks(
             Some(json!({ "blocks": [block] })),
         )
         .await
-        .map_err(|cause| Stopped { written, total, cause })?;
+        .map_err(|cause| Stopped {
+            written,
+            total,
+            cause,
+        })?;
     }
     Ok(total)
 }
@@ -445,7 +506,13 @@ pub async fn append(ctx: &Ctx, path: &str, content: &str) -> Result<Value> {
     Ok(out)
 }
 
-async fn finish_a_part(ctx: &Ctx, ws: &str, path: &str, id: &str, first_read: Result<Option<String>>) {
+async fn finish_a_part(
+    ctx: &Ctx,
+    ws: &str,
+    path: &str,
+    id: &str,
+    first_read: Result<Option<String>>,
+) {
     let _ = mark_row_body_filled(ctx, ws, path).await;
     if let Ok(Some(blank)) = first_read {
         let _ = remove_blank_above_content(ctx, ws, id, &blank).await;
@@ -517,10 +584,14 @@ pub async fn upload(ctx: &Ctx, ws: &str, doc_id: &str, file: &Path) -> Result<(S
     Ok((url, content.len()))
 }
 
-async fn upload_content(ctx: &Ctx, ws: &str, doc_id: &str, file: &Path) -> Result<(String, Vec<u8>)> {
-    let content = appf_core::local_file::read_regular_file(file).map_err(|e| {
-        Error::Other(format!("Cannot read {}: {e}", file.display()))
-    })?;
+async fn upload_content(
+    ctx: &Ctx,
+    ws: &str,
+    doc_id: &str,
+    file: &Path,
+) -> Result<(String, Vec<u8>)> {
+    let content = appf_core::local_file::read_regular_file(file)
+        .map_err(|e| Error::Other(format!("Cannot read {}: {e}", file.display())))?;
     let content_type = mime_guess::from_path(file)
         .first_raw()
         .unwrap_or("application/octet-stream");
@@ -537,7 +608,8 @@ async fn upload_content(ctx: &Ctx, ws: &str, doc_id: &str, file: &Path) -> Resul
         Some(Value::String(s)) if !s.is_empty() => s.clone(),
         _ => return Err(Error::Other("The upload answer has no file_id.".into())),
     };
-    let leaves_its_segment = |ch: char| matches!(ch, '/' | '\\' | '?' | '#' | '%') || ch.is_control();
+    let leaves_its_segment =
+        |ch: char| matches!(ch, '/' | '\\' | '?' | '#' | '%') || ch.is_control();
     if matches!(file_id.as_str(), "." | "..") || file_id.chars().any(leaves_its_segment) {
         return Err(Error::Other(
             "The upload answer has a file_id that cannot go into a URL; appf does not use it."
@@ -611,7 +683,12 @@ fn be32(bytes: &[u8], at: usize) -> Option<u32> {
 
 fn le24(bytes: &[u8], at: usize) -> Option<u32> {
     let three = bytes.get(at..at.checked_add(3)?)?;
-    Some(three.iter().rev().fold(0, |sum, byte| (sum << 8) | u32::from(*byte)))
+    Some(
+        three
+            .iter()
+            .rev()
+            .fold(0, |sum, byte| (sum << 8) | u32::from(*byte)),
+    )
 }
 
 fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
@@ -636,7 +713,9 @@ fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
         if matches!(marker, 0xD9 | 0xDA) {
             return None;
         }
-        at = at.checked_add(2)?.checked_add(be16(bytes, at + 2)? as usize)?;
+        at = at
+            .checked_add(2)?
+            .checked_add(be16(bytes, at + 2)? as usize)?;
     }
 }
 
@@ -688,7 +767,9 @@ pub async fn insert_media(
         Source::File(file) => check_file(file)?,
     }
     let open = OpenDoc::for_new_blocks(ctx, path).await?;
-    let name = name.map(str::to_string).unwrap_or_else(|| file_name(&source));
+    let name = name
+        .map(str::to_string)
+        .unwrap_or_else(|| file_name(&source));
     let data = match source {
         Source::Url(url) if ty == "video" => video_data(url, &name, None),
         Source::Url(url) => image_data(url, false),

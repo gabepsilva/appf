@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use appf_core::collab::{decode_document, BlockEntry, Document, MAX_DOC_STATE_BYTES, IN_THE_APP};
+use appf_core::collab::{decode_document, BlockEntry, Document, IN_THE_APP, MAX_DOC_STATE_BYTES};
 use appf_core::collab_edit::fetch_collab_doc;
 use appf_core::markdown::{parse_markdown_to_blocks, parse_rich_text};
 use appf_core::output::{table_lines, term_safe, term_safe_line};
@@ -17,7 +17,8 @@ const WS: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 const NESTING_ERROR: &str = "nested deeper than 128 levels";
 
 fn full_state(doc: &Doc) -> Vec<u8> {
-    doc.transact().encode_state_as_update_v1(&StateVector::default())
+    doc.transact()
+        .encode_state_as_update_v1(&StateVector::default())
 }
 
 fn cyclic_collab() -> Vec<u8> {
@@ -144,10 +145,19 @@ fn sanitize_filename_cleans_a_hostile_fallback_like_a_name() {
         for fallback in hostile {
             let got = sanitize_filename(name, fallback);
             assert!(!got.is_empty(), "{name:?} {fallback:?}");
-            assert!(got != "." && got != "..", "{name:?} {fallback:?} gave {got:?}");
-            assert!(!got.contains(['/', '\\']), "{name:?} {fallback:?} gave {got:?}");
+            assert!(
+                got != "." && got != "..",
+                "{name:?} {fallback:?} gave {got:?}"
+            );
+            assert!(
+                !got.contains(['/', '\\']),
+                "{name:?} {fallback:?} gave {got:?}"
+            );
             assert!(!got.starts_with('.'), "{name:?} {fallback:?} gave {got:?}");
-            assert!(!got.chars().any(char::is_control), "{name:?} {fallback:?} gave {got:?}");
+            assert!(
+                !got.chars().any(char::is_control),
+                "{name:?} {fallback:?} gave {got:?}"
+            );
         }
     }
 }
@@ -164,9 +174,15 @@ fn sanitize_filename_gives_untitled_when_name_and_fallback_clean_to_nothing() {
 fn sanitize_filename_keeps_a_good_name_and_a_good_fallback() {
     assert_eq!(sanitize_filename("Notes", "../x"), "Notes");
     assert_eq!(sanitize_filename("Relatório é 😀", "x"), "Relatório é 😀");
-    assert_eq!(sanitize_filename("", "11111111-2222-4333-8444-555555555555"), "11111111-2222-4333-8444-555555555555");
+    assert_eq!(
+        sanitize_filename("", "11111111-2222-4333-8444-555555555555"),
+        "11111111-2222-4333-8444-555555555555"
+    );
     assert_eq!(sanitize_filename("", ".hidden"), "hidden");
-    assert_eq!(sanitize_filename("..", "../../etc/passwd"), "-..-etc-passwd");
+    assert_eq!(
+        sanitize_filename("..", "../../etc/passwd"),
+        "-..-etc-passwd"
+    );
     assert_eq!(sanitize_filename("a/b:c", "x"), "a-b-c");
 }
 
@@ -178,7 +194,10 @@ fn term_safe_replaces_escape_bell_csi_and_delete() {
     assert_eq!(term_safe("del\u{7f}"), "del\u{fffd}");
     assert_eq!(term_safe("back\u{8}\rover"), "back\u{fffd}\u{fffd}over");
     assert_eq!(term_safe("\u{0}\u{80}\u{9f}"), "\u{fffd}\u{fffd}\u{fffd}");
-    assert_eq!(term_safe("\u{1b}]0;made-up title\u{7}"), "\u{fffd}]0;made-up title\u{fffd}");
+    assert_eq!(
+        term_safe("\u{1b}]0;made-up title\u{7}"),
+        "\u{fffd}]0;made-up title\u{fffd}"
+    );
 }
 
 #[test]
@@ -191,14 +210,21 @@ fn term_safe_borrows_plain_text_with_accents_emoji_newline_and_tab() {
 
 #[test]
 fn term_safe_line_also_turns_newline_and_tab_into_spaces() {
-    assert_eq!(term_safe_line("one\ntwo\tthree\u{1b}"), "one two three\u{fffd}");
+    assert_eq!(
+        term_safe_line("one\ntwo\tthree\u{1b}"),
+        "one two three\u{fffd}"
+    );
     assert_eq!(term_safe_line("café 😀"), "café 😀");
 }
 
 #[test]
 fn table_cell_with_a_newline_stays_on_one_line() {
     let rows = vec![
-        vec!["1".to_string(), "two\nlines\tand\u{1b}[2J".to_string(), "x".to_string()],
+        vec![
+            "1".to_string(),
+            "two\nlines\tand\u{1b}[2J".to_string(),
+            "x".to_string(),
+        ],
         vec!["22".to_string(), "café 😀".to_string(), "y".to_string()],
     ];
     let lines = table_lines(&["ID", "NAME\u{9b}", "LAST"], &rows);
@@ -220,13 +246,18 @@ fn document_with_a_block_cycle_renders_each_block_once_and_ends() {
     let document = decode_document(&cyclic_collab()).expect("decode");
     assert_eq!(document.children_map["c_b0"], vec!["b0"]);
     assert_eq!(document_to_markdown(&document, None), "hello\n");
-    assert_eq!(document_to_markdown(&document, Some("Title")), "# Title\n\nhello\n");
+    assert_eq!(
+        document_to_markdown(&document, Some("Title")),
+        "# Title\n\nhello\n"
+    );
 }
 
 #[test]
 fn document_whose_block_lists_the_page_as_a_child_renders_and_ends() {
     let mut document = chain_document(3);
-    document.children_map.insert("c2".into(), vec!["page".into(), "b0".into(), "b2".into()]);
+    document
+        .children_map
+        .insert("c2".into(), vec!["page".into(), "b0".into(), "b2".into()]);
     let markdown = document_to_markdown(&document, None);
     assert_eq!(markdown, "level 0 end\n\nlevel 1 end\n\nlevel 2 end\n");
 }
@@ -251,8 +282,15 @@ fn document_nested_256_levels_renders_whole() {
 fn deeply_nested_update_is_refused_without_killing_the_process() {
     for depth in [129, 5_000, 100_000, 1_000_000, 20_000_000] {
         let err = decode_document(&deep_any_update(depth)).expect_err("refused");
-        assert!(err.to_string().contains(NESTING_ERROR), "depth {depth}: {err}");
-        assert!(err.to_string().contains("Open and edit it in the AppFlowy app."), "{err}");
+        assert!(
+            err.to_string().contains(NESTING_ERROR),
+            "depth {depth}: {err}"
+        );
+        assert!(
+            err.to_string()
+                .contains("Open and edit it in the AppFlowy app."),
+            "{err}"
+        );
     }
 }
 
@@ -262,7 +300,10 @@ fn value_nested_128_levels_is_still_decoded() {
         let err = decode_document(&deep_any_update(depth)).expect_err("no document map");
         let text = err.to_string();
         assert!(!text.contains(NESTING_ERROR), "depth {depth}: {text}");
-        assert!(text.contains("missing the data/document map"), "depth {depth}: {text}");
+        assert!(
+            text.contains("missing the data/document map"),
+            "depth {depth}: {text}"
+        );
     }
 }
 
@@ -271,14 +312,22 @@ fn doc_state_over_64_mebibytes_is_refused_before_decoding() {
     assert_eq!(MAX_DOC_STATE_BYTES, 64 * 1024 * 1024);
     let err = decode_document(&vec![0u8; MAX_DOC_STATE_BYTES + 1]).expect_err("refused");
     let text = err.to_string();
-    assert!(text.contains("is 64.1 MB, more than the 64 MB appf reads"), "{text}");
+    assert!(
+        text.contains("is 64.1 MB, more than the 64 MB appf reads"),
+        "{text}"
+    );
     assert!(text.contains("split into smaller pages"), "{text}");
     assert!(text.contains(IN_THE_APP), "{text}");
 }
 
 #[test]
 fn bytes_that_are_no_update_give_an_error_and_no_panic() {
-    for bytes in [vec![], vec![0xff; 64], vec![1, 1, 1, 0, 0x28], deep_any_update(4)[..18].to_vec()] {
+    for bytes in [
+        vec![],
+        vec![0xff; 64],
+        vec![1, 1, 1, 0, 0x28],
+        deep_any_update(4)[..18].to_vec(),
+    ] {
         assert!(decode_document(&bytes).is_err(), "{bytes:?}");
     }
 }
@@ -289,12 +338,16 @@ async fn deeply_nested_collab_from_the_server_is_refused_without_killing_the_pro
     let object = "11111111-2222-4333-8444-555555555555";
     server
         .mock_async(|when, then| {
-            when.method(GET).path(format!("/api/workspace/v1/{WS}/collab/{object}"));
-            then.status(200).json_body(ok(json!({"doc_state": deep_any_update(100_000)})));
+            when.method(GET)
+                .path(format!("/api/workspace/v1/{WS}/collab/{object}"));
+            then.status(200)
+                .json_body(ok(json!({"doc_state": deep_any_update(100_000)})));
         })
         .await;
     let client = client_for(&server).await;
-    let err = fetch_collab_doc(&client, WS, object, 0).await.expect_err("refused");
+    let err = fetch_collab_doc(&client, WS, object, 0)
+        .await
+        .expect_err("refused");
     let text = err.to_string();
     assert!(text.contains(NESTING_ERROR), "{text}");
     assert!(text.contains(object), "{text}");
@@ -305,19 +358,24 @@ async fn collab_object_id_that_would_leave_its_path_segment_is_encoded() {
     let server = MockServer::start_async().await;
     let inside = server
         .mock_async(|when, then| {
-            when.method(GET)
-                .path(format!("/api/workspace/v1/{WS}/collab/..%2F..%2Fadmin%3Fx%3D1%23y"));
-            then.status(200).json_body(ok(json!({"doc_state": cyclic_collab()})));
+            when.method(GET).path(format!(
+                "/api/workspace/v1/{WS}/collab/..%2F..%2Fadmin%3Fx%3D1%23y"
+            ));
+            then.status(200)
+                .json_body(ok(json!({"doc_state": cyclic_collab()})));
         })
         .await;
     let outside = server
         .mock_async(|when, then| {
             when.path_includes("/admin");
-            then.status(200).json_body(ok(json!({"doc_state": cyclic_collab()})));
+            then.status(200)
+                .json_body(ok(json!({"doc_state": cyclic_collab()})));
         })
         .await;
     let client = client_for(&server).await;
-    fetch_collab_doc(&client, WS, "../../admin?x=1#y", 0).await.expect("fetched");
+    fetch_collab_doc(&client, WS, "../../admin?x=1#y", 0)
+        .await
+        .expect("fetched");
     inside.assert_async().await;
     outside.assert_calls_async(0).await;
     assert!(fetch_collab_doc(&client, WS, "..", 0).await.is_err());
@@ -338,7 +396,9 @@ fn line_of_200_000_open_brackets_parses_in_under_two_seconds() {
 #[test]
 fn long_lines_of_other_unclosed_markers_parse_in_under_two_seconds() {
     let limit = Duration::from_secs(2);
-    for piece in ["*a", "**a ", "~~a ", "`a ", "![a](", "[a](", "[\\", "**a*b "] {
+    for piece in [
+        "*a", "**a ", "~~a ", "`a ", "![a](", "[a](", "[\\", "**a*b ",
+    ] {
         let elapsed = parse_time(&piece.repeat(50_000));
         assert!(elapsed < limit, "{piece:?} took {elapsed:?}");
     }

@@ -1,0 +1,87 @@
+name: Quick checks
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quick-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  code:
+    name: Format, clippy, no comments
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install
+      - name: Format
+        run: tools/cargo fmt --all -- --check
+      - name: No comments in Rust code
+        run: tools/check-no-comments
+      - name: Clippy
+        run: tools/cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  tests:
+    name: Offline tests (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, runner: ubuntu-24.04 }
+          - { name: macOS, runner: macos-15 }
+          - { name: Windows, runner: windows-2025 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install
+      - name: Build and run the offline tests
+        run: tools/cargo test --workspace --locked --no-fail-fast
+
+  scan:
+    name: Dependencies and secrets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      DENY_VERSION: 0.22.3
+      DENY_SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+      GITLEAKS_VERSION: 8.30.1
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install Rust
+        run: rustup toolchain install
+      - name: Download the scanners and compare their checksums
+        run: |
+          mkdir -p "$RUNNER_TEMP/scanners"
+          cd "$RUNNER_TEMP/scanners"
+          curl -fsSL --retry 3 -o deny.tar.gz "https://github.com/EmbarkStudios/cargo-deny/releases/download/${DENY_VERSION}/cargo-deny-${DENY_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          curl -fsSL --retry 3 -o gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          sha256sum --check <<SUMS
+          ${DENY_SHA256}  deny.tar.gz
+          ${GITLEAKS_SHA256}  gitleaks.tar.gz
+          SUMS
+          tar -xzf deny.tar.gz --strip-components=1 "cargo-deny-${DENY_VERSION}-x86_64-unknown-linux-musl/cargo-deny"
+          tar -xzf gitleaks.tar.gz gitleaks
+      - name: Dependencies
+        run: '"$RUNNER_TEMP/scanners/cargo-deny" --locked check'
+      - name: Secrets in every commit
+        run: '"$RUNNER_TEMP/scanners/gitleaks" git --no-banner --redact .'

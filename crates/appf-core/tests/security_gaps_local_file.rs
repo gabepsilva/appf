@@ -1,5 +1,4 @@
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::path::PathBuf;
 
 use appf_core::local_file::{
     check_untrusted_file, read_regular_file, read_untrusted_file, Refused,
@@ -26,19 +25,23 @@ fn sandbox() -> Sandbox {
     }
 }
 
+#[cfg(unix)]
 fn within_the_limit<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = sender.send(work());
     });
     receiver
-        .recv_timeout(Duration::from_secs(10))
+        .recv_timeout(std::time::Duration::from_secs(10))
         .expect("the read must end within ten seconds")
 }
 
 #[cfg(unix)]
-fn named_pipe(path: &Path) {
-    let made = std::process::Command::new("mkfifo").arg(path).status().unwrap();
+fn named_pipe(path: &std::path::Path) {
+    let made = std::process::Command::new("mkfifo")
+        .arg(path)
+        .status()
+        .unwrap();
     assert!(made.success());
 }
 
@@ -67,8 +70,8 @@ fn a_plain_file_is_read_when_no_folder_is_given() {
 fn a_missing_file_is_a_read_failure_and_not_a_refusal() {
     let sandbox = sandbox();
 
-    let refused = read_untrusted_file(&sandbox.folder.join("gone.md"), Some(&sandbox.folder))
-        .unwrap_err();
+    let refused =
+        read_untrusted_file(&sandbox.folder.join("gone.md"), Some(&sandbox.folder)).unwrap_err();
 
     assert!(matches!(refused, Refused::Unreadable(_)), "{refused:?}");
     assert!(refused.is_read_failure());
@@ -81,7 +84,10 @@ fn a_directory_is_refused_as_not_a_regular_file() {
     let untrusted = read_untrusted_file(&sandbox.folder.join("img"), Some(&sandbox.folder));
     let named = read_regular_file(&sandbox.folder.join("img"));
 
-    assert!(matches!(untrusted, Err(Refused::NotARegularFile)), "{untrusted:?}");
+    assert!(
+        matches!(untrusted, Err(Refused::NotARegularFile)),
+        "{untrusted:?}"
+    );
     assert!(matches!(named, Err(Refused::NotARegularFile)), "{named:?}");
 }
 
@@ -114,7 +120,10 @@ fn a_second_name_of_a_file_outside_the_folder_is_refused() {
 
     assert!(matches!(read, Err(Refused::HardLinked)), "{read:?}");
     assert!(matches!(check, Err(Refused::HardLinked)), "{check:?}");
-    assert!(matches!(without_folder, Err(Refused::HardLinked)), "{without_folder:?}");
+    assert!(
+        matches!(without_folder, Err(Refused::HardLinked)),
+        "{without_folder:?}"
+    );
 }
 
 #[cfg(unix)]
@@ -123,7 +132,10 @@ fn a_file_reached_through_a_linked_directory_that_leaves_the_folder_is_refused()
     let sandbox = sandbox();
     std::os::unix::fs::symlink(&sandbox.home, sandbox.folder.join("up")).unwrap();
 
-    let read = read_untrusted_file(&sandbox.folder.join("up/private.txt"), Some(&sandbox.folder));
+    let read = read_untrusted_file(
+        &sandbox.folder.join("up/private.txt"),
+        Some(&sandbox.folder),
+    );
 
     assert!(matches!(read, Err(Refused::OutsideFolder)), "{read:?}");
 }
@@ -132,9 +144,13 @@ fn a_file_reached_through_a_linked_directory_that_leaves_the_folder_is_refused()
 #[test]
 fn a_file_reached_through_a_linked_directory_that_stays_in_the_folder_is_read() {
     let sandbox = sandbox();
-    std::os::unix::fs::symlink(sandbox.folder.join("img"), sandbox.folder.join("pictures")).unwrap();
+    std::os::unix::fs::symlink(sandbox.folder.join("img"), sandbox.folder.join("pictures"))
+        .unwrap();
 
-    let read = read_untrusted_file(&sandbox.folder.join("pictures/a.png"), Some(&sandbox.folder));
+    let read = read_untrusted_file(
+        &sandbox.folder.join("pictures/a.png"),
+        Some(&sandbox.folder),
+    );
 
     assert_eq!(read.unwrap(), b"image bytes");
 }
@@ -160,7 +176,10 @@ fn a_named_pipe_is_refused_at_once_without_waiting_for_a_writer() {
     let untrusted = within_the_limit(move || read_untrusted_file(&first, Some(&folder)));
     let named = within_the_limit(move || read_regular_file(&second));
 
-    assert!(matches!(untrusted, Err(Refused::NotARegularFile)), "{untrusted:?}");
+    assert!(
+        matches!(untrusted, Err(Refused::NotARegularFile)),
+        "{untrusted:?}"
+    );
     assert!(matches!(named, Err(Refused::NotARegularFile)), "{named:?}");
 }
 
@@ -180,7 +199,14 @@ fn a_file_the_user_named_is_read_through_a_symbolic_link_and_with_a_second_name(
 #[test]
 fn each_refusal_says_in_plain_words_what_was_wrong() {
     assert_eq!(Refused::SymbolicLink.to_string(), "it is a symbolic link");
-    assert_eq!(Refused::NotARegularFile.to_string(), "it is not a regular file");
-    assert!(Refused::HardLinked.to_string().contains("more than one hard link"));
-    assert!(Refused::OutsideFolder.to_string().contains("outside the import folder"));
+    assert_eq!(
+        Refused::NotARegularFile.to_string(),
+        "it is not a regular file"
+    );
+    assert!(Refused::HardLinked
+        .to_string()
+        .contains("more than one hard link"));
+    assert!(Refused::OutsideFolder
+        .to_string()
+        .contains("outside the import folder"));
 }

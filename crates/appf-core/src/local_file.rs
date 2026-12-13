@@ -46,7 +46,11 @@ impl Refused {
 #[cfg(unix)]
 fn open_for_reading(path: &Path, follow_last_link: bool) -> std::io::Result<File> {
     use std::os::unix::fs::OpenOptionsExt as _;
-    let no_follow = if follow_last_link { 0 } else { libc::O_NOFOLLOW };
+    let no_follow = if follow_last_link {
+        0
+    } else {
+        libc::O_NOFOLLOW
+    };
     std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NONBLOCK | no_follow)
@@ -69,6 +73,8 @@ fn open_regular_file(path: &Path, follow_last_link: bool) -> Result<File, Refuse
     let file = open_for_reading(path, follow_last_link).map_err(|error| {
         if !follow_last_link && is_symbolic_link(path) {
             Refused::SymbolicLink
+        } else if path.is_dir() {
+            Refused::NotARegularFile
         } else {
             Refused::Unreadable(error)
         }

@@ -30,7 +30,12 @@ async fn serve_one_answer(head: String, mebibytes_of_body: usize, chunked: bool)
         }
         let piece = vec![b' '; MEBIBYTE];
         for _ in 0..mebibytes_of_body {
-            if chunked && stream.write_all(format!("{MEBIBYTE:x}\r\n").as_bytes()).await.is_err() {
+            if chunked
+                && stream
+                    .write_all(format!("{MEBIBYTE:x}\r\n").as_bytes())
+                    .await
+                    .is_err()
+            {
                 return;
             }
             if stream.write_all(&piece).await.is_err() {
@@ -58,12 +63,15 @@ async fn password_grant_carries_no_bearer_header() {
                 .query_param("grant_type", "password")
                 .header_missing("authorization")
                 .json_body(json!({"email": "user@example.com", "password": "MADE-UP-PASSWORD"}));
-            then.status(200).json_body(tokens("NEW-ACCESS", "NEW-REFRESH"));
+            then.status(200)
+                .json_body(tokens("NEW-ACCESS", "NEW-REFRESH"));
         })
         .await;
     let with_bearer = server
         .mock_async(|when, then| {
-            when.method(POST).path("/gotrue/token").header_exists("authorization");
+            when.method(POST)
+                .path("/gotrue/token")
+                .header_exists("authorization");
             then.status(500);
         })
         .await;
@@ -91,12 +99,15 @@ async fn refresh_grant_carries_no_bearer_header() {
                 .query_param("grant_type", "refresh_token")
                 .header_missing("authorization")
                 .json_body(json!({"refresh_token": "OLD-REFRESH"}));
-            then.status(200).json_body(tokens("NEW-ACCESS", "NEW-REFRESH"));
+            then.status(200)
+                .json_body(tokens("NEW-ACCESS", "NEW-REFRESH"));
         })
         .await;
     let with_bearer = server
         .mock_async(|when, then| {
-            when.method(POST).path("/gotrue/token").header_exists("authorization");
+            when.method(POST)
+                .path("/gotrue/token")
+                .header_exists("authorization");
             then.status(500);
         })
         .await;
@@ -138,7 +149,8 @@ async fn redirect_on_login_is_not_followed_so_the_password_stays_at_the_first_ho
     let other_calls = other
         .mock_async(|when, then| {
             when.any_request();
-            then.status(200).json_body(tokens("OTHER-ACCESS", "OTHER-REFRESH"));
+            then.status(200)
+                .json_body(tokens("OTHER-ACCESS", "OTHER-REFRESH"));
         })
         .await;
     let first = MockServer::start_async().await;
@@ -230,20 +242,46 @@ fn allow_http_accepts_plain_http_for_any_host() {
 #[test]
 fn https_is_accepted_and_other_address_forms_are_refused() {
     check_base_url("https://appflowy.example.com", false).unwrap();
-    for address in ["appflowy.example.com", "ftp://appflowy.example.com", "file:///x", ""] {
+    for address in [
+        "appflowy.example.com",
+        "ftp://appflowy.example.com",
+        "file:///x",
+        "",
+    ] {
         assert!(check_base_url(address, true).is_err(), "{address}");
     }
 }
 
 #[test]
 fn same_server_compares_scheme_host_and_port_and_ignores_a_final_slash() {
-    assert!(same_server("https://appflowy.example.com", "https://appflowy.example.com/"));
-    assert!(same_server("https://appflowy.example.com", "https://APPFLOWY.example.com:443"));
-    assert!(same_server("http://127.0.0.1:8000/", "http://127.0.0.1:8000"));
-    assert!(!same_server("https://appflowy.example.com", "http://appflowy.example.com"));
-    assert!(!same_server("https://appflowy.example.com", "https://appflowy.example.com:8443"));
-    assert!(!same_server("https://appflowy.example.com", "https://other.example.com"));
-    assert!(!same_server("https://appflowy.example.com", "https://appflowy.example.com.other.example"));
+    assert!(same_server(
+        "https://appflowy.example.com",
+        "https://appflowy.example.com/"
+    ));
+    assert!(same_server(
+        "https://appflowy.example.com",
+        "https://APPFLOWY.example.com:443"
+    ));
+    assert!(same_server(
+        "http://127.0.0.1:8000/",
+        "http://127.0.0.1:8000"
+    ));
+    assert!(!same_server(
+        "https://appflowy.example.com",
+        "http://appflowy.example.com"
+    ));
+    assert!(!same_server(
+        "https://appflowy.example.com",
+        "https://appflowy.example.com:8443"
+    ));
+    assert!(!same_server(
+        "https://appflowy.example.com",
+        "https://other.example.com"
+    ));
+    assert!(!same_server(
+        "https://appflowy.example.com",
+        "https://appflowy.example.com.other.example"
+    ));
     assert!(!same_server("https://appflowy.example.com", "not a url"));
     assert!(!same_server("", ""));
 }
@@ -313,7 +351,8 @@ async fn answer_below_the_limit_is_still_read() {
     server
         .mock_async(|when, then| {
             when.method(GET).path("/api/workspace");
-            then.status(200).json_body(json!({"code": 0, "data": {"padding": padding}}));
+            then.status(200)
+                .json_body(json!({"code": 0, "data": {"padding": padding}}));
         })
         .await;
     let client = AppFlowyClient::new(None, None, server.base_url());
@@ -335,13 +374,18 @@ async fn download_to_streams_a_body_larger_than_the_error_envelope_limit() {
     server
         .mock_async(|when, then| {
             when.method(GET).path("/file");
-            then.status(200).header("content-type", "application/json").body(body);
+            then.status(200)
+                .header("content-type", "application/json")
+                .body(body);
         })
         .await;
     let client = AppFlowyClient::new(None, None, server.base_url());
     let mut sink: Vec<u8> = Vec::new();
 
-    let saved = client.download_to("/file", &mut sink).await.expect("the download succeeds");
+    let saved = client
+        .download_to("/file", &mut sink)
+        .await
+        .expect("the download succeeds");
 
     assert_eq!(saved.bytes, expected.len() as u64);
     assert_eq!(saved.content_type.as_deref(), Some("application/json"));
@@ -354,13 +398,18 @@ async fn download_to_reports_an_error_envelope_and_writes_nothing() {
     server
         .mock_async(|when, then| {
             when.method(GET).path("/file");
-            then.status(200).json_body(json!({"code": 1005, "message": "Record not found"}));
+            then.status(200)
+                .json_body(json!({"code": 1005, "message": "Record not found"}));
         })
         .await;
     let client = AppFlowyClient::new(None, None, server.base_url());
     let mut sink: Vec<u8> = Vec::new();
 
-    let err = client.download_to("/file", &mut sink).await.err().expect("the download fails");
+    let err = client
+        .download_to("/file", &mut sink)
+        .await
+        .err()
+        .expect("the download fails");
 
     assert!(err.to_string().contains("Record not found"), "{err}");
     assert!(sink.is_empty());
@@ -378,7 +427,10 @@ async fn download_to_writes_a_json_file_that_is_not_an_error_envelope() {
     let client = AppFlowyClient::new(None, None, server.base_url());
     let mut sink: Vec<u8> = Vec::new();
 
-    client.download_to("/file", &mut sink).await.expect("the download succeeds");
+    client
+        .download_to("/file", &mut sink)
+        .await
+        .expect("the download succeeds");
 
     assert_eq!(sink, br#"{"title": "made up"}"#);
 }
@@ -404,7 +456,8 @@ async fn hostile_upload_id_from_the_server_stays_inside_its_path_segment() {
     let server = MockServer::start_async().await;
     server
         .mock_async(|when, then| {
-            when.method(POST).path(format!("/api/file_storage/{WS}/create_upload"));
+            when.method(POST)
+                .path(format!("/api/file_storage/{WS}/create_upload"));
             then.status(200).json_body(
                 json!({"code": 0, "data": {"upload_id": "../../../../../gotrue/admin?x=1#y"}}),
             );
@@ -415,12 +468,14 @@ async fn hostile_upload_id_from_the_server_stays_inside_its_path_segment() {
             when.method(PUT)
                 .path_includes(format!("/api/file_storage/{WS}/upload_part/{PAGE}/"))
                 .path_includes("/..%2F..%2F..%2F..%2F..%2Fgotrue%2Fadmin%3Fx%3D1%23y/1");
-            then.status(200).json_body(json!({"code": 0, "data": {"e_tag": "e1"}}));
+            then.status(200)
+                .json_body(json!({"code": 0, "data": {"e_tag": "e1"}}));
         })
         .await;
     let complete = server
         .mock_async(|when, then| {
-            when.method(PUT).path(format!("/api/file_storage/{WS}/complete_upload"));
+            when.method(PUT)
+                .path(format!("/api/file_storage/{WS}/complete_upload"));
             then.status(200).json_body(json!({"code": 0, "data": {}}));
         })
         .await;
@@ -448,14 +503,17 @@ async fn dot_segment_upload_id_from_the_server_is_refused() {
     let server = MockServer::start_async().await;
     let create = server
         .mock_async(|when, then| {
-            when.method(POST).path(format!("/api/file_storage/{WS}/create_upload"));
-            then.status(200).json_body(json!({"code": 0, "data": {"upload_id": ".."}}));
+            when.method(POST)
+                .path(format!("/api/file_storage/{WS}/create_upload"));
+            then.status(200)
+                .json_body(json!({"code": 0, "data": {"upload_id": ".."}}));
         })
         .await;
     let anything_else = server
         .mock_async(|when, then| {
             when.method(PUT);
-            then.status(200).json_body(json!({"code": 0, "data": {"e_tag": "e1"}}));
+            then.status(200)
+                .json_body(json!({"code": 0, "data": {"e_tag": "e1"}}));
         })
         .await;
     let client = AppFlowyClient::new(None, None, server.base_url());
@@ -476,7 +534,8 @@ async fn dot_segment_ids_never_reach_the_server() {
     let any_call = server
         .mock_async(|when, then| {
             when.any_request();
-            then.status(200).json_body(json!({"code": 0, "data": {"file_id": "f1"}}));
+            then.status(200)
+                .json_body(json!({"code": 0, "data": {"file_id": "f1"}}));
         })
         .await;
     let client = AppFlowyClient::new(None, None, server.base_url());
@@ -484,9 +543,18 @@ async fn dot_segment_ids_never_reach_the_server() {
 
     assert!(client.get_database_fields("..", PAGE).await.is_err());
     assert!(client.get_database_row_ids(WS, "..").await.is_err());
-    assert!(client.upload_file_blob_v1("..", PAGE, b"x", "text/plain").await.is_err());
-    assert!(client.upload_file_blob_v1(WS, "..", b"x", "text/plain").await.is_err());
-    assert!(client.upload_file_multipart(WS, ".", b"x", "text/plain").await.is_err());
+    assert!(client
+        .upload_file_blob_v1("..", PAGE, b"x", "text/plain")
+        .await
+        .is_err());
+    assert!(client
+        .upload_file_blob_v1(WS, "..", b"x", "text/plain")
+        .await
+        .is_err());
+    assert!(client
+        .upload_file_multipart(WS, ".", b"x", "text/plain")
+        .await
+        .is_err());
 
     assert_eq!(any_call.calls_async().await, 0);
 }
@@ -496,8 +564,9 @@ async fn hostile_workspace_id_is_encoded_in_database_paths() {
     let server = MockServer::start_async().await;
     let encoded = server
         .mock_async(|when, then| {
-            when.method(GET)
-                .path(format!("/api/workspace/..%2F..%2Fgotrue/database/{PAGE}/fields"));
+            when.method(GET).path(format!(
+                "/api/workspace/..%2F..%2Fgotrue/database/{PAGE}/fields"
+            ));
             then.status(200).json_body(json!({"code": 0, "data": []}));
         })
         .await;
@@ -537,7 +606,10 @@ async fn view_id_from_the_server_that_would_leave_its_path_segment_is_refused() 
 
     for hostile in ["Slashes", "Dots", "Query"] {
         let err = ctx.resolve_view_id(WS, hostile).await.unwrap_err();
-        assert!(err.to_string().contains("cannot go into a request path"), "{err}");
+        assert!(
+            err.to_string().contains("cannot go into a request path"),
+            "{err}"
+        );
     }
     assert_eq!(ctx.resolve_view_id(WS, "Plain").await.unwrap(), "p1");
     assert_eq!(ctx.resolve_view_id(WS, "Usual").await.unwrap(), PAGE);

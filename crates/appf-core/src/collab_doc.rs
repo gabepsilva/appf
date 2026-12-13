@@ -51,7 +51,12 @@ fn document_map(doc: &Doc) -> Result<MapRef> {
 }
 
 pub fn update_block_text(doc: &Doc, block_id: &str, text: &str) -> Result<String> {
-    replace_block_text(doc, block_id, &parse_rich_text(text), &TEXT_BEARING_BLOCK_TYPES)
+    replace_block_text(
+        doc,
+        block_id,
+        &parse_rich_text(text),
+        &TEXT_BEARING_BLOCK_TYPES,
+    )
 }
 
 pub fn replace_block_text(

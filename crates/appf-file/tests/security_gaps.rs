@@ -44,7 +44,8 @@ fn stored(file_id: &str) -> StoredFile {
 async fn list<'a>(server: &'a MockServer, entries: Value) -> Mock<'a> {
     server
         .mock_async(|when, then| {
-            when.method(GET).path(format!("/api/file_storage/{WS}/blobs"));
+            when.method(GET)
+                .path(format!("/api/file_storage/{WS}/blobs"));
             then.status(200).json_body(ok(entries));
         })
         .await
@@ -56,7 +57,9 @@ async fn blob<'a>(server: &'a MockServer, method: Method, file_id: &str, status:
         .mock_async(|when, then| {
             when.method(method).path(path);
             if status == 200 {
-                then.status(200).header("content-type", "text/plain").body("data!");
+                then.status(200)
+                    .header("content-type", "text/plain")
+                    .body("data!");
             } else {
                 then.status(status);
             }
@@ -122,12 +125,18 @@ async fn download_with_a_file_id_without_its_ending_saves_the_stored_file() {
     let server = MockServer::start_async().await;
     let short = blob(&server, GET, SHORT_ENC, 404).await;
     let full = blob(&server, GET, FULL_ENC, 200).await;
-    let listing = list(&server, json!([entry(PAGE, FULL), entry(OTHER_PAGE, "abc_DEF-1=.md")])).await;
+    let listing = list(
+        &server,
+        json!([entry(PAGE, FULL), entry(OTHER_PAGE, "abc_DEF-1=.md")]),
+    )
+    .await;
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("out.txt");
     let ctx = ctx(&server).await;
 
-    appf_file::download(&ctx, PAGE, Some(SHORT), &out, false).await.unwrap();
+    appf_file::download(&ctx, PAGE, Some(SHORT), &out, false)
+        .await
+        .unwrap();
 
     assert_eq!(std::fs::read_to_string(&out).unwrap(), "data!");
     assert_eq!(short.calls_async().await, 1);
@@ -144,7 +153,9 @@ async fn download_with_the_full_file_id_does_not_ask_for_the_list() {
     let out = dir.path().join("out.txt");
     let ctx = ctx(&server).await;
 
-    appf_file::download(&ctx, PAGE, Some(FULL), &out, false).await.unwrap();
+    appf_file::download(&ctx, PAGE, Some(FULL), &out, false)
+        .await
+        .unwrap();
 
     assert_eq!(full.calls_async().await, 1);
     assert_eq!(listing.calls_async().await, 0);
@@ -157,10 +168,15 @@ async fn download_of_a_full_url_still_works_and_does_not_ask_for_the_list() {
     let listing = list(&server, json!([entry(PAGE, FULL)])).await;
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("out.txt");
-    let url = format!("{}/api/file_storage/{WS}/v1/blob/{PAGE}/{FULL_ENC}", server.base_url());
+    let url = format!(
+        "{}/api/file_storage/{WS}/v1/blob/{PAGE}/{FULL_ENC}",
+        server.base_url()
+    );
     let ctx = ctx(&server).await;
 
-    appf_file::download(&ctx, &url, None, &out, false).await.unwrap();
+    appf_file::download(&ctx, &url, None, &out, false)
+        .await
+        .unwrap();
 
     assert_eq!(std::fs::read_to_string(&out).unwrap(), "data!");
     assert_eq!(full.calls_async().await, 1);
@@ -175,10 +191,15 @@ async fn download_of_a_full_url_with_a_short_id_fails_as_before_without_a_guess(
     let listing = list(&server, json!([entry(PAGE, FULL)])).await;
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("out.txt");
-    let url = format!("{}/api/file_storage/{WS}/v1/blob/{PAGE}/{SHORT_ENC}", server.base_url());
+    let url = format!(
+        "{}/api/file_storage/{WS}/v1/blob/{PAGE}/{SHORT_ENC}",
+        server.base_url()
+    );
     let ctx = ctx(&server).await;
 
-    let error = appf_file::download(&ctx, &url, None, &out, false).await.unwrap_err();
+    let error = appf_file::download(&ctx, &url, None, &out, false)
+        .await
+        .unwrap_err();
 
     assert_eq!(error.status(), Some(404), "{error}");
     assert!(!out.exists());
@@ -192,7 +213,11 @@ async fn download_with_a_file_id_that_matches_two_files_is_refused_and_writes_no
     blob(&server, GET, SHORT_ENC, 404).await;
     let txt = blob(&server, GET, FULL_ENC, 200).await;
     let md = blob(&server, GET, "abc_DEF-1%3D.md", 200).await;
-    list(&server, json!([entry(PAGE, FULL), entry(PAGE, "abc_DEF-1=.md")])).await;
+    list(
+        &server,
+        json!([entry(PAGE, FULL), entry(PAGE, "abc_DEF-1=.md")]),
+    )
+    .await;
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("out.txt");
     let ctx = ctx(&server).await;
@@ -211,12 +236,18 @@ async fn download_with_a_file_id_that_matches_two_files_is_refused_and_writes_no
 async fn download_with_a_file_id_no_stored_file_matches_gives_the_first_answer_of_the_server() {
     let server = MockServer::start_async().await;
     blob(&server, GET, SHORT_ENC, 404).await;
-    list(&server, json!([entry(OTHER_PAGE, FULL), entry(PAGE, "other=.txt")])).await;
+    list(
+        &server,
+        json!([entry(OTHER_PAGE, FULL), entry(PAGE, "other=.txt")]),
+    )
+    .await;
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("out.txt");
     let ctx = ctx(&server).await;
 
-    let error = appf_file::download(&ctx, PAGE, Some(SHORT), &out, false).await.unwrap_err();
+    let error = appf_file::download(&ctx, PAGE, Some(SHORT), &out, false)
+        .await
+        .unwrap_err();
 
     assert_eq!(error.status(), Some(404), "{error}");
     assert!(std::fs::read_dir(dir.path()).unwrap().next().is_none());
@@ -230,7 +261,9 @@ async fn download_with_a_short_id_gives_the_first_answer_when_the_list_is_not_se
     let out = dir.path().join("out.txt");
     let ctx = ctx(&server).await;
 
-    let error = appf_file::download(&ctx, PAGE, Some(SHORT), &out, false).await.unwrap_err();
+    let error = appf_file::download(&ctx, PAGE, Some(SHORT), &out, false)
+        .await
+        .unwrap_err();
 
     assert_eq!(error.status(), Some(404), "{error}");
     assert!(!out.exists());
@@ -241,16 +274,18 @@ async fn info_with_a_file_id_without_its_ending_reads_the_stored_file() {
     let server = MockServer::start_async().await;
     let short = server
         .mock_async(|when, then| {
-            when.method(GET)
-                .path(format!("/api/file_storage/{WS}/v1/metadata/{PAGE}/{SHORT_ENC}"));
+            when.method(GET).path(format!(
+                "/api/file_storage/{WS}/v1/metadata/{PAGE}/{SHORT_ENC}"
+            ));
             then.status(200)
                 .json_body(json!({"code": -2, "message": "Record not found"}));
         })
         .await;
     let full = server
         .mock_async(|when, then| {
-            when.method(GET)
-                .path(format!("/api/file_storage/{WS}/v1/metadata/{PAGE}/{FULL_ENC}"));
+            when.method(GET).path(format!(
+                "/api/file_storage/{WS}/v1/metadata/{PAGE}/{FULL_ENC}"
+            ));
             then.status(200).json_body(ok(json!({
                 "file_id": format!("{PAGE}_{FULL}"),
                 "file_type": "text/plain",
@@ -276,10 +311,15 @@ async fn rm_with_a_file_id_without_its_ending_deletes_the_stored_file_only() {
         .mock_async(|when, then| {
             when.method(DELETE)
                 .path(format!("/api/file_storage/{WS}/v1/blob/{PAGE}/{FULL_ENC}"));
-            then.status(200).json_body(json!({"code": 0, "message": "ok"}));
+            then.status(200)
+                .json_body(json!({"code": 0, "message": "ok"}));
         })
         .await;
-    list(&server, json!([entry(PAGE, FULL), entry(OTHER_PAGE, "abc_DEF-1=.md")])).await;
+    list(
+        &server,
+        json!([entry(PAGE, FULL), entry(OTHER_PAGE, "abc_DEF-1=.md")]),
+    )
+    .await;
     let ctx = ctx(&server).await;
 
     appf_file::rm(&ctx, PAGE, SHORT, true).await.unwrap();
@@ -294,13 +334,21 @@ async fn rm_of_a_file_the_page_does_not_hold_is_refused_and_sends_no_delete() {
     let deletes = server
         .mock_async(|when, then| {
             when.method(DELETE);
-            then.status(200).json_body(json!({"code": 0, "message": "ok"}));
+            then.status(200)
+                .json_body(json!({"code": 0, "message": "ok"}));
         })
         .await;
-    list(&server, json!([entry(OTHER_PAGE, FULL), entry(PAGE, "other=.txt")])).await;
+    list(
+        &server,
+        json!([entry(OTHER_PAGE, FULL), entry(PAGE, "other=.txt")]),
+    )
+    .await;
     let ctx = ctx(&server).await;
 
-    let error = appf_file::rm(&ctx, PAGE, SHORT, true).await.unwrap_err().to_string();
+    let error = appf_file::rm(&ctx, PAGE, SHORT, true)
+        .await
+        .unwrap_err()
+        .to_string();
 
     assert!(error.contains("Nothing was deleted"), "{error}");
     assert_eq!(deletes.calls_async().await, 0);
@@ -312,13 +360,21 @@ async fn rm_with_a_file_id_that_matches_two_files_is_refused_and_sends_no_delete
     let deletes = server
         .mock_async(|when, then| {
             when.method(DELETE);
-            then.status(200).json_body(json!({"code": 0, "message": "ok"}));
+            then.status(200)
+                .json_body(json!({"code": 0, "message": "ok"}));
         })
         .await;
-    list(&server, json!([entry(PAGE, FULL), entry(PAGE, "abc_DEF-1=.md")])).await;
+    list(
+        &server,
+        json!([entry(PAGE, FULL), entry(PAGE, "abc_DEF-1=.md")]),
+    )
+    .await;
     let ctx = ctx(&server).await;
 
-    let error = appf_file::rm(&ctx, PAGE, SHORT, true).await.unwrap_err().to_string();
+    let error = appf_file::rm(&ctx, PAGE, SHORT, true)
+        .await
+        .unwrap_err()
+        .to_string();
 
     assert!(error.contains("2 stored files"), "{error}");
     assert_eq!(deletes.calls_async().await, 0);
@@ -389,7 +445,10 @@ async fn upload_refuses_a_directory_and_sends_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = ctx(&server).await;
 
-    let error = appf_file::upload(&ctx, dir.path(), PAGE, None).await.unwrap_err().to_string();
+    let error = appf_file::upload(&ctx, dir.path(), PAGE, None)
+        .await
+        .unwrap_err()
+        .to_string();
 
     assert!(error.contains("Cannot read the local file"), "{error}");
     assert!(error.contains("not a regular file"), "{error}");
@@ -408,7 +467,10 @@ async fn upload_refuses_a_named_pipe_at_once_and_sends_nothing() {
         .await;
     let dir = tempfile::tempdir().unwrap();
     let pipe = dir.path().join("pipe.txt");
-    let made = std::process::Command::new("mkfifo").arg(&pipe).status().unwrap();
+    let made = std::process::Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .unwrap();
     assert!(made.success());
     let ctx = ctx(&server).await;
 
@@ -432,7 +494,8 @@ async fn upload_still_follows_a_symbolic_link_the_user_named() {
             when.method(PUT)
                 .path(format!("/api/file_storage/{WS}/v1/blob/{PAGE}"))
                 .body("linked text");
-            then.status(200).json_body(ok(json!({"file_id": "f1=.txt"})));
+            then.status(200)
+                .json_body(ok(json!({"file_id": "f1=.txt"})));
         })
         .await;
     let dir = tempfile::tempdir().unwrap();
@@ -462,7 +525,10 @@ async fn upload_fails_when_the_server_names_the_file_with_two_dots() {
     std::fs::write(&file, "text").unwrap();
     let ctx = ctx(&server).await;
 
-    let error = appf_file::upload(&ctx, &file, PAGE, None).await.unwrap_err().to_string();
+    let error = appf_file::upload(&ctx, &file, PAGE, None)
+        .await
+        .unwrap_err()
+        .to_string();
 
     assert!(error.contains("cannot go into a URL"), "{error}");
 }

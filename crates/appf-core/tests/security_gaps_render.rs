@@ -58,7 +58,8 @@ fn term_safe_shows_a_file_name_with_a_right_to_left_override_in_its_stored_order
 
 #[test]
 fn term_safe_keeps_right_to_left_text_emoji_joiners_and_persian_non_joiners() {
-    let plain = "שלום עולם مرحبا می\u{200C}خواهم 👨\u{200D}👩\u{200D}👧 ❤\u{FE0F} soft\u{00AD}hyphen";
+    let plain =
+        "שלום עולם مرحبا می\u{200C}خواهم 👨\u{200D}👩\u{200D}👧 ❤\u{FE0F} soft\u{00AD}hyphen";
     let got = term_safe(plain);
     assert!(matches!(got, Cow::Borrowed(_)));
     assert_eq!(got, plain);
@@ -80,5 +81,8 @@ fn table_cell_with_a_right_to_left_override_is_shown_in_its_stored_order() {
         lines.iter().all(|line| !line.contains('\u{202E}')),
         "{lines:?}"
     );
-    assert!(lines.iter().any(|line| line.contains(REPLACED)), "{lines:?}");
+    assert!(
+        lines.iter().any(|line| line.contains(REPLACED)),
+        "{lines:?}"
+    );
 }

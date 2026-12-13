@@ -137,8 +137,8 @@ fn replace_private_file(path: &Path, bytes: &[u8]) -> Result<()> {
         create_private_dir(parent)?;
     }
     let temporary = temporary_sibling(path);
-    let written = write_new_private_file(&temporary, bytes)
-        .and_then(|()| std::fs::rename(&temporary, path));
+    let written =
+        write_new_private_file(&temporary, bytes).and_then(|()| std::fs::rename(&temporary, path));
     if written.is_err() {
         let _ = std::fs::remove_file(&temporary);
     }
