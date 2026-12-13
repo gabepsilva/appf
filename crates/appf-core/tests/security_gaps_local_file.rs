@@ -1,5 +1,4 @@
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::path::PathBuf;
 
 use appf_core::local_file::{
     check_untrusted_file, read_regular_file, read_untrusted_file, Refused,
@@ -26,18 +25,19 @@ fn sandbox() -> Sandbox {
     }
 }
 
+#[cfg(unix)]
 fn within_the_limit<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = sender.send(work());
     });
     receiver
-        .recv_timeout(Duration::from_secs(10))
+        .recv_timeout(std::time::Duration::from_secs(10))
         .expect("the read must end within ten seconds")
 }
 
 #[cfg(unix)]
-fn named_pipe(path: &Path) {
+fn named_pipe(path: &std::path::Path) {
     let made = std::process::Command::new("mkfifo")
         .arg(path)
         .status()

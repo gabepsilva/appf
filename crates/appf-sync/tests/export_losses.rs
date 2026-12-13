@@ -151,7 +151,13 @@ async fn a_folder_export_counts_the_losses_of_every_file() {
 
     let summary = export(&server, "Work", &dir.path().join("out")).await;
 
-    let plan = dir.path().join("out/Work/Plan.md").display().to_string();
+    let plan = dir
+        .path()
+        .join("out")
+        .join("Work")
+        .join("Plan.md")
+        .display()
+        .to_string();
     assert_eq!(callouts(&summary), [(plan.as_str(), 2)]);
     let json = summary.to_json();
     assert_eq!(json["written"], 2);
@@ -222,7 +228,7 @@ async fn a_second_export_counts_only_the_pages_it_wrote() {
 
     let summary = export(&server, "Work", &out).await;
 
-    let ideas = out.join("Work/Ideas.md").display().to_string();
+    let ideas = out.join("Work").join("Ideas.md").display().to_string();
     assert_eq!(summary.unchanged, 1);
     assert_eq!(callouts(&summary), [(ideas.as_str(), 1)]);
     let note = summary.loss_note().unwrap();

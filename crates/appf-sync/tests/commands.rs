@@ -7,7 +7,7 @@ use yrs::{Array, ArrayPrelim, Doc, Map, MapPrelim, ReadTxn, StateVector, TextPre
 
 mod common;
 
-use common::{ctx, ok};
+use common::{ctx, ok, warnings_about_the_files};
 
 const PARENT: &str = "11111111-2222-3333-4444-555555555555";
 
@@ -338,8 +338,9 @@ async fn import_directory_creates_pages_and_uploads_images() {
     assert_eq!(summary.created_page_count, 4, "{:?}", summary.errors);
     assert_eq!(summary.uploaded_asset_count, 1);
     assert_eq!(summary.error_count, 0, "{:?}", summary.errors);
-    assert_eq!(summary.warning_count, 1);
-    assert!(summary.warnings[0].contains("missing.png"));
+    let warnings = warnings_about_the_files(&summary);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("missing.png"), "{warnings:?}");
     let titles: Vec<&str> = summary
         .created_pages
         .iter()
@@ -420,6 +421,7 @@ async fn import_keeps_the_link_of_an_image_that_is_not_found() {
     assert_eq!(upload.calls_async().await, 0);
     assert_eq!(summary.created_page_count, 1, "{:?}", summary.errors);
     assert_eq!(summary.uploaded_asset_count, 0);
-    assert_eq!(summary.warning_count, 1);
-    assert!(summary.warnings[0].contains("missing.png"));
+    let warnings = warnings_about_the_files(&summary);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("missing.png"), "{warnings:?}");
 }

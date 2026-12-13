@@ -1,6 +1,8 @@
 #![allow(dead_code)]
 
+use appf_core::local_file::{missing_hard_link_check_warning, CHECKS_HARD_LINKS};
 use appf_core::{AppFlowyClient, Ctx};
+use appf_sync::importer::ImportSummary;
 use httpmock::MockServer;
 use serde_json::{json, Value};
 use yrs::{Array, ArrayPrelim, Doc, Map, MapPrelim, ReadTxn, StateVector, TextPrelim, Transact};
@@ -9,6 +11,17 @@ pub async fn ctx(server: &MockServer) -> Ctx {
     let client = AppFlowyClient::new(None, None, server.base_url());
     client.set_access_token(Some("token".into())).await;
     Ctx::for_test(client, true, Some("ws".into()))
+}
+
+pub fn warnings_about_the_files(summary: &ImportSummary) -> Vec<&str> {
+    assert_eq!(summary.warning_count, summary.warnings.len());
+    let about_this_system = missing_hard_link_check_warning(CHECKS_HARD_LINKS);
+    summary
+        .warnings
+        .iter()
+        .map(String::as_str)
+        .filter(|warning| Some(*warning) != about_this_system)
+        .collect()
 }
 
 pub fn ok(data: Value) -> Value {

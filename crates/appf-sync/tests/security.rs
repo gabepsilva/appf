@@ -10,7 +10,7 @@ use yrs::{Array, ArrayPrelim, Doc, Map, MapPrelim, ReadTxn, StateVector, TextPre
 
 mod common;
 
-use common::{ctx, ok};
+use common::{ctx, ok, warnings_about_the_files};
 
 const PARENT: &str = "11111111-2222-3333-4444-555555555555";
 const SECRET_MARKER: &str = "MADE-UP-SECRET";
@@ -42,6 +42,7 @@ fn sandbox() -> Sandbox {
     }
 }
 
+#[cfg_attr(not(unix), allow(dead_code))]
 struct ImportRun {
     result: appf_core::Result<ImportSummary>,
     uploads: usize,
@@ -229,7 +230,7 @@ async fn import_still_uploads_an_image_symlink_that_stays_inside_the_folder() {
     let summary = run.summary();
     assert_eq!(run.uploads, 1);
     assert_eq!(summary.uploaded_asset_count, 1);
-    assert_eq!(summary.warning_count, 0, "{:?}", summary.warnings);
+    assert_eq!(warnings_about_the_files(summary), Vec::<&str>::new());
 }
 
 #[cfg(unix)]
@@ -362,19 +363,20 @@ async fn import_of_a_single_file_still_uploads_images_beside_and_below_the_file(
     let summary = run.summary();
     assert_eq!(run.uploads, 2);
     assert_eq!(summary.uploaded_asset_count, 2);
-    assert_eq!(summary.warning_count, 0, "{:?}", summary.warnings);
+    assert_eq!(warnings_about_the_files(summary), Vec::<&str>::new());
     assert_eq!(summary.error_count, 0, "{:?}", summary.errors);
 }
 
 #[tokio::test]
 async fn import_still_uploads_images_inside_the_folder() {
     let sandbox = sandbox();
-    let inside_absolute = sandbox.folder.join("img/absolute.png");
+    let inside_absolute = sandbox.folder.join("img").join("absolute.png");
+    let absolute_link = inside_absolute.display().to_string();
+    let absolute_link = absolute_link.trim_start_matches(r"\\?\");
     write(
         &sandbox.folder.join("page.md"),
         &format!(
-            "![a](top.png)\n\n![b](img/nested.png)\n\n![c](img/with%20space.png)\n\n![d]({})\n",
-            inside_absolute.display()
+            "![a](top.png)\n\n![b](img/nested.png)\n\n![c](img/with%20space.png)\n\n![d]({absolute_link})\n"
         ),
     );
     write(
@@ -402,7 +404,7 @@ async fn import_still_uploads_images_inside_the_folder() {
     let summary = run.summary();
     assert_eq!(run.uploads, 6);
     assert_eq!(summary.uploaded_asset_count, 6);
-    assert_eq!(summary.warning_count, 0, "{:?}", summary.warnings);
+    assert_eq!(warnings_about_the_files(summary), Vec::<&str>::new());
     assert_eq!(summary.error_count, 0, "{:?}", summary.errors);
     assert_eq!(titles(summary), ["untrusted", "page", "sub", "deep"]);
     let mut uploaded: Vec<&str> = summary

@@ -9,7 +9,7 @@ use serde_json::json;
 
 mod common;
 
-use common::{ctx, ok, paragraph_update};
+use common::{ctx, ok, paragraph_update, warnings_about_the_files};
 
 const PARENT: &str = "11111111-2222-3333-4444-555555555555";
 const PAGE: &str = "00000000-0000-4000-8000-000000000001";
@@ -20,6 +20,7 @@ fn write(path: &Path, text: &str) {
     std::fs::write(path, text).unwrap();
 }
 
+#[cfg_attr(not(unix), allow(dead_code))]
 struct Sandbox {
     _dir: tempfile::TempDir,
     home: PathBuf,
@@ -38,6 +39,7 @@ fn sandbox() -> Sandbox {
     }
 }
 
+#[cfg_attr(not(unix), allow(dead_code))]
 struct ImportRun {
     result: appf_core::Result<ImportSummary>,
     uploads: usize,
@@ -219,7 +221,7 @@ async fn import_still_reads_plain_files_and_uploads_plain_images() {
     assert_eq!(titles(summary), ["untrusted", "page"]);
     assert_eq!(run.uploads, 1);
     assert_eq!(summary.uploaded_asset_count, 1);
-    assert_eq!(summary.warning_count, 0, "{:?}", summary.warnings);
+    assert_eq!(warnings_about_the_files(summary), Vec::<&str>::new());
     assert_eq!(summary.error_count, 0, "{:?}", summary.errors);
     assert_eq!(
         summary.created_pages[1].block_count, 2,

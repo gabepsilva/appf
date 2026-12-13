@@ -14,6 +14,7 @@ fn appf(home: &Path) -> Command {
         .env_clear()
         .env("APPF_CONFIG_DIR", home.join("config"))
         .env("HOME", home)
+        .envs(std::env::var_os("SYSTEMROOT").map(|folder| ("SYSTEMROOT", folder)))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
