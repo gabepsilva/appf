@@ -75,7 +75,9 @@ jobs:
       matrix:
         include:
           - { name: Linux, runner: ubuntu-24.04, file: linux-x86_64.tar.gz }
+          - { name: Linux ARM, runner: ubuntu-24.04-arm, file: linux-aarch64.tar.gz }
           - { name: macOS, runner: macos-15, file: macos-arm64.tar.gz }
+          - { name: macOS Intel, runner: macos-15-intel, file: macos-x86_64.tar.gz }
           - { name: Windows, runner: windows-2025, file: windows-x86_64.zip }
     env:
       APPF_COMMIT: ${{ needs.version.outputs.commit }}
@@ -93,13 +95,13 @@ jobs:
         if: github.ref_type == 'tag'
         run: tools/cargo test --workspace --locked --no-fail-fast
       - name: Build on Debian 12
-        if: matrix.name == 'Linux'
+        if: runner.os == 'Linux'
         run: |
           docker run --rm --user "$(id -u):$(id -g)" --env APPF_COMMIT \
             --volume "$PWD:/appf" --workdir /appf "$DEBIAN_12_RUST" \
             tools/cargo build --release --locked -p appf --target-dir target/files
       - name: Build
-        if: matrix.name != 'Linux'
+        if: runner.os != 'Linux'
         run: tools/cargo build --release --locked -p appf --target-dir target/files
       - name: Pack
         run: |
@@ -149,7 +151,9 @@ jobs:
       matrix:
         include:
           - { name: Linux, runner: ubuntu-24.04, file: linux-x86_64.tar.gz }
+          - { name: Linux ARM, runner: ubuntu-24.04-arm, file: linux-aarch64.tar.gz }
           - { name: macOS, runner: macos-15, file: macos-arm64.tar.gz }
+          - { name: macOS Intel, runner: macos-15-intel, file: macos-x86_64.tar.gz }
           - { name: Windows, runner: windows-2025, file: windows-x86_64.zip }
     env:
       FILE: appf-${{ matrix.file }}
@@ -179,20 +183,20 @@ jobs:
           echo "$shown"
           test "$shown" = "$VERSION"
       - name: It starts on Debian 12
-        if: matrix.name == 'Linux'
+        if: runner.os == 'Linux'
         run: |
           shown=$(docker run --rm --volume "$PWD/unpacked:/unpacked:ro" "$DEBIAN_12" /unpacked/appf --version)
           echo "$shown"
           test "$shown" = "$VERSION"
       - name: It does not need the Visual C++ runtime
-        if: matrix.name == 'Windows'
+        if: runner.os == 'Windows'
         run: |
           if grep -qai 'vcruntime140' unpacked/appf.exe; then
             echo "::error::appf.exe needs VCRUNTIME140.dll, which a new Windows does not have."
             exit 1
           fi
       - name: E2e tests
-        if: matrix.name == 'Linux'
+        if: runner.os == 'Linux'
         run: e2e/run --appf unpacked/appf
 
   compare:
