@@ -37,13 +37,14 @@ MEANINGS = {
 
 
 class Things:
-    """What both sides of a pair use: a photo and a database to show."""
+    """What both sides of a pair use: a photo, a film, and a database to show."""
 
     database_name = "Tasks"
 
     def __init__(self, appf):
         self.photo = os.path.join(appf.folder, "photo.png")
         Image.linear_gradient("L").resize((320, 180)).convert("RGB").save(self.photo)
+        self.film = os.path.join(FOLDER, "film.webm")
         self.view_id = appf.create(appf.create("General", "things"), self.database_name, "grid")
         self.database = f"General/things/{self.database_name}"
 

@@ -73,10 +73,10 @@ def text_with_emoji(page, _):
     page.pick_emoji("party popper", "🎉")
 
 
-def upload(item):
+def upload(item, file="photo"):
     def steps(page, things):
         page.menu(item)
-        page.upload(things.photo)
+        page.upload(getattr(things, file))
     return steps
 
 
@@ -118,8 +118,8 @@ def add_table(page, _):
     page.add("text", "")
 
 
-def add_photo(kind):
-    return lambda page, things: page.add(kind, "--file", things.photo)
+def add_file(kind, file="photo"):
+    return lambda page, things: page.add(kind, "--file", getattr(things, file))
 
 
 def add_linked(kind):
@@ -148,11 +148,14 @@ pair(17, "Toggle list", menu("toggleList", "Title"), add("toggle-list", "Title")
 pair(18, "Toggle heading 1", menu("toggleHeading1", "Title"), add("toggle-heading1", "Title"))
 pair(19, "Toggle heading 2", menu("toggleHeading2", "Title"), add("toggle-heading2", "Title"))
 pair(20, "Toggle heading 3", menu("toggleHeading3", "Title"), add("toggle-heading3", "Title"))
-pair(21, "Image from a file", upload("image"), add_photo("image"), Known(
+pair(21, "Image from a file", upload("image"), add_file("image"), Known(
     GAP, "appf shows the image at its own width, the web app over the width of the text",
     data=["image_type", "name", "source", "width"], picture=True))
+pair(23, "Video from a file", upload("video", "film"), add_file("video", "film"), Known(
+    ALLOWED, "the web app also notes the size, the length and the position of the video",
+    data=["align", "duration_in_second", "height", "width"]))
 pair(27, "Web bookmark", menu_and_button("bookmark", SITE, "Create bookmark"), add("bookmark", "--url", SITE))
-pair(28, "File", upload("file"), add_photo("file"))
+pair(28, "File", upload("file"), add_file("file"))
 pair(29, "Grid", new_page("grid"), add("grid", "--name", "New Database"))
 pair(30, "Linked grid", linked("linkedGrid"), add_linked("linked-grid"))
 pair(31, "Kanban board", new_page("board"), add("board", "--name", "New Database"), Known(
