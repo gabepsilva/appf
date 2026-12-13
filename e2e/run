@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Run the e2e test cases of `appf` against an AppFlowy server that exists only for this run.
+
+Needs Docker with Compose. Exit code 1 when a case is worse than its expected result.
+"""
+
+import argparse
+import collections
+import os
+import signal
+import sys
+import tempfile
+import time
+
+sys.dont_write_bytecode = True
+
+from cases import CASES, FAIL, PARTIAL, PASS
+from client import Appf, Broken, GapClosed, Page
+from server import FOLDER, ThrowawayServer
+
+WORSE, BETTER = "Worse", "Better"
+MEANINGS = {
+    PASS: "appf does it",
+    PARTIAL: "a known gap, appf does it in part",
+    FAIL: "a known gap, appf does not do it",
+    BETTER: "a gap is closed; write the case again in e2e/cases.py",
+    WORSE: "appf no longer does what the case says",
+}
+
+
+def main():
+    options = read_options()
+    for number in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(number, lambda number, _: sys.exit(128 + number))
+    chosen = [case for case in CASES if not options.only or case.id in options.only]
+    started = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix="appf-e2e-") as folder:
+        with ThrowawayServer(newest=options.newest) as server:
+            print(f"The server started in {time.monotonic() - started:.0f} s.", flush=True)
+            appf = Appf(options.appf, server, folder)
+            print(appf.run("--version"), appf.run("health"), sep="\n", flush=True)
+            parent = appf.create("General", "e2e")
+            results = [run_case(case, appf, parent) for case in chosen]
+    report(results)
+    return 1 if WORSE in results else 0
+
+
+def read_options():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--appf", default=os.path.join(FOLDER, "..", "target", "debug", "appf"),
+                        metavar="FILE", help="the binary to test (default: target/debug/appf)")
+    parser.add_argument("--only", nargs="+", metavar="TC-001", help="run only these cases")
+    parser.add_argument("--newest", action="store_true", help="use the newest AppFlowy release")
+    options = parser.parse_args()
+    options.appf = os.path.abspath(options.appf)
+    if not os.access(options.appf, os.X_OK):
+        parser.error(f"{options.appf} is not a program. Build it with: tools/cargo build -p appf")
+    unknown = set(options.only or ()) - {case.id for case in CASES}
+    if unknown:
+        parser.error(f"no such case: {', '.join(sorted(unknown))}")
+    return options
+
+
+def run_case(case, appf, parent):
+    try:
+        case.check(Page(appf, parent, case.id))
+        return case.expected
+    except GapClosed as change:
+        result, detail = BETTER, str(change)
+    except Exception as error:
+        result, detail = WORSE, str(error) if isinstance(error, Broken) else repr(error)
+    print(f"{result}: {case.id} {case.title} (expected {case.expected})\n    {detail}", flush=True)
+    return result
+
+
+def report(results):
+    counts = collections.Counter(results)
+    print(f"\n{len(results)} cases")
+    for name, meaning in MEANINGS.items():
+        if counts[name]:
+            print(f"{counts[name]:5} {name}: {meaning}")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

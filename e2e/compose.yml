@@ -1,0 +1,106 @@
+# The parts of an AppFlowy server that the e2e tests need. `e2e/run` starts and deletes it.
+# Every image has a fixed digest. `e2e/run --newest` replaces the two AppFlowy images.
+
+services:
+  proxy:
+    image: nginx:1.30.9-alpine-slim@sha256:2192246648c6f5e77d39051cc572201eca0eb006a4bad0347eeab4768415b682
+    ports:
+      - 127.0.0.1:${E2E_PORT:?}:80
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      cloud:
+        condition: service_healthy
+
+  cloud:
+    image: ${E2E_CLOUD_IMAGE:-appflowyinc/appflowy_cloud:0.22.6@sha256:43736df98cbe9cfb8c354e7f7310c08356abae78f888f12cfa7cf32b95462a3d}
+    environment:
+      APPFLOWY_ENVIRONMENT: production
+      APPFLOWY_BASE_URL: http://localhost:${E2E_PORT}
+      APPFLOWY_WEB_URL: http://localhost:${E2E_PORT}
+      APPFLOWY_DATABASE_URL: postgres://postgres:${E2E_SECRET:?}@postgres:5432/postgres
+      APPFLOWY_DATABASE_MAX_CONNECTIONS: 40
+      APPFLOWY_REDIS_URI: redis://redis:6379
+      APPFLOWY_GOTRUE_BASE_URL: http://gotrue:9999
+      APPFLOWY_GOTRUE_JWT_SECRET: ${E2E_SECRET}
+      APPFLOWY_ACCESS_CONTROL: "true"
+      APPFLOWY_S3_USE_MINIO: "true"
+      APPFLOWY_S3_CREATE_BUCKET: "true"
+      APPFLOWY_S3_MINIO_URL: http://storage:9000
+      APPFLOWY_S3_ACCESS_KEY: e2e
+      APPFLOWY_S3_SECRET_KEY: ${E2E_SECRET}
+      APPFLOWY_S3_BUCKET: appflowy
+      APPFLOWY_S3_PRESIGNED_URL_ENDPOINT: http://localhost:${E2E_PORT}/storage
+      APPFLOWY_MAILER_SMTP_HOST: localhost
+      APPFLOWY_MAILER_SMTP_PORT: 465
+      APPFLOWY_MAILER_SMTP_USERNAME: nobody@example.com
+      APPFLOWY_MAILER_SMTP_EMAIL: nobody@example.com
+      APPFLOWY_MAILER_SMTP_PASSWORD: ${E2E_SECRET}
+      AI_ENABLED: "false"
+      RUST_LOG: info
+    healthcheck:
+      test: curl --fail --silent http://127.0.0.1:8000/api/health
+      interval: 2s
+      timeout: 5s
+      retries: 60
+    depends_on:
+      gotrue:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      storage:
+        condition: service_healthy
+
+  gotrue:
+    image: ${E2E_GOTRUE_IMAGE:-appflowyinc/gotrue:0.22.4@sha256:879b148dfe9e5f64201de1dd5d2177b1aed929795708696c526cba519109a8a0}
+    environment:
+      PORT: 9999
+      API_EXTERNAL_URL: http://localhost:${E2E_PORT}/gotrue
+      DATABASE_URL: postgres://postgres:${E2E_SECRET}@postgres:5432/postgres?search_path=auth
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_SITE_URL: http://localhost:${E2E_PORT}
+      GOTRUE_JWT_SECRET: ${E2E_SECRET}
+      GOTRUE_JWT_EXP: 86400
+      GOTRUE_JWT_ADMIN_GROUP_NAME: supabase_admin
+      GOTRUE_MAILER_AUTOCONFIRM: "true"
+      GOTRUE_ADMIN_EMAIL: admin@example.com
+      GOTRUE_ADMIN_PASSWORD: ${E2E_SECRET}
+    healthcheck:
+      test: curl --fail --silent http://127.0.0.1:9999/health
+      interval: 2s
+      timeout: 5s
+      retries: 60
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: pgvector/pgvector:1.0.0-pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
+    environment:
+      POSTGRES_PASSWORD: ${E2E_SECRET}
+    tmpfs: /var/lib/postgresql/data
+    healthcheck:
+      test: pg_isready --host 127.0.0.1 --username postgres
+      interval: 1s
+      timeout: 5s
+      retries: 60
+
+  redis:
+    image: redis:8.6.10-alpine@sha256:5624857f9a20b7d187dcf8d14b2aa7a5e4bf853ffb8658ceb83b6dfa74d6ab22
+    healthcheck:
+      test: redis-cli ping
+      interval: 1s
+      timeout: 5s
+      retries: 60
+
+  storage:
+    image: chrislusf/seaweedfs:4.57@sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f
+    command: ["server", "-dir=/data", "-ip.bind=0.0.0.0", "-s3", "-s3.port=9000"]
+    environment:
+      AWS_ACCESS_KEY_ID: e2e
+      AWS_SECRET_ACCESS_KEY: ${E2E_SECRET}
+    healthcheck:
+      test: nc -z 127.0.0.1 9000
+      interval: 1s
+      timeout: 3s
+      retries: 60
