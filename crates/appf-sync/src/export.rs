@@ -87,6 +87,27 @@ impl ExportManifest {
             && self.manifest_version == MANIFEST_VERSION
             && self.workspace_id == workspace_id
     }
+
+    fn with_portable_paths(mut self) -> Self {
+        for page in self.pages.values_mut() {
+            page.path = page.path.replace('\\', "/");
+        }
+        self
+    }
+}
+
+fn portable_path(path: &Path) -> String {
+    let parts: Vec<_> = path
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy())
+        .collect();
+    parts.join("/")
+}
+
+fn path_on_this_system(base: &Path, portable: &str) -> PathBuf {
+    let mut path = base.to_path_buf();
+    path.extend(portable.split('/'));
+    path
 }
 
 fn digest_of(text: &[u8]) -> String {
@@ -109,7 +130,7 @@ fn load_manifest(
         Err(_) => return ExportManifest::empty(workspace_id),
     };
     match serde_json::from_str::<ExportManifest>(&text) {
-        Ok(manifest) if manifest.is_usable_for(workspace_id) => manifest,
+        Ok(manifest) if manifest.is_usable_for(workspace_id) => manifest.with_portable_paths(),
         Ok(_) | Err(_) => {
             warnings.push(
                 "existing export manifest is invalid or from another workspace; \
@@ -747,7 +768,7 @@ impl EarlierExport<'_> {
     }
 
     fn file(&self, view: &Value) -> Option<PathBuf> {
-        Some(self.base.join(&self.record(view)?.path))
+        Some(path_on_this_system(self.base, &self.record(view)?.path))
     }
 
     fn folder(&self, view: &Value) -> Option<PathBuf> {
@@ -909,7 +930,7 @@ fn plan_views<'a>(
             taken.take(&target);
             earlier_file = earlier
                 .record(view)
-                .filter(|old| base.join(&old.path) == target)
+                .filter(|old| path_on_this_system(base, &old.path) == target)
                 .map(|old| EarlierFile {
                     text_digest: old.text_digest.clone(),
                     manifest_saved_at: earlier.saved_at,
@@ -917,11 +938,7 @@ fn plan_views<'a>(
             if view.get("view_id").is_some_and(Value::is_string) {
                 record = Some(ManifestPage {
                     last_edited_time: view_last_edited_time(view).unwrap_or_default(),
-                    path: target
-                        .strip_prefix(base)
-                        .unwrap_or(&target)
-                        .to_string_lossy()
-                        .into_owned(),
+                    path: portable_path(target.strip_prefix(base).unwrap_or(&target)),
                     title: name.to_string(),
                     text_digest: None,
                 });

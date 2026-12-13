@@ -87,7 +87,9 @@ fn files(root: &Path) -> Vec<String> {
             if path.is_dir() {
                 walk(root, &path, out);
             } else if !path.ends_with(MANIFEST_FILE_NAME) {
-                out.push(path.strip_prefix(root).unwrap().display().to_string());
+                let below_root = path.strip_prefix(root).unwrap();
+                let parts: Vec<_> = below_root.iter().map(|p| p.to_str().unwrap()).collect();
+                out.push(parts.join("/"));
             }
         }
     }
@@ -396,6 +398,47 @@ async fn a_manifest_of_an_earlier_version_leaves_the_same_text_alone_and_is_brou
 }
 
 #[tokio::test]
+async fn a_manifest_names_its_files_in_the_same_way_on_every_system() {
+    let destination = tempfile::tempdir().unwrap();
+    let root = destination.path();
+
+    let first = export_text(root, "t1", "body").await;
+
+    let file = root.join("General").join("Page.md").display().to_string();
+    assert_eq!(first.written, [file]);
+    let paths: Vec<String> = read_manifest(root)
+        .pages
+        .into_values()
+        .map(|page| page.path)
+        .collect();
+    assert_eq!(paths, ["General/Page.md"]);
+}
+
+#[tokio::test]
+async fn a_manifest_with_windows_paths_still_finds_its_files() {
+    let destination = tempfile::tempdir().unwrap();
+    let root = destination.path();
+    export_text(root, "t1", "body").await;
+    let portable = read_manifest(root);
+    let mut windows = portable.clone();
+    for page in windows.pages.values_mut() {
+        page.path = page.path.replace('/', "\\");
+    }
+    write_manifest(root, &windows);
+
+    let same = export_text(root, "t1", "body").await;
+    let saved_again = read_manifest(root);
+    write_manifest(root, &windows);
+    let changed = export_text(root, "t1", "second").await;
+
+    assert_eq!((same.written.len(), same.unchanged), (0, 1), "{same:?}");
+    assert_eq!(saved_again, portable);
+    let file = root.join("General").join("Page.md").display().to_string();
+    assert_eq!(changed.written, [file]);
+    assert_eq!(files(root), ["General/Page.md"]);
+}
+
+#[tokio::test]
 async fn a_manifest_of_an_earlier_version_does_not_hide_a_changed_text() {
     let destination = tempfile::tempdir().unwrap();
     let root = destination.path();
@@ -454,7 +497,7 @@ async fn a_file_changed_by_hand_is_kept_as_a_copy_when_the_page_changed_too() {
     let run = export_text(root, "t1", "second").await;
 
     assert_eq!((run.written.len(), run.unchanged), (1, 0), "{run:?}");
-    let file = root.join("General/Page.md").display().to_string();
+    let file = root.join("General").join("Page.md").display().to_string();
     assert_eq!(
         run.warnings,
         [format!(
