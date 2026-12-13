@@ -56,16 +56,16 @@ $ echo "- ship it 🚀" | appf doc append "General/Meeting notes"
 
 Install the newest release with one command in a terminal. The same command updates it.
 
-**Linux** (Intel and AMD, Debian 12 and newer)
+**Linux** (Debian 12 and newer)
 
 ```bash
-mkdir -p ~/.local/bin && curl -fsSL https://github.com/gabepsilva/appf/releases/latest/download/appf-linux-x86_64.tar.gz | tar -xz -C ~/.local/bin appf
+mkdir -p ~/.local/bin && curl -fsSL https://github.com/gabepsilva/appf/releases/latest/download/appf-linux-$(uname -m).tar.gz | tar -xz -C ~/.local/bin appf
 ```
 
-**macOS** (Apple silicon)
+**macOS**
 
 ```bash
-mkdir -p ~/.local/bin && curl -fsSL https://github.com/gabepsilva/appf/releases/latest/download/appf-macos-arm64.tar.gz | tar -xz -C ~/.local/bin appf
+mkdir -p ~/.local/bin && curl -fsSL https://github.com/gabepsilva/appf/releases/latest/download/appf-macos-$(uname -m).tar.gz | tar -xz -C ~/.local/bin appf
 ```
 
 **Windows** (Intel and AMD, in PowerShell)
@@ -74,9 +74,9 @@ mkdir -p ~/.local/bin && curl -fsSL https://github.com/gabepsilva/appf/releases/
 curl.exe -fsSL -o "$env:TEMP\appf.zip" https://github.com/gabepsilva/appf/releases/latest/download/appf-windows-x86_64.zip; tar.exe -xf "$env:TEMP\appf.zip" -C "$env:LOCALAPPDATA\Microsoft\WindowsApps" appf.exe
 ```
 
-On Linux and macOS, `~/.local/bin` must be in your `PATH`. On another system, such as a Mac with an
-Intel processor, build it: install [Rust](https://rustup.rs), clone this repository and run
-`tools/install`.
+On Linux and macOS, `~/.local/bin` must be in your `PATH`. Version 0.1.0 has no file for Linux on ARM
+and for a Mac with an Intel processor; the next version has both. On such a system, and on any other,
+you can build it: install [Rust](https://rustup.rs), clone this repository and run `tools/install`.
 
 Then sign in and look around:
 
@@ -323,6 +323,7 @@ tools/install --skill                   # ... and link the skill for AI agents
 tools/cargo build --release -p appf     # only build: the binary is target/release/appf
 tools/cargo test --workspace            # offline tests, no server needed
 e2e/run                                 # e2e tests of target/debug/appf; needs Docker
+e2e/compare                             # compares target/debug/appf with the web app; see below
 tools/cargo fmt --all                   # the standard format
 tools/cargo clippy --workspace --all-targets
 tools/check-no-comments                 # no comments in Rust code
@@ -340,22 +341,37 @@ worse than its expected result. The container versions are fixed in `e2e/compose
 `e2e/run --newest` takes the newest AppFlowy. `.github/workflows/e2e-tests.yml` runs the tests on
 every pull request, and once a week with the newest AppFlowy.
 
+`e2e/compare` makes the same things twice on such a server: with `appf`, and with the "/" menu of the
+AppFlowy web app in a browser. It compares the stored data and the pictures of both pages, pixel by
+pixel. `e2e/pairs.py` names each known difference with its reason; any other difference fails the run.
+The pictures and `report.md` go to `target/compare`. It runs for every release candidate, and once a
+week with the newest AppFlowy. It needs Docker, the packages in `e2e/requirements.txt`, and Chromium:
+
+```bash
+python3 -m venv target/python
+target/python/bin/pip install --require-hashes -r e2e/requirements.txt
+target/python/bin/playwright install --only-shell chromium
+target/python/bin/python e2e/compare
+```
+
 A tag such as `v0.2.0-rc.1` on a commit of `main` makes a release candidate:
-`.github/workflows/candidate.yml` runs the offline tests, builds the files for Linux, macOS and
-Windows once, without a cache, and tests these files. The Linux file runs the e2e tests and starts on
-Debian 12; the other two are started. Only then it publishes them with their checksums, as a
-pre-release. The tag must have the version of `Cargo.toml`. `appf --version` shows the commit of a
-candidate, and of a binary that `tools/install` built.
+`.github/workflows/candidate.yml` runs the offline tests, builds the five files below once, without a
+cache, and tests these files. Every file is started. Both Linux files run the e2e tests and start on
+Debian 12, and the one for Intel and AMD is compared with the web app. Only then it publishes them with
+their checksums, as a pre-release. The tag must have the version of `Cargo.toml`. `appf --version`
+shows the commit of a candidate, and of a binary that `tools/install` built.
 
 | File | For |
 |---|---|
 | `appf-linux-x86_64.tar.gz` | Linux on Intel and AMD, Debian 12 and newer |
+| `appf-linux-aarch64.tar.gz` | Linux on ARM, Debian 12 and newer |
 | `appf-macos-arm64.tar.gz` | Mac with Apple silicon (M1 and newer) |
+| `appf-macos-x86_64.tar.gz` | Mac with an Intel processor |
 | `appf-windows-x86_64.zip` | Windows on Intel and AMD |
 
 To release a candidate, start the workflow `.github/workflows/release.yml` with its tag. It waits for
 the approval of the owner, compares the checksums, publishes the same files as `v0.2.0`, and installs
-them on the three systems.
+them on every system.
 
 | Crate | Job |
 |---|---|

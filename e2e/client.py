@@ -113,7 +113,7 @@ class Page:
             for child_id in children.get(document["blocks"][block_id]["children"], []):
                 need(child_id in document["blocks"], f"block {child_id} is missing")
                 block = document["blocks"][child_id]
-                found.append(Block(child_id, block, texts.get(block["external_id"]) or "", depth))
+                found.append(Block(child_id, block, texts.get(block.get("external_id")) or "", depth))
                 walk(child_id, depth + 1)
 
         walk(document["page_id"], 0)

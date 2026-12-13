@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+"""Compare what `appf` makes with what the AppFlowy web app makes, on a throwaway server.
+
+Makes every pair of `pairs.py` on two pages with the same name, and compares the stored data and
+the pictures of both pages. Writes the pictures and report.md to a folder. Exit code 1 when a pair
+differs in a way that `pairs.py` does not name.
+
+Needs Docker with Compose, the packages of requirements.txt and a Chromium browser.
+"""
+
+import argparse
+import collections
+import json
+import os
+import re
+import signal
+import sys
+import tempfile
+import time
+
+sys.dont_write_bytecode = True
+
+from PIL import Image, ImageChops, ImageDraw
+
+from client import Appf, Page
+from pairs import ALLOWED, DIFFERENT, GAP, PAIRS, SAME
+from server import FOLDER, ThrowawayServer
+from webapp import WebApp
+
+TRIES = 3
+MEANINGS = {
+    SAME: "the same picture and the same data",
+    ALLOWED: "a known difference, the feature is the same",
+    GAP: "a known gap, appf does less than the web app",
+    DIFFERENT: "a difference that e2e/pairs.py does not name",
+}
+
+
+class Things:
+    """What both sides of a pair use: a photo, a film, and a database to show."""
+
+    database_name = "Tasks"
+
+    def __init__(self, appf):
+        self.photo = os.path.join(appf.folder, "photo.png")
+        Image.linear_gradient("L").resize((320, 180)).convert("RGB").save(self.photo)
+        self.film = os.path.join(FOLDER, "film.webm")
+        self.view_id = appf.create(appf.create("General", "things"), self.database_name, "grid")
+        self.database = f"General/things/{self.database_name}"
+
+
+def main():
+    options = read_options()
+    for number in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(number, lambda number, _: sys.exit(128 + number))
+    chosen = [pair for pair in PAIRS if not options.only or pair.id in options.only]
+    os.makedirs(options.output, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="appf-e2e-") as folder:
+        with ThrowawayServer(newest=options.newest, web=True) as server:
+            appf = Appf(options.appf, server, folder)
+            version = appf.run("--version")
+            print(version, appf.run("health"), sep="\n", flush=True)
+            workspace = json.loads(appf.run("--json", "workspaces"))[0]["workspace_id"]
+            parent = appf.create("General", "compare")
+            things = Things(appf)
+            with WebApp(server, workspace, options.browser) as web:
+                results = [compare(pair, web, appf, parent, things, options.output) for pair in chosen]
+    report(version, chosen, results, options.output)
+    return 1 if any(result == DIFFERENT for result, _ in results) else 0
+
+
+def read_options():
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--appf", default=os.path.join(FOLDER, "..", "target", "debug", "appf"),
+                        metavar="FILE", help="the binary to test (default: target/debug/appf)")
+    parser.add_argument("--only", nargs="+", metavar="TC-005", help="compare only these")
+    parser.add_argument("--newest", action="store_true", help="use the newest AppFlowy release")
+    parser.add_argument("--browser", metavar="FILE",
+                        help="a Chromium to use (default: the one that Playwright installed)")
+    parser.add_argument("--output", default=os.path.join(FOLDER, "..", "target", "compare"),
+                        metavar="FOLDER", help="for the pictures and report.md (default: target/compare)")
+    options = parser.parse_args()
+    options.appf = os.path.abspath(options.appf)
+    if not os.access(options.appf, os.X_OK):
+        parser.error(f"{options.appf} is not a program. Build it with: tools/cargo build -p appf")
+    unknown = set(options.only or ()) - {pair.id for pair in PAIRS}
+    if unknown:
+        parser.error(f"no such pair: {', '.join(sorted(unknown))}")
+    return options
+
+
+def compare(pair, web, appf, parent, things, output):
+    """The result of one pair, and what differs."""
+    by_hand, by_appf = Page(appf, parent, pair.title), Page(appf, parent, pair.title)
+    try:
+        pair.appf(by_appf, things)
+        with web.open(by_hand.id) as page:
+            pair.web(page, things)
+            data = settled_difference(by_hand, by_appf)
+            same_picture = compare_pictures(pair, web, page, by_appf, output)
+        result, detail = judge(pair, data, same_picture)
+    except Exception as error:
+        result, detail = DIFFERENT, f"it could not be compared: {error}"
+    print(f"{result}: {pair.id} {pair.title}" + (f"\n    {detail}" if detail else ""), flush=True)
+    return result, detail
+
+
+def judge(pair, data, same_picture):
+    known = pair.known
+    expected = known.data if known else set()
+    new = {key: values for key, values in data.items() if key not in expected}
+    if new or not (same_picture or (known and known.picture)):
+        found = [f"{key}: web {web!r}, appf {appf!r}" for key, (web, appf) in new.items()]
+        return DIFFERENT, "; ".join(found + ([] if same_picture else ["the pictures differ"]))
+    if known is None:
+        return SAME, ""
+    if not data and same_picture:
+        return DIFFERENT, f"there is no difference any more, remove it from e2e/pairs.py: {known.reason}"
+    return known.result, known.reason
+
+
+def settled_difference(by_hand, by_appf):
+    """What differs in the stored data. The web app sends its changes a moment after the last key."""
+    for _ in range(TRIES):
+        time.sleep(1)
+        difference = data_difference(plain(by_hand), plain(by_appf))
+        if not difference:
+            break
+    return difference
+
+
+def plain(page):
+    """The blocks and the Markdown of a page, without its ids and without an empty last line."""
+    blocks = [(block.depth, block.kind, block.text, lasting(block.data)) for block in page.blocks()]
+    if len(blocks) > 1 and blocks[-1] == (0, "paragraph", "", {}):
+        blocks.pop()
+    return blocks, without_ids(page.markdown()).rstrip()
+
+
+def lasting(data):
+    """The data of a block without the time of an upload. An empty value counts as no value."""
+    return {key: without_ids(value) for key, value in data.items()
+            if value not in (None, "", False, [], {}) and key != "uploaded_at"}
+
+
+def without_ids(value):
+    text = value if isinstance(value, str) else json.dumps(value, sort_keys=True, ensure_ascii=False)
+    text = re.sub(r"http://localhost:\d+/api/file_storage/[^\s\")]+", "<uploaded file>", text)
+    return re.sub(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", "<id>", text)
+
+
+def data_difference(web, appf):
+    (web_blocks, web_markdown), (appf_blocks, appf_markdown) = web, appf
+    shape = [block[:2] for block in web_blocks], [block[:2] for block in appf_blocks]
+    if shape[0] != shape[1]:
+        return {"blocks": shape}
+    difference = {}
+    for (*_, web_text, web_data), (*_, appf_text, appf_data) in zip(web_blocks, appf_blocks):
+        if web_text != appf_text:
+            difference["text"] = web_text, appf_text
+        for key in sorted(web_data.keys() | appf_data.keys()):
+            if web_data.get(key) != appf_data.get(key):
+                difference[key] = web_data.get(key), appf_data.get(key)
+    if web_markdown != appf_markdown:
+        difference["markdown"] = web_markdown, appf_markdown
+    return difference
+
+
+def compare_pictures(pair, web, page, by_appf, output):
+    """Saves the two pictures and their difference side by side. True when they are identical."""
+    files = [os.path.join(output, f"{pair.id}-{side}.png") for side in ("web", "appf")]
+    with web.open(by_appf.id) as other:
+        for _ in range(TRIES):
+            page.picture(files[0])
+            other.picture(files[1])
+            pictures = [Image.open(file).convert("RGB") for file in files]
+            changed = ImageChops.difference(*pictures).convert("L").point(lambda value: 255 if value else 0)
+            if not changed.getbbox():
+                break
+    save_side_by_side(pictures, changed, os.path.join(output, f"{pair.id}.png"))
+    for file in files:
+        os.remove(file)
+    return not changed.getbbox()
+
+
+def save_side_by_side(pictures, changed, path):
+    marked = pictures[1].convert("L").point(lambda value: 200 + value // 5).convert("RGB")
+    marked.paste((220, 0, 60), mask=changed)
+    parts = {"Web app": pictures[0], "appf": pictures[1], "Difference": marked}
+    width, height = pictures[0].size
+    sheet = Image.new("RGB", (width * 3 + 20, height + 30), "#888888")
+    draw = ImageDraw.Draw(sheet)
+    for index, (name, picture) in enumerate(parts.items()):
+        draw.text((index * (width + 10) + 10, 8), name, fill="white", font_size=14)
+        sheet.paste(picture, (index * (width + 10), 30))
+    sheet.save(path, optimize=True)
+
+
+def report(version, pairs, results, output):
+    counts = collections.Counter(result for result, _ in results)
+    summary = [f"{counts[name]} {name}: {meaning}" for name, meaning in MEANINGS.items() if counts[name]]
+    print(f"\n{len(results)} pairs", *summary, sep="\n")
+    with open(os.path.join(output, "report.md"), "w", encoding="utf-8") as file:
+        print(f"# {version} compared with the web app\n", file=file)
+        print(*(f"- {line}" for line in summary), sep="\n", file=file)
+        print("\n| Test case | What | Result | Why |\n|---|---|---|---|", file=file)
+        for pair, (result, detail) in zip(pairs, results):
+            cell = detail.replace("|", "\\|").replace("\n", " ")
+            print(f"| {pair.id} | {pair.title} | {result} | {cell} |", file=file)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

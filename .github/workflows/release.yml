@@ -91,20 +91,22 @@ jobs:
       matrix:
         include:
           - { name: Linux, runner: ubuntu-24.04 }
+          - { name: Linux ARM, runner: ubuntu-24.04-arm }
           - { name: macOS, runner: macos-15 }
+          - { name: macOS Intel, runner: macos-15-intel }
           - { name: Windows, runner: windows-2025 }
     env:
       TAG: ${{ needs.check.outputs.tag }}
       COMMIT: ${{ needs.check.outputs.commit }}
     steps:
       - name: Linux
-        if: matrix.name == 'Linux'
-        run: mkdir -p ~/.local/bin && curl -fsSL https://github.com/gabepsilva/appf/releases/latest/download/appf-linux-x86_64.tar.gz | tar -xz -C ~/.local/bin appf
+        if: runner.os == 'Linux'
+        run: mkdir -p ~/.local/bin && curl -fsSL https://github.com/gabepsilva/appf/releases/latest/download/appf-linux-$(uname -m).tar.gz | tar -xz -C ~/.local/bin appf
       - name: macOS
-        if: matrix.name == 'macOS'
-        run: mkdir -p ~/.local/bin && curl -fsSL https://github.com/gabepsilva/appf/releases/latest/download/appf-macos-arm64.tar.gz | tar -xz -C ~/.local/bin appf
+        if: runner.os == 'macOS'
+        run: mkdir -p ~/.local/bin && curl -fsSL https://github.com/gabepsilva/appf/releases/latest/download/appf-macos-$(uname -m).tar.gz | tar -xz -C ~/.local/bin appf
       - name: Windows
-        if: matrix.name == 'Windows'
+        if: runner.os == 'Windows'
         shell: powershell
         run: curl.exe -fsSL -o "$env:TEMP\appf.zip" https://github.com/gabepsilva/appf/releases/latest/download/appf-windows-x86_64.zip; tar.exe -xf "$env:TEMP\appf.zip" -C "$env:LOCALAPPDATA\Microsoft\WindowsApps" appf.exe
       - name: The installed file is this release

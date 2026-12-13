@@ -12,6 +12,7 @@ FOLDER = os.path.dirname(os.path.abspath(__file__))
 NEWEST_IMAGES = {
     "E2E_CLOUD_IMAGE": "appflowyinc/appflowy_cloud:latest",
     "E2E_GOTRUE_IMAGE": "appflowyinc/gotrue:latest",
+    "E2E_WEB_IMAGE": "appflowyinc/appflowy_web:latest",
 }
 
 
@@ -20,8 +21,9 @@ class ThrowawayServer:
 
     email = "tester@example.com"
 
-    def __init__(self, newest=False):
+    def __init__(self, newest=False, web=False):
         self.newest = newest
+        self.web = web
         self.port = free_port()
         self.url = f"http://localhost:{self.port}"
         self.password = secrets.token_hex(16)
@@ -29,6 +31,7 @@ class ThrowawayServer:
         self.environment = {
             **os.environ,
             "E2E_PORT": str(self.port),
+            "COMPOSE_PROFILES": "web" if web else "",
             "E2E_SECRET": secrets.token_hex(32),
             **(NEWEST_IMAGES if newest else {}),
         }
@@ -36,7 +39,7 @@ class ThrowawayServer:
     def __enter__(self):
         try:
             if self.newest:
-                self.compose("pull", "--quiet", "cloud", "gotrue")
+                self.compose("pull", "--quiet", "cloud", "gotrue", *(["web"] if self.web else []))
             self.compose("up", "--detach", "--wait", "--wait-timeout", "240", "--quiet-pull")
             self.create_test_user()
         except (subprocess.CalledProcessError, OSError) as error:
