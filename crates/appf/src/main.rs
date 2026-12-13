@@ -3,6 +3,7 @@ use std::process::ExitCode;
 
 use appf_core::config::{self, Credentials};
 use appf_core::output::{print_json, print_table, str_field, term_safe_line};
+use appf_core::sso;
 use appf_core::{AppFlowyClient, Ctx, Error, GlobalOpts, Method, Result};
 use clap::{Args, Parser, Subcommand};
 use serde_json::{json, Value};
@@ -65,6 +66,13 @@ struct LoginArgs {
                 user@example.com < password-file`) or in APPFLOWY_PASSWORD"
     )]
     email: Option<String>,
+    #[arg(
+        long,
+        conflicts_with = "token_file",
+        help = "Sign in with single sign-on (SAML) in the browser. The domain of the email \
+                address picks the identity provider"
+    )]
+    sso: bool,
     #[arg(
         long,
         value_name = "FILE",
@@ -190,41 +198,68 @@ fn parse_token_input(text: &str) -> Result<(String, Option<String>)> {
     Ok((token.to_string(), None))
 }
 
-async fn cmd_login(ctx: &Ctx, args: &LoginArgs) -> Result<()> {
-    let client = &ctx.client;
-    if let Some(source) = &args.token_file {
-        let text = if source == "-" {
-            let mut text = String::new();
-            std::io::stdin().read_to_string(&mut text)?;
-            text
-        } else {
-            std::fs::read_to_string(source)?
-        };
-        let (access, refresh) = parse_token_input(&text)?;
-        client.set_access_token(Some(access)).await;
-        client.set_refresh_token(refresh).await;
-        let profile = client
-            .request(Method::GET, "/api/user/profile", None, None)
-            .await?;
-        client
-            .set_email(profile.get("email").and_then(Value::as_str).map(str::to_string))
-            .await;
-    } else {
-        let email = match args.email.clone().or(client.email().await) {
-            Some(email) => email,
-            None => prompt_line("Email: ")?,
-        };
-        let password = match client.password().await {
-            Some(password) => password,
-            None if std::io::stdin().is_terminal() => {
-                rpassword::prompt_password_stderr("Password: ")?
-            }
-            None => prompt_line("")?,
-        };
-        client.set_email(Some(email)).await;
-        client.set_password(Some(password)).await;
-        client.login_locked().await?;
+async fn login_email(client: &AppFlowyClient, args: &LoginArgs) -> Result<String> {
+    match args.email.clone().or(client.email().await) {
+        Some(email) => Ok(email),
+        None => prompt_line("Email: "),
     }
+}
+
+async fn sign_in_with_token(client: &AppFlowyClient, source: &str) -> Result<()> {
+    let text = if source == "-" {
+        let mut text = String::new();
+        std::io::stdin().read_to_string(&mut text)?;
+        text
+    } else {
+        std::fs::read_to_string(source)?
+    };
+    let (access, refresh) = parse_token_input(&text)?;
+    client.set_access_token(Some(access)).await;
+    client.set_refresh_token(refresh).await;
+    let profile = client
+        .request(Method::GET, "/api/user/profile", None, None)
+        .await?;
+    client
+        .set_email(profile.get("email").and_then(Value::as_str).map(str::to_string))
+        .await;
+    Ok(())
+}
+
+async fn sign_in_with_password(client: &AppFlowyClient, args: &LoginArgs) -> Result<()> {
+    let email = login_email(client, args).await?;
+    let password = match client.password().await {
+        Some(password) => password,
+        None if std::io::stdin().is_terminal() => rpassword::prompt_password_stderr("Password: ")?,
+        None => prompt_line("")?,
+    };
+    client.set_email(Some(email)).await;
+    client.set_password(Some(password)).await;
+    client.login_locked().await?;
+    Ok(())
+}
+
+async fn sign_in_with_browser(current: &AppFlowyClient, args: &LoginArgs) -> Result<AppFlowyClient> {
+    let email = login_email(current, args).await?;
+    let client = AppFlowyClient::new(None, None, current.base_url().await);
+    client.set_email(Some(email.clone())).await;
+    sso::sign_in(&client, &email, sso::BROWSER_WAIT, |url| {
+        eprintln!("Opening the browser to sign in. If it does not open, go to:\n{url}");
+        sso::open_in_browser(url);
+    })
+    .await?;
+    Ok(client)
+}
+
+async fn cmd_login(ctx: &Ctx, args: &LoginArgs) -> Result<()> {
+    let client = if args.sso {
+        sign_in_with_browser(&ctx.client, args).await?
+    } else {
+        match &args.token_file {
+            Some(source) => sign_in_with_token(&ctx.client, source).await?,
+            None => sign_in_with_password(&ctx.client, args).await?,
+        }
+        ctx.client.clone()
+    };
     config::save_credentials(&Credentials {
         email: client.email().await,
         base_url: Some(client.base_url().await),
@@ -476,6 +511,12 @@ mod tests {
         let err = Cli::try_parse_from(["appf", "--json", "doc", "fly"]).unwrap_err();
         let text = usage_error(&err);
         assert!(text.starts_with("unrecognized subcommand 'fly'"), "{text}");
+    }
+
+    #[test]
+    fn single_sign_on_and_a_token_file_exclude_each_other() {
+        assert!(Cli::try_parse_from(["appf", "login", "--sso", "--email", "user@example.com"]).is_ok());
+        assert!(Cli::try_parse_from(["appf", "login", "--sso", "--token-file", "-"]).is_err());
     }
 
     #[test]

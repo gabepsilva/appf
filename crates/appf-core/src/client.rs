@@ -313,6 +313,48 @@ impl AppFlowyClient {
         Ok(token)
     }
 
+    pub async fn sso_url(&self, domain: &str, redirect_to: &str, code_challenge: &str) -> Result<String> {
+        let body = self
+            .request_inner(
+                Method::POST,
+                "/gotrue/sso",
+                None,
+                Some(json!({
+                    "domain": domain,
+                    "redirect_to": redirect_to,
+                    "code_challenge": code_challenge,
+                    "code_challenge_method": "s256",
+                    "skip_http_redirect": true,
+                })),
+                false,
+                &[],
+            )
+            .await?;
+        body.get("url")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| Error::Other("The server gave no sign-in address.".into()))
+    }
+
+    pub async fn login_with_code(&self, code: &str, code_verifier: &str) -> Result<TokenResponse> {
+        let body = self
+            .request_inner(
+                Method::POST,
+                "/gotrue/token?grant_type=pkce",
+                None,
+                Some(json!({ "auth_code": code, "code_verifier": code_verifier })),
+                false,
+                &[],
+            )
+            .await?;
+        if let Some(email) = body.pointer("/user/email").and_then(Value::as_str) {
+            self.set_email(Some(email.to_string())).await;
+        }
+        let token: TokenResponse = serde_json::from_value(body)?;
+        self.set_token_response(&token).await;
+        Ok(token)
+    }
+
     pub async fn refresh_token(&self) -> Result<TokenResponse> {
         let Some(refresh_token) = self.refresh_token_value().await else {
             return Err(Error::Validation(

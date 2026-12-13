@@ -33,7 +33,8 @@ tools/cargo clippy --workspace --all-targets
 ```bash
 appf --base-url https://appflowy.example.com login    # asks for email and password
 appf login --email user@example.com < password-file    # for scripts: the password on standard input
-appf login --token-file token.json                     # for single sign-on accounts
+appf login --sso --email user@example.com              # single sign-on, in the browser
+appf login --token-file token.json                     # sign in with a token
 appf whoami
 appf logout                                            # ends the session on the server too
 ```
@@ -43,8 +44,15 @@ appf logout                                            # ends the session on the
 - The password is never a command-line argument, so it stays out of the process list and the shell
   history. On a terminal `login` asks for it. A script gives it on standard input, or sets
   `APPFLOWY_PASSWORD`.
-- A single sign-on account has no password. Give `--token-file` the access token, or the JSON that
-  the web app keeps under `token` in its local storage. `-` reads it from standard input.
+- A single sign-on account has no password. `--sso` opens the browser at the identity provider
+  (SAML) that the server has for the domain of your email address, and saves the session when you
+  have signed in there. The link is printed too.
+  - The browser must be on the same machine as `appf`: it comes back to a port that `appf` listens
+    on at `127.0.0.1`, for five minutes.
+  - The server must allow that return address: `GOTRUE_URI_ALLOW_LIST` includes
+    `http://127.0.0.1:**`.
+- Where `--sso` cannot work, give `--token-file` the access token, or the JSON that the web app
+  keeps under `token` in its local storage. `-` reads it from standard input.
 - When the server gives new tokens during a command, the saved session is updated.
 - `appf` does not use a `credentials.json` that other users can read or write, or that is a
   symbolic link. It prints a warning that says how to fix the file.

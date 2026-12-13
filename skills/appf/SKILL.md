@@ -26,7 +26,7 @@ does not say.
 ## Start: check the session
 
 Run `appf whoami`. When it says `Not signed in`, ask the user to run `appf login` in their own
-terminal, then continue. The password and the session stay with the user: leave the password out of
+terminal, or `appf login --sso` for a single sign-on account, then continue. The password and the session stay with the user: leave the password out of
 the chat and `credentials.json` unread.
 
 When a command says `No workspace selected`, list them with `appf workspaces` and pass
