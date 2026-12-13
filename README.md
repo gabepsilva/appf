@@ -301,6 +301,7 @@ tools/install --skill                   # ... and link the skill for AI agents
 tools/cargo build --release -p appf     # only build: the binary is target/release/appf
 tools/cargo test --workspace            # offline tests, no server needed
 e2e/run                                 # e2e tests of target/debug/appf; needs Docker
+e2e/compare                             # compares target/debug/appf with the web app; see below
 tools/cargo fmt --all                   # the standard format
 tools/cargo clippy --workspace --all-targets
 tools/check-no-comments                 # no comments in Rust code
@@ -318,10 +319,23 @@ worse than its expected result. The container versions are fixed in `e2e/compose
 `e2e/run --newest` takes the newest AppFlowy. `.github/workflows/e2e-tests.yml` runs the tests on
 every pull request, and once a week with the newest AppFlowy.
 
+`e2e/compare` makes the same things twice on such a server: with `appf`, and with the "/" menu of the
+AppFlowy web app in a browser. It compares the stored data and the pictures of both pages, pixel by
+pixel. `e2e/pairs.py` names each known difference with its reason; any other difference fails the run.
+The pictures and `report.md` go to `target/compare`. It runs for every release candidate, and once a
+week with the newest AppFlowy. It needs Docker, the packages in `e2e/requirements.txt`, and Chromium:
+
+```bash
+python3 -m venv target/python
+target/python/bin/pip install --require-hashes -r e2e/requirements.txt
+target/python/bin/playwright install --only-shell chromium
+target/python/bin/python e2e/compare
+```
+
 A tag such as `v0.2.0-rc.1` on a commit of `main` makes a release candidate:
 `.github/workflows/candidate.yml` runs the offline tests, builds the files for Linux, macOS and
-Windows once, without a cache, and tests these files. The Linux file runs the e2e tests and starts on
-Debian 12; the other two are started. Only then it publishes them with their checksums, as a
+Windows once, without a cache, and tests these files. The Linux file runs the e2e tests, is compared
+with the web app, and starts on Debian 12; the other two are started. Only then it publishes them with their checksums, as a
 pre-release. The tag must have the version of `Cargo.toml`. `appf --version` shows the commit of a
 candidate, and of a binary that `tools/install` built.
 
