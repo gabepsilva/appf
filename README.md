@@ -325,6 +325,16 @@ Debian 12; the other two are started. Only then it publishes them with their che
 pre-release. The tag must have the version of `Cargo.toml`. `appf --version` shows the commit of a
 candidate, and of a binary that `tools/install` built.
 
+| File | For |
+|---|---|
+| `appf-linux-x86_64.tar.gz` | Linux on Intel and AMD, Debian 12 and newer |
+| `appf-macos-arm64.tar.gz` | Mac with Apple silicon (M1 and newer) |
+| `appf-windows-x86_64.zip` | Windows on Intel and AMD |
+
+To release a candidate, start the workflow `.github/workflows/release.yml` with its tag. It waits for
+the approval of the owner, compares the checksums, publishes the same files as `v0.2.0`, and installs
+them on the three systems.
+
 | Crate | Job |
 |---|---|
 | `appf` | The binary: the command line and the session commands. |
