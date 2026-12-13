@@ -63,7 +63,7 @@ dependencies = [
 
 [[package]]
 name = "appf"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "appf-core",
  "appf-db",
@@ -82,7 +82,7 @@ dependencies = [
 
 [[package]]
 name = "appf-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "futures",
  "httpmock",
@@ -101,7 +101,7 @@ dependencies = [
 
 [[package]]
 name = "appf-db"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "appf-core",
  "clap",
@@ -116,7 +116,7 @@ dependencies = [
 
 [[package]]
 name = "appf-doc"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "appf-core",
  "clap",
@@ -133,7 +133,7 @@ dependencies = [
 
 [[package]]
 name = "appf-file"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "appf-core",
  "clap",
@@ -147,7 +147,7 @@ dependencies = [
 
 [[package]]
 name = "appf-folder"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "appf-core",
  "clap",
@@ -160,7 +160,7 @@ dependencies = [
 
 [[package]]
 name = "appf-sync"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "appf-core",
  "clap",
