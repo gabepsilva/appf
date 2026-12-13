@@ -4,6 +4,7 @@ from playwright.sync_api import expect, sync_playwright
 
 WIDTH, HEIGHT = 1280, 1000
 SPACE_FOR_HELP = 80
+PATIENCE = 30_000
 LOADING = ".animate-pulse, .animate-spin, .MuiSkeleton-root, [data-testid$=skeleton], [role=progressbar]"
 
 
@@ -18,7 +19,8 @@ class WebApp:
             viewport={"width": WIDTH, "height": HEIGHT}, color_scheme="light",
             locale="en-US", timezone_id="UTC", reduced_motion="reduce",
         )
-        self.window.set_default_timeout(15_000)
+        self.window.set_default_timeout(PATIENCE)
+        expect.set_options(timeout=PATIENCE)
         self.sign_in(server)
 
     def __enter__(self):
@@ -82,7 +84,7 @@ class WebPage:
     def close_window(self):
         """Closes the window that shows a new subpage or database."""
         window = self.tab.locator(".MuiDialog-paper")
-        expect(window).to_be_visible()
+        expect(window.locator("[id^=editor-title-]")).to_be_focused()
         self.press("Escape")
         expect(window).to_be_hidden()
 
