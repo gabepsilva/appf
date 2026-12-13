@@ -1,4 +1,3 @@
-
 use appf_core::collab::Document;
 use appf_core::delta::DeltaOp;
 use appf_doc::edit::{dangling_ids, top_level_blocks};
@@ -35,11 +34,27 @@ fn text_kinds_make_the_type_and_data_of_the_apps() {
         (Kind::NumberedList, "numbered_list", json!({})),
         (Kind::Todo, "todo_list", json!({"checked": false})),
         (Kind::ToggleList, "toggle_list", json!({"collapsed": false})),
-        (Kind::ToggleHeading1, "toggle_list", json!({"collapsed": false, "level": 1})),
-        (Kind::ToggleHeading2, "toggle_list", json!({"collapsed": false, "level": 2})),
-        (Kind::ToggleHeading3, "toggle_list", json!({"collapsed": false, "level": 3})),
+        (
+            Kind::ToggleHeading1,
+            "toggle_list",
+            json!({"collapsed": false, "level": 1}),
+        ),
+        (
+            Kind::ToggleHeading2,
+            "toggle_list",
+            json!({"collapsed": false, "level": 2}),
+        ),
+        (
+            Kind::ToggleHeading3,
+            "toggle_list",
+            json!({"collapsed": false, "level": 3}),
+        ),
         (Kind::Quote, "quote", json!({})),
-        (Kind::Callout, "callout", json!({"icon": "📌", "icon_type": "emoji"})),
+        (
+            Kind::Callout,
+            "callout",
+            json!({"icon": "📌", "icon_type": "emoji"}),
+        ),
     ];
     for (kind, ty, data) in cases {
         let spec = slash::text_spec(kind, "Hello", false, None).expect("a text kind");
@@ -61,7 +76,8 @@ fn todo_checked_and_callout_icon_go_into_the_data() {
 
 #[test]
 fn text_reads_markdown_marks_and_empty_text_is_an_empty_delta() {
-    let spec = slash::text_spec(Kind::Text, "a **b** [c](https://example.com)", false, None).unwrap();
+    let spec =
+        slash::text_spec(Kind::Text, "a **b** [c](https://example.com)", false, None).unwrap();
     assert_eq!(
         text_of(&spec),
         vec![
@@ -89,7 +105,11 @@ fn code_keeps_its_text_as_it_is() {
 fn blocks_without_text_have_no_text_entry() {
     let cases = [
         (slash::divider_spec(), "divider", json!({})),
-        (slash::math_spec("E=mc^2"), "math_equation", json!({"formula": "E=mc^2"})),
+        (
+            slash::math_spec("E=mc^2"),
+            "math_equation",
+            json!({"formula": "E=mc^2"}),
+        ),
         (slash::outline_spec(), "outline", json!({})),
         (
             slash::file_spec("https://example.com/a.pdf", "a.pdf", false, 1700),
@@ -112,14 +132,21 @@ fn blocks_without_text_have_no_text_entry() {
             json!({"url": "https://example.com", "preview_type": "embed"}),
         ),
         (
-            slash::gallery_spec(&[("https://example.com/a.png".into(), false), ("https://files.example.com/b".into(), true)]),
+            slash::gallery_spec(&[
+                ("https://example.com/a.png".into(), false),
+                ("https://files.example.com/b".into(), true),
+            ]),
             "multi_image",
             json!({"images": [
                 {"url": "https://example.com/a.png", "type": 2},
                 {"url": "https://files.example.com/b", "type": 1},
             ], "layout": 0}),
         ),
-        (slash::sub_page_spec(NEW_VIEW), "sub_page", json!({"view_id": NEW_VIEW})),
+        (
+            slash::sub_page_spec(NEW_VIEW),
+            "sub_page",
+            json!({"view_id": NEW_VIEW}),
+        ),
         (
             slash::database_spec("grid", DOC, NEW_VIEW, None),
             "grid",
@@ -142,13 +169,22 @@ fn blocks_without_text_have_no_text_entry() {
 #[test]
 fn table_is_rows_of_cells_with_one_empty_paragraph_each() {
     let table = slash::table_spec(2, 3);
-    assert_eq!((table.ty.as_str(), &table.data, &table.text), ("simple_table", &json!({}), &None));
+    assert_eq!(
+        (table.ty.as_str(), &table.data, &table.text),
+        ("simple_table", &json!({}), &None)
+    );
     assert_eq!(table.children.len(), 2);
     for row in &table.children {
-        assert_eq!((row.ty.as_str(), &row.data, &row.text), ("simple_table_row", &json!({}), &None));
+        assert_eq!(
+            (row.ty.as_str(), &row.data, &row.text),
+            ("simple_table_row", &json!({}), &None)
+        );
         assert_eq!(row.children.len(), 3);
         for cell in &row.children {
-            assert_eq!((cell.ty.as_str(), &cell.data, &cell.text), ("simple_table_cell", &json!({}), &None));
+            assert_eq!(
+                (cell.ty.as_str(), &cell.data, &cell.text),
+                ("simple_table_cell", &json!({}), &None)
+            );
             assert_eq!(cell.children.len(), 1);
             let paragraph = &cell.children[0];
             assert_eq!(paragraph.ty, "paragraph");
@@ -161,7 +197,10 @@ fn table_is_rows_of_cells_with_one_empty_paragraph_each() {
 fn columns_share_the_width_and_hold_one_paragraph_each() {
     for n in [2u32, 3, 4] {
         let columns = slash::columns_spec(n);
-        assert_eq!((columns.ty.as_str(), &columns.data, &columns.text), ("simple_columns", &json!({}), &None));
+        assert_eq!(
+            (columns.ty.as_str(), &columns.data, &columns.text),
+            ("simple_columns", &json!({}), &None)
+        );
         assert_eq!(columns.children.len(), n as usize);
         for column in &columns.children {
             assert_eq!(column.ty, "simple_column");
@@ -181,7 +220,10 @@ fn inline_items_are_one_character_with_attributes_after_the_text() {
         text_of(&link),
         vec![
             DeltaOp::plain("See "),
-            DeltaOp::with_attributes("$", attrs(json!({"mention": {"type": "page", "page_id": OTHER}}))),
+            DeltaOp::with_attributes(
+                "$",
+                attrs(json!({"mention": {"type": "page", "page_id": OTHER}}))
+            ),
         ]
     );
     let date = slash::date_spec("", "2026-01-02T00:00:00.000", false);
@@ -189,7 +231,9 @@ fn inline_items_are_one_character_with_attributes_after_the_text() {
         text_of(&date),
         vec![DeltaOp::with_attributes(
             "$",
-            attrs(json!({"mention": {"type": "date", "date": "2026-01-02T00:00:00.000", "include_time": false}})),
+            attrs(
+                json!({"mention": {"type": "date", "date": "2026-01-02T00:00:00.000", "include_time": false}})
+            ),
         )]
     );
     let math = slash::inline_math_spec("x: ", "a^2");
@@ -207,12 +251,34 @@ fn dates_are_checked_and_stored_in_the_apps_form() {
     let today = (2026, 3, 9);
     let ok = |input: Option<&str>| slash::date_value(input, today).expect("a date");
     assert_eq!(ok(None), ("2026-03-09T00:00:00.000".to_string(), false));
-    assert_eq!(ok(Some("2025-12-24")), ("2025-12-24T00:00:00.000".to_string(), false));
-    assert_eq!(ok(Some("2025-12-24T15:30")), ("2025-12-24T15:30:00.000".to_string(), true));
-    assert_eq!(ok(Some("2025-12-24 15:30:45")), ("2025-12-24T15:30:45.000".to_string(), true));
-    assert_eq!(ok(Some("2025-12-24T15:30:45Z")), ("2025-12-24T15:30:45.000Z".to_string(), true));
-    for bad in ["tomorrow", "2025-13-01", "2025-1-1", "24/12/2025", "2025-12-24T25:00", "2025-12-24T10", ""] {
-        let err = slash::date_value(Some(bad), today).expect_err(bad).to_string();
+    assert_eq!(
+        ok(Some("2025-12-24")),
+        ("2025-12-24T00:00:00.000".to_string(), false)
+    );
+    assert_eq!(
+        ok(Some("2025-12-24T15:30")),
+        ("2025-12-24T15:30:00.000".to_string(), true)
+    );
+    assert_eq!(
+        ok(Some("2025-12-24 15:30:45")),
+        ("2025-12-24T15:30:45.000".to_string(), true)
+    );
+    assert_eq!(
+        ok(Some("2025-12-24T15:30:45Z")),
+        ("2025-12-24T15:30:45.000Z".to_string(), true)
+    );
+    for bad in [
+        "tomorrow",
+        "2025-13-01",
+        "2025-1-1",
+        "24/12/2025",
+        "2025-12-24T25:00",
+        "2025-12-24T10",
+        "",
+    ] {
+        let err = slash::date_value(Some(bad), today)
+            .expect_err(bad)
+            .to_string();
         assert!(err.contains("YYYY-MM-DD"), "{bad}: {err}");
     }
 }
@@ -234,7 +300,10 @@ fn block(id: &str, ty: &str, parent: &str, children: &str, ext: Option<&str>) ->
         ("children", In::from(children)),
         ("data", In::from("{}")),
         ("external_id", ext.map_or(In::Any(Any::Null), In::from)),
-        ("external_type", ext.map_or(In::Any(Any::Null), |_| In::from("text"))),
+        (
+            "external_type",
+            ext.map_or(In::Any(Any::Null), |_| In::from("text")),
+        ),
     ])
 }
 
@@ -256,7 +325,11 @@ fn sample_doc(with_text_map: bool) -> Doc {
             tm.insert(&mut txn, ext.as_str(), TextPrelim::new(text));
             cm.insert(&mut txn, id, ArrayPrelim::from(Vec::<In>::new()));
         }
-        cm.insert(&mut txn, "page", ArrayPrelim::from(vec![In::from("p1"), In::from("p2")]));
+        cm.insert(
+            &mut txn,
+            "page",
+            ArrayPrelim::from(vec![In::from("p1"), In::from("p2")]),
+        );
     } else {
         cm.insert(&mut txn, "page", ArrayPrelim::from(Vec::<In>::new()));
     }
@@ -299,7 +372,10 @@ fn a_text_block_lands_at_the_index_with_its_text_under_its_own_id() {
     assert_eq!(entry.data, json!({"level": 2}));
     assert_eq!(entry.children, id);
     assert_eq!(entry.external_id.as_deref(), Some(id.as_str()));
-    assert_eq!(raw_field(&doc, &id, "external_type").as_deref(), Some("text"));
+    assert_eq!(
+        raw_field(&doc, &id, "external_type").as_deref(),
+        Some("text")
+    );
     assert_eq!(raw_field(&doc, &id, "parent").as_deref(), Some("page"));
     assert_eq!(d.children_map[&id], Vec::<String>::new());
     assert_eq!(
@@ -321,7 +397,10 @@ fn an_index_past_the_end_means_the_end_and_an_empty_text_still_has_an_entry() {
     let d = decoded(&doc);
     assert_eq!(root_ids(&d), vec!["p1", "p2", id.as_str()]);
     assert_eq!(d.blocks[&id].external_id.as_deref(), Some(id.as_str()));
-    assert!(d.text_map.get(&id).is_some_and(|ops| ops.iter().all(|op| op.insert.is_empty())));
+    assert!(d
+        .text_map
+        .get(&id)
+        .is_some_and(|ops| ops.iter().all(|op| op.insert.is_empty())));
 }
 
 #[test]
@@ -350,19 +429,31 @@ fn a_table_is_written_with_every_child_list_and_parent() {
     let mut paragraphs = 0;
     for row in &rows {
         assert_eq!(d.blocks[row].ty, "simple_table_row");
-        assert_eq!(raw_field(&doc, row, "parent").as_deref(), Some(table.as_str()));
+        assert_eq!(
+            raw_field(&doc, row, "parent").as_deref(),
+            Some(table.as_str())
+        );
         let cells = d.children_map[row].clone();
         assert_eq!(cells.len(), 2);
         for cell in &cells {
             assert_eq!(d.blocks[cell].ty, "simple_table_cell");
             assert_eq!(d.blocks[cell].external_id, None);
-            assert_eq!(raw_field(&doc, cell, "parent").as_deref(), Some(row.as_str()));
+            assert_eq!(
+                raw_field(&doc, cell, "parent").as_deref(),
+                Some(row.as_str())
+            );
             let inside = d.children_map[cell].clone();
             assert_eq!(inside.len(), 1);
             let paragraph = &inside[0];
             assert_eq!(d.blocks[paragraph].ty, "paragraph");
-            assert_eq!(raw_field(&doc, paragraph, "parent").as_deref(), Some(cell.as_str()));
-            assert_eq!(d.blocks[paragraph].external_id.as_deref(), Some(paragraph.as_str()));
+            assert_eq!(
+                raw_field(&doc, paragraph, "parent").as_deref(),
+                Some(cell.as_str())
+            );
+            assert_eq!(
+                d.blocks[paragraph].external_id.as_deref(),
+                Some(paragraph.as_str())
+            );
             assert!(d.text_map.contains_key(paragraph));
             paragraphs += 1;
         }
@@ -385,13 +476,17 @@ fn a_document_without_a_text_map_gets_one() {
 #[test]
 fn mention_attributes_survive_the_write() {
     let doc = sample_doc(true);
-    let (id, _) = slash::insert_tree(&doc, &slash::page_link_spec("See ", OTHER), None).expect("insert");
+    let (id, _) =
+        slash::insert_tree(&doc, &slash::page_link_spec("See ", OTHER), None).expect("insert");
     let d = decoded(&doc);
     assert_eq!(
         d.text_map[&id],
         vec![
             DeltaOp::plain("See "),
-            DeltaOp::with_attributes("$", attrs(json!({"mention": {"type": "page", "page_id": OTHER}}))),
+            DeltaOp::with_attributes(
+                "$",
+                attrs(json!({"mention": {"type": "page", "page_id": OTHER}}))
+            ),
         ]
     );
 }
@@ -413,7 +508,15 @@ fn parse(args: &[&str]) -> Result<AddArgs, clap::Error> {
 
 #[test]
 fn the_command_line_reads_kind_text_and_options() {
-    let args = parse(&["Space/Page", "todo", "Buy milk", "--checked", "--index", "0"]).unwrap();
+    let args = parse(&[
+        "Space/Page",
+        "todo",
+        "Buy milk",
+        "--checked",
+        "--index",
+        "0",
+    ])
+    .unwrap();
     assert_eq!(args.path, "Space/Page");
     assert_eq!(args.kind, Kind::Todo);
     assert_eq!(args.text.as_deref(), Some("Buy milk"));
@@ -434,7 +537,15 @@ fn the_command_line_reads_kind_text_and_options() {
     ] {
         assert_eq!(parse(&["P", word]).unwrap().kind, kind, "{word}");
     }
-    let gallery = parse(&["P", "gallery", "--url", "https://example.com/a.png", "--url", "https://example.com/b.png"]).unwrap();
+    let gallery = parse(&[
+        "P",
+        "gallery",
+        "--url",
+        "https://example.com/a.png",
+        "--url",
+        "https://example.com/b.png",
+    ])
+    .unwrap();
     assert_eq!(gallery.url.len(), 2);
     assert!(parse(&["P", "ai-writer"]).is_err());
     assert!(parse(&["P"]).is_err());
@@ -466,7 +577,10 @@ fn wrong_arguments_are_refused_with_what_to_do() {
     let mut a = args(Kind::Text);
     a.url = vec!["https://example.com".into()];
     cases.push((a, "--url does not go with `text`"));
-    cases.push((args(Kind::File), "exactly one of --url LINK and --file LOCAL"));
+    cases.push((
+        args(Kind::File),
+        "exactly one of --url LINK and --file LOCAL",
+    ));
     let mut a = args(Kind::File);
     a.url = vec!["ftp://example.com/a".into()];
     cases.push((a, "not an http(s) link"));
@@ -570,30 +684,66 @@ async fn each_simple_kind_pushes_its_type_and_data() {
     let cases = vec![
         (with(Kind::Divider, |_| {}), "divider", json!({})),
         (with(Kind::Outline, |_| {}), "outline", json!({})),
-        (with(Kind::Math, |a| a.text = Some("x^2".into())), "math_equation", json!({"formula": "x^2"})),
-        (with(Kind::Math, |a| a.formula = Some("y".into())), "math_equation", json!({"formula": "y"})),
         (
-            with(Kind::Bookmark, |a| a.url = vec!["https://example.com/x".into()]),
+            with(Kind::Math, |a| a.text = Some("x^2".into())),
+            "math_equation",
+            json!({"formula": "x^2"}),
+        ),
+        (
+            with(Kind::Math, |a| a.formula = Some("y".into())),
+            "math_equation",
+            json!({"formula": "y"}),
+        ),
+        (
+            with(Kind::Bookmark, |a| {
+                a.url = vec!["https://example.com/x".into()]
+            }),
             "link_preview",
             json!({"url": "https://example.com/x", "preview_type": "bookmark"}),
         ),
         (
-            with(Kind::Embed, |a| a.url = vec!["https://example.com/v".into()]),
+            with(Kind::Embed, |a| {
+                a.url = vec!["https://example.com/v".into()]
+            }),
             "link_preview",
             json!({"url": "https://example.com/v", "preview_type": "embed"}),
         ),
         (
-            with(Kind::Gallery, |a| a.url = vec!["https://example.com/a.png".into(), "https://example.com/b.png".into()]),
+            with(Kind::Gallery, |a| {
+                a.url = vec![
+                    "https://example.com/a.png".into(),
+                    "https://example.com/b.png".into(),
+                ]
+            }),
             "multi_image",
             json!({"images": [
                 {"url": "https://example.com/a.png", "type": 2},
                 {"url": "https://example.com/b.png", "type": 2},
             ], "layout": 0}),
         ),
-        (with(Kind::Code, |a| { a.text = Some("x = 1".into()); a.language = Some("python".into()); }), "code", json!({"language": "python"})),
-        (with(Kind::Mermaid, |_| {}), "code", json!({"language": "mermaid"})),
-        (with(Kind::Callout, |a| a.icon = Some("💡".into())), "callout", json!({"icon": "💡", "icon_type": "emoji"})),
-        (with(Kind::ToggleHeading2, |a| a.text = Some("T".into())), "toggle_list", json!({"collapsed": false, "level": 2})),
+        (
+            with(Kind::Code, |a| {
+                a.text = Some("x = 1".into());
+                a.language = Some("python".into());
+            }),
+            "code",
+            json!({"language": "python"}),
+        ),
+        (
+            with(Kind::Mermaid, |_| {}),
+            "code",
+            json!({"language": "mermaid"}),
+        ),
+        (
+            with(Kind::Callout, |a| a.icon = Some("💡".into())),
+            "callout",
+            json!({"icon": "💡", "icon_type": "emoji"}),
+        ),
+        (
+            with(Kind::ToggleHeading2, |a| a.text = Some("T".into())),
+            "toggle_list",
+            json!({"collapsed": false, "level": 2}),
+        ),
     ];
     for (a, ty, data) in cases {
         let server = MockServer::start_async().await;
@@ -610,7 +760,10 @@ async fn each_simple_kind_pushes_its_type_and_data() {
 async fn mermaid_starts_with_the_web_apps_sample_and_code_reads_a_file() {
     let server = MockServer::start_async().await;
     let added = add_on(&server, &args(Kind::Mermaid)).await;
-    assert_eq!(added.doc.text_map[&added.id], vec![DeltaOp::plain(slash::MERMAID_SAMPLE)]);
+    assert_eq!(
+        added.doc.text_map[&added.id],
+        vec![DeltaOp::plain(slash::MERMAID_SAMPLE)]
+    );
 
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("a.rs");
@@ -619,7 +772,10 @@ async fn mermaid_starts_with_the_web_apps_sample_and_code_reads_a_file() {
     a.file = vec![file];
     let server = MockServer::start_async().await;
     let added = add_on(&server, &a).await;
-    assert_eq!(added.doc.text_map[&added.id], vec![DeltaOp::plain("fn a() {}\nfn b() {}")]);
+    assert_eq!(
+        added.doc.text_map[&added.id],
+        vec![DeltaOp::plain("fn a() {}\nfn b() {}")]
+    );
     assert_eq!(added.doc.blocks[&added.id].data, json!({}));
 }
 
@@ -670,8 +826,10 @@ async fn file_and_gallery_upload_into_the_documents_storage() {
     let server = MockServer::start_async().await;
     let put = server
         .mock_async(|when, then| {
-            when.method(PUT).path(format!("/api/file_storage/{WS}/v1/blob/{DOC}"));
-            then.status(200).json_body(ok(json!({"file_id": "abc.txt"})));
+            when.method(PUT)
+                .path(format!("/api/file_storage/{WS}/v1/blob/{DOC}"));
+            then.status(200)
+                .json_body(ok(json!({"file_id": "abc.txt"})));
         })
         .await;
     let dir = tempfile::tempdir().unwrap();
@@ -681,7 +839,10 @@ async fn file_and_gallery_upload_into_the_documents_storage() {
     a.file = vec![file.clone()];
     let added = add_on(&server, &a).await;
     put.assert_async().await;
-    let stored = format!("{}/api/file_storage/{WS}/v1/blob/{DOC}/abc.txt", server.base_url());
+    let stored = format!(
+        "{}/api/file_storage/{WS}/v1/blob/{DOC}/abc.txt",
+        server.base_url()
+    );
     let data = &added.doc.blocks[&added.id].data;
     assert_eq!(data["url"], stored);
     assert_eq!(data["name"], "notes.txt");
@@ -690,8 +851,10 @@ async fn file_and_gallery_upload_into_the_documents_storage() {
     let server = MockServer::start_async().await;
     let put = server
         .mock_async(|when, then| {
-            when.method(PUT).path(format!("/api/file_storage/{WS}/v1/blob/{DOC}"));
-            then.status(200).json_body(ok(json!({"file_id": "abc.txt"})));
+            when.method(PUT)
+                .path(format!("/api/file_storage/{WS}/v1/blob/{DOC}"));
+            then.status(200)
+                .json_body(ok(json!({"file_id": "abc.txt"})));
         })
         .await;
     let mut a = args(Kind::Gallery);
@@ -699,7 +862,10 @@ async fn file_and_gallery_upload_into_the_documents_storage() {
     a.file = vec![file];
     let added = add_on(&server, &a).await;
     put.assert_async().await;
-    let stored = format!("{}/api/file_storage/{WS}/v1/blob/{DOC}/abc.txt", server.base_url());
+    let stored = format!(
+        "{}/api/file_storage/{WS}/v1/blob/{DOC}/abc.txt",
+        server.base_url()
+    );
     assert_eq!(
         added.doc.blocks[&added.id].data,
         json!({"images": [
@@ -752,7 +918,10 @@ async fn sub_page_creates_the_child_page_then_points_at_it() {
     let added = add_on(&server, &a).await;
     create.assert_async().await;
     assert_eq!(added.doc.blocks[&added.id].ty, "sub_page");
-    assert_eq!(added.doc.blocks[&added.id].data, json!({"view_id": NEW_VIEW}));
+    assert_eq!(
+        added.doc.blocks[&added.id].data,
+        json!({"view_id": NEW_VIEW})
+    );
     assert_eq!(added.out["created_view_id"], NEW_VIEW);
 }
 
@@ -783,7 +952,10 @@ async fn page_link_date_and_inline_math_push_a_paragraph_with_attributes() {
         added.doc.text_map[&added.id],
         vec![
             DeltaOp::plain("See "),
-            DeltaOp::with_attributes("$", attrs(json!({"mention": {"type": "page", "page_id": OTHER}}))),
+            DeltaOp::with_attributes(
+                "$",
+                attrs(json!({"mention": {"type": "page", "page_id": OTHER}}))
+            ),
         ]
     );
 
@@ -795,7 +967,9 @@ async fn page_link_date_and_inline_math_push_a_paragraph_with_attributes() {
         added.doc.text_map[&added.id],
         vec![DeltaOp::with_attributes(
             "$",
-            attrs(json!({"mention": {"type": "date", "date": "2026-02-03T09:05:00.000", "include_time": true}})),
+            attrs(
+                json!({"mention": {"type": "date", "date": "2026-02-03T09:05:00.000", "include_time": true}})
+            ),
         )]
     );
 
@@ -805,13 +979,20 @@ async fn page_link_date_and_inline_math_push_a_paragraph_with_attributes() {
     let added = add_on(&server, &a).await;
     assert_eq!(
         added.doc.text_map[&added.id],
-        vec![DeltaOp::with_attributes("$", attrs(json!({"formula": "a^2"})))]
+        vec![DeltaOp::with_attributes(
+            "$",
+            attrs(json!({"formula": "a^2"}))
+        )]
     );
 }
 
 #[tokio::test]
 async fn new_databases_are_created_under_the_page_with_the_right_layout() {
-    for (kind, ty, layout) in [(Kind::Grid, "grid", 1), (Kind::Board, "board", 2), (Kind::Calendar, "calendar", 3)] {
+    for (kind, ty, layout) in [
+        (Kind::Grid, "grid", 1),
+        (Kind::Board, "board", 2),
+        (Kind::Calendar, "calendar", 3),
+    ] {
         let server = MockServer::start_async().await;
         let create = server
             .mock_async(|when, then| {
@@ -839,26 +1020,40 @@ async fn new_databases_are_created_under_the_page_with_the_right_layout() {
 #[tokio::test]
 async fn a_view_whose_block_is_refused_is_named_with_the_way_to_remove_it() {
     for (kind, advice) in [
-        (Kind::SubPage, format!("Remove it with `appf page trash {NEW_VIEW}`")),
-        (Kind::Grid, "find that database with `appf ls <PATH>`".to_string()),
+        (
+            Kind::SubPage,
+            format!("Remove it with `appf page trash {NEW_VIEW}`"),
+        ),
+        (
+            Kind::Grid,
+            "find that database with `appf ls <PATH>`".to_string(),
+        ),
     ] {
         let server = MockServer::start_async().await;
         mock_collab_get(&server, &sample_doc(true)).await;
         server
             .mock_async(|when, then| {
-                when.method(POST).path(format!("/api/workspace/{WS}/page-view"));
+                when.method(POST)
+                    .path(format!("/api/workspace/{WS}/page-view"));
                 then.status(200).json_body(ok(json!({"view_id": NEW_VIEW})));
             })
             .await;
         server
             .mock_async(|when, then| {
-                when.method(POST).path(format!("/api/workspace/v1/{WS}/collab/{DOC}/web-update"));
-                then.status(403).json_body(json!({"code": 1012, "message": "not allowed"}));
+                when.method(POST)
+                    .path(format!("/api/workspace/v1/{WS}/collab/{DOC}/web-update"));
+                then.status(403)
+                    .json_body(json!({"code": 1012, "message": "not allowed"}));
             })
             .await;
         let ctx = ctx_for(&server).await;
         let error = slash::add(&ctx, &args(kind)).await.unwrap_err().to_string();
-        assert!(error.contains(&format!("{NEW_VIEW} was created, but its block was not added")), "{error}");
+        assert!(
+            error.contains(&format!(
+                "{NEW_VIEW} was created, but its block was not added"
+            )),
+            "{error}"
+        );
         assert!(error.contains(&advice), "{error}");
     }
 }
@@ -906,7 +1101,10 @@ async fn a_link_to_a_page_by_path_in_a_document_by_path_reads_the_folder_once() 
     let after = decoded(&apply_pushed(&original, &bodies[0]));
     assert_eq!(
         after.text_map[out["block_id"].as_str().expect("block_id")],
-        vec![DeltaOp::with_attributes("$", attrs(json!({"mention": {"type": "page", "page_id": OTHER}})))]
+        vec![DeltaOp::with_attributes(
+            "$",
+            attrs(json!({"mention": {"type": "page", "page_id": OTHER}}))
+        )]
     );
 }
 
@@ -938,7 +1136,8 @@ async fn a_linked_database_by_path_in_a_document_by_path_reads_the_folder_once()
 }
 
 #[tokio::test]
-async fn security_a_link_to_a_page_whose_view_id_would_leave_its_path_segment_is_refused_and_nothing_is_pushed() {
+async fn security_a_link_to_a_page_whose_view_id_would_leave_its_path_segment_is_refused_and_nothing_is_pushed(
+) {
     for (hostile, refusal) in [
         ("../../admin", "cannot go into a request path"),
         ("a/b", "cannot go into a request path"),
@@ -1015,7 +1214,10 @@ async fn a_page_that_is_not_a_database_is_refused_and_nothing_is_pushed() {
     let ctx = ctx_for(&server).await;
     let mut a = args(Kind::LinkedGrid);
     a.db = Some("General/Notes".into());
-    let err = slash::add(&ctx, &a).await.expect_err("not a database").to_string();
+    let err = slash::add(&ctx, &a)
+        .await
+        .expect_err("not a database")
+        .to_string();
     assert!(err.contains("is not a database"), "{err}");
     assert!(bodies.lock().unwrap().is_empty());
 }
@@ -1026,14 +1228,17 @@ async fn a_database_list_that_fails_is_reported_before_a_path_that_names_no_page
     server
         .mock_async(|when, then| {
             when.method(GET).path(format!("/api/workspace/{WS}/folder"));
-            then.status(200)
-                .json_body(ok(json!({"view_id": WS, "name": "Workspace", "children": []})));
+            then.status(200).json_body(ok(
+                json!({"view_id": WS, "name": "Workspace", "children": []}),
+            ));
         })
         .await;
     server
         .mock_async(|when, then| {
-            when.method(GET).path(format!("/api/workspace/{WS}/database"));
-            then.status(403).json_body(json!({"code": 1013, "message": "not allowed"}));
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/database"));
+            then.status(403)
+                .json_body(json!({"code": 1013, "message": "not allowed"}));
         })
         .await;
     let original = sample_doc(true);
@@ -1042,7 +1247,9 @@ async fn a_database_list_that_fails_is_reported_before_a_path_that_names_no_page
     let ctx = ctx_for(&server).await;
     let mut a = args(Kind::LinkedGrid);
     a.db = Some("General/Tasks".into());
-    let err = slash::add(&ctx, &a).await.expect_err("the database list fails");
+    let err = slash::add(&ctx, &a)
+        .await
+        .expect_err("the database list fails");
     assert_eq!(err.status(), Some(403), "{err}");
     assert!(bodies.lock().unwrap().is_empty());
 }
@@ -1063,7 +1270,10 @@ async fn a_wrong_command_sends_no_request() {
     assert!(slash::add(&ctx, &args(Kind::Bookmark)).await.is_err());
     let mut a = args(Kind::SubPage);
     a.path = "row:99999999-9999-9999-9999-999999999999".into();
-    let err = slash::add(&ctx, &a).await.expect_err("row body").to_string();
+    let err = slash::add(&ctx, &a)
+        .await
+        .expect_err("row body")
+        .to_string();
     assert!(err.contains("cannot hold pages"), "{err}");
     assert_eq!(any.calls_async().await, 0);
 }
@@ -1073,18 +1283,24 @@ async fn a_missing_document_is_named_before_anything_is_created() {
     let server = MockServer::start_async().await;
     server
         .mock_async(|when, then| {
-            when.method(GET).path(format!("/api/workspace/v1/{WS}/collab/{DOC}"));
-            then.status(404).json_body(json!({"code": 1012, "message": "not found"}));
+            when.method(GET)
+                .path(format!("/api/workspace/v1/{WS}/collab/{DOC}"));
+            then.status(404)
+                .json_body(json!({"code": 1012, "message": "not found"}));
         })
         .await;
     let create = server
         .mock_async(|when, then| {
-            when.method(POST).path(format!("/api/workspace/{WS}/page-view"));
+            when.method(POST)
+                .path(format!("/api/workspace/{WS}/page-view"));
             then.status(200).json_body(ok(json!({"view_id": NEW_VIEW})));
         })
         .await;
     let ctx = ctx_for(&server).await;
-    let err = slash::add(&ctx, &args(Kind::SubPage)).await.expect_err("no document").to_string();
+    let err = slash::add(&ctx, &args(Kind::SubPage))
+        .await
+        .expect_err("no document")
+        .to_string();
     assert!(err.contains("No document with id"), "{err}");
     assert_eq!(create.calls_async().await, 0);
 }

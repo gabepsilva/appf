@@ -118,7 +118,10 @@ fn table_with(data: Value, nodes: Vec<Node>) -> Node {
     if let (Some(settings), Value::Object(data)) = (settings.as_object_mut(), data) {
         settings.extend(data);
     }
-    let rows = vec![row(vec![cell(vec![text("paragraph", "Name")])]), row(vec![cell(nodes)])];
+    let rows = vec![
+        row(vec![cell(vec![text("paragraph", "Name")])]),
+        row(vec![cell(nodes)]),
+    ];
     block("simple_table", settings, rows)
 }
 
@@ -150,9 +153,17 @@ fn lossy_samples() -> Vec<(&'static str, Vec<Node>)> {
         ("1 toggle", vec![text("toggle_list", "more")]),
         (
             "1 toggle",
-            vec![rich("toggle_list", json!({ "level": 2 }), json!([{ "insert": "more" }]), vec![])],
+            vec![rich(
+                "toggle_list",
+                json!({ "level": 2 }),
+                json!([{ "insert": "more" }]),
+                vec![],
+            )],
         ),
-        ("1 toggle", vec![holding("toggle_list", vec![text("paragraph", "hidden")])]),
+        (
+            "1 toggle",
+            vec![holding("toggle_list", vec![text("paragraph", "hidden")])],
+        ),
         ("1 callout", vec![text("callout", "note")]),
         (
             "1 column layout",
@@ -166,35 +177,90 @@ fn lossy_samples() -> Vec<(&'static str, Vec<Node>)> {
             )],
         ),
         ("1 video", vec![block("video", address.clone(), vec![])]),
-        ("1 audio clip", vec![block("audio", address.clone(), vec![])]),
-        ("1 file attachment", vec![block("file", address.clone(), vec![])]),
+        (
+            "1 audio clip",
+            vec![block("audio", address.clone(), vec![])],
+        ),
+        (
+            "1 file attachment",
+            vec![block("file", address.clone(), vec![])],
+        ),
         ("1 PDF", vec![block("pdf", address.clone(), vec![])]),
-        ("1 Google Drive file", vec![block("google_drive", address.clone(), vec![])]),
-        ("1 link preview", vec![block("link_preview", address.clone(), vec![])]),
+        (
+            "1 Google Drive file",
+            vec![block("google_drive", address.clone(), vec![])],
+        ),
+        (
+            "1 link preview",
+            vec![block("link_preview", address.clone(), vec![])],
+        ),
         (
             "1 photo gallery",
-            vec![block("multi_image", json!({ "images": [{ "url": IMAGE }] }), vec![])],
+            vec![block(
+                "multi_image",
+                json!({ "images": [{ "url": IMAGE }] }),
+                vec![],
+            )],
         ),
-        ("1 table of contents", vec![block("outline", json!({}), vec![])]),
-        ("1 sub-page link", vec![block("sub_page", json!({ "view_id": "v1" }), vec![])]),
-        ("1 page link", vec![block("linked_page", json!({ "view_id": "v1" }), vec![])]),
-        ("1 embedded database", vec![block("grid", json!({ "view_id": "v1" }), vec![])]),
-        ("1 embedded database", vec![block("board", json!({}), vec![])]),
-        ("1 unsupported block", vec![block("hologram", json!({}), vec![])]),
+        (
+            "1 table of contents",
+            vec![block("outline", json!({}), vec![])],
+        ),
+        (
+            "1 sub-page link",
+            vec![block("sub_page", json!({ "view_id": "v1" }), vec![])],
+        ),
+        (
+            "1 page link",
+            vec![block("linked_page", json!({ "view_id": "v1" }), vec![])],
+        ),
+        (
+            "1 embedded database",
+            vec![block("grid", json!({ "view_id": "v1" }), vec![])],
+        ),
+        (
+            "1 embedded database",
+            vec![block("board", json!({}), vec![])],
+        ),
+        (
+            "1 unsupported block",
+            vec![block("hologram", json!({}), vec![])],
+        ),
         ("1 unsupported block", vec![text("hologram", "words")]),
-        ("1 unsupported block", vec![block("hologram", address, vec![])]),
-        ("1 image without an address", vec![block("image", json!({}), vec![])]),
+        (
+            "1 unsupported block",
+            vec![block("hologram", address, vec![])],
+        ),
+        (
+            "1 image without an address",
+            vec![block("image", json!({}), vec![])],
+        ),
         (
             "1 image with a bracket in its caption",
             vec![image(json!({ "caption": "see [1]" }))],
         ),
         ("1 image size", vec![image(json!({ "width": 320.5 }))]),
-        ("1 image alignment", vec![image(json!({ "align": "right" }))]),
-        ("1 image link", vec![image(json!({ "link": "https://x.example" }))]),
-        ("1 empty table", vec![block("simple_table", json!({}), vec![])]),
+        (
+            "1 image alignment",
+            vec![image(json!({ "align": "right" }))],
+        ),
+        (
+            "1 image link",
+            vec![image(json!({ "link": "https://x.example" }))],
+        ),
+        (
+            "1 empty table",
+            vec![block("simple_table", json!({}), vec![])],
+        ),
         ("1 empty table", vec![block("table", json!({}), vec![])]),
-        ("1 table without a header row", vec![table(json!({ "enable_header_row": false }))]),
-        ("1 table with a header column", vec![table(json!({ "enable_header_column": true }))]),
+        (
+            "1 table without a header row",
+            vec![table(json!({ "enable_header_row": false }))],
+        ),
+        (
+            "1 table with a header column",
+            vec![table(json!({ "enable_header_column": true }))],
+        ),
         (
             "1 table with its own column widths",
             vec![table(json!({ "column_widths": { "0": 300 } }))],
@@ -203,8 +269,14 @@ fn lossy_samples() -> Vec<(&'static str, Vec<Node>)> {
             "1 table with bold rows or columns",
             vec![table(json!({ "row_bold_attributes": { "0": true } }))],
         ),
-        ("1 text alignment", vec![table(json!({ "column_aligns": { "0": "right" } }))]),
-        ("1 colour", vec![table(json!({ "row_colors": { "0": "#ff0000" } }))]),
+        (
+            "1 text alignment",
+            vec![table(json!({ "column_aligns": { "0": "right" } }))],
+        ),
+        (
+            "1 colour",
+            vec![table(json!({ "row_colors": { "0": "#ff0000" } }))],
+        ),
         (
             "1 block inside a table cell",
             vec![table_with(json!({}), vec![text("bulleted_list", "item")])],
@@ -213,31 +285,63 @@ fn lossy_samples() -> Vec<(&'static str, Vec<Node>)> {
             "1 block inside a quote or callout",
             vec![holding("quote", vec![text("bulleted_list", "item")])],
         ),
-        ("1 indented block", vec![holding("paragraph", vec![text("paragraph", "inner")])]),
+        (
+            "1 indented block",
+            vec![holding("paragraph", vec![text("paragraph", "inner")])],
+        ),
         (
             "1 list start number",
-            vec![rich("numbered_list", json!({ "number": 4 }), json!([{ "insert": "four" }]), vec![])],
+            vec![rich(
+                "numbered_list",
+                json!({ "number": 4 }),
+                json!([{ "insert": "four" }]),
+                vec![],
+            )],
         ),
         (
             "1 caption",
-            vec![rich("code", json!({ "caption": "c" }), json!([{ "insert": "x = 1" }]), vec![])],
+            vec![rich(
+                "code",
+                json!({ "caption": "c" }),
+                json!([{ "insert": "x = 1" }]),
+                vec![],
+            )],
         ),
         (
             "1 text alignment",
-            vec![rich("paragraph", json!({ "align": "center" }), json!([{ "insert": "x" }]), vec![])],
+            vec![rich(
+                "paragraph",
+                json!({ "align": "center" }),
+                json!([{ "insert": "x" }]),
+                vec![],
+            )],
         ),
         (
             "1 colour",
-            vec![rich("heading", json!({ "level": 1, "bgColor": "0xffff0000" }), json!([{ "insert": "x" }]), vec![])],
+            vec![rich(
+                "heading",
+                json!({ "level": 1, "bgColor": "0xffff0000" }),
+                json!([{ "insert": "x" }]),
+                vec![],
+            )],
         ),
-        ("1 page mention", vec![paragraph(mention(json!({ "type": "page", "page_id": "v1" })))]),
         (
             "1 page mention",
-            vec![paragraph(mention(json!({ "type": "childPage", "page_id": "v1" })))],
+            vec![paragraph(mention(
+                json!({ "type": "page", "page_id": "v1" }),
+            ))],
+        ),
+        (
+            "1 page mention",
+            vec![paragraph(mention(
+                json!({ "type": "childPage", "page_id": "v1" }),
+            ))],
         ),
         (
             "1 date mention",
-            vec![paragraph(mention(json!({ "type": "date", "date": "2026-01-02T00:00:00Z" })))],
+            vec![paragraph(mention(
+                json!({ "type": "date", "date": "2026-01-02T00:00:00Z" }),
+            ))],
         ),
         (
             "1 reminder",
@@ -247,32 +351,69 @@ fn lossy_samples() -> Vec<(&'static str, Vec<Node>)> {
         ),
         (
             "1 person mention",
-            vec![paragraph(mention(json!({ "type": "person", "person_id": "p1", "person_name": "Sample" })))],
+            vec![paragraph(mention(
+                json!({ "type": "person", "person_id": "p1", "person_name": "Sample" }),
+            ))],
         ),
         (
             "1 external link mention",
-            vec![paragraph(mention(json!({ "type": "externalLink", "url": "https://x.example" })))],
+            vec![paragraph(mention(
+                json!({ "type": "externalLink", "url": "https://x.example" }),
+            ))],
         ),
-        ("1 mention", vec![paragraph(mention(json!({ "type": "planet" })))]),
-        ("1 formula in text", vec![marked(json!({ "formula": "x^2" }))]),
-        ("1 colour", vec![marked(json!({ "font_color": "0xffff0000" }))]),
-        ("1 colour", vec![marked(json!({ "bg_color": "0xff00ff00" }))]),
+        (
+            "1 mention",
+            vec![paragraph(mention(json!({ "type": "planet" })))],
+        ),
+        (
+            "1 formula in text",
+            vec![marked(json!({ "formula": "x^2" }))],
+        ),
+        (
+            "1 colour",
+            vec![marked(json!({ "font_color": "0xffff0000" }))],
+        ),
+        (
+            "1 colour",
+            vec![marked(json!({ "bg_color": "0xff00ff00" }))],
+        ),
         ("1 font", vec![marked(json!({ "font_family": "Roboto" }))]),
         ("1 text size", vec![marked(json!({ "font_size": 24 }))]),
-        ("1 other text style", vec![marked(json!({ "superscript": true }))]),
+        (
+            "1 other text style",
+            vec![marked(json!({ "superscript": true }))],
+        ),
         (
             "1 text direction",
-            vec![rich("paragraph", json!({ "textDirection": "rtl" }), json!([{ "insert": "x" }]), vec![])],
+            vec![rich(
+                "paragraph",
+                json!({ "textDirection": "rtl" }),
+                json!([{ "insert": "x" }]),
+                vec![],
+            )],
         ),
-        ("1 comment on text", vec![marked(json!({ "comment-ids": ["c1"] }))]),
-        ("1 block reference", vec![marked(json!({ "reference": { "id": "b1" } }))]),
+        (
+            "1 comment on text",
+            vec![marked(json!({ "comment-ids": ["c1"] }))],
+        ),
+        (
+            "1 block reference",
+            vec![marked(json!({ "reference": { "id": "b1" } }))],
+        ),
         (
             "1 text style",
-            vec![paragraph(json!([{ "insert": "a`b", "attributes": { "code": true } }]))],
+            vec![paragraph(
+                json!([{ "insert": "a`b", "attributes": { "code": true } }]),
+            )],
         ),
         (
             "1 text style",
-            vec![rich("code", json!({}), json!([{ "insert": "x", "attributes": { "bold": true } }]), vec![])],
+            vec![rich(
+                "code",
+                json!({}),
+                json!([{ "insert": "x", "attributes": { "bold": true } }]),
+                vec![],
+            )],
         ),
     ]
 }
@@ -333,7 +474,11 @@ fn comparable_data(ty: &str, data: &Value) -> Map<String, Value> {
 }
 
 fn comparable_text(document: &Document, block: &BlockEntry) -> Vec<Value> {
-    let from_map = block.external_id.as_ref().and_then(|id| document.text_map.get(id)).cloned();
+    let from_map = block
+        .external_id
+        .as_ref()
+        .and_then(|id| document.text_map.get(id))
+        .cloned();
     let ops: Vec<DeltaOp> = from_map.unwrap_or_else(|| {
         let delta = block.data.get("delta").cloned().unwrap_or(json!([]));
         serde_json::from_value(delta).expect("test delta")
@@ -341,7 +486,10 @@ fn comparable_text(document: &Document, block: &BlockEntry) -> Vec<Value> {
     ops.iter()
         .flat_map(|op| {
             let marks = op.attributes.clone().unwrap_or_default();
-            op.insert.chars().map(move |ch| json!([ch, marks])).collect::<Vec<_>>()
+            op.insert
+                .chars()
+                .map(move |ch| json!([ch, marks]))
+                .collect::<Vec<_>>()
         })
         .collect()
 }
@@ -393,9 +541,15 @@ fn a_plain_document_loses_nothing_and_comes_back_the_same() {
 #[test]
 fn blocks_that_survive_are_not_counted() {
     for nodes in [
-        vec![table(json!({ "enable_header_column": false, "column_widths": { "0": 150 } }))],
+        vec![table(
+            json!({ "enable_header_column": false, "column_widths": { "0": 150 } }),
+        )],
         vec![image(json!({ "align": "center" }))],
-        vec![text("bulleted_list", "a"), text("numbered_list", "b"), text("numbered_list", "c")],
+        vec![
+            text("bulleted_list", "a"),
+            text("numbered_list", "b"),
+            text("numbered_list", "c"),
+        ],
         vec![holding(
             "bulleted_list",
             vec![
@@ -405,10 +559,17 @@ fn blocks_that_survive_are_not_counted() {
                 holding("todo_list", vec![table(json!({}))]),
             ],
         )],
-        vec![text("paragraph", "# not a heading"), text("paragraph", "- *not* a [list](x)")],
+        vec![
+            text("paragraph", "# not a heading"),
+            text("paragraph", "- *not* a [list](x)"),
+        ],
         vec![text("code", "```\na\n\n  b")],
-        vec![marked(json!({ "bold": true, "italic": true, "href": "https://x.example/(a) b" }))],
-        vec![marked(json!({ "bold": false, "font_color": null, "mention": null }))],
+        vec![marked(
+            json!({ "bold": true, "italic": true, "href": "https://x.example/(a) b" }),
+        )],
+        vec![marked(
+            json!({ "bold": false, "font_color": null, "mention": null }),
+        )],
     ] {
         let document = document(nodes);
         assert_eq!(losses_in(&document).to_string(), "");
@@ -420,12 +581,20 @@ fn defaults_and_empty_blocks_are_not_counted() {
     assert_losses(vec![], "");
     assert_losses(vec![block("paragraph", json!({}), vec![])], "");
     assert_losses(
-        vec![rich("paragraph", json!({ "align": "left" }), json!([{ "insert": "x" }]), vec![])],
+        vec![rich(
+            "paragraph",
+            json!({ "align": "left" }),
+            json!([{ "insert": "x" }]),
+            vec![],
+        )],
         "",
     );
     assert_losses(vec![table(json!({ "column_widths": { "0": 160.0 } }))], "");
     assert_losses(
-        vec![table_with(json!({}), vec![text("paragraph", "a"), text("paragraph", "b")])],
+        vec![table_with(
+            json!({}),
+            vec![text("paragraph", "a"), text("paragraph", "b")],
+        )],
         "",
     );
 }
@@ -434,7 +603,10 @@ fn defaults_and_empty_blocks_are_not_counted() {
 fn a_colour_that_shows_nothing_is_not_counted() {
     for colour in ["", "transparent", "0x00000000", "0x00ffffff"] {
         let data = json!({ "bgColor": colour });
-        assert_losses(vec![rich("paragraph", data, json!([{ "insert": "x" }]), vec![])], "");
+        assert_losses(
+            vec![rich("paragraph", data, json!([{ "insert": "x" }]), vec![])],
+            "",
+        );
         assert_losses(vec![marked(json!({ "bg_color": colour }))], "");
     }
 }
@@ -467,7 +639,11 @@ fn an_old_style_table_has_no_header_row() {
         )
     };
     assert_losses(
-        vec![block("table", json!({}), vec![old_cell(0, "a"), old_cell(1, "b")])],
+        vec![block(
+            "table",
+            json!({}),
+            vec![old_cell(0, "a"), old_cell(1, "b")],
+        )],
         "1 colour, 1 table without a header row",
     );
 }
@@ -540,7 +716,12 @@ fn the_text_of_a_database_block_is_not_shown_and_not_counted() {
 #[test]
 fn only_the_first_number_of_a_list_is_a_start_number() {
     let item = |number: u64| {
-        rich("numbered_list", json!({ "number": number }), json!([{ "insert": "x" }]), vec![])
+        rich(
+            "numbered_list",
+            json!({ "number": number }),
+            json!([{ "insert": "x" }]),
+            vec![],
+        )
     };
     assert_losses(vec![item(3), item(4), item(5)], "1 list start number");
     assert_losses(vec![item(1), item(2)], "");
@@ -561,7 +742,9 @@ fn a_block_reached_twice_is_counted_once() {
     let callout_children = document.blocks[&callout].children.clone();
     let cycle = vec![callout.clone(), document.page_id.clone()];
     document.children_map.insert(callout_children, cycle);
-    document.children_map.insert(page_children, vec![callout.clone(), callout]);
+    document
+        .children_map
+        .insert(page_children, vec![callout.clone(), callout]);
     assert_eq!(losses_in(&document).to_string(), "1 callout");
 }
 
@@ -579,7 +762,13 @@ fn a_part_nested_past_the_limit_is_counted_once() {
 #[test]
 fn several_kinds_read_as_one_english_sentence_part() {
     let headless = || table(json!({ "enable_header_row": false }));
-    let gallery = || block("multi_image", json!({ "images": [{ "url": IMAGE }] }), vec![]);
+    let gallery = || {
+        block(
+            "multi_image",
+            json!({ "images": [{ "url": IMAGE }] }),
+            vec![],
+        )
+    };
     let losses = losses_of(vec![
         headless(),
         headless(),
@@ -599,7 +788,10 @@ fn several_kinds_read_as_one_english_sentence_part() {
 
 #[test]
 fn counting_leaves_the_markdown_as_it_was() {
-    let nodes = lossy_samples().into_iter().flat_map(|(_, nodes)| nodes).collect();
+    let nodes = lossy_samples()
+        .into_iter()
+        .flat_map(|(_, nodes)| nodes)
+        .collect();
     let document = document(nodes);
     let names = HashMap::new();
     assert_eq!(

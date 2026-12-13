@@ -44,7 +44,8 @@ fn fields_body() -> Value {
 async fn mock_db_list(server: &MockServer) {
     server
         .mock_async(|when, then| {
-            when.method(GET).path(format!("/api/workspace/{WS}/database"));
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/database"));
             then.status(200).json_body(ok(json!([
                 {"id": DB, "views": [{"view_id": VIEW, "name": "Grid", "layout": 1}]}
             ])));
@@ -55,7 +56,8 @@ async fn mock_db_list(server: &MockServer) {
 async fn mock_fields(server: &MockServer) {
     server
         .mock_async(|when, then| {
-            when.method(GET).path(format!("/api/workspace/{WS}/database/{DB}/fields"));
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/database/{DB}/fields"));
             then.status(200).json_body(fields_body());
         })
         .await;
@@ -63,7 +65,10 @@ async fn mock_fields(server: &MockServer) {
 
 #[test]
 fn cell_args_split_at_the_first_equals() {
-    assert_eq!(parse_cell_arg("Name=a=b").unwrap(), ("Name".into(), "a=b".into()));
+    assert_eq!(
+        parse_cell_arg("Name=a=b").unwrap(),
+        ("Name".into(), "a=b".into())
+    );
     assert!(parse_cell_arg("no equals").is_err());
     assert!(parse_cell_arg("=x").is_err());
 }
@@ -75,7 +80,10 @@ fn values_follow_the_field_type() {
     assert_eq!(fields[1].field_type, 5);
     assert_eq!(cell_value(&fields[1], "true").unwrap(), json!(true));
     assert!(cell_value(&fields[1], "maybe").is_err());
-    assert_eq!(cell_value(&fields[2], "red, blue").unwrap(), json!(["red", "blue"]));
+    assert_eq!(
+        cell_value(&fields[2], "red, blue").unwrap(),
+        json!(["red", "blue"])
+    );
     assert_eq!(cell_value(&fields[0], "7").unwrap(), json!("7"));
 }
 
@@ -89,10 +97,15 @@ fn cells_show_as_one_line() {
     });
     assert_eq!(display_cell(&checklist), "[ ] a, [x] b");
     assert_eq!(display_cell(&json!(checklist.to_string())), "[ ] a, [x] b");
-    assert_eq!(display_cell(&json!({"options": [], "selected_option_ids": []})), "");
+    assert_eq!(
+        display_cell(&json!({"options": [], "selected_option_ids": []})),
+        ""
+    );
     assert_eq!(display_cell(&json!("{not json}")), "{not json}");
     assert_eq!(
-        display_cell(&json!({"start": "2026-12-24T10:00:00+00:00", "pretty_start_date": "2026-12-24", "end": null})),
+        display_cell(
+            &json!({"start": "2026-12-24T10:00:00+00:00", "pretty_start_date": "2026-12-24", "end": null})
+        ),
         "2026-12-24"
     );
     let all_day = json!({
@@ -124,8 +137,10 @@ async fn rows_asks_for_details_of_the_limited_ids() {
     mock_fields(&server).await;
     let ids = server
         .mock_async(|when, then| {
-            when.method(GET).path(format!("/api/workspace/{WS}/database/{DB}/row"));
-            then.status(200).json_body(ok(json!([{"id": "r1"}, {"id": "r2"}, {"id": "r3"}])));
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/database/{DB}/row"));
+            then.status(200)
+                .json_body(ok(json!([{"id": "r1"}, {"id": "r2"}, {"id": "r3"}])));
         })
         .await;
     let detail = server
@@ -155,7 +170,8 @@ async fn rows_updated_after_uses_the_updated_endpoint() {
             when.method(GET)
                 .path(format!("/api/workspace/{WS}/database/{DB}/row/updated"))
                 .query_param("after", "2026-12-01T00:00:00Z");
-            then.status(200).json_body(ok(json!([{"row_id": "r9", "updated_at": "x"}])));
+            then.status(200)
+                .json_body(ok(json!([{"row_id": "r9", "updated_at": "x"}])));
         })
         .await;
     let detail = server
@@ -163,11 +179,17 @@ async fn rows_updated_after_uses_the_updated_endpoint() {
             when.method(GET)
                 .path(format!("/api/workspace/{WS}/database/{DB}/row/detail"))
                 .query_param("ids", "r9");
-            then.status(200).json_body(ok(json!([{"id": "r9", "cells": {}}])));
+            then.status(200)
+                .json_body(ok(json!([{"id": "r9", "cells": {}}])));
         })
         .await;
     let c = ctx(&server).await;
-    exec(&c, &format!("db rows {DB} --updated-after 2026-12-01T00:00:00Z")).await.unwrap();
+    exec(
+        &c,
+        &format!("db rows {DB} --updated-after 2026-12-01T00:00:00Z"),
+    )
+    .await
+    .unwrap();
     updated.assert_async().await;
     detail.assert_async().await;
 }
@@ -189,9 +211,12 @@ async fn row_add_posts_cells_by_field_name() {
         })
         .await;
     let c = ctx(&server).await;
-    exec(&c, &format!("db row add {DB} --cell Name=x --cell f2=true --cell Tags=red --doc #_hi"))
-        .await
-        .unwrap();
+    exec(
+        &c,
+        &format!("db row add {DB} --cell Name=x --cell f2=true --cell Tags=red --doc #_hi"),
+    )
+    .await
+    .unwrap();
     post.assert_async().await;
 }
 
@@ -201,7 +226,9 @@ async fn row_add_rejects_an_unknown_field_before_any_write() {
     mock_db_list(&server).await;
     mock_fields(&server).await;
     let c = ctx(&server).await;
-    let err = exec(&c, &format!("db row add {DB} --cell Nope=1")).await.unwrap_err();
+    let err = exec(&c, &format!("db row add {DB} --cell Nope=1"))
+        .await
+        .unwrap_err();
     assert!(err.to_string().contains("No field"), "{err}");
 }
 
@@ -219,7 +246,9 @@ async fn row_upsert_puts_the_key() {
         })
         .await;
     let c = ctx(&server).await;
-    exec(&c, &format!("db row upsert {DB} --key k1 --cell Name=x")).await.unwrap();
+    exec(&c, &format!("db row upsert {DB} --key k1 --cell Name=x"))
+        .await
+        .unwrap();
     put.assert_async().await;
 }
 
@@ -236,7 +265,9 @@ async fn field_add_posts_name_and_type() {
         })
         .await;
     let c = ctx(&server).await;
-    exec(&c, &format!("db field add {DB} Count --type number")).await.unwrap();
+    exec(&c, &format!("db field add {DB} Count --type number"))
+        .await
+        .unwrap();
     post.assert_async().await;
 }
 
@@ -246,12 +277,15 @@ async fn row_set_stops_when_the_row_is_missing() {
     mock_db_list(&server).await;
     server
         .mock_async(|when, then| {
-            when.method(GET).path(format!("/api/workspace/{WS}/database/{DB}/row/detail"));
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/database/{DB}/row/detail"));
             then.status(200).json_body(ok(json!([])));
         })
         .await;
     let c = ctx(&server).await;
-    let err = exec(&c, &format!("db row set {DB} r1 --cell Name=x")).await.unwrap_err();
+    let err = exec(&c, &format!("db row set {DB} r1 --cell Name=x"))
+        .await
+        .unwrap_err();
     assert!(err.to_string().contains("was not found"), "{err}");
 }
 
@@ -259,7 +293,8 @@ async fn mock_refusal(server: &MockServer, path: String, message: &str) {
     server
         .mock_async(|when, then| {
             when.method(GET).path(path);
-            then.status(400).json_body(json!({"code": 1000, "message": message}));
+            then.status(400)
+                .json_body(json!({"code": 1000, "message": message}));
         })
         .await;
 }
@@ -278,13 +313,16 @@ async fn a_database_given_by_its_path_is_found_with_one_folder_read_and_one_list
         .await;
     let list = server
         .mock_async(|when, then| {
-            when.method(GET).path(format!("/api/workspace/{WS}/database"));
-            then.status(200).json_body(ok(json!([{"id": DB, "views": [{"view_id": VIEW}]}])));
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/database"));
+            then.status(200)
+                .json_body(ok(json!([{"id": DB, "views": [{"view_id": VIEW}]}])));
         })
         .await;
     let fields = server
         .mock_async(|when, then| {
-            when.method(GET).path(format!("/api/workspace/{WS}/database/{DB}/fields"));
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/database/{DB}/fields"));
             then.status(200).json_body(fields_body());
         })
         .await;
@@ -292,15 +330,28 @@ async fn a_database_given_by_its_path_is_found_with_one_folder_read_and_one_list
     exec(&c, "db fields tasks").await.unwrap();
     assert_eq!((folder.calls(), list.calls(), fields.calls()), (1, 1, 1));
     let err = exec(&c, "db fields Nope").await.unwrap_err();
-    assert!(err.to_string().starts_with("No 'Nope' under Workspace."), "{err}");
+    assert!(
+        err.to_string().starts_with("No 'Nope' under Workspace."),
+        "{err}"
+    );
     assert_eq!(fields.calls(), 1);
 }
 
 #[tokio::test]
 async fn a_database_list_that_cannot_be_read_is_reported_before_a_wrong_path() {
     let server = MockServer::start_async().await;
-    mock_refusal(&server, format!("/api/workspace/{WS}/database"), "the list is closed").await;
-    mock_refusal(&server, format!("/api/workspace/{WS}/folder"), "the folder is closed").await;
+    mock_refusal(
+        &server,
+        format!("/api/workspace/{WS}/database"),
+        "the list is closed",
+    )
+    .await;
+    mock_refusal(
+        &server,
+        format!("/api/workspace/{WS}/folder"),
+        "the folder is closed",
+    )
+    .await;
     let c = ctx(&server).await;
     let err = exec(&c, "db fields Tasks").await.unwrap_err();
     assert!(err.to_string().contains("the list is closed"), "{err}");
@@ -310,8 +361,18 @@ async fn a_database_list_that_cannot_be_read_is_reported_before_a_wrong_path() {
 async fn rows_reports_unreadable_fields_before_unreadable_row_ids() {
     let server = MockServer::start_async().await;
     mock_db_list(&server).await;
-    mock_refusal(&server, format!("/api/workspace/{WS}/database/{DB}/fields"), "no fields today").await;
-    mock_refusal(&server, format!("/api/workspace/{WS}/database/{DB}/row"), "no rows today").await;
+    mock_refusal(
+        &server,
+        format!("/api/workspace/{WS}/database/{DB}/fields"),
+        "no fields today",
+    )
+    .await;
+    mock_refusal(
+        &server,
+        format!("/api/workspace/{WS}/database/{DB}/row"),
+        "no rows today",
+    )
+    .await;
     let c = ctx(&server).await;
     let err = exec(&c, &format!("db rows {DB}")).await.unwrap_err();
     assert!(err.to_string().contains("no fields today"), "{err}");
@@ -321,10 +382,22 @@ async fn rows_reports_unreadable_fields_before_unreadable_row_ids() {
 async fn row_set_reports_an_unreadable_row_before_unreadable_fields() {
     let server = MockServer::start_async().await;
     mock_db_list(&server).await;
-    mock_refusal(&server, format!("/api/workspace/{WS}/database/{DB}/row/detail"), "no row today").await;
-    mock_refusal(&server, format!("/api/workspace/{WS}/database/{DB}/fields"), "no fields today").await;
+    mock_refusal(
+        &server,
+        format!("/api/workspace/{WS}/database/{DB}/row/detail"),
+        "no row today",
+    )
+    .await;
+    mock_refusal(
+        &server,
+        format!("/api/workspace/{WS}/database/{DB}/fields"),
+        "no fields today",
+    )
+    .await;
     let c = ctx(&server).await;
-    let err = exec(&c, &format!("db row set {DB} r1 --cell Name=x")).await.unwrap_err();
+    let err = exec(&c, &format!("db row set {DB} r1 --cell Name=x"))
+        .await
+        .unwrap_err();
     assert!(err.to_string().contains("no row today"), "{err}");
 }
 
@@ -333,14 +406,27 @@ async fn field_rm_and_option_add_name_an_unknown_field_before_an_unreadable_data
     let server = MockServer::start_async().await;
     mock_db_list(&server).await;
     mock_fields(&server).await;
-    mock_refusal(&server, format!("/api/workspace/v1/{WS}/collab/{DB}"), "no collab today").await;
+    mock_refusal(
+        &server,
+        format!("/api/workspace/v1/{WS}/collab/{DB}"),
+        "no collab today",
+    )
+    .await;
     let c = ctx(&server).await;
-    let err = exec(&c, &format!("db field rm {DB} Nope --yes")).await.unwrap_err();
+    let err = exec(&c, &format!("db field rm {DB} Nope --yes"))
+        .await
+        .unwrap_err();
     assert!(err.to_string().contains("No field \"Nope\""), "{err}");
-    let err = exec(&c, &format!("db field option add {DB} Nope red")).await.unwrap_err();
+    let err = exec(&c, &format!("db field option add {DB} Nope red"))
+        .await
+        .unwrap_err();
     assert!(err.to_string().contains("No field \"Nope\""), "{err}");
-    let err = exec(&c, &format!("db field rm {DB} Name --yes")).await.unwrap_err();
+    let err = exec(&c, &format!("db field rm {DB} Name --yes"))
+        .await
+        .unwrap_err();
     assert!(err.to_string().contains("is the primary field"), "{err}");
-    let err = exec(&c, &format!("db field option add {DB} Tags blue")).await.unwrap_err();
+    let err = exec(&c, &format!("db field option add {DB} Tags blue"))
+        .await
+        .unwrap_err();
     assert!(err.to_string().contains("no collab today"), "{err}");
 }

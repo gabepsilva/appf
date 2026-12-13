@@ -12,10 +12,9 @@ use appf_core::{Ctx, Error, Result};
 use serde_json::{json, Value};
 
 use crate::export::{
-    allowed_on_windows, count_pages, expand_tilde,
-    export_views_to_directory_with_losses, fetch_page_rendered,
-    planned_path_inside_base, prepare_destination_directory, unique_path, FileLosses,
-    DEFAULT_PAGE_BACKOFF_SECS, DEFAULT_PAGE_RETRIES,
+    allowed_on_windows, count_pages, expand_tilde, export_views_to_directory_with_losses,
+    fetch_page_rendered, planned_path_inside_base, prepare_destination_directory, unique_path,
+    FileLosses, DEFAULT_PAGE_BACKOFF_SECS, DEFAULT_PAGE_RETRIES,
 };
 use crate::importer::{ImportSummary, MarkdownImporter};
 use crate::progress::Progress;
@@ -42,20 +41,34 @@ pub enum Cmd {
         after_help = EXPORT_LIMITS_HELP
     )]
     Export {
-        #[arg(help = "Space or page to export (`Space/Page` or a view id); leave out for the whole workspace")]
+        #[arg(
+            help = "Space or page to export (`Space/Page` or a view id); leave out for the whole workspace"
+        )]
         path: Option<String>,
-        #[arg(short = 'o', long = "output", help = "Where to write: a file for a leaf page, a new or empty directory for a tree")]
+        #[arg(
+            short = 'o',
+            long = "output",
+            help = "Where to write: a file for a leaf page, a new or empty directory for a tree"
+        )]
         output: String,
     },
     #[command(about = "Import a local Markdown file or directory as pages under a space or page")]
     Import {
-        #[arg(help = "Space or page to import under (`Space/Page` or a view id); not the workspace root")]
+        #[arg(
+            help = "Space or page to import under (`Space/Page` or a view id); not the workspace root"
+        )]
         path: String,
         #[arg(help = "Local Markdown file, or a directory of Markdown files")]
         local: String,
-        #[arg(long, help = "Do not upload local images; their links are kept as written")]
+        #[arg(
+            long,
+            help = "Do not upload local images; their links are kept as written"
+        )]
         no_assets: bool,
-        #[arg(long, help = "Title of the page when importing a single file (default: the file name)")]
+        #[arg(
+            long,
+            help = "Title of the page when importing a single file (default: the file name)"
+        )]
         title: Option<String>,
     },
 }
@@ -119,7 +132,10 @@ impl ExportSummary {
              back: {total}{place}. Keep the originals in AppFlowy if you need them as they are."
         );
         if self.unchanged > 0 {
-            note.push_str(&format!(" Unchanged pages are not counted ({}).", self.unchanged));
+            note.push_str(&format!(
+                " Unchanged pages are not counted ({}).",
+                self.unchanged
+            ));
         }
         Some(note)
     }
@@ -211,7 +227,11 @@ pub async fn cmd_export(
     }
 
     let view_id = match str_field(&node, "view_id", "") {
-        "" => return Err(Error::Other("The view has no view id in the folder tree.".into())),
+        "" => {
+            return Err(Error::Other(
+                "The view has no view id in the folder tree.".into(),
+            ))
+        }
         id => id.to_string(),
     };
     let name = match str_field(&node, "name", "") {
@@ -314,7 +334,8 @@ fn split_warnings(warnings: Vec<String>) -> (Vec<String>, Vec<String>, Vec<Strin
     for warning in warnings {
         if warning.starts_with("skipped non-document view") {
             skipped.push(warning);
-        } else if warning.starts_with("failed to export") || warning.starts_with("failed to write")
+        } else if warning.starts_with("failed to export")
+            || warning.starts_with("failed to write")
             || warning.starts_with("failed to create folder")
         {
             failed.push(warning);
@@ -343,7 +364,12 @@ fn print_export(ctx: &Ctx, summary: &ExportSummary) -> Result<()> {
 }
 
 fn print_export_for_people(summary: &ExportSummary) {
-    for line in summary.skipped.iter().chain(&summary.failed).chain(&summary.warnings) {
+    for line in summary
+        .skipped
+        .iter()
+        .chain(&summary.failed)
+        .chain(&summary.warnings)
+    {
         eprintln!("warning: {}", term_safe_line(line));
     }
     if let Some(note) = summary.loss_note() {

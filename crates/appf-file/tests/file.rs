@@ -78,7 +78,8 @@ async fn upload_big_file_uses_multipart() {
     let server = MockServer::start_async().await;
     let create = server
         .mock_async(|when, then| {
-            when.method(POST).path(format!("/api/file_storage/{WS}/create_upload"));
+            when.method(POST)
+                .path(format!("/api/file_storage/{WS}/create_upload"));
             then.status(200).json_body(ok(json!({"upload_id": "u1"})));
         })
         .await;
@@ -90,7 +91,8 @@ async fn upload_big_file_uses_multipart() {
         .await;
     let complete = server
         .mock_async(|when, then| {
-            when.method(PUT).path(format!("/api/file_storage/{WS}/complete_upload"));
+            when.method(PUT)
+                .path(format!("/api/file_storage/{WS}/complete_upload"));
             then.status(200).json_body(ok(json!({})));
         })
         .await;
@@ -98,7 +100,9 @@ async fn upload_big_file_uses_multipart() {
     let file = dir.path().join("big.bin");
     std::fs::write(&file, vec![7u8; MULTIPART_CHUNK_SIZE_BYTES + 10]).unwrap();
     let ctx = ctx(&server).await;
-    appf_file::upload(&ctx, &file, PAGE, Some("application/x-test")).await.unwrap();
+    appf_file::upload(&ctx, &file, PAGE, Some("application/x-test"))
+        .await
+        .unwrap();
     create.assert_async().await;
     assert_eq!(part.calls_async().await, 2);
     complete.assert_async().await;
@@ -111,17 +115,25 @@ async fn download_writes_bytes_and_refuses_overwrite() {
         .mock_async(|when, then| {
             when.method(GET)
                 .path(format!("/api/file_storage/{WS}/v1/blob/{PAGE}/{FID_ENC}"));
-            then.status(200).header("content-type", "text/plain").body("data!");
+            then.status(200)
+                .header("content-type", "text/plain")
+                .body("data!");
         })
         .await;
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("out.txt");
     let ctx = ctx(&server).await;
-    appf_file::download(&ctx, PAGE, Some(FID), &out, false).await.unwrap();
+    appf_file::download(&ctx, PAGE, Some(FID), &out, false)
+        .await
+        .unwrap();
     assert_eq!(std::fs::read_to_string(&out).unwrap(), "data!");
-    let err = appf_file::download(&ctx, PAGE, Some(FID), &out, false).await.unwrap_err();
+    let err = appf_file::download(&ctx, PAGE, Some(FID), &out, false)
+        .await
+        .unwrap_err();
     assert!(err.to_string().contains("--force"));
-    appf_file::download(&ctx, PAGE, Some(FID), &out, true).await.unwrap();
+    appf_file::download(&ctx, PAGE, Some(FID), &out, true)
+        .await
+        .unwrap();
     assert_eq!(get.calls_async().await, 2);
 }
 
@@ -142,9 +154,13 @@ async fn download_from_full_url() {
         server.base_url()
     );
     let ctx = ctx(&server).await;
-    appf_file::download(&ctx, &url, None, &out, false).await.unwrap();
+    appf_file::download(&ctx, &url, None, &out, false)
+        .await
+        .unwrap();
     get.assert_async().await;
-    assert!(appf_file::download(&ctx, "not-a-url", None, &out, true).await.is_err());
+    assert!(appf_file::download(&ctx, "not-a-url", None, &out, true)
+        .await
+        .is_err());
 }
 
 #[tokio::test]
@@ -159,7 +175,9 @@ async fn missing_file_download_fails_and_writes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("o");
     let ctx = ctx(&server).await;
-    assert!(appf_file::download(&ctx, PAGE, Some(FID), &out, false).await.is_err());
+    assert!(appf_file::download(&ctx, PAGE, Some(FID), &out, false)
+        .await
+        .is_err());
     assert!(!out.exists());
 }
 
@@ -170,13 +188,16 @@ async fn rm_needs_yes_then_sends_delete() {
         .mock_async(|when, then| {
             when.method(DELETE)
                 .path(format!("/api/file_storage/{WS}/v1/blob/{PAGE}/{FID_ENC}"));
-            then.status(200).json_body(json!({"code": 0, "message": "ok"}));
+            then.status(200)
+                .json_body(json!({"code": 0, "message": "ok"}));
         })
         .await;
     server
         .mock_async(|when, then| {
-            when.method(GET).path(format!("/api/file_storage/{WS}/blobs"));
-            then.status(200).json_body(ok(json!([{"file_id": format!("{PAGE}_{FID}")}])));
+            when.method(GET)
+                .path(format!("/api/file_storage/{WS}/blobs"));
+            then.status(200)
+                .json_body(ok(json!([{"file_id": format!("{PAGE}_{FID}")}])));
         })
         .await;
     let ctx = ctx(&server).await;
@@ -200,9 +221,11 @@ async fn info_and_usage_read_the_routes() {
         .await;
     let usage = server
         .mock_async(|when, then| {
-            when.method(GET).path(format!("/api/file_storage/{WS}/usage"));
-            then.status(200)
-                .json_body(ok(json!({"consumed_capacity": 5, "accounting_state": "disabled"})));
+            when.method(GET)
+                .path(format!("/api/file_storage/{WS}/usage"));
+            then.status(200).json_body(ok(
+                json!({"consumed_capacity": 5, "accounting_state": "disabled"}),
+            ));
         })
         .await;
     let ctx = ctx(&server).await;
@@ -224,7 +247,11 @@ async fn download_that_breaks_off_leaves_no_half_file_and_no_temporary_file() {
     let result = appf_file::download(&ctx, PAGE, Some(FID), &out, false).await;
 
     assert!(result.is_err());
-    assert!(file_names(dir.path()).is_empty(), "{:?}", file_names(dir.path()));
+    assert!(
+        file_names(dir.path()).is_empty(),
+        "{:?}",
+        file_names(dir.path())
+    );
 }
 
 #[tokio::test]
@@ -259,7 +286,9 @@ async fn error_answer_to_a_forced_download_keeps_the_file_that_was_there() {
     std::fs::write(&out, "earlier").unwrap();
     let ctx = ctx(&server).await;
 
-    let err = appf_file::download(&ctx, PAGE, Some(FID), &out, true).await.unwrap_err();
+    let err = appf_file::download(&ctx, PAGE, Some(FID), &out, true)
+        .await
+        .unwrap_err();
 
     assert!(err.to_string().contains("Made-up refusal"), "{err}");
     assert_eq!(std::fs::read_to_string(&out).unwrap(), "earlier");
@@ -269,7 +298,9 @@ async fn error_answer_to_a_forced_download_keeps_the_file_that_was_there() {
 #[tokio::test]
 async fn large_download_arrives_complete_and_leaves_no_temporary_file() {
     let server = MockServer::start_async().await;
-    let body: Vec<u8> = (0..3 * 1024 * 1024usize).map(|index| (index % 251) as u8).collect();
+    let body: Vec<u8> = (0..3 * 1024 * 1024usize)
+        .map(|index| (index % 251) as u8)
+        .collect();
     let served = body.clone();
     server
         .mock_async(move |when, then| {
@@ -283,7 +314,9 @@ async fn large_download_arrives_complete_and_leaves_no_temporary_file() {
     let out = dir.path().join("out.bin");
     let ctx = ctx(&server).await;
 
-    appf_file::download(&ctx, PAGE, Some(FID), &out, false).await.unwrap();
+    appf_file::download(&ctx, PAGE, Some(FID), &out, false)
+        .await
+        .unwrap();
 
     assert!(std::fs::read(&out).unwrap() == body);
     assert_eq!(file_names(dir.path()), ["out.bin"]);
@@ -324,9 +357,8 @@ async fn hostile_ids_in_a_url_stay_inside_their_path_segments() {
     let server = MockServer::start_async().await;
     let encoded = server
         .mock_async(|when, then| {
-            when.method(GET).path(
-                "/api/file_storage/..%2F..%2Fgotrue/v1/blob/d%2F..%2Fe/f%3Fx%3D1%23y",
-            );
+            when.method(GET)
+                .path("/api/file_storage/..%2F..%2Fgotrue/v1/blob/d%2F..%2Fe/f%3Fx%3D1%23y");
             then.status(200).body("x");
         })
         .await;
@@ -338,7 +370,9 @@ async fn hostile_ids_in_a_url_stay_inside_their_path_segments() {
     );
     let ctx = ctx(&server).await;
 
-    appf_file::download(&ctx, &url, None, &out, false).await.unwrap();
+    appf_file::download(&ctx, &url, None, &out, false)
+        .await
+        .unwrap();
 
     encoded.assert_async().await;
 }
@@ -348,21 +382,25 @@ async fn hostile_file_id_is_encoded_for_info_and_rm() {
     let server = MockServer::start_async().await;
     let meta = server
         .mock_async(|when, then| {
-            when.method(GET)
-                .path(format!("/api/file_storage/{WS}/v1/metadata/{PAGE}/..%2F..%2Fusage"));
+            when.method(GET).path(format!(
+                "/api/file_storage/{WS}/v1/metadata/{PAGE}/..%2F..%2Fusage"
+            ));
             then.status(200).json_body(ok(json!({"file_id": "x"})));
         })
         .await;
     let del = server
         .mock_async(|when, then| {
-            when.method(DELETE)
-                .path(format!("/api/file_storage/{WS}/v1/blob/{PAGE}/..%2F..%2Fusage"));
-            then.status(200).json_body(json!({"code": 0, "message": "ok"}));
+            when.method(DELETE).path(format!(
+                "/api/file_storage/{WS}/v1/blob/{PAGE}/..%2F..%2Fusage"
+            ));
+            then.status(200)
+                .json_body(json!({"code": 0, "message": "ok"}));
         })
         .await;
     server
         .mock_async(|when, then| {
-            when.method(GET).path(format!("/api/file_storage/{WS}/blobs"));
+            when.method(GET)
+                .path(format!("/api/file_storage/{WS}/blobs"));
             then.status(200)
                 .json_body(ok(json!([{"file_id": format!("{PAGE}_../../usage")}])));
         })
@@ -370,7 +408,9 @@ async fn hostile_file_id_is_encoded_for_info_and_rm() {
     let ctx = ctx(&server).await;
 
     appf_file::info(&ctx, PAGE, "../../usage").await.unwrap();
-    appf_file::rm(&ctx, PAGE, "../../usage", true).await.unwrap();
+    appf_file::rm(&ctx, PAGE, "../../usage", true)
+        .await
+        .unwrap();
     assert!(appf_file::rm(&ctx, PAGE, "..", true).await.is_err());
 
     meta.assert_async().await;
@@ -382,20 +422,28 @@ async fn rm_deletes_nothing_when_the_files_of_the_page_cannot_be_listed() {
     let server = MockServer::start_async().await;
     server
         .mock_async(|when, then| {
-            when.method(GET).path(format!("/api/file_storage/{WS}/blobs"));
-            then.status(404).json_body(json!({"code": 1, "message": "no list"}));
+            when.method(GET)
+                .path(format!("/api/file_storage/{WS}/blobs"));
+            then.status(404)
+                .json_body(json!({"code": 1, "message": "no list"}));
         })
         .await;
     let del = server
         .mock_async(|when, then| {
             when.method(DELETE);
-            then.status(200).json_body(json!({"code": 0, "message": "ok"}));
+            then.status(200)
+                .json_body(json!({"code": 0, "message": "ok"}));
         })
         .await;
     let ctx = ctx(&server).await;
 
-    let error = appf_file::rm(&ctx, PAGE, "abc=.pdf", true).await.unwrap_err();
+    let error = appf_file::rm(&ctx, PAGE, "abc=.pdf", true)
+        .await
+        .unwrap_err();
 
-    assert!(error.to_string().starts_with("Nothing was deleted"), "{error}");
+    assert!(
+        error.to_string().starts_with("Nothing was deleted"),
+        "{error}"
+    );
     assert_eq!(del.calls_async().await, 0);
 }

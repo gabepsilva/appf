@@ -242,7 +242,12 @@ fn text_of(p: &Parts, txn: &impl ReadTxn, block: &MapRef) -> Vec<DeltaOp> {
                 attributes: piece.attributes.map(|attributes| {
                     attributes
                         .iter()
-                        .map(|(key, value)| (key.to_string(), serde_json::to_value(value).unwrap_or_default()))
+                        .map(|(key, value)| {
+                            (
+                                key.to_string(),
+                                serde_json::to_value(value).unwrap_or_default(),
+                            )
+                        })
                         .collect()
                 }),
             })
@@ -336,10 +341,8 @@ fn holder_of(p: &Parts, txn: &impl ReadTxn, id: &str) -> Option<(String, ArrayRe
         _ => None,
     })?;
     let parent = p.blocks.iter(txn).find_map(|(block_id, out)| match out {
-        Out::YMap(block) => {
-            (map_str(&block, txn, "children").as_deref() == Some(key.as_str()))
-                .then(|| block_id.to_string())
-        }
+        Out::YMap(block) => (map_str(&block, txn, "children").as_deref() == Some(key.as_str()))
+            .then(|| block_id.to_string()),
         _ => None,
     })?;
     Some((parent, list, index))
@@ -483,7 +486,8 @@ fn copied_text(pieces: &[Piece], ids: &HashMap<String, String>) -> Vec<Delta<In>
         .map(|(insert, attributes)| {
             let mut attributes = attributes.clone();
             if let Some(attrs) = attributes.as_mut() {
-                if let Some(remapped) = attrs.get("reference").and_then(|r| remap_reference(r, ids)) {
+                if let Some(remapped) = attrs.get("reference").and_then(|r| remap_reference(r, ids))
+                {
                     attrs.insert("reference".into(), remapped);
                 }
             }
@@ -589,7 +593,11 @@ pub fn move_block(doc: &Doc, id: &str, place: &Place) -> Result<Moved> {
                 from_parent
             )));
         }
-        let final_index = if same_parent && from_index < at { at - 1 } else { at };
+        let final_index = if same_parent && from_index < at {
+            at - 1
+        } else {
+            at
+        };
         (sources, target, parent_id, at, final_index)
     };
 
@@ -680,7 +688,11 @@ pub async fn set_text(
 pub async fn move_to(ctx: &Ctx, path: &str, block_id: &str, place: &Place) -> Result<Value> {
     let open = ops::OpenDoc::existing(ctx, path).await?;
     let moved = move_block(&open.doc, block_id, place)?;
-    let bytes = if moved.changed { open.push(ctx).await? } else { 0 };
+    let bytes = if moved.changed {
+        open.push(ctx).await?
+    } else {
+        0
+    };
     let ids: serde_json::Map<String, Value> = moved
         .ids
         .into_iter()
@@ -712,13 +724,21 @@ pub async fn blocks_all(ctx: &Ctx, path: &str) -> Result<Value> {
 pub struct SetTextArgs {
     #[arg(help = "Space/Page path, document id, or row:<ROW_ID>")]
     path: String,
-    #[arg(allow_hyphen_values = true, help = "Block id, as `appf doc blocks --all` shows it")]
+    #[arg(
+        allow_hyphen_values = true,
+        help = "Block id, as `appf doc blocks --all` shows it"
+    )]
     block_id: String,
-    #[arg(help = "The new text, one line. Markdown marks such as **bold** and [a link](https://...) work. Left out or `-`: read standard input")]
+    #[arg(
+        help = "The new text, one line. Markdown marks such as **bold** and [a link](https://...) work. Left out or `-`: read standard input"
+    )]
     text: Option<String>,
     #[arg(long, value_name = "true|false", action = clap::ArgAction::Set, help = "To-do block: tick or untick the box. With no TEXT, only the box changes")]
     checked: Option<bool>,
-    #[arg(long, help = "Replace the text also when it holds a mention (a date, a page, a person) or a formula, which set-text cannot write. They are dropped")]
+    #[arg(
+        long,
+        help = "Replace the text also when it holds a mention (a date, a page, a person) or a formula, which set-text cannot write. They are dropped"
+    )]
     replace_all: bool,
 }
 
@@ -743,7 +763,15 @@ impl SetTextArgs {
 
 pub async fn run_set_text(ctx: &Ctx, args: SetTextArgs) -> Result<()> {
     let text = args.new_text()?;
-    let out = set_text(ctx, &args.path, &args.block_id, text.as_deref(), args.checked, args.replace_all).await?;
+    let out = set_text(
+        ctx,
+        &args.path,
+        &args.block_id,
+        text.as_deref(),
+        args.checked,
+        args.replace_all,
+    )
+    .await?;
     if ctx.json {
         print_json(&out);
         return Ok(());
@@ -772,13 +800,31 @@ pub async fn run_set_text(ctx: &Ctx, args: SetTextArgs) -> Result<()> {
 pub struct MoveArgs {
     #[arg(help = "Space/Page path, document id, or row:<ROW_ID>")]
     path: String,
-    #[arg(allow_hyphen_values = true, help = "Id of the block to move, as `appf doc blocks --all` shows it")]
+    #[arg(
+        allow_hyphen_values = true,
+        help = "Id of the block to move, as `appf doc blocks --all` shows it"
+    )]
     block_id: String,
-    #[arg(long, value_name = "BLOCK_ID", allow_hyphen_values = true, help = "Put it just before this block, at the same level")]
+    #[arg(
+        long,
+        value_name = "BLOCK_ID",
+        allow_hyphen_values = true,
+        help = "Put it just before this block, at the same level"
+    )]
     before: Option<String>,
-    #[arg(long, value_name = "BLOCK_ID", allow_hyphen_values = true, help = "Put it just after this block, at the same level")]
+    #[arg(
+        long,
+        value_name = "BLOCK_ID",
+        allow_hyphen_values = true,
+        help = "Put it just after this block, at the same level"
+    )]
     after: Option<String>,
-    #[arg(long, value_name = "BLOCK_ID", allow_hyphen_values = true, help = "Put it inside this block, as its last child")]
+    #[arg(
+        long,
+        value_name = "BLOCK_ID",
+        allow_hyphen_values = true,
+        help = "Put it inside this block, as its last child"
+    )]
     into: Option<String>,
     #[arg(long, help = "Put it at the top of the page")]
     top: bool,
@@ -861,7 +907,11 @@ pub async fn run_blocks_all(ctx: &Ctx, path: &str) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn print_block_table(out: &Value, headers: &[&str], row: impl Fn(&Value) -> Vec<String>) {
+pub(crate) fn print_block_table(
+    out: &Value,
+    headers: &[&str],
+    row: impl Fn(&Value) -> Vec<String>,
+) {
     let blocks = out.get("blocks").and_then(Value::as_array);
     let rows: Vec<Vec<String>> = blocks.into_iter().flatten().map(row).collect();
     if rows.is_empty() {

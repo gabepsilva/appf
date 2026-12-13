@@ -67,7 +67,8 @@ async fn search_sends_query_and_limit() {
             .path(format!("/api/search/{WS}"))
             .query_param("query", "hello")
             .query_param("limit", "3");
-        then.status(200).json_body(ok(json!([{"object_id": PAGE, "preview": "hi"}])));
+        then.status(200)
+            .json_body(ok(json!([{"object_id": PAGE, "preview": "hi"}])));
     });
     search(&ctx(&server).await, "hello", 3).await.unwrap();
     m.assert();
@@ -81,9 +82,12 @@ async fn create_sends_parent_name_layout() {
         when.method(POST)
             .path(format!("/api/workspace/{WS}/page-view"))
             .json_body(json!({"parent_view_id": SPACE, "name": "New", "layout": 1}));
-        then.status(200).json_body(ok(json!({"view_id": PAGE, "database_id": OTHER})));
+        then.status(200)
+            .json_body(ok(json!({"view_id": PAGE, "database_id": OTHER})));
     });
-    page_create(&ctx(&server).await, "General", "New", Layout::Grid).await.unwrap();
+    page_create(&ctx(&server).await, "General", "New", Layout::Grid)
+        .await
+        .unwrap();
     m.assert();
 }
 
@@ -100,7 +104,9 @@ async fn rename_move_trash_restore_duplicate_shapes() {
     folder(&server);
     let base = format!("/api/workspace/{WS}/page-view/{PAGE}");
     let rename = server.mock(|when, then| {
-        when.method(PATCH).path(&base).json_body(json!({"name": "Renamed"}));
+        when.method(PATCH)
+            .path(&base)
+            .json_body(json!({"name": "Renamed"}));
         then.status(200).json_body(ok(json!(null)));
     });
     let mv = server.mock(|when, then| {
@@ -118,7 +124,9 @@ async fn rename_move_trash_restore_duplicate_shapes() {
         then.status(200).json_body(ok(json!(null)));
     });
     let dup = server.mock(|when, then| {
-        when.method(POST).path(format!("{base}/duplicate")).json_body(json!({"suffix": " 2"}));
+        when.method(POST)
+            .path(format!("{base}/duplicate"))
+            .json_body(json!({"suffix": " 2"}));
         then.status(200).json_body(ok(json!(null)));
     });
     let c = ctx(&server).await;
@@ -137,22 +145,37 @@ async fn move_by_paths_reports_the_first_wrong_argument_and_writes_nothing() {
     let server = MockServer::start_async().await;
     folder(&server);
     let mv = server.mock(|when, then| {
-        when.method(POST).path(format!("/api/workspace/{WS}/page-view/{PAGE}/move"));
+        when.method(POST)
+            .path(format!("/api/workspace/{WS}/page-view/{PAGE}/move"));
         then.status(200).json_body(ok(json!(null)));
     });
     let c = ctx(&server).await;
     let refused = |page: &'static str, parent: &'static str, after: &'static str| {
         let c = &c;
-        async move { page_move(c, page, parent, Some(after)).await.unwrap_err().to_string() }
+        async move {
+            page_move(c, page, parent, Some(after))
+                .await
+                .unwrap_err()
+                .to_string()
+        }
     };
     let message = refused("General/Nope", "Missing", "Gone").await;
     assert!(message.starts_with("No 'Nope' under General."), "{message}");
     let message = refused("General/Notes", "Missing", "Gone").await;
-    assert!(message.starts_with("No 'Missing' under Workspace."), "{message}");
+    assert!(
+        message.starts_with("No 'Missing' under Workspace."),
+        "{message}"
+    );
     let message = refused("General/Notes", WS, "Gone").await;
-    assert!(message.contains("The new parent must be a space or a page"), "{message}");
+    assert!(
+        message.contains("The new parent must be a space or a page"),
+        "{message}"
+    );
     let message = refused("General/Notes", "General", "Gone").await;
-    assert!(message.starts_with("No 'Gone' under Workspace."), "{message}");
+    assert!(
+        message.starts_with("No 'Gone' under Workspace."),
+        "{message}"
+    );
     assert_eq!(mv.calls(), 0);
 }
 
@@ -178,7 +201,9 @@ async fn move_by_paths_sends_the_ids_the_three_paths_resolve_to() {
         then.status(200).json_body(ok(json!(null)));
     });
     let c = ctx(&server).await;
-    page_move(&c, "General/Notes", "General", Some("General/First")).await.unwrap();
+    page_move(&c, "General/Notes", "General", Some("General/First"))
+        .await
+        .unwrap();
     mv.assert();
 }
 
@@ -187,10 +212,13 @@ async fn delete_needs_yes_and_a_trashed_page() {
     let server = MockServer::start_async().await;
     let list = server.mock(|when, then| {
         when.method(GET).path(format!("/api/workspace/{WS}/trash"));
-        then.status(200).json_body(ok(json!({"views": [{"view_id": PAGE, "name": "x", "deleted_at": "2026-01-01"}]})));
+        then.status(200).json_body(ok(
+            json!({"views": [{"view_id": PAGE, "name": "x", "deleted_at": "2026-01-01"}]}),
+        ));
     });
     let del = server.mock(|when, then| {
-        when.method(DELETE).path(format!("/api/workspace/{WS}/trash/{PAGE}"));
+        when.method(DELETE)
+            .path(format!("/api/workspace/{WS}/trash/{PAGE}"));
         then.status(200).json_body(ok(json!(null)));
     });
     let c = ctx(&server).await;

@@ -5,7 +5,9 @@ use clap::Subcommand;
 use httpmock::prelude::*;
 use httpmock::Mock;
 use serde_json::{json, Value};
-use yrs::{Any, Array, ArrayPrelim, Doc, Map, MapPrelim, ReadTxn, StateVector, Text, TextPrelim, Transact};
+use yrs::{
+    Any, Array, ArrayPrelim, Doc, Map, MapPrelim, ReadTxn, StateVector, Text, TextPrelim, Transact,
+};
 
 const PLAN: &str = "00000000-0000-4000-8000-0000000000a1";
 const IDEAS: &str = "00000000-0000-4000-8000-0000000000a2";
@@ -41,7 +43,11 @@ fn page_view(content: &[Block]) -> Value {
     let order = children.insert(&mut txn, "c_root", ArrayPrelim::default());
     for (index, block) in content.iter().enumerate() {
         let id = format!("b{index}");
-        let ty = if matches!(block, Callout(_)) { "callout" } else { "paragraph" };
+        let ty = if matches!(block, Callout(_)) {
+            "callout"
+        } else {
+            "paragraph"
+        };
         let entry = blocks.insert(&mut txn, id.clone(), MapPrelim::default());
         entry.insert(&mut txn, "ty", ty);
         entry.insert(&mut txn, "data", "{}");
@@ -53,10 +59,9 @@ fn page_view(content: &[Block]) -> Value {
         match block {
             Paragraph(words) | Callout(words) => text.insert(&mut txn, 0, words),
             PageMention(target) => {
-                let mention = Any::from_json(
-                    &json!({"type": "page", "page_id": target}).to_string(),
-                )
-                .unwrap();
+                let mention =
+                    Any::from_json(&json!({"type": "page", "page_id": target}).to_string())
+                        .unwrap();
                 text.insert_with_attributes(
                     &mut txn,
                     0,
@@ -67,7 +72,9 @@ fn page_view(content: &[Block]) -> Value {
         }
     }
     drop(txn);
-    let update = doc.transact().encode_state_as_update_v1(&StateVector::default());
+    let update = doc
+        .transact()
+        .encode_state_as_update_v1(&StateVector::default());
     let bytes: Vec<u64> = update.iter().map(|b| u64::from(*b)).collect();
     ok(json!({"data": {"encoded_collab": bytes}}))
 }
@@ -114,9 +121,14 @@ async fn serve_page<'a>(server: &'a MockServer, id: &str, content: &[Block]) -> 
 }
 
 async fn export(server: &MockServer, path: &str, output: &Path) -> ExportSummary {
-    cmd_export(&ctx(server).await, "ws", Some(path), output.to_str().unwrap())
-        .await
-        .unwrap()
+    cmd_export(
+        &ctx(server).await,
+        "ws",
+        Some(path),
+        output.to_str().unwrap(),
+    )
+    .await
+    .unwrap()
 }
 
 fn callouts(summary: &ExportSummary) -> Vec<(&str, usize)> {
@@ -144,7 +156,10 @@ async fn a_folder_export_counts_the_losses_of_every_file() {
     let json = summary.to_json();
     assert_eq!(json["written"], 2);
     assert_eq!(json["losses"]["total"]["callout"], 2);
-    assert_eq!(json["losses"]["files"], json!([{"path": plan, "counts": {"callout": 2}}]));
+    assert_eq!(
+        json["losses"]["files"],
+        json!([{"path": plan, "counts": {"callout": 2}}])
+    );
     let note = summary.loss_note().unwrap();
     assert!(note.contains("will not bring back: 2 "), "{note}");
     assert!(note.contains("(in 1 of 2 pages written)"), "{note}");
@@ -165,7 +180,10 @@ async fn a_single_page_export_counts_its_losses() {
     assert_eq!(callouts(&summary), [(plan.as_str(), 1)]);
     assert_eq!(summary.to_json()["losses"]["total"]["callout"], 1);
     let note = summary.loss_note().unwrap();
-    assert!(note.contains("will not bring back: 1 callout. Keep"), "{note}");
+    assert!(
+        note.contains("will not bring back: 1 callout. Keep"),
+        "{note}"
+    );
 }
 
 #[tokio::test]
@@ -180,7 +198,10 @@ async fn an_export_that_lost_nothing_has_empty_losses_and_no_note() {
     let page = export(&server, "Work/Plan", &dir.path().join("plan.md")).await;
 
     for summary in [tree, page] {
-        assert_eq!(summary.to_json()["losses"], json!({"total": {}, "files": []}));
+        assert_eq!(
+            summary.to_json()["losses"],
+            json!({"total": {}, "files": []})
+        );
         assert_eq!(summary.loss_note(), None);
     }
 }
@@ -206,7 +227,10 @@ async fn a_second_export_counts_only_the_pages_it_wrote() {
     assert_eq!(callouts(&summary), [(ideas.as_str(), 1)]);
     let note = summary.loss_note().unwrap();
     assert!(note.contains("(in 1 of 1 page written)"), "{note}");
-    assert!(note.ends_with(" Unchanged pages are not counted (1)."), "{note}");
+    assert!(
+        note.ends_with(" Unchanged pages are not counted (1)."),
+        "{note}"
+    );
 }
 
 #[cfg(unix)]
@@ -241,7 +265,12 @@ async fn a_page_that_could_not_be_written_does_not_count() {
 async fn a_mention_shows_the_name_of_a_page_outside_the_exported_part() {
     let server = MockServer::start_async().await;
     let folder = serve_folder(&server, 1).await;
-    serve_page(&server, PLAN, &[PageMention(ELSEWHERE), PageMention(DELETED)]).await;
+    serve_page(
+        &server,
+        PLAN,
+        &[PageMention(ELSEWHERE), PageMention(DELETED)],
+    )
+    .await;
     serve_page(&server, IDEAS, &[PageMention(PLAN)]).await;
     let dir = tempfile::tempdir().unwrap();
 
@@ -252,7 +281,10 @@ async fn a_mention_shows_the_name_of_a_page_outside_the_exported_part() {
 
     for file in ["out/Work/Plan.md", "plan.md"] {
         let text = std::fs::read_to_string(dir.path().join(file)).unwrap();
-        assert!(text.contains(&format!("[Page elsewhere]({ELSEWHERE})")), "{text}");
+        assert!(
+            text.contains(&format!("[Page elsewhere]({ELSEWHERE})")),
+            "{text}"
+        );
         assert!(text.contains(&format!("[Page]({DELETED})")), "{text}");
     }
     let ideas = std::fs::read_to_string(dir.path().join("out/Work/Ideas.md")).unwrap();
@@ -273,7 +305,11 @@ async fn a_page_that_mentions_a_renamed_page_is_written_again() {
 
     let summary = export(&server, "Work", &out).await;
 
-    assert_eq!((summary.written.len(), summary.unchanged), (1, 1), "{summary:?}");
+    assert_eq!(
+        (summary.written.len(), summary.unchanged),
+        (1, 1),
+        "{summary:?}"
+    );
     let plan = std::fs::read_to_string(out.join("Work/Plan.md")).unwrap();
     assert!(plan.contains(&format!("[New name]({ELSEWHERE})")), "{plan}");
 }
@@ -282,9 +318,17 @@ async fn a_page_that_mentions_a_renamed_page_is_written_again() {
 fn the_help_of_export_says_what_an_import_does_not_bring_back() {
     let mut commands = Cmd::augment_subcommands(clap::Command::new("appf"));
     let export = commands.find_subcommand_mut("export").unwrap();
-    for help in [export.render_help().to_string(), export.render_long_help().to_string()] {
-        for part in ["toggles, callouts and columns", "mentions and inline formulas", "colours",
-                     "first row becomes the header", "Grids, boards, calendars and chats"] {
+    for help in [
+        export.render_help().to_string(),
+        export.render_long_help().to_string(),
+    ] {
+        for part in [
+            "toggles, callouts and columns",
+            "mentions and inline formulas",
+            "colours",
+            "first row becomes the header",
+            "Grids, boards, calendars and chats",
+        ] {
             assert!(help.contains(part), "{part} is missing in: {help}");
         }
     }

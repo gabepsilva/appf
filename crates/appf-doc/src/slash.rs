@@ -3,9 +3,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use appf_core::collab::refuse_nested_value;
+use appf_core::ctx::is_uuid;
 use appf_core::delta::DeltaOp;
 use appf_core::markdown::{parse_content_to_blocks, parse_rich_text, Block};
-use appf_core::ctx::is_uuid;
 use appf_core::output::{print_json, str_field, term_safe_line};
 use appf_core::text_input::{read_text_file, read_text_from};
 use appf_core::{Ctx, Error, Method, Result};
@@ -41,9 +41,16 @@ pub enum Kind {
     BulletedList,
     #[value(alias = "numbered", help = "Numbered list item")]
     NumberedList,
-    #[value(alias = "todo-list", alias = "to-do", help = "To-do list item. --checked ticks it")]
+    #[value(
+        alias = "todo-list",
+        alias = "to-do",
+        help = "To-do list item. --checked ticks it"
+    )]
     Todo,
-    #[value(alias = "toggle", help = "Toggle list: a line that folds what is under it")]
+    #[value(
+        alias = "toggle",
+        help = "Toggle list: a line that folds what is under it"
+    )]
     ToggleList,
     #[value(help = "Toggle heading 1")]
     ToggleHeading1,
@@ -55,13 +62,19 @@ pub enum Kind {
     Quote,
     #[value(help = "Callout. --icon sets the emoji")]
     Callout,
-    #[value(help = "Code block. Code from TEXT, --file or standard input; --language names the language")]
+    #[value(
+        help = "Code block. Code from TEXT, --file or standard input; --language names the language"
+    )]
     Code,
     #[value(help = "Mermaid diagram (a code block with the language `mermaid`; web app only)")]
     Mermaid,
     #[value(help = "Divider line")]
     Divider,
-    #[value(alias = "math-equation", alias = "equation", help = "Math equation block. Formula from --formula or TEXT")]
+    #[value(
+        alias = "math-equation",
+        alias = "equation",
+        help = "Math equation block. Formula from --formula or TEXT"
+    )]
     Math,
     #[value(help = "Image, from --url or --file (the same as `doc image`)")]
     Image,
@@ -69,21 +82,40 @@ pub enum Kind {
     Video,
     #[value(help = "File attachment, from --url or --file")]
     File,
-    #[value(alias = "link-preview", help = "Link preview card for --url (the web app calls it Bookmark)")]
+    #[value(
+        alias = "link-preview",
+        help = "Link preview card for --url (the web app calls it Bookmark)"
+    )]
     Bookmark,
     #[value(help = "Embedded link for --url")]
     Embed,
-    #[value(alias = "photo-gallery", alias = "multi-image", help = "Photo gallery, from one or more --url and --file")]
+    #[value(
+        alias = "photo-gallery",
+        alias = "multi-image",
+        help = "Photo gallery, from one or more --url and --file"
+    )]
     Gallery,
     #[value(help = "Outline: the table of contents of the page")]
     Outline,
-    #[value(help = "2, 3 or 4 columns side by side (--count). --text, once per column, gives the Markdown of each")]
+    #[value(
+        help = "2, 3 or 4 columns side by side (--count). --text, once per column, gives the Markdown of each"
+    )]
     Columns,
-    #[value(alias = "simple-table", help = "Table: empty with --rows and --cols, or filled from a Markdown table in TEXT, --file or standard input")]
+    #[value(
+        alias = "simple-table",
+        help = "Table: empty with --rows and --cols, or filled from a Markdown table in TEXT, --file or standard input"
+    )]
     Table,
-    #[value(alias = "subpage", help = "New page under this page, and the block that shows it. TEXT is its name")]
+    #[value(
+        alias = "subpage",
+        help = "New page under this page, and the block that shows it. TEXT is its name"
+    )]
     SubPage,
-    #[value(alias = "link-to-page", alias = "linked-doc", help = "Paragraph with a link to the page --page (the apps' \"Link to page\")")]
+    #[value(
+        alias = "link-to-page",
+        alias = "linked-doc",
+        help = "Paragraph with a link to the page --page (the apps' \"Link to page\")"
+    )]
     PageLink,
     #[value(help = "Paragraph with a date (--date, default today)")]
     Date,
@@ -97,7 +129,10 @@ pub enum Kind {
     Calendar,
     #[value(help = "Grid view of the database --db, shown inside the page")]
     LinkedGrid,
-    #[value(alias = "linked-kanban", help = "Board view of the database --db, shown inside the page")]
+    #[value(
+        alias = "linked-kanban",
+        help = "Board view of the database --db, shown inside the page"
+    )]
     LinkedBoard,
     #[value(help = "Calendar view of the database --db, shown inside the page")]
     LinkedCalendar,
@@ -153,35 +188,83 @@ pub struct AddArgs {
     pub path: String,
     #[arg(value_enum, help = "The slash-menu item to add")]
     pub kind: Kind,
-    #[arg(help = "The text of the block; Markdown marks such as **bold** work. For `code` and `table`, `-` reads standard input")]
+    #[arg(
+        help = "The text of the block; Markdown marks such as **bold** work. For `code` and `table`, `-` reads standard input"
+    )]
     pub text: Option<String>,
-    #[arg(long, value_name = "N", help = "Top-level position, 0 is the top. Default: the end")]
+    #[arg(
+        long,
+        value_name = "N",
+        help = "Top-level position, 0 is the top. Default: the end"
+    )]
     pub index: Option<u32>,
     #[arg(long, help = "todo: start with the box ticked")]
     pub checked: bool,
-    #[arg(long, value_name = "EMOJI", help = "callout: the emoji in front. Default: the pin the desktop app uses")]
+    #[arg(
+        long,
+        value_name = "EMOJI",
+        help = "callout: the emoji in front. Default: the pin the desktop app uses"
+    )]
     pub icon: Option<Box<str>>,
-    #[arg(long, value_name = "LANG", help = "code: the language, for example rust")]
+    #[arg(
+        long,
+        value_name = "LANG",
+        help = "code: the language, for example rust"
+    )]
     pub language: Option<String>,
-    #[arg(long, value_name = "LOCAL", help = "file, image, video, gallery: a local file to upload. code, mermaid: read the text from this file. table: read the Markdown table from this file")]
+    #[arg(
+        long,
+        value_name = "LOCAL",
+        help = "file, image, video, gallery: a local file to upload. code, mermaid: read the text from this file. table: read the Markdown table from this file"
+    )]
     pub file: Vec<PathBuf>,
-    #[arg(long, help = "file, image, video, bookmark, embed, gallery: a link on the web")]
+    #[arg(
+        long,
+        help = "file, image, video, bookmark, embed, gallery: a link on the web"
+    )]
     pub url: Vec<String>,
     #[arg(long, help = "math, inline-math: the formula in LaTeX")]
     pub formula: Option<Box<str>>,
-    #[arg(long, help = "file, video: the name shown. sub-page and databases: the name of the new page")]
+    #[arg(
+        long,
+        help = "file, video: the name shown. sub-page and databases: the name of the new page"
+    )]
     pub name: Option<String>,
-    #[arg(long, value_name = "R", help = "table: number of rows of an empty table. Default 2")]
+    #[arg(
+        long,
+        value_name = "R",
+        help = "table: number of rows of an empty table. Default 2"
+    )]
     pub rows: Option<u32>,
-    #[arg(long, visible_alias = "count", value_name = "C", help = "table: number of columns of an empty table, default 2. columns: how many, 2, 3 or 4; default 2, or one per --text")]
+    #[arg(
+        long,
+        visible_alias = "count",
+        value_name = "C",
+        help = "table: number of columns of an empty table, default 2. columns: how many, 2, 3 or 4; default 2, or one per --text"
+    )]
     pub cols: Option<u32>,
-    #[arg(long = "text", value_name = "MARKDOWN", help = "columns: the Markdown of one column. Give it once per column, from left to right")]
+    #[arg(
+        long = "text",
+        value_name = "MARKDOWN",
+        help = "columns: the Markdown of one column. Give it once per column, from left to right"
+    )]
     pub column_text: Vec<String>,
-    #[arg(long, value_name = "PATH", help = "page-link: Space/Page path or view id of the page to link to")]
+    #[arg(
+        long,
+        value_name = "PATH",
+        help = "page-link: Space/Page path or view id of the page to link to"
+    )]
     pub page: Option<String>,
-    #[arg(long, help = "date: YYYY-MM-DD, or YYYY-MM-DDTHH:MM to show a time too. Default: today")]
+    #[arg(
+        long,
+        help = "date: YYYY-MM-DD, or YYYY-MM-DDTHH:MM to show a time too. Default: today"
+    )]
     pub date: Option<Box<str>>,
-    #[arg(long, value_name = "PATH", help = "linked-grid, linked-board, linked-calendar: path or view id of the database to show")]
+    #[arg(
+        long,
+        value_name = "PATH",
+        help = "linked-grid, linked-board, linked-calendar: path or view id of the database to show"
+    )]
     pub db: Option<String>,
 }
 
@@ -347,7 +430,10 @@ pub fn file_spec(url: &str, name: &str, uploaded: bool, uploaded_at_ms: i64) -> 
 }
 
 pub fn link_preview_spec(url: &str, preview_type: &str) -> BlockSpec {
-    BlockSpec::bare("link_preview", json!({"url": url, "preview_type": preview_type}))
+    BlockSpec::bare(
+        "link_preview",
+        json!({"url": url, "preview_type": preview_type}),
+    )
 }
 
 pub fn gallery_spec(images: &[(String, bool)]) -> BlockSpec {
@@ -392,7 +478,13 @@ pub fn markdown_specs(markdown: &str) -> Result<Vec<BlockSpec>> {
 pub fn columns_spec(n: u32) -> BlockSpec {
     let ratio = 1.0 / f64::from(n.max(1));
     let columns = (0..n)
-        .map(|_| BlockSpec::container("simple_column", json!({"ratio": ratio}), vec![empty_paragraph()]))
+        .map(|_| {
+            BlockSpec::container(
+                "simple_column",
+                json!({"ratio": ratio}),
+                vec![empty_paragraph()],
+            )
+        })
         .collect();
     BlockSpec::container("simple_columns", json!({}), columns)
 }
@@ -449,7 +541,12 @@ pub fn sub_page_spec(view_id: &str) -> BlockSpec {
     BlockSpec::bare("sub_page", json!({"view_id": view_id}))
 }
 
-pub fn database_spec(ty: &str, parent_id: &str, view_id: &str, database_id: Option<&str>) -> BlockSpec {
+pub fn database_spec(
+    ty: &str,
+    parent_id: &str,
+    view_id: &str,
+    database_id: Option<&str>,
+) -> BlockSpec {
     let mut data = json!({"parent_id": parent_id, "view_id": view_id});
     if let (Some(db), Some(map)) = (database_id, data.as_object_mut()) {
         map.insert("view_ids".into(), json!([view_id]));
@@ -546,7 +643,10 @@ pub fn date_value(input: Option<&str>, today: (i64, i64, i64)) -> Result<(String
         [h, m, s] => (*h, *m, *s),
         _ => return Err(bad()),
     };
-    if number(hour, 2, 0, 23).is_none() || number(minute, 2, 0, 59).is_none() || number(second, 2, 0, 59).is_none() {
+    if number(hour, 2, 0, 23).is_none()
+        || number(minute, 2, 0, 59).is_none()
+        || number(second, 2, 0, 59).is_none()
+    {
         return Err(bad());
     }
     Ok((format!("{date}T{hour}:{minute}:{second}.000{zone}"), true))
@@ -559,7 +659,9 @@ fn json_to_any(value: &Value) -> Result<Any> {
         Value::Number(n) => match n.as_i64() {
             Some(i) => Any::from(i),
             None if n.is_u64() => {
-                return Err(Error::Other(format!("The number {n} is too large for the document.")))
+                return Err(Error::Other(format!(
+                    "The number {n} is too large for the document."
+                )))
             }
             None => Any::from(n.as_f64().unwrap_or_default()),
         },
@@ -630,8 +732,10 @@ impl Writer<'_> {
             ("external_id", external_id),
             ("external_type", external_type),
         ];
-        self.blocks.insert(txn, id.as_str(), MapPrelim::from_iter(fields));
-        self.children_map.insert(txn, id.as_str(), ArrayPrelim::from(child_ids));
+        self.blocks
+            .insert(txn, id.as_str(), MapPrelim::from_iter(fields));
+        self.children_map
+            .insert(txn, id.as_str(), ArrayPrelim::from(child_ids));
         if let Some(delta) = delta {
             let text = self.text_map.insert(txn, id.as_str(), TextPrelim::new(""));
             if !delta.is_empty() {
@@ -656,9 +760,11 @@ pub fn insert_tree(doc: &Doc, spec: &BlockSpec, index: Option<u32>) -> Result<(S
     let mut txn = doc.transact_mut();
     let text_map = match &p.text_map {
         Some(map) => map.clone(),
-        None => p
-            .meta
-            .insert(&mut txn, "text_map", MapPrelim::from_iter(Vec::<(&str, In)>::new())),
+        None => p.meta.insert(
+            &mut txn,
+            "text_map",
+            MapPrelim::from_iter(Vec::<(&str, In)>::new()),
+        ),
     };
     let writer = Writer {
         blocks: &p.blocks,
@@ -699,9 +805,11 @@ pub fn blank_state(doc: &Doc, blank: &str) -> Result<BlankState> {
     if !on_top || !is_empty_paragraph(&p, &txn, blank) {
         return Ok(BlankState::NoLongerBlankOnTop);
     }
-    let holds_other_blocks = p.root.iter(&txn).filter_map(edit::block_id).any(|id| {
-        id != blank && matches!(p.blocks.get(&txn, &id), Some(Out::YMap(_)))
-    });
+    let holds_other_blocks = p
+        .root
+        .iter(&txn)
+        .filter_map(edit::block_id)
+        .any(|id| id != blank && matches!(p.blocks.get(&txn, &id), Some(Out::YMap(_))));
     Ok(if holds_other_blocks {
         BlankState::AboveOtherBlocks
     } else {
@@ -715,7 +823,11 @@ fn is_default_data(key: &str, value: &Value) -> bool {
         Value::Bool(true) => false,
         Value::Number(number) => number.as_f64() == Some(0.0),
         Value::String(text) => {
-            text.is_empty() || matches!((key, text.as_str()), ("align", "left") | ("textDirection", "ltr"))
+            text.is_empty()
+                || matches!(
+                    (key, text.as_str()),
+                    ("align", "left") | ("textDirection", "ltr")
+                )
         }
         Value::Array(items) => items.is_empty(),
         Value::Object(entries) => entries.is_empty(),
@@ -986,13 +1098,23 @@ struct Made {
     database_id: Option<String>,
 }
 
-async fn create_view(ctx: &Ctx, ws: &str, parent: &str, layout: i64, name: Option<&str>) -> Result<Value> {
+async fn create_view(
+    ctx: &Ctx,
+    ws: &str,
+    parent: &str,
+    layout: i64,
+    name: Option<&str>,
+) -> Result<Value> {
     let mut body = json!({"parent_view_id": parent, "layout": layout});
     if let (Some(name), Some(map)) = (name, body.as_object_mut()) {
         map.insert("name".into(), json!(name));
     }
-    ctx.send(Method::POST, &format!("/api/workspace/{ws}/page-view"), Some(body))
-        .await
+    ctx.send(
+        Method::POST,
+        &format!("/api/workspace/{ws}/page-view"),
+        Some(body),
+    )
+    .await
 }
 
 fn view_id_of(answer: &Value, what: &str) -> Result<String> {
@@ -1053,9 +1175,14 @@ async fn build(ctx: &Ctx, ws: &str, doc_id: &str, args: &AddArgs) -> Result<(Blo
     let text = args.text.as_deref().unwrap_or("");
     let mut made = Made::default();
     let spec = match args.kind {
-        Kind::Code => code_spec(&args.code_text()?.unwrap_or_default(), args.language.as_deref()),
+        Kind::Code => code_spec(
+            &args.code_text()?.unwrap_or_default(),
+            args.language.as_deref(),
+        ),
         Kind::Mermaid => code_spec(
-            &args.code_text()?.unwrap_or_else(|| MERMAID_SAMPLE.to_string()),
+            &args
+                .code_text()?
+                .unwrap_or_else(|| MERMAID_SAMPLE.to_string()),
             Some("mermaid"),
         ),
         Kind::Divider => divider_spec(),
@@ -1071,11 +1198,16 @@ async fn build(ctx: &Ctx, ws: &str, doc_id: &str, args: &AddArgs) -> Result<(Blo
         }
         Kind::Bookmark | Kind::Embed => {
             let url = args.url.first().map(String::as_str).unwrap_or_default();
-            let preview = if args.kind == Kind::Embed { "embed" } else { "bookmark" };
+            let preview = if args.kind == Kind::Embed {
+                "embed"
+            } else {
+                "bookmark"
+            };
             link_preview_spec(url, preview)
         }
         Kind::Gallery => {
-            let mut images: Vec<(String, bool)> = args.url.iter().map(|u| (u.clone(), false)).collect();
+            let mut images: Vec<(String, bool)> =
+                args.url.iter().map(|u| (u.clone(), false)).collect();
             for file in &args.file {
                 let (url, _) = ops::upload(ctx, ws, doc_id, file).await?;
                 images.push((url, true));
@@ -1105,11 +1237,16 @@ async fn build(ctx: &Ctx, ws: &str, doc_id: &str, args: &AddArgs) -> Result<(Blo
             date_spec(text, &date, include_time)
         }
         Kind::InlineMath => inline_math_spec(text, args.formula.as_deref().unwrap_or_default()),
-        Kind::Grid | Kind::Board | Kind::Calendar | Kind::LinkedGrid | Kind::LinkedBoard | Kind::LinkedCalendar => {
-            build_database(ctx, ws, doc_id, args, &mut made).await?
-        }
+        Kind::Grid
+        | Kind::Board
+        | Kind::Calendar
+        | Kind::LinkedGrid
+        | Kind::LinkedBoard
+        | Kind::LinkedCalendar => build_database(ctx, ws, doc_id, args, &mut made).await?,
         Kind::Image | Kind::Video => {
-            return Err(Error::Other("Images and videos go through `insert_media`.".into()))
+            return Err(Error::Other(
+                "Images and videos go through `insert_media`.".into(),
+            ))
         }
         kind => text_spec(kind, text, args.checked, args.icon.as_deref())
             .ok_or_else(|| Error::Other(format!("`{}` is not supported yet.", kind.name())))?,
@@ -1117,9 +1254,18 @@ async fn build(ctx: &Ctx, ws: &str, doc_id: &str, args: &AddArgs) -> Result<(Blo
     Ok((spec, made))
 }
 
-async fn build_database(ctx: &Ctx, ws: &str, doc_id: &str, args: &AddArgs, made: &mut Made) -> Result<BlockSpec> {
+async fn build_database(
+    ctx: &Ctx,
+    ws: &str,
+    doc_id: &str,
+    args: &AddArgs,
+    made: &mut Made,
+) -> Result<BlockSpec> {
     let Some((ty, layout, linked)) = args.kind.database() else {
-        return Err(Error::Other(format!("`{}` is not a database kind.", args.kind.name())));
+        return Err(Error::Other(format!(
+            "`{}` is not a database kind.",
+            args.kind.name()
+        )));
     };
     let name = args.page_name()?;
     let (view_id, database_id) = if linked {
@@ -1173,7 +1319,11 @@ fn how_to_remove(kind: Kind, view: &str) -> String {
 pub async fn add(ctx: &Ctx, args: &AddArgs) -> Result<Value> {
     args.validate()?;
     if matches!(args.kind, Kind::Image | Kind::Video) {
-        let ty = if args.kind == Kind::Video { "video" } else { "image" };
+        let ty = if args.kind == Kind::Video {
+            "video"
+        } else {
+            "image"
+        };
         let mut out = ops::insert_media(
             ctx,
             &args.path,
@@ -1246,7 +1396,11 @@ pub async fn run(ctx: &Ctx, args: AddArgs) -> Result<()> {
         line.push_str(&format!(": {url}"));
     }
     if let Some(view) = out.get("created_view_id").and_then(Value::as_str) {
-        let what = if args.kind.database().is_some() { "view" } else { "page" };
+        let what = if args.kind.database().is_some() {
+            "view"
+        } else {
+            "page"
+        };
         line.push_str(&format!(" (new {what} {view})"));
     }
     if out.get("replaced_empty_paragraph").is_some() {

@@ -13,7 +13,10 @@ fn a_system_without_the_hard_link_check_is_named_in_a_warning() {
 fn a_system_without_the_reader_check_is_named_in_a_warning_of_one_line() {
     let warning = missing_reader_check_warning(false).expect("a warning");
 
-    assert!(warning.contains("who can read the credentials file"), "{warning}");
+    assert!(
+        warning.contains("who can read the credentials file"),
+        "{warning}"
+    );
     assert!(warning.contains("own user profile folder"), "{warning}");
     assert!(!warning.contains('\n'), "{warning}");
 }

@@ -626,8 +626,8 @@ fn refuse_nested_cell(
         }
         None => return Ok(()),
     };
-    let end_is_removed = field.field_type == FIELD_TYPE_DATE_TIME
-        && !staged.entries.contains_key("end_timestamp");
+    let end_is_removed =
+        field.field_type == FIELD_TYPE_DATE_TIME && !staged.entries.contains_key("end_timestamp");
     let written = staged
         .entries
         .keys()
@@ -971,7 +971,9 @@ fn entries_of_field(
         if names_field(&out, txn, key, field_id) {
             refuse_nested_value(&out, txn, what)?;
             let index = u32::try_from(index).map_err(|_| {
-                Error::Other(format!("{what} sits too far down its list (no changes were written)."))
+                Error::Other(format!(
+                    "{what} sits too far down its list (no changes were written)."
+                ))
             })?;
             found.push(index);
         }
@@ -989,11 +991,7 @@ pub struct FieldRemoval {
     pub groups_left: usize,
 }
 
-pub fn delete_database_field(
-    doc: &Doc,
-    database_id: &str,
-    field_id: &str,
-) -> Result<FieldRemoval> {
+pub fn delete_database_field(doc: &Doc, database_id: &str, field_id: &str) -> Result<FieldRemoval> {
     let root = doc.get_or_insert_map("data");
     let fields;
     let mut cuts: Vec<(ArrayRef, Vec<u32>)> = Vec::new();
@@ -1096,7 +1094,15 @@ pub fn rename_database_field(
 }
 
 const OPTION_COLORS: [&str; 9] = [
-    "Purple", "Pink", "LightPink", "Orange", "Yellow", "Lime", "Green", "Aqua", "Blue",
+    "Purple",
+    "Pink",
+    "LightPink",
+    "Orange",
+    "Yellow",
+    "Lime",
+    "Green",
+    "Aqua",
+    "Blue",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1172,12 +1178,23 @@ pub fn add_select_options(
         type_options = match field.get(&txn, "type_option") {
             Some(Out::YMap(map)) => Some(map),
             None => None,
-            Some(_) => return Err(not_as_expected(&format!("The type option of field {field_id}"))),
+            Some(_) => {
+                return Err(not_as_expected(&format!(
+                    "The type option of field {field_id}"
+                )))
+            }
         };
-        option_map = match type_options.as_ref().and_then(|map| map.get(&txn, &type_key)) {
+        option_map = match type_options
+            .as_ref()
+            .and_then(|map| map.get(&txn, &type_key))
+        {
             Some(Out::YMap(map)) => Some(map),
             None => None,
-            Some(_) => return Err(not_as_expected(&format!("The type option of field {field_id}"))),
+            Some(_) => {
+                return Err(not_as_expected(&format!(
+                    "The type option of field {field_id}"
+                )))
+            }
         };
         content = match option_map.as_ref().and_then(|map| map.get(&txn, "content")) {
             Some(Out::Any(Any::String(raw))) => serde_json::from_str::<Value>(&raw)
@@ -1194,14 +1211,20 @@ pub fn add_select_options(
         options = match content.get("options") {
             Some(Value::Array(list)) => list.clone(),
             None => Vec::new(),
-            Some(_) => return Err(not_as_expected(&format!("The option list of field {field_id}"))),
+            Some(_) => {
+                return Err(not_as_expected(&format!(
+                    "The option list of field {field_id}"
+                )))
+            }
         };
         for view in view_maps(&database, &txn, database_id)? {
             let Some(Out::YArray(groups)) = view.get(&txn, "groups") else {
                 continue;
             };
             let grouping = groups.iter(&txn).find_map(|out| match out {
-                Out::YMap(group) if names_field(&Out::YMap(group.clone()), &txn, "field_id", field_id) => {
+                Out::YMap(group)
+                    if names_field(&Out::YMap(group.clone()), &txn, "field_id", field_id) =>
+                {
                     Some(group)
                 }
                 _ => None,
@@ -1216,7 +1239,9 @@ pub fn add_select_options(
     for name in names {
         let name = name.trim();
         if name.is_empty() {
-            return Err(Error::Validation("An option name must not be empty.".into()));
+            return Err(Error::Validation(
+                "An option name must not be empty.".into(),
+            ));
         }
         let known = options
             .iter()
@@ -1497,8 +1522,14 @@ mod tests {
             (json!("2026-12-24T00:00:00Z"), true),
             (json!({"start": "2026-12-24"}), false),
             (json!({"start": "2026-12-24T10:00:00"}), true),
-            (json!({"start": "2026-12-24", "end": "2026-12-25T10:00"}), true),
-            (json!({"start": "2026-12-24T10:00", "include_time": false}), false),
+            (
+                json!({"start": "2026-12-24", "end": "2026-12-25T10:00"}),
+                true,
+            ),
+            (
+                json!({"start": "2026-12-24T10:00", "include_time": false}),
+                false,
+            ),
             (json!({"start": "2026-12-24", "include_time": true}), true),
         ] {
             let cell = encode_cell(&due, &value, None).unwrap();
@@ -1511,14 +1542,25 @@ mod tests {
         let due = field("D", "Due", FIELD_TYPE_DATE_TIME, json!({}));
         let noon = json!("1798113600");
         for value in [json!("2026-12-24"), json!({"start": "2026-12-24"})] {
-            assert_eq!(encode_cell(&due, &value, None).unwrap()["data"], noon, "{value}");
+            assert_eq!(
+                encode_cell(&due, &value, None).unwrap()["data"],
+                noon,
+                "{value}"
+            );
         }
         for (value, stored) in [
             (json!("2026-12-24T00:00:00Z"), "1798070400"),
-            (json!({"start": "2026-12-24", "include_time": true}), "1798070400"),
+            (
+                json!({"start": "2026-12-24", "include_time": true}),
+                "1798070400",
+            ),
             (json!(1_798_070_400_i64), "1798070400"),
         ] {
-            assert_eq!(encode_cell(&due, &value, None).unwrap()["data"], json!(stored), "{value}");
+            assert_eq!(
+                encode_cell(&due, &value, None).unwrap()["data"],
+                json!(stored),
+                "{value}"
+            );
         }
     }
 
@@ -1768,7 +1810,12 @@ mod tests {
                 Some(Out::YArray(orders)) => Some(orders),
                 _ => None,
             })
-            .flat_map(|orders| orders.iter(&txn).map(|out| out_json(&out)).collect::<Vec<_>>())
+            .flat_map(|orders| {
+                orders
+                    .iter(&txn)
+                    .map(|out| out_json(&out))
+                    .collect::<Vec<_>>()
+            })
             .collect();
         assert_eq!(
             orders,
@@ -1787,9 +1834,15 @@ mod tests {
         let doc = Doc::new();
         let root = doc.get_or_insert_map("data");
         let err = set_collab_row_deleted(&doc, "R", true, "DB").unwrap_err();
-        assert_eq!(err.to_string(), "Database collab DB has no data/database map.");
+        assert_eq!(
+            err.to_string(),
+            "Database collab DB has no data/database map."
+        );
         root.insert(&mut doc.transact_mut(), "database", empty_map());
         let err = set_collab_row_deleted(&doc, "R", true, "DB").unwrap_err();
-        assert_eq!(err.to_string(), "Database collab DB has no database/views map.");
+        assert_eq!(
+            err.to_string(),
+            "Database collab DB has no database/views map."
+        );
     }
 }

@@ -132,7 +132,10 @@ fn refused_without_a_write(doc: &Doc, field: CellField) {
     let message = err.to_string();
     assert!(matches!(err, Error::Validation(_)), "{message}");
     assert!(message.contains(NESTED), "{message}");
-    assert!(message.contains("Make this change in the AppFlowy app."), "{message}");
+    assert!(
+        message.contains("Make this change in the AppFlowy app."),
+        "{message}"
+    );
     assert!(message.contains(UNCHANGED), "{message}");
     assert_eq!(state_vector(doc), before);
 }
@@ -214,7 +217,8 @@ fn cell_update_leaves_an_untouched_key_nested_50_000_deep_in_place_and_writes_th
 fn normal_row_cell_update_writes_the_cells_and_the_stamps_as_before() {
     let doc = row_doc(|row, txn| {
         row.cell.insert(txn, "end_timestamp", "5");
-        row.cell.insert(txn, "source_field_type", In::from(Any::from(3i64)));
+        row.cell
+            .insert(txn, "source_field_type", In::from(Any::from(3i64)));
     });
     let mut cells = staged(date_field(), "7");
     cells.push(StagedCell {
@@ -240,7 +244,10 @@ fn normal_row_cell_update_writes_the_cells_and_the_stamps_as_before() {
         row_value(&doc, &["cells", "N"], "last_modified"),
         row_value(&doc, &["cells", "N"], "created_at"),
     ] {
-        assert!(stamp.parse::<i64>().expect("a string of digits") > 100, "{stamp}");
+        assert!(
+            stamp.parse::<i64>().expect("a string of digits") > 100,
+            "{stamp}"
+        );
     }
 
     let err = mutate_row_cells(&doc, "OTHER", &staged(text_field(), "x"), "R").expect_err("wrong");
@@ -292,7 +299,10 @@ fn row_is_marked_deleted_in_a_view_whose_row_orders_hold_shared_types_nested_50_
         orders.push_back(&mut txn, row_order("S"));
         orders
     };
-    assert_eq!(set_collab_row_deleted(&doc, "R", true, "DB").expect("marked"), 1);
+    assert_eq!(
+        set_collab_row_deleted(&doc, "R", true, "DB").expect("marked"),
+        1
+    );
     let txn = doc.transact();
     let kinds: Vec<String> = orders
         .iter(&txn)
@@ -383,7 +393,10 @@ fn refused_for_its_shared_types(state: &[u8]) {
     let message = err.to_string();
     assert!(message.contains("shared types"), "{message}");
     assert!(message.contains(&MAX_SHARED_TYPES.to_string()), "{message}");
-    assert!(message.contains("split into smaller pages there"), "{message}");
+    assert!(
+        message.contains("split into smaller pages there"),
+        "{message}"
+    );
     assert!(message.contains("in the AppFlowy app"), "{message}");
 }
 
@@ -439,7 +452,10 @@ fn document_state_that_overwrote_without_listing_deletions(depth: usize) -> Vec<
     deletions.push(1);
     deletions.extend(var_uint(u64::from(first_deleted)));
     deletions.extend(var_uint(depth as u64 + 1));
-    assert!(state.ends_with(&deletions), "the state ends with its one deleted range");
+    assert!(
+        state.ends_with(&deletions),
+        "the state ends with its one deleted range"
+    );
     let mut stripped = state[..state.len() - deletions.len()].to_vec();
     stripped.push(0);
     stripped

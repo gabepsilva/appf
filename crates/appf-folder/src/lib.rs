@@ -12,7 +12,9 @@ pub use tree::{layout_word, ls, search, space_list, tree};
 
 #[derive(Debug, Subcommand)]
 pub enum Cmd {
-    #[command(about = "List the direct children of a page or space (the workspace root when left out)")]
+    #[command(
+        about = "List the direct children of a page or space (the workspace root when left out)"
+    )]
     Ls {
         #[arg(help = "Space/Page path or view id. Leave out for the workspace root")]
         path: Option<String>,
@@ -21,7 +23,11 @@ pub enum Cmd {
     Tree {
         #[arg(help = "Space/Page path or view id. Leave out for the workspace root")]
         path: Option<String>,
-        #[arg(long, value_name = "N", help = "Show only this many levels below the start")]
+        #[arg(
+            long,
+            value_name = "N",
+            help = "Show only this many levels below the start"
+        )]
         depth: Option<usize>,
     },
     #[command(about = "Search the text of the pages in the workspace")]
@@ -61,7 +67,11 @@ pub enum PageCmd {
         path: String,
         #[arg(help = "Path or view id of the new parent")]
         new_parent_path: String,
-        #[arg(long, value_name = "VIEW", help = "Put the page right after this sibling (path or view id). Without it the page goes first")]
+        #[arg(
+            long,
+            value_name = "VIEW",
+            help = "Put the page right after this sibling (path or view id). Without it the page goes first"
+        )]
         after: Option<String>,
     },
     #[command(about = "Move a page to the trash")]

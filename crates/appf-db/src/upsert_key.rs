@@ -124,7 +124,10 @@ mod tests {
         assert!(shown_by_the_web_app(&first.row_id));
         assert!(first.salt > 0);
         assert_eq!(first.pre_hash, format!("probe-1{SALT_MARK}{}", first.salt));
-        assert_eq!(first.plain_row_id.to_string(), "33f65fcb-d632-3b9d-8026-157fe092e1c7");
+        assert_eq!(
+            first.plain_row_id.to_string(),
+            "33f65fcb-d632-3b9d-8026-157fe092e1c7"
+        );
     }
 
     #[test]

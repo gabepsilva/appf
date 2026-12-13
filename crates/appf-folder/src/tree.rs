@@ -210,8 +210,16 @@ mod tests {
         });
         let lines = render_tree(&node, None);
         assert_eq!(lines.len(), 2);
-        assert!(lines[0].ends_with("Space fake line\u{fffd}31m  (id\u{fffd}[2J)"), "{:?}", lines[0]);
-        assert!(lines[1].ends_with("Café 😀 tab  (kid\u{fffd})"), "{:?}", lines[1]);
+        assert!(
+            lines[0].ends_with("Space fake line\u{fffd}31m  (id\u{fffd}[2J)"),
+            "{:?}",
+            lines[0]
+        );
+        assert!(
+            lines[1].ends_with("Café 😀 tab  (kid\u{fffd})"),
+            "{:?}",
+            lines[1]
+        );
         for line in &lines {
             assert!(!line.chars().any(char::is_control), "{line:?}");
         }
@@ -244,13 +252,19 @@ mod tests {
             })
         );
         cut_depth(&mut node, 0, 0);
-        assert_eq!(node, json!({"view_id": "root", "name": "Root", "children": []}));
+        assert_eq!(
+            node,
+            json!({"view_id": "root", "name": "Root", "children": []})
+        );
     }
 
     #[test]
     fn take_children_gives_the_child_views_and_nothing_for_a_view_without_a_list() {
         let mut node = json!({"view_id": "root", "children": [{"view_id": "a"}, {"view_id": "b"}]});
-        assert_eq!(take_children(&mut node), vec![json!({"view_id": "a"}), json!({"view_id": "b"})]);
+        assert_eq!(
+            take_children(&mut node),
+            vec![json!({"view_id": "a"}), json!({"view_id": "b"})]
+        );
         assert!(take_children(&mut json!({"view_id": "leaf"})).is_empty());
         assert!(take_children(&mut json!({"view_id": "odd", "children": "none"})).is_empty());
     }

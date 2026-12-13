@@ -96,7 +96,9 @@ impl Ctx {
         let mut saved_elsewhere = None;
         if let Some(token) = env("APPFLOWY_ACCESS_TOKEN") {
             client.set_access_token(Some(token)).await;
-            client.set_refresh_token(env("APPFLOWY_REFRESH_TOKEN")).await;
+            client
+                .set_refresh_token(env("APPFLOWY_REFRESH_TOKEN"))
+                .await;
             source = SessionSource::EnvToken;
         } else if client.email().await.is_some() && client.password().await.is_some() {
             source = SessionSource::EnvPassword;
@@ -203,7 +205,11 @@ impl Ctx {
     }
 
     pub async fn get(&self, path: &str, params: &[(&str, String)]) -> Result<Value> {
-        let params = if params.is_empty() { None } else { Some(params) };
+        let params = if params.is_empty() {
+            None
+        } else {
+            Some(params)
+        };
         self.client.request(Method::GET, path, params, None).await
     }
 
@@ -239,7 +245,11 @@ impl Ctx {
             .map(|ws| str_field(ws, "workspace_name", "?"))
             .collect();
         names.sort_unstable();
-        let kind = if matches.is_empty() { "Unknown" } else { "Ambiguous" };
+        let kind = if matches.is_empty() {
+            "Unknown"
+        } else {
+            "Ambiguous"
+        };
         Err(Error::Other(format!(
             "{kind} workspace '{token}'. Available: {}",
             names.join(", ")
@@ -279,9 +289,13 @@ impl Ctx {
 
     pub async fn folder_tree(&self, workspace_id: &str) -> Result<Arc<Value>> {
         let write_marks = self.client.write_marks();
-        let kept = self.folder_snapshot.lock().ok().and_then(|kept| kept.clone());
-        if let Some(kept) = kept
-            .filter(|kept| kept.write_marks == write_marks && kept.workspace_id == workspace_id)
+        let kept = self
+            .folder_snapshot
+            .lock()
+            .ok()
+            .and_then(|kept| kept.clone());
+        if let Some(kept) =
+            kept.filter(|kept| kept.write_marks == write_marks && kept.workspace_id == workspace_id)
         {
             return Ok(kept.root);
         }
@@ -367,7 +381,13 @@ fn locate_in_tree<'a>(root: &'a Value, path: Option<&str>) -> Result<&'a Value> 
         if !matches.is_empty() {
             let listing = matches
                 .iter()
-                .map(|c| format!("{} ({})", str_field(c, "name", "?"), str_field(c, "view_id", "?")))
+                .map(|c| {
+                    format!(
+                        "{} ({})",
+                        str_field(c, "name", "?"),
+                        str_field(c, "view_id", "?")
+                    )
+                })
                 .collect::<Vec<_>>()
                 .join(", ");
             return Err(Error::Other(format!(
@@ -405,7 +425,12 @@ pub fn view_names(node: &Value) -> HashMap<String, String> {
         if !id.is_empty() && !name.trim().is_empty() {
             names.insert(id.to_string(), name.to_string());
         }
-        open.extend(view.get("children").and_then(Value::as_array).into_iter().flatten());
+        open.extend(
+            view.get("children")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten(),
+        );
     }
     names
 }
@@ -439,7 +464,11 @@ mod tests {
     }
 
     fn ctx_at(server: &httpmock::MockServer) -> Ctx {
-        Ctx::for_test(AppFlowyClient::new(None, None, server.base_url()), false, None)
+        Ctx::for_test(
+            AppFlowyClient::new(None, None, server.base_url()),
+            false,
+            None,
+        )
     }
 
     #[tokio::test]
@@ -449,12 +478,18 @@ mod tests {
         let ctx = ctx_at(&server);
 
         assert_eq!(ctx.resolve_view_id("ws", "Space/One").await.unwrap(), "one");
-        assert_eq!(ctx.resolve_view_id("ws", "/space/two/").await.unwrap(), "two");
+        assert_eq!(
+            ctx.resolve_view_id("ws", "/space/two/").await.unwrap(),
+            "two"
+        );
         let node = ctx.resolve_path("ws", Some("Space")).await.unwrap();
         assert_eq!(str_field(&node, "view_id", ""), "space");
         assert_eq!(node["children"].as_array().map(Vec::len), Some(2));
         let err = ctx.resolve_view_id("ws", "Space/Three").await.unwrap_err();
-        assert_eq!(err.to_string(), "No 'Three' under Space. Children: One, Two");
+        assert_eq!(
+            err.to_string(),
+            "No 'Three' under Space. Children: One, Two"
+        );
         folder.assert_calls_async(1).await;
     }
 
@@ -472,9 +507,13 @@ mod tests {
         let ctx = ctx_at(&server);
 
         ctx.resolve_view_id("ws", "Space/One").await.unwrap();
-        ctx.send(crate::Method::POST, "/api/workspace/ws/page-view", Some(json!({})))
-            .await
-            .unwrap();
+        ctx.send(
+            crate::Method::POST,
+            "/api/workspace/ws/page-view",
+            Some(json!({})),
+        )
+        .await
+        .unwrap();
         ctx.resolve_view_id("ws", "Space/One").await.unwrap();
         folder.assert_calls_async(2).await;
     }
@@ -507,7 +546,10 @@ mod tests {
         let tree = json!({"view_id": "r", "children": [
             {"view_id": "a", "children": [{"view_id": "b", "name": "deep", "children": []}]}
         ]});
-        assert_eq!(str_field(find_view(&tree, "b").unwrap(), "name", ""), "deep");
+        assert_eq!(
+            str_field(find_view(&tree, "b").unwrap(), "name", ""),
+            "deep"
+        );
         assert!(find_view(&tree, "zz").is_none());
     }
 

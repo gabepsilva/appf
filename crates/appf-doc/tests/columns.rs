@@ -1,4 +1,3 @@
-
 use appf_core::collab::Document;
 use appf_core::delta::DeltaOp;
 use appf_core::{AppFlowyClient, Ctx};
@@ -22,13 +21,23 @@ fn texts(list: &[&str]) -> Vec<String> {
 
 #[test]
 fn each_text_becomes_the_paragraph_of_its_column() {
-    let columns = slash::columns_with(2, &texts(&["Left **side**", "Right side"])).expect("columns");
-    assert_eq!((columns.ty.as_str(), &columns.data, &columns.text), ("simple_columns", &json!({}), &None));
+    let columns =
+        slash::columns_with(2, &texts(&["Left **side**", "Right side"])).expect("columns");
+    assert_eq!(
+        (columns.ty.as_str(), &columns.data, &columns.text),
+        ("simple_columns", &json!({}), &None)
+    );
     assert_eq!(columns.children.len(), 2);
     for column in &columns.children {
-        assert_eq!((column.ty.as_str(), &column.data, &column.text), ("simple_column", &json!({"ratio": 0.5}), &None));
+        assert_eq!(
+            (column.ty.as_str(), &column.data, &column.text),
+            ("simple_column", &json!({"ratio": 0.5}), &None)
+        );
         assert_eq!(column.children.len(), 1);
-        assert_eq!((column.children[0].ty.as_str(), &column.children[0].data), ("paragraph", &json!({})));
+        assert_eq!(
+            (column.children[0].ty.as_str(), &column.children[0].data),
+            ("paragraph", &json!({}))
+        );
     }
     assert_eq!(
         columns.children[0].children[0].text,
@@ -37,12 +46,16 @@ fn each_text_becomes_the_paragraph_of_its_column() {
             DeltaOp::with_attributes("side", attrs(json!({"bold": true}))),
         ])
     );
-    assert_eq!(columns.children[1].children[0].text, Some(vec![DeltaOp::plain("Right side")]));
+    assert_eq!(
+        columns.children[1].children[0].text,
+        Some(vec![DeltaOp::plain("Right side")])
+    );
 }
 
 #[test]
 fn a_column_text_with_several_markdown_blocks_makes_several_blocks() {
-    let columns = slash::columns_with(2, &texts(&["## Plan\n\n- one\n- two", "Done"])).expect("columns");
+    let columns =
+        slash::columns_with(2, &texts(&["## Plan\n\n- one\n- two", "Done"])).expect("columns");
     let left: Vec<(&str, &Value)> = columns.children[0]
         .children
         .iter()
@@ -56,8 +69,14 @@ fn a_column_text_with_several_markdown_blocks_makes_several_blocks() {
             ("bulleted_list", &json!({})),
         ]
     );
-    assert_eq!(columns.children[0].children[0].text, Some(vec![DeltaOp::plain("Plan")]));
-    assert_eq!(columns.children[0].children[2].text, Some(vec![DeltaOp::plain("two")]));
+    assert_eq!(
+        columns.children[0].children[0].text,
+        Some(vec![DeltaOp::plain("Plan")])
+    );
+    assert_eq!(
+        columns.children[0].children[2].text,
+        Some(vec![DeltaOp::plain("two")])
+    );
 }
 
 #[test]
@@ -70,7 +89,10 @@ fn a_column_without_text_holds_one_empty_paragraph() {
         assert_eq!(column.children[0].ty, "paragraph");
         assert_eq!(column.children[0].text, Some(Vec::new()));
     }
-    assert_eq!(slash::columns_with(4, &[]).expect("columns"), slash::columns_spec(4));
+    assert_eq!(
+        slash::columns_with(4, &[]).expect("columns"),
+        slash::columns_spec(4)
+    );
 }
 
 #[derive(Debug, Parser)]
@@ -119,7 +141,10 @@ fn wrong_column_arguments_are_refused_with_what_to_do() {
     cases.push((a, "There are 3 --text for 2 columns"));
     let mut a = AddArgs::new(DOC, Kind::Columns);
     a.text = Some("words".into());
-    cases.push((a, "TEXT does not go with `columns`. It takes: --cols, --text."));
+    cases.push((
+        a,
+        "TEXT does not go with `columns`. It takes: --cols, --text.",
+    ));
     let mut a = AddArgs::new(DOC, Kind::Heading1);
     a.column_text = texts(&["a"]);
     cases.push((a, "--text does not go with `heading1`"));
@@ -187,13 +212,19 @@ async fn doc_add_columns_with_text_pushes_one_update_with_a_paragraph_per_column
         let inside = &d.children_map[column];
         assert_eq!(inside.len(), 1);
         assert_eq!(d.blocks[&inside[0]].ty, "paragraph");
-        assert_eq!(d.blocks[&inside[0]].external_id.as_deref(), Some(inside[0].as_str()));
+        assert_eq!(
+            d.blocks[&inside[0]].external_id.as_deref(),
+            Some(inside[0].as_str())
+        );
         seen.push(d.text_map[&inside[0]].clone());
     }
     assert_eq!(
         seen,
         vec![
-            vec![DeltaOp::plain("Left "), DeltaOp::with_attributes("side", attrs(json!({"bold": true})))],
+            vec![
+                DeltaOp::plain("Left "),
+                DeltaOp::with_attributes("side", attrs(json!({"bold": true})))
+            ],
             vec![DeltaOp::plain("Middle")],
             vec![DeltaOp::plain("Right")],
         ]

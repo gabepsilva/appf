@@ -1,4 +1,3 @@
-
 use appf_core::collab::Document;
 use appf_core::delta::DeltaOp;
 use appf_doc::edit::{dangling_ids, top_level_blocks};
@@ -25,7 +24,12 @@ fn cell_texts(table: &BlockSpec) -> Vec<Vec<Vec<DeltaOp>>> {
         .map(|row| {
             row.children
                 .iter()
-                .map(|cell| cell.children[0].text.clone().expect("a paragraph with text"))
+                .map(|cell| {
+                    cell.children[0]
+                        .text
+                        .clone()
+                        .expect("a paragraph with text")
+                })
                 .collect()
         })
         .collect()
@@ -39,12 +43,21 @@ fn a_markdown_table_becomes_rows_of_cells_with_one_paragraph_each() {
     assert_eq!(table.text, None);
     assert_eq!(table.children.len(), 3);
     for row in &table.children {
-        assert_eq!((row.ty.as_str(), &row.data, &row.text), ("simple_table_row", &json!({}), &None));
+        assert_eq!(
+            (row.ty.as_str(), &row.data, &row.text),
+            ("simple_table_row", &json!({}), &None)
+        );
         assert_eq!(row.children.len(), 3);
         for cell in &row.children {
-            assert_eq!((cell.ty.as_str(), &cell.data, &cell.text), ("simple_table_cell", &json!({}), &None));
+            assert_eq!(
+                (cell.ty.as_str(), &cell.data, &cell.text),
+                ("simple_table_cell", &json!({}), &None)
+            );
             assert_eq!(cell.children.len(), 1);
-            assert_eq!((cell.children[0].ty.as_str(), &cell.children[0].data), ("paragraph", &json!({})));
+            assert_eq!(
+                (cell.children[0].ty.as_str(), &cell.children[0].data),
+                ("paragraph", &json!({}))
+            );
             assert!(cell.children[0].children.is_empty());
         }
     }
@@ -54,27 +67,55 @@ fn a_markdown_table_becomes_rows_of_cells_with_one_paragraph_each() {
 fn cells_keep_bold_text_and_links() {
     let table = slash::table_from_markdown(MENU).expect("a table");
     let texts = cell_texts(&table);
-    assert_eq!(texts[0], vec![vec![DeltaOp::plain("Name")], vec![DeltaOp::plain("Price")], vec![DeltaOp::plain("Shop")]]);
-    assert_eq!(texts[1][0], vec![DeltaOp::with_attributes("Tea", attrs(json!({"bold": true})))]);
+    assert_eq!(
+        texts[0],
+        vec![
+            vec![DeltaOp::plain("Name")],
+            vec![DeltaOp::plain("Price")],
+            vec![DeltaOp::plain("Shop")]
+        ]
+    );
+    assert_eq!(
+        texts[1][0],
+        vec![DeltaOp::with_attributes(
+            "Tea",
+            attrs(json!({"bold": true}))
+        )]
+    );
     assert_eq!(
         texts[1][2],
-        vec![DeltaOp::with_attributes("site", attrs(json!({"href": "https://example.com"})))]
+        vec![DeltaOp::with_attributes(
+            "site",
+            attrs(json!({"href": "https://example.com"}))
+        )]
     );
     assert_eq!(texts[2][2], vec![DeltaOp::plain("corner")]);
 }
 
 #[test]
 fn a_short_row_is_filled_with_empty_cells_and_blank_lines_around_are_ignored() {
-    let table = slash::table_from_markdown("\n\n| a | b | c |\n|---|---|---|\n| 1 |\n\n").expect("a table");
+    let table =
+        slash::table_from_markdown("\n\n| a | b | c |\n|---|---|---|\n| 1 |\n\n").expect("a table");
     let texts = cell_texts(&table);
     assert_eq!(texts.len(), 2);
-    assert_eq!(texts[1], vec![vec![DeltaOp::plain("1")], Vec::new(), Vec::new()]);
+    assert_eq!(
+        texts[1],
+        vec![vec![DeltaOp::plain("1")], Vec::new(), Vec::new()]
+    );
 }
 
 #[test]
 fn text_that_is_not_one_table_is_refused() {
-    for text in ["", "just words", "| a | b |", "| a |\n|---|\n| 1 |\n\nand a line after", "# Title\n\n| a |\n|---|\n| 1 |"] {
-        let err = slash::table_from_markdown(text).expect_err(text).to_string();
+    for text in [
+        "",
+        "just words",
+        "| a | b |",
+        "| a |\n|---|\n| 1 |\n\nand a line after",
+        "# Title\n\n| a |\n|---|\n| 1 |",
+    ] {
+        let err = slash::table_from_markdown(text)
+            .expect_err(text)
+            .to_string();
         assert!(err.contains("not one Markdown table"), "{text:?}: {err}");
     }
 }
@@ -85,16 +126,24 @@ fn a_table_past_the_size_limit_is_refused() {
     for n in 0..slash::TABLE_MAX_ROWS {
         long.push_str(&format!("| {n} |\n"));
     }
-    let err = slash::table_from_markdown(&long).expect_err("too long").to_string();
+    let err = slash::table_from_markdown(&long)
+        .expect_err("too long")
+        .to_string();
     assert!(err.contains("up to 100 rows and 50 columns"), "{err}");
     assert!(err.contains("Split it into smaller tables"), "{err}");
     assert!(err.contains("`appf doc append <PATH>`"), "{err}");
     let wide = format!("|{}\n|{}\n", " x |".repeat(51), "---|".repeat(51));
-    let err = slash::table_from_markdown(&wide).expect_err("too wide").to_string();
+    let err = slash::table_from_markdown(&wide)
+        .expect_err("too wide")
+        .to_string();
     assert!(err.contains("51 columns"), "{err}");
     let appended = appf_core::markdown::parse_markdown_to_blocks(&wide, None);
     assert_eq!(appended[0].ty, "simple_table");
-    assert_eq!(appended[0].children[0].children.len(), 51, "append takes what `table` refuses");
+    assert_eq!(
+        appended[0].children[0].children.len(),
+        51,
+        "append takes what `table` refuses"
+    );
 }
 
 #[derive(Debug, Parser)]
@@ -132,7 +181,10 @@ fn a_table_given_twice_is_refused() {
     let mut a = AddArgs::new(DOC, Kind::Table);
     a.text = Some(MENU.into());
     a.rows = Some(3);
-    cases.push((a, "a Markdown table (TEXT, --file F, or `-` for standard input), or --rows and --cols"));
+    cases.push((
+        a,
+        "a Markdown table (TEXT, --file F, or `-` for standard input), or --rows and --cols",
+    ));
     let mut a = AddArgs::new(DOC, Kind::Table);
     a.file = vec!["t.md".into()];
     a.cols = Some(3);
@@ -171,11 +223,18 @@ fn sample_doc() -> Doc {
             ("children", In::from(id)),
             ("data", In::from("{}")),
             ("external_id", ext.map_or(In::Any(Any::Null), In::from)),
-            ("external_type", ext.map_or(In::Any(Any::Null), |_| In::from("text"))),
+            (
+                "external_type",
+                ext.map_or(In::Any(Any::Null), |_| In::from("text")),
+            ),
         ])
     };
     blocks.insert(&mut txn, "page", block("page", "page", "", None));
-    blocks.insert(&mut txn, "p1", block("p1", "paragraph", "page", Some("tp1")));
+    blocks.insert(
+        &mut txn,
+        "p1",
+        block("p1", "paragraph", "page", Some("tp1")),
+    );
     tm.insert(&mut txn, "tp1", TextPrelim::new("First"));
     cm.insert(&mut txn, "p1", ArrayPrelim::from(Vec::<In>::new()));
     cm.insert(&mut txn, "page", ArrayPrelim::from(vec![In::from("p1")]));
@@ -219,7 +278,13 @@ async fn add_on(server: &MockServer, args: &AddArgs) -> Added {
     let raw = apply_pushed(&original, bodies.last().expect("a web-update"));
     let doc = decoded(&raw);
     let id = out["block_id"].as_str().expect("block_id").to_string();
-    Added { out, id, raw, doc, pushes: bodies.len() }
+    Added {
+        out,
+        id,
+        raw,
+        doc,
+        pushes: bodies.len(),
+    }
 }
 
 fn cell_paragraphs(added: &Added) -> Vec<Vec<String>> {
@@ -230,22 +295,37 @@ fn cell_paragraphs(added: &Added) -> Vec<Vec<String>> {
             assert_eq!(d.blocks[row].ty, "simple_table_row");
             assert_eq!(d.blocks[row].data, json!({}));
             assert_eq!(d.blocks[row].external_id, None);
-            assert_eq!(raw_field(&added.raw, row, "parent").as_deref(), Some(added.id.as_str()));
+            assert_eq!(
+                raw_field(&added.raw, row, "parent").as_deref(),
+                Some(added.id.as_str())
+            );
             d.children_map[row]
                 .iter()
                 .map(|cell| {
                     assert_eq!(d.blocks[cell].ty, "simple_table_cell");
                     assert_eq!(d.blocks[cell].data, json!({}));
                     assert_eq!(d.blocks[cell].external_id, None);
-                    assert_eq!(raw_field(&added.raw, cell, "parent").as_deref(), Some(row.as_str()));
+                    assert_eq!(
+                        raw_field(&added.raw, cell, "parent").as_deref(),
+                        Some(row.as_str())
+                    );
                     let inside = &d.children_map[cell];
                     assert_eq!(inside.len(), 1);
                     let paragraph = &inside[0];
                     assert_eq!(d.blocks[paragraph].ty, "paragraph");
                     assert_eq!(d.blocks[paragraph].data, json!({}));
-                    assert_eq!(d.blocks[paragraph].external_id.as_deref(), Some(paragraph.as_str()));
-                    assert_eq!(raw_field(&added.raw, paragraph, "external_type").as_deref(), Some("text"));
-                    assert_eq!(raw_field(&added.raw, paragraph, "parent").as_deref(), Some(cell.as_str()));
+                    assert_eq!(
+                        d.blocks[paragraph].external_id.as_deref(),
+                        Some(paragraph.as_str())
+                    );
+                    assert_eq!(
+                        raw_field(&added.raw, paragraph, "external_type").as_deref(),
+                        Some("text")
+                    );
+                    assert_eq!(
+                        raw_field(&added.raw, paragraph, "parent").as_deref(),
+                        Some(cell.as_str())
+                    );
                     assert!(d.text_map.contains_key(paragraph));
                     paragraph.clone()
                 })
@@ -268,17 +348,29 @@ async fn doc_add_table_with_markdown_pushes_one_update_with_the_filled_table() {
     assert_eq!(top, vec!["p1".to_string(), added.id.clone()]);
     assert_eq!(d.blocks[&added.id].data, json!({"enable_header_row": true}));
     assert_eq!(d.blocks[&added.id].external_id, None);
-    assert_eq!(raw_field(&added.raw, &added.id, "parent").as_deref(), Some("page"));
+    assert_eq!(
+        raw_field(&added.raw, &added.id, "parent").as_deref(),
+        Some("page")
+    );
     let cells = cell_paragraphs(&added);
-    assert_eq!(cells.iter().map(Vec::len).collect::<Vec<_>>(), vec![3, 3, 3]);
+    assert_eq!(
+        cells.iter().map(Vec::len).collect::<Vec<_>>(),
+        vec![3, 3, 3]
+    );
     assert_eq!(d.text_map[&cells[0][1]], vec![DeltaOp::plain("Price")]);
     assert_eq!(
         d.text_map[&cells[1][0]],
-        vec![DeltaOp::with_attributes("Tea", attrs(json!({"bold": true})))]
+        vec![DeltaOp::with_attributes(
+            "Tea",
+            attrs(json!({"bold": true}))
+        )]
     );
     assert_eq!(
         d.text_map[&cells[1][2]],
-        vec![DeltaOp::with_attributes("site", attrs(json!({"href": "https://example.com"})))]
+        vec![DeltaOp::with_attributes(
+            "site",
+            attrs(json!({"href": "https://example.com"}))
+        )]
     );
     assert_eq!(d.text_map[&cells[2][0]], vec![DeltaOp::plain("Milk")]);
     assert!(dangling_ids(d).is_empty());
@@ -297,7 +389,10 @@ async fn doc_add_table_reads_the_markdown_from_a_file() {
     assert_eq!(added.out["index"], 0);
     let cells = cell_paragraphs(&added);
     assert_eq!(cells.len(), 3);
-    assert_eq!(added.doc.text_map[&cells[2][2]], vec![DeltaOp::plain("corner")]);
+    assert_eq!(
+        added.doc.text_map[&cells[2][2]],
+        vec![DeltaOp::plain("corner")]
+    );
 }
 
 #[tokio::test]
@@ -323,8 +418,10 @@ async fn text_that_is_not_a_table_changes_nothing_on_the_server() {
     let bytes = full_state(&original);
     server
         .mock_async(|when, then| {
-            when.method(GET).path(format!("/api/workspace/v1/{WS}/collab/{DOC}"));
-            then.status(200).json_body(ok(json!({"doc_state": bytes, "state_vector": []})));
+            when.method(GET)
+                .path(format!("/api/workspace/v1/{WS}/collab/{DOC}"));
+            then.status(200)
+                .json_body(ok(json!({"doc_state": bytes, "state_vector": []})));
         })
         .await;
     let writes = server
@@ -336,7 +433,10 @@ async fn text_that_is_not_a_table_changes_nothing_on_the_server() {
     let ctx = ctx_for(&server).await;
     let mut a = AddArgs::new(DOC, Kind::Table);
     a.text = Some("no table here".into());
-    let err = slash::add(&ctx, &a).await.expect_err("not a table").to_string();
+    let err = slash::add(&ctx, &a)
+        .await
+        .expect_err("not a table")
+        .to_string();
     assert!(err.contains("not one Markdown table"), "{err}");
     let mut a = AddArgs::new(DOC, Kind::Table);
     a.file = vec!["/no/such/table.md".into()];

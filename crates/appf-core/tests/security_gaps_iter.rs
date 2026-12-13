@@ -126,11 +126,8 @@ fn data_root_with_text_content_in_its_list(content: &str) -> Vec<u8> {
 
 fn children_list_with(content_kind: u8, content: Vec<u8>) -> Vec<u8> {
     let (doc, children) = document_with_paragraph();
-    let update = update_with_items(&[(
-        Parent::Nested(nested_id(&children)),
-        content_kind,
-        content,
-    )]);
+    let update =
+        update_with_items(&[(Parent::Nested(nested_id(&children)), content_kind, content)]);
     state_after(&doc, &update)
 }
 
@@ -248,7 +245,10 @@ fn nested_value_check_on_a_root_map_with_accented_text_content_in_its_list_refus
             .expect_err("refused")
             .to_string()
     });
-    assert!(message.contains("The root holds a nested value"), "{message}");
+    assert!(
+        message.contains("The root holds a nested value"),
+        "{message}"
+    );
 }
 
 #[test]
@@ -283,7 +283,10 @@ fn document_whose_children_list_holds_an_untyped_value_with_accented_text_reads_
 {
     let state = children_list_with_a_type_that_holds_text_content(UNDEFINED_TYPE, "é");
     let document = decoded_within_the_limit(state).expect("decoded");
-    assert_eq!(document.children_map["c_page"].first().map(String::as_str), Some("b1"));
+    assert_eq!(
+        document.children_map["c_page"].first().map(String::as_str),
+        Some("b1")
+    );
 }
 
 #[test]

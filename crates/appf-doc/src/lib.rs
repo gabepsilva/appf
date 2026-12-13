@@ -42,7 +42,10 @@ pub enum DocCmd {
     Blocks {
         #[arg(help = "Space/Page path or document id")]
         path: String,
-        #[arg(long, help = "List every block, also the ones inside other blocks, with the block each one is inside")]
+        #[arg(
+            long,
+            help = "List every block, also the ones inside other blocks, with the block each one is inside"
+        )]
         all: bool,
     },
     #[command(about = "Add Markdown at the end of a document")]
@@ -80,9 +83,13 @@ pub enum DocCmd {
     },
     #[command(about = "Add one block of the kind a \"/\" menu item of the AppFlowy apps makes")]
     Add(slash::AddArgs),
-    #[command(about = "Change the text of one block; it keeps its kind, its data and the blocks inside it")]
+    #[command(
+        about = "Change the text of one block; it keeps its kind, its data and the blocks inside it"
+    )]
     SetText(modify::SetTextArgs),
-    #[command(about = "Move one block, with the blocks inside it, to another place in the document")]
+    #[command(
+        about = "Move one block, with the blocks inside it, to another place in the document"
+    )]
     MoveBlock(modify::MoveArgs),
 }
 
@@ -94,7 +101,12 @@ pub enum Format {
 
 #[derive(Debug, Args)]
 pub struct Input {
-    #[arg(long, value_name = "F", conflicts_with = "content", help = "Read the Markdown from this file")]
+    #[arg(
+        long,
+        value_name = "F",
+        conflicts_with = "content",
+        help = "Read the Markdown from this file"
+    )]
     file: Option<PathBuf>,
     #[arg(long, value_name = "TEXT", help = "The Markdown itself")]
     content: Option<String>,
@@ -122,9 +134,17 @@ impl Input {
 pub struct Media {
     #[arg(long, help = "Link to the file on the web")]
     url: Option<String>,
-    #[arg(long, value_name = "LOCAL", help = "Local file to upload into the document's storage")]
+    #[arg(
+        long,
+        value_name = "LOCAL",
+        help = "Local file to upload into the document's storage"
+    )]
     file: Option<PathBuf>,
-    #[arg(long, value_name = "N", help = "Top-level position, 0 is the top. Default: the end")]
+    #[arg(
+        long,
+        value_name = "N",
+        help = "Top-level position, 0 is the top. Default: the end"
+    )]
     index: Option<u32>,
 }
 
@@ -133,7 +153,9 @@ impl Media {
         match (&self.url, &self.file) {
             (Some(u), None) => Ok(Source::Url(u)),
             (None, Some(f)) => Ok(Source::File(Path::new(f))),
-            _ => Err(Error::Validation("Give exactly one of --url and --file.".into())),
+            _ => Err(Error::Validation(
+                "Give exactly one of --url and --file.".into(),
+            )),
         }
     }
 }
@@ -238,7 +260,10 @@ async fn run_doc(ctx: &Ctx, cmd: DocCmd) -> Result<()> {
             if ctx.json {
                 print_json(&out);
             } else {
-                let n = out.get("removed").and_then(Value::as_array).map_or(0, Vec::len);
+                let n = out
+                    .get("removed")
+                    .and_then(Value::as_array)
+                    .map_or(0, Vec::len);
                 println!("Removed {n} block(s), counting the ones inside them.");
             }
         }
@@ -254,7 +279,11 @@ fn print_media(ctx: &Ctx, out: &Value) {
         print_json(out);
         return;
     }
-    let s = |k: &str| out.get(k).map(|v| v.as_str().map_or(v.to_string(), str::to_string)).unwrap_or_default();
+    let s = |k: &str| {
+        out.get(k)
+            .map(|v| v.as_str().map_or(v.to_string(), str::to_string))
+            .unwrap_or_default()
+    };
     let url = out
         .get("data")
         .and_then(|d| d.get("url"))

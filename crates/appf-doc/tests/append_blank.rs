@@ -94,7 +94,12 @@ fn page_changes(before: &[Paragraph], after: &[Paragraph]) -> Answers {
 type Calls = Arc<Mutex<Vec<(&'static str, Value)>>>;
 
 fn names(calls: &Calls) -> Vec<&'static str> {
-    calls.lock().unwrap().iter().map(|(name, _)| *name).collect()
+    calls
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(name, _)| *name)
+        .collect()
 }
 
 async fn serve(server: &MockServer, doc_id: &str, answers: Answers) -> Calls {
@@ -115,7 +120,11 @@ async fn serve(server: &MockServer, doc_id: &str, answers: Answers) -> Calls {
                 .query_param("collab_type", "0");
             then.respond_with(move |req| {
                 note_read(req);
-                let (status, body) = if names(&seen).contains(&"append") { &later } else { &first };
+                let (status, body) = if names(&seen).contains(&"append") {
+                    &later
+                } else {
+                    &first
+                };
                 answer(*status, body)
             });
         })
@@ -124,12 +133,20 @@ async fn serve(server: &MockServer, doc_id: &str, answers: Answers) -> Calls {
     let (earlier, appends_taken) = (calls.clone(), answers.appends_taken);
     server
         .mock_async(|when, then| {
-            when.method(POST)
-                .path(format!("/api/workspace/{WS}/page-view/{doc_id}/append-block"));
+            when.method(POST).path(format!(
+                "/api/workspace/{WS}/page-view/{doc_id}/append-block"
+            ));
             then.respond_with(move |req| {
-                let taken = names(&earlier).iter().filter(|name| **name == "append").count();
+                let taken = names(&earlier)
+                    .iter()
+                    .filter(|name| **name == "append")
+                    .count();
                 note_append(req);
-                let (status, body) = if taken < appends_taken { append.clone() } else { refused() };
+                let (status, body) = if taken < appends_taken {
+                    append.clone()
+                } else {
+                    refused()
+                };
                 answer(status, &body)
             });
         })
@@ -154,14 +171,21 @@ fn bytes_in(data: &Value) -> Vec<u8> {
 
 fn after_push(answers: &Answers, calls: &Calls) -> Document {
     let calls = calls.lock().unwrap();
-    let pushes: Vec<&Value> =
-        calls.iter().filter(|(name, _)| *name == "push").map(|(_, body)| body).collect();
+    let pushes: Vec<&Value> = calls
+        .iter()
+        .filter(|(name, _)| *name == "push")
+        .map(|(_, body)| body)
+        .collect();
     assert_eq!(pushes.len(), 1, "one web-update");
     assert_eq!(pushes[0]["collab_type"], 0);
     let after = Doc::new();
     let mut txn = after.transact_mut();
-    for update in [bytes_in(&answers.read_after_append.1["data"]), bytes_in(pushes[0])] {
-        txn.apply_update(Update::decode_v1(&update).unwrap()).unwrap();
+    for update in [
+        bytes_in(&answers.read_after_append.1["data"]),
+        bytes_in(pushes[0]),
+    ] {
+        txn.apply_update(Update::decode_v1(&update).unwrap())
+            .unwrap();
     }
     drop(txn);
     decode_document(&full_state(&after)).expect("decode")
@@ -178,12 +202,19 @@ fn assert_blank_is_gone(document: &Document) {
 
 #[test]
 fn a_blank_counts_as_above_content_only_while_it_is_empty_first_and_followed() {
-    let state = |paragraphs: &[Paragraph]| slash::blank_state(&page_of(paragraphs), "first").unwrap();
+    let state =
+        |paragraphs: &[Paragraph]| slash::blank_state(&page_of(paragraphs), "first").unwrap();
     assert_eq!(state(&[BLANK, ADDED]), BlankState::AboveOtherBlocks);
     assert_eq!(state(&[BLANK]), BlankState::Alone);
-    assert_eq!(state(&[("first", "typed"), ADDED]), BlankState::NoLongerBlankOnTop);
+    assert_eq!(
+        state(&[("first", "typed"), ADDED]),
+        BlankState::NoLongerBlankOnTop
+    );
     assert_eq!(state(&[ADDED, BLANK]), BlankState::NoLongerBlankOnTop);
-    assert_eq!(state(&[("other", ""), ADDED]), BlankState::NoLongerBlankOnTop);
+    assert_eq!(
+        state(&[("other", ""), ADDED]),
+        BlankState::NoLongerBlankOnTop
+    );
     assert_eq!(state(&[]), BlankState::NoLongerBlankOnTop);
 }
 
@@ -207,14 +238,20 @@ async fn several_blocks_are_all_appended_before_the_one_removal() {
     let server = MockServer::start_async().await;
     let calls = serve(&server, DOC, page_changes(&[BLANK], &[BLANK, ADDED])).await;
     let ctx = ctx_for(&server).await;
-    let out = ops::append(&ctx, DOC, "# Title\n\nNew text\n").await.expect("append");
+    let out = ops::append(&ctx, DOC, "# Title\n\nNew text\n")
+        .await
+        .expect("append");
     assert_eq!(out["block_count"], 2);
     assert_eq!(names(&calls), ["read", "append", "append", "read", "push"]);
 }
 
 #[tokio::test]
 async fn append_to_a_page_with_content_reads_once_and_pushes_nothing() {
-    for before in [vec![("first", "Keep me")], vec![BLANK, ("second", "")], vec![]] {
+    for before in [
+        vec![("first", "Keep me")],
+        vec![BLANK, ("second", "")],
+        vec![],
+    ] {
         let server = MockServer::start_async().await;
         let calls = serve(&server, DOC, page_changes(&before, &[BLANK, ADDED])).await;
         let ctx = ctx_for(&server).await;
@@ -226,7 +263,11 @@ async fn append_to_a_page_with_content_reads_once_and_pushes_nothing() {
 
 #[tokio::test]
 async fn a_paragraph_that_was_filled_moved_or_removed_meanwhile_is_left_alone() {
-    for after in [vec![("first", "typed"), ADDED], vec![ADDED, BLANK], vec![ADDED]] {
+    for after in [
+        vec![("first", "typed"), ADDED],
+        vec![ADDED, BLANK],
+        vec![ADDED],
+    ] {
         let server = MockServer::start_async().await;
         let calls = serve(&server, DOC, page_changes(&[BLANK], &after)).await;
         let ctx = ctx_for(&server).await;
@@ -240,9 +281,24 @@ async fn a_paragraph_that_was_filled_moved_or_removed_meanwhile_is_left_alone() 
 async fn append_succeeds_once_with_a_note_when_the_clean_up_fails() {
     let good = page_changes(&[BLANK], &[BLANK, ADDED]);
     let cases = [
-        (Answers { push: refused(), ..good.clone() }, vec!["read", "append", "read", "push"]),
-        (Answers { read_after_append: refused(), ..good }, vec!["read", "append", "read"]),
-        (page_changes(&[BLANK], &[BLANK]), vec!["read", "append", "read"]),
+        (
+            Answers {
+                push: refused(),
+                ..good.clone()
+            },
+            vec!["read", "append", "read", "push"],
+        ),
+        (
+            Answers {
+                read_after_append: refused(),
+                ..good
+            },
+            vec!["read", "append", "read"],
+        ),
+        (
+            page_changes(&[BLANK], &[BLANK]),
+            vec!["read", "append", "read"],
+        ),
     ];
     for (answers, expected) in cases {
         let server = MockServer::start_async().await;
@@ -252,14 +308,20 @@ async fn append_succeeds_once_with_a_note_when_the_clean_up_fails() {
         assert_eq!(out["block_count"], 1);
         assert_eq!(out.get("replaced_empty_paragraph"), None);
         let note = out["note"].as_str().expect("a note");
-        assert!(note.contains("The text was added") && note.contains("first"), "{note}");
+        assert!(
+            note.contains("The text was added") && note.contains("first"),
+            "{note}"
+        );
         assert_eq!(names(&calls), expected);
     }
 }
 
 #[tokio::test]
 async fn append_still_works_when_the_document_cannot_be_read_first() {
-    let unreadable = (200, ok(json!({"doc_state": [255, 255, 255], "state_vector": []})));
+    let unreadable = (
+        200,
+        ok(json!({"doc_state": [255, 255, 255], "state_vector": []})),
+    );
     for first_read in [refused(), unreadable] {
         let server = MockServer::start_async().await;
         let answers = Answers {
@@ -271,7 +333,10 @@ async fn append_still_works_when_the_document_cannot_be_read_first() {
         let out = ops::append(&ctx, DOC, "New text").await.expect("append");
         assert_eq!(out["block_count"], 1);
         assert_eq!(out.get("replaced_empty_paragraph"), None);
-        assert!(out["note"].as_str().expect("a note").contains("could not be read first"));
+        assert!(out["note"]
+            .as_str()
+            .expect("a note")
+            .contains("could not be read first"));
         assert_eq!(names(&calls), ["read", "append"]);
     }
 }
@@ -279,11 +344,21 @@ async fn append_still_works_when_the_document_cannot_be_read_first() {
 #[tokio::test]
 async fn a_failed_append_is_an_error_and_keeps_the_empty_paragraph() {
     let server = MockServer::start_async().await;
-    let answers = Answers { append: refused(), ..page_changes(&[BLANK], &[BLANK, ADDED]) };
+    let answers = Answers {
+        append: refused(),
+        ..page_changes(&[BLANK], &[BLANK, ADDED])
+    };
     let calls = serve(&server, DOC, answers).await;
     let ctx = ctx_for(&server).await;
-    let error = ops::append(&ctx, DOC, "New text").await.expect_err("the append fails");
-    assert!(error.to_string().contains("Append stopped after 0 of 1 block(s)"), "{error}");
+    let error = ops::append(&ctx, DOC, "New text")
+        .await
+        .expect_err("the append fails");
+    assert!(
+        error
+            .to_string()
+            .contains("Append stopped after 0 of 1 block(s)"),
+        "{error}"
+    );
     assert!(!error.to_string().contains("a second time"), "{error}");
     assert_eq!(names(&calls), ["read", "append"]);
 }
@@ -291,15 +366,24 @@ async fn a_failed_append_is_an_error_and_keeps_the_empty_paragraph() {
 #[tokio::test]
 async fn an_append_that_stops_on_the_way_still_removes_the_blank_and_says_not_to_repeat_it() {
     let server = MockServer::start_async().await;
-    let answers = Answers { appends_taken: 1, ..page_changes(&[BLANK], &[BLANK, ADDED]) };
+    let answers = Answers {
+        appends_taken: 1,
+        ..page_changes(&[BLANK], &[BLANK, ADDED])
+    };
     let calls = serve(&server, DOC, answers.clone()).await;
     let ctx = ctx_for(&server).await;
     let error = ops::append(&ctx, DOC, "New text\n\nMore\n\nLast\n")
         .await
         .expect_err("the second block is refused")
         .to_string();
-    assert!(error.contains("Append stopped after 1 of 3 block(s)"), "{error}");
-    assert!(error.contains("the same command would add it a second time"), "{error}");
+    assert!(
+        error.contains("Append stopped after 1 of 3 block(s)"),
+        "{error}"
+    );
+    assert!(
+        error.contains("the same command would add it a second time"),
+        "{error}"
+    );
     assert!(error.contains("append only the rest"), "{error}");
     assert_eq!(names(&calls), ["read", "append", "append", "read", "push"]);
     assert_blank_is_gone(&after_push(&answers, &calls));
@@ -311,9 +395,15 @@ fn an_empty_paragraph_with_a_style_of_its_own_is_not_blank() {
         let doc = page_of(&[BLANK]);
         let root = doc.get_or_insert_map("data");
         let mut txn = doc.transact_mut();
-        let Some(Out::YMap(document)) = root.get(&txn, "document") else { panic!("document") };
-        let Some(Out::YMap(blocks)) = document.get(&txn, "blocks") else { panic!("blocks") };
-        let Some(Out::YMap(block)) = blocks.get(&txn, "first") else { panic!("block") };
+        let Some(Out::YMap(document)) = root.get(&txn, "document") else {
+            panic!("document")
+        };
+        let Some(Out::YMap(blocks)) = document.get(&txn, "blocks") else {
+            panic!("blocks")
+        };
+        let Some(Out::YMap(block)) = blocks.get(&txn, "first") else {
+            panic!("block")
+        };
         block.insert(&mut txn, "data", data);
         drop(txn);
         slash::blank_start(&doc).unwrap().is_some()
@@ -345,20 +435,23 @@ async fn append_to_a_new_row_body_takes_the_place_of_its_empty_paragraph() {
     let calls = serve(&server, ROW_DOC, answers.clone()).await;
     server
         .mock_async(|when, then| {
-            when.method(GET)
-                .path(format!("/api/workspace/{WS}/collab/{ROW_DOC}/collab-exists"));
+            when.method(GET).path(format!(
+                "/api/workspace/{WS}/collab/{ROW_DOC}/collab-exists"
+            ));
             then.status(200).json_body(ok(json!({"exists": true})));
         })
         .await;
     let row = Doc::new();
-    row.get_or_insert_map("data").insert(&mut row.transact_mut(), "data", empty_map());
+    row.get_or_insert_map("data")
+        .insert(&mut row.transact_mut(), "data", empty_map());
     let row_state = full_state(&row);
     server
         .mock_async(|when, then| {
             when.method(GET)
                 .path(format!("/api/workspace/v1/{WS}/collab/{ROW}"))
                 .query_param("collab_type", "4");
-            then.status(200).json_body(ok(json!({"doc_state": row_state, "state_vector": []})));
+            then.status(200)
+                .json_body(ok(json!({"doc_state": row_state, "state_vector": []})));
         })
         .await;
     let marked = server
@@ -369,7 +462,9 @@ async fn append_to_a_new_row_body_takes_the_place_of_its_empty_paragraph() {
         })
         .await;
     let ctx = ctx_for(&server).await;
-    let out = ops::append(&ctx, &format!("row:{ROW}"), "New text").await.expect("append");
+    let out = ops::append(&ctx, &format!("row:{ROW}"), "New text")
+        .await
+        .expect("append");
     assert_eq!(out["view_id"], ROW_DOC);
     assert_eq!(out["replaced_empty_paragraph"], "first");
     assert_eq!(names(&calls), ["read", "append", "read", "push"]);

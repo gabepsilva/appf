@@ -59,7 +59,13 @@ struct Database {
     views: MapRef,
 }
 
-fn put_field(txn: &mut TransactionMut, fields: &MapRef, id: &str, name: &str, primary: bool) -> MapRef {
+fn put_field(
+    txn: &mut TransactionMut,
+    fields: &MapRef,
+    id: &str,
+    name: &str,
+    primary: bool,
+) -> MapRef {
     let field = fields.insert(txn, id, MapPrelim::default());
     field.insert(txn, "id", id);
     field.insert(txn, "name", name);
@@ -102,7 +108,10 @@ fn put_view(txn: &mut TransactionMut, views: &MapRef, id: &str) -> MapRef {
     put_rule(txn, &groups, "group-1", "F2");
     let rows = view.insert(txn, "row_orders", ArrayPrelim::default());
     rows.push_back(txn, plain(json!({"id": "R", "height": 60})));
-    rows.push_back(txn, plain(json!({"id": "S", "height": 60, "is_deleted": true})));
+    rows.push_back(
+        txn,
+        plain(json!({"id": "S", "height": 60, "is_deleted": true})),
+    );
     view
 }
 
@@ -185,7 +194,10 @@ fn deleting_a_field_removes_it_with_its_order_settings_filters_and_sorts_in_ever
     for view in ["V1", "V2"] {
         let view = map_at(&db.views, &txn, view);
         assert_eq!(ids_in(&view, &txn, "field_orders", "id"), ["F1", "F3"]);
-        assert_eq!(keys_of(&map_at(&view, &txn, "field_settings"), &txn), ["F1"]);
+        assert_eq!(
+            keys_of(&map_at(&view, &txn, "field_settings"), &txn),
+            ["F1"]
+        );
         assert_eq!(ids_in(&view, &txn, "filters", "id"), ["filter-1"]);
         assert_eq!(ids_in(&view, &txn, "sorts", "id"), ["sort-2"]);
         assert_eq!(ids_in(&view, &txn, "groups", "id"), ["group-1"]);
@@ -199,7 +211,13 @@ fn deleting_a_field_that_no_view_names_still_removes_the_field() {
         put_field(txn, &db.fields, "F9", "Loose", false);
     });
     let removal = delete_database_field(&doc, "DB", "F9").expect("deleted");
-    assert_eq!(removal, FieldRemoval { views: 2, ..FieldRemoval::default() });
+    assert_eq!(
+        removal,
+        FieldRemoval {
+            views: 2,
+            ..FieldRemoval::default()
+        }
+    );
     let db = parts(&doc);
     let txn = doc.transact();
     assert_eq!(keys_of(&db.fields, &txn), ["F1", "F2", "F3"]);
@@ -294,9 +312,18 @@ fn deleting_a_field_leaves_values_nested_50_000_deep_of_other_fields_in_place() 
     let txn = doc.transact();
     assert_eq!(keys_of(&db.fields, &txn), ["F1", "F3"]);
     let view = map_at(&db.views, &txn, "V1");
-    assert_eq!(ids_in(&view, &txn, "filters", "id"), ["filter-1", "filter-9"]);
-    assert_eq!(keys_of(&map_at(&view, &txn, "field_settings"), &txn), ["F1", "F3"]);
-    assert!(matches!(map_at(&db.fields, &txn, "F3").get(&txn, "icon"), Some(Out::YMap(_))));
+    assert_eq!(
+        ids_in(&view, &txn, "filters", "id"),
+        ["filter-1", "filter-9"]
+    );
+    assert_eq!(
+        keys_of(&map_at(&view, &txn, "field_settings"), &txn),
+        ["F1", "F3"]
+    );
+    assert!(matches!(
+        map_at(&db.fields, &txn, "F3").get(&txn, "icon"),
+        Some(Out::YMap(_))
+    ));
 }
 
 #[test]
@@ -312,8 +339,14 @@ fn renaming_a_field_sets_the_name_and_keeps_a_number_stamp_a_number() {
         other => panic!("the stamp is no number: {other:?}"),
     };
     assert!(stamp.as_i64().expect("a whole number") > 100, "{stamp}");
-    assert_eq!(text_at(&map_at(&db.fields, &txn, "F1"), &txn, "name"), "Name");
-    assert_eq!(text_at(&map_at(&db.fields, &txn, "F3"), &txn, "name"), "Note");
+    assert_eq!(
+        text_at(&map_at(&db.fields, &txn, "F1"), &txn, "name"),
+        "Name"
+    );
+    assert_eq!(
+        text_at(&map_at(&db.fields, &txn, "F3"), &txn, "name"),
+        "Note"
+    );
 }
 
 #[test]
@@ -327,7 +360,9 @@ fn renaming_a_field_keeps_a_text_stamp_a_text() {
     let txn = doc.transact();
     let field = map_at(&db.fields, &txn, "F2");
     assert_eq!(text_at(&field, &txn, "name"), "Amount");
-    let stamp: i64 = text_at(&field, &txn, "last_modified").parse().expect("a number as text");
+    let stamp: i64 = text_at(&field, &txn, "last_modified")
+        .parse()
+        .expect("a number as text");
     assert!(stamp > 100);
 }
 
@@ -375,15 +410,27 @@ fn a_row_is_counted_as_shown_hidden_or_absent_per_view() {
     });
     assert_eq!(
         row_in_views(&doc, "R", "DB").expect("read"),
-        RowInViews { views: 3, shown: 2, hidden: 0 }
+        RowInViews {
+            views: 3,
+            shown: 2,
+            hidden: 0
+        }
     );
     assert_eq!(
         row_in_views(&doc, "S", "DB").expect("read"),
-        RowInViews { views: 3, shown: 0, hidden: 2 }
+        RowInViews {
+            views: 3,
+            shown: 0,
+            hidden: 2
+        }
     );
     assert_eq!(
         row_in_views(&doc, "T", "DB").expect("read"),
-        RowInViews { views: 3, shown: 0, hidden: 0 }
+        RowInViews {
+            views: 3,
+            shown: 0,
+            hidden: 0
+        }
     );
 }
 
@@ -460,7 +507,10 @@ fn adding_options_appends_them_with_new_ids_and_the_least_used_colours() {
     assert_eq!(content["disable_color"], true);
     let options = content["options"].as_array().expect("a list");
     assert_eq!(options.len(), 3);
-    assert_eq!(options[0], json!({"id": "o1", "name": "red", "color": "Purple"}));
+    assert_eq!(
+        options[0],
+        json!({"id": "o1", "name": "red", "color": "Purple"})
+    );
     assert_eq!(options[1]["name"], "green");
     assert_eq!(options[1]["color"], "Pink");
     assert_eq!(options[2]["name"], "blue");
@@ -476,7 +526,10 @@ fn adding_options_gives_each_new_option_a_column_in_a_board_grouped_by_the_field
     let doc = select_doc(Some(ONE_OPTION), |_, _| {});
     let added = add_select_options(&doc, "DB", "F2", &names(&["green"])).expect("added");
     assert_eq!(added.board_columns, 1);
-    assert_eq!(board_columns(&doc, "V1"), vec!["F2".to_string(), added.added[0].id.clone()]);
+    assert_eq!(
+        board_columns(&doc, "V1"),
+        vec!["F2".to_string(), added.added[0].id.clone()]
+    );
     assert_eq!(board_columns(&doc, "V2"), Vec::<String>::new());
 }
 
@@ -497,7 +550,13 @@ fn adding_the_same_new_name_twice_adds_one_option() {
     let added = add_select_options(&doc, "DB", "F2", &names(&["green", "green"])).expect("ok");
     assert_eq!(added.added.len(), 1);
     assert_eq!(added.existing, names(&["green"]));
-    assert_eq!(option_content(&doc)["options"].as_array().expect("a list").len(), 2);
+    assert_eq!(
+        option_content(&doc)["options"]
+            .as_array()
+            .expect("a list")
+            .len(),
+        2
+    );
 }
 
 #[test]
@@ -532,7 +591,8 @@ fn adding_an_option_with_an_empty_name_is_refused_and_writes_nothing() {
 }
 
 #[test]
-fn adding_an_option_when_the_option_list_is_a_map_nested_50_000_deep_is_refused_and_writes_nothing() {
+fn adding_an_option_when_the_option_list_is_a_map_nested_50_000_deep_is_refused_and_writes_nothing()
+{
     let doc = select_doc(Some(ONE_OPTION), |field, txn| {
         let options = map_at(field, txn, "type_option");
         let option = map_at(&options, txn, "3");

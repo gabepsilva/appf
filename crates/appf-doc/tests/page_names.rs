@@ -51,7 +51,13 @@ fn document(pieces: &[Piece]) -> Doc {
     let texts = meta.insert(&mut txn, "text_map", empty_map());
     let ids: Vec<String> = (0..pieces.len()).map(|i| format!("b{i}")).collect();
     let add = |txn: &mut yrs::TransactionMut, id: &str, ty: &str, data: String, text: bool| {
-        let external = |value: String| if text { In::from(value) } else { In::Any(Any::Null) };
+        let external = |value: String| {
+            if text {
+                In::from(value)
+            } else {
+                In::Any(Any::Null)
+            }
+        };
         blocks.insert(
             txn,
             id,
@@ -82,7 +88,11 @@ fn document(pieces: &[Piece]) -> Doc {
                 text.insert_with_attributes(&mut txn, 0, "$", attributes);
             }
         }
-        children.insert(&mut txn, format!("c{id}"), ArrayPrelim::from(Vec::<In>::new()));
+        children.insert(
+            &mut txn,
+            format!("c{id}"),
+            ArrayPrelim::from(Vec::<In>::new()),
+        );
     }
     let order: Vec<In> = ids.iter().map(|id| In::from(id.as_str())).collect();
     children.insert(&mut txn, "cpage", ArrayPrelim::from(order.clone()));
@@ -100,7 +110,9 @@ fn three_references() -> Doc {
 }
 
 async fn mock_document<'a>(server: &'a MockServer, id: &str, doc: &Doc) -> Mock<'a> {
-    let state = doc.transact().encode_state_as_update_v1(&StateVector::default());
+    let state = doc
+        .transact()
+        .encode_state_as_update_v1(&StateVector::default());
     let path = format!("/api/workspace/v1/{WS}/collab/{id}");
     server
         .mock_async(move |when, then| {
@@ -164,7 +176,9 @@ async fn a_path_shows_the_title_and_the_names() {
     mock_document(&server, DOC, &three_references()).await;
     let folder = mock_folder(&server).await;
     let ctx = ctx_for(&server).await;
-    let out = ops::get_markdown(&ctx, "General/Notes").await.expect("markdown");
+    let out = ops::get_markdown(&ctx, "General/Notes")
+        .await
+        .expect("markdown");
     assert_eq!(out["markdown"], format!("# Notes\n\n{NAMED}"));
     folder.assert_calls_async(1).await;
 }
@@ -204,15 +218,23 @@ async fn a_slow_folder_request_does_not_hold_up_the_document() {
     server
         .mock_async(|when, then| {
             when.method(GET).path(format!("/api/workspace/{WS}/folder"));
-            then.status(200).json_body(ok(tree())).delay(std::time::Duration::from_secs(5));
+            then.status(200)
+                .json_body(ok(tree()))
+                .delay(std::time::Duration::from_secs(5));
         })
         .await;
     let ctx = ctx_for(&server).await;
     let limit = std::time::Duration::from_millis(200);
     let asked = std::time::Instant::now();
-    let out = ops::get_markdown_with_limit(&ctx, DOC, limit).await.expect("markdown");
+    let out = ops::get_markdown_with_limit(&ctx, DOC, limit)
+        .await
+        .expect("markdown");
     assert_eq!(out["markdown"], GENERIC);
-    assert!(asked.elapsed() < std::time::Duration::from_secs(4), "{:?}", asked.elapsed());
+    assert!(
+        asked.elapsed() < std::time::Duration::from_secs(4),
+        "{:?}",
+        asked.elapsed()
+    );
 }
 
 #[tokio::test]
@@ -235,7 +257,9 @@ async fn a_row_body_shows_the_names() {
     let collab = mock_document(&server, ROW_DOC, &three_references()).await;
     let folder = mock_folder(&server).await;
     let ctx = ctx_for(&server).await;
-    let out = ops::get_markdown(&ctx, &format!("row:{ROW}")).await.expect("markdown");
+    let out = ops::get_markdown(&ctx, &format!("row:{ROW}"))
+        .await
+        .expect("markdown");
     assert_eq!(out["markdown"], NAMED);
     collab.assert_calls_async(1).await;
     folder.assert_calls_async(1).await;

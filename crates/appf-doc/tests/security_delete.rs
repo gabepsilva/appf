@@ -157,10 +157,7 @@ fn ids(list: &[&str]) -> Vec<String> {
 
 fn refused_without_a_write(doc: &Doc, before: &StateVector, err: &appf_core::Error) {
     let message = err.to_string();
-    assert!(
-        matches!(err, appf_core::Error::Validation(_)),
-        "{message}"
-    );
+    assert!(matches!(err, appf_core::Error::Validation(_)), "{message}");
     assert!(message.contains(NESTED), "{message}");
     assert!(message.contains(UNCHANGED), "{message}");
     assert_eq!(&state_vector(doc), before);
@@ -208,8 +205,8 @@ fn remove_refuses_a_block_whose_entry_holds_a_map_nested_50_000_deep_and_writes_
 }
 
 #[test]
-fn remove_refuses_a_block_whose_children_list_holds_an_array_nested_50_000_deep_and_writes_nothing(
-) {
+fn remove_refuses_a_block_whose_children_list_holds_an_array_nested_50_000_deep_and_writes_nothing()
+{
     let doc = one_block_doc(|parts, txn, _| {
         let list = add_children(parts, txn, "c_b1", &[]);
         push_deep_array(txn, &list);
@@ -402,7 +399,10 @@ fn normal_document_remove_drops_the_block_its_nested_blocks_lists_and_texts_as_b
     assert_eq!(children(&doc, "c_page"), ["b2"]);
     for id in ["b1", "n1", "b3"] {
         assert_eq!(kind_at(&doc, &["blocks"], id), "");
-        assert_eq!(kind_at(&doc, &["meta", "children_map"], &format!("c_{id}")), "");
+        assert_eq!(
+            kind_at(&doc, &["meta", "children_map"], &format!("c_{id}")),
+            ""
+        );
         assert_eq!(kind_at(&doc, &["meta", "text_map"], &format!("t_{id}")), "");
     }
     assert_eq!(text(&doc, "t_b2"), "two");
@@ -508,9 +508,18 @@ fn row_doc(spoil: impl FnOnce(&MapRef, &mut TransactionMut)) -> Vec<u8> {
 fn refused_without_a_push(outcome: appf_core::Result<()>, pushes: usize) {
     let err = outcome.expect_err("refused");
     let message = err.to_string();
-    assert!(message.contains("a form that appf does not overwrite"), "{message}");
-    assert!(message.contains("The change to the body of row"), "{message}");
-    assert!(message.contains("Do not run the command again"), "{message}");
+    assert!(
+        message.contains("a form that appf does not overwrite"),
+        "{message}"
+    );
+    assert!(
+        message.contains("The change to the body of row"),
+        "{message}"
+    );
+    assert!(
+        message.contains("Do not run the command again"),
+        "{message}"
+    );
     assert!(!message.contains(UNCHANGED), "{message}");
     assert_eq!(pushes, 0);
 }

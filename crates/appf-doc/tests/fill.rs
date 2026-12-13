@@ -22,7 +22,13 @@ struct Start<'a> {
 }
 
 fn blank() -> Start<'static> {
-    Start { id: "first", ty: "paragraph", data: "{}", text: "", children: &[] }
+    Start {
+        id: "first",
+        ty: "paragraph",
+        data: "{}",
+        text: "",
+        children: &[],
+    }
 }
 
 fn doc_with(top: &[Start<'_>]) -> Doc {
@@ -42,16 +48,38 @@ fn doc_with(top: &[Start<'_>]) -> Doc {
             ("parent", In::from(parent)),
             ("children", In::from(id)),
             ("data", In::from(data)),
-            ("external_id", if text { In::from(id) } else { In::Any(Any::Null) }),
-            ("external_type", if text { In::from("text") } else { In::Any(Any::Null) }),
+            (
+                "external_id",
+                if text {
+                    In::from(id)
+                } else {
+                    In::Any(Any::Null)
+                },
+            ),
+            (
+                "external_type",
+                if text {
+                    In::from("text")
+                } else {
+                    In::Any(Any::Null)
+                },
+            ),
         ])
     };
     blocks.insert(&mut txn, "page", block("page", "page", "", "{}", false));
     for start in top {
-        blocks.insert(&mut txn, start.id, block(start.id, start.ty, "page", start.data, true));
+        blocks.insert(
+            &mut txn,
+            start.id,
+            block(start.id, start.ty, "page", start.data, true),
+        );
         tm.insert(&mut txn, start.id, TextPrelim::new(start.text));
         for kid in start.children {
-            blocks.insert(&mut txn, *kid, block(kid, "paragraph", start.id, "{}", true));
+            blocks.insert(
+                &mut txn,
+                *kid,
+                block(kid, "paragraph", start.id, "{}", true),
+            );
             tm.insert(&mut txn, *kid, TextPrelim::new("inside"));
             cm.insert(&mut txn, *kid, ArrayPrelim::from(Vec::<In>::new()));
         }
@@ -66,20 +94,56 @@ fn doc_with(top: &[Start<'_>]) -> Doc {
 
 #[test]
 fn only_a_lone_empty_first_paragraph_counts_as_a_blank_start() {
-    assert_eq!(slash::blank_start(&doc_with(&[blank()])).unwrap().as_deref(), Some("first"));
+    assert_eq!(
+        slash::blank_start(&doc_with(&[blank()]))
+            .unwrap()
+            .as_deref(),
+        Some("first")
+    );
     assert_eq!(slash::blank_start(&doc_with(&[])).unwrap(), None);
     let kept = [
-        vec![Start { text: "words", ..blank() }],
-        vec![Start { ty: "heading", data: "{\"level\":1}", ..blank() }],
-        vec![Start { data: "{\"delta\":[{\"insert\":\"old form\"}]}", ..blank() }],
-        vec![Start { children: &["kid"], ..blank() }],
-        vec![blank(), Start { id: "second", ..blank() }],
+        vec![Start {
+            text: "words",
+            ..blank()
+        }],
+        vec![Start {
+            ty: "heading",
+            data: "{\"level\":1}",
+            ..blank()
+        }],
+        vec![Start {
+            data: "{\"delta\":[{\"insert\":\"old form\"}]}",
+            ..blank()
+        }],
+        vec![Start {
+            children: &["kid"],
+            ..blank()
+        }],
+        vec![
+            blank(),
+            Start {
+                id: "second",
+                ..blank()
+            },
+        ],
     ];
     for (n, top) in kept.iter().enumerate() {
-        assert_eq!(slash::blank_start(&doc_with(top)).unwrap(), None, "case {n}");
+        assert_eq!(
+            slash::blank_start(&doc_with(top)).unwrap(),
+            None,
+            "case {n}"
+        );
     }
-    let old_empty = [Start { data: "{\"delta\":[]}", ..blank() }];
-    assert_eq!(slash::blank_start(&doc_with(&old_empty)).unwrap().as_deref(), Some("first"));
+    let old_empty = [Start {
+        data: "{\"delta\":[]}",
+        ..blank()
+    }];
+    assert_eq!(
+        slash::blank_start(&doc_with(&old_empty))
+            .unwrap()
+            .as_deref(),
+        Some("first")
+    );
 }
 
 #[test]
@@ -89,7 +153,10 @@ fn the_new_block_takes_the_place_of_the_blank_start() {
     let spec = slash::text_spec(Kind::Heading1, "Title", false, None).unwrap();
     let (id, at) = slash::insert_tree(&doc, &spec, None).unwrap();
     assert_eq!(at, 1);
-    assert_eq!(slash::drop_blank_start(&doc, found.as_deref(), at).unwrap(), 0);
+    assert_eq!(
+        slash::drop_blank_start(&doc, found.as_deref(), at).unwrap(),
+        0
+    );
     let d = decoded(&doc);
     assert_eq!(d.children_map["page"], vec![id.clone()]);
     assert!(!d.blocks.contains_key("first"));
@@ -123,7 +190,10 @@ async fn doc_add_on_a_new_page_leaves_no_empty_paragraph_above_the_block() {
     assert_eq!(out["index"], 0);
     assert_eq!(out["replaced_empty_paragraph"], "first");
     let d = after_push(&original, &bodies);
-    assert_eq!(d.children_map["page"], vec![out["block_id"].as_str().unwrap().to_string()]);
+    assert_eq!(
+        d.children_map["page"],
+        vec![out["block_id"].as_str().unwrap().to_string()]
+    );
     assert!(!d.blocks.contains_key("first"));
     assert!(!d.text_map.contains_key("first"));
     assert!(dangling_ids(&d).is_empty());
@@ -132,7 +202,10 @@ async fn doc_add_on_a_new_page_leaves_no_empty_paragraph_above_the_block() {
 #[tokio::test]
 async fn doc_add_keeps_a_first_paragraph_that_has_text() {
     let server = MockServer::start_async().await;
-    let original = doc_with(&[Start { text: "Keep me", ..blank() }]);
+    let original = doc_with(&[Start {
+        text: "Keep me",
+        ..blank()
+    }]);
     let bodies = mock_doc(&server, &original).await;
     let ctx = ctx_for(&server).await;
     let mut a = AddArgs::new(DOC, Kind::Text);
@@ -141,7 +214,13 @@ async fn doc_add_keeps_a_first_paragraph_that_has_text() {
     assert_eq!(out["index"], 1);
     assert_eq!(out.get("replaced_empty_paragraph"), None);
     let d = after_push(&original, &bodies);
-    assert_eq!(d.children_map["page"], vec!["first".to_string(), out["block_id"].as_str().unwrap().to_string()]);
+    assert_eq!(
+        d.children_map["page"],
+        vec![
+            "first".to_string(),
+            out["block_id"].as_str().unwrap().to_string()
+        ]
+    );
     assert_eq!(d.text_map["first"], vec![DeltaOp::plain("Keep me")]);
 }
 
@@ -151,9 +230,16 @@ async fn an_image_on_a_new_page_also_takes_the_place_of_the_empty_paragraph() {
     let original = doc_with(&[blank()]);
     let bodies = mock_doc(&server, &original).await;
     let ctx = ctx_for(&server).await;
-    let out = ops::insert_media(&ctx, DOC, "image", Source::Url("https://example.com/a.png"), None, None)
-        .await
-        .expect("doc image");
+    let out = ops::insert_media(
+        &ctx,
+        DOC,
+        "image",
+        Source::Url("https://example.com/a.png"),
+        None,
+        None,
+    )
+    .await
+    .expect("doc image");
     assert_eq!(out["index"], 0);
     assert_eq!(out["replaced_empty_paragraph"], "first");
     let id = out["block_id"].as_str().unwrap().to_string();
@@ -196,7 +282,10 @@ fn image_size_reads_the_pixel_size_of_png_gif_jpeg_and_webp() {
 #[test]
 fn image_size_gives_nothing_for_other_or_cut_off_files() {
     assert_eq!(ops::image_size(b""), None);
-    assert_eq!(ops::image_size(b"<svg xmlns='http://www.w3.org/2000/svg'/>"), None);
+    assert_eq!(
+        ops::image_size(b"<svg xmlns='http://www.w3.org/2000/svg'/>"),
+        None
+    );
     assert_eq!(ops::image_size(&png(320, 200)[..18]), None);
     assert_eq!(ops::image_size(&png(0, 200)), None);
     assert_eq!(ops::image_size(&[0xFF, 0xD8, 0xFF, 0xE0, 0xFF, 0xFF]), None);
@@ -207,12 +296,17 @@ fn image_size_gives_nothing_for_other_or_cut_off_files() {
 #[tokio::test]
 async fn an_uploaded_image_keeps_its_own_width_and_sits_in_the_middle() {
     let server = MockServer::start_async().await;
-    let original = doc_with(&[Start { text: "Above", ..blank() }]);
+    let original = doc_with(&[Start {
+        text: "Above",
+        ..blank()
+    }]);
     let bodies = mock_doc(&server, &original).await;
     let put = server
         .mock_async(|when, then| {
-            when.method(PUT).path(format!("/api/file_storage/{WS}/v1/blob/{DOC}"));
-            then.status(200).json_body(ok(json!({"file_id": "abc.png"})));
+            when.method(PUT)
+                .path(format!("/api/file_storage/{WS}/v1/blob/{DOC}"));
+            then.status(200)
+                .json_body(ok(json!({"file_id": "abc.png"})));
         })
         .await;
     let dir = tempfile::tempdir().unwrap();
@@ -225,7 +319,10 @@ async fn an_uploaded_image_keeps_its_own_width_and_sits_in_the_middle() {
     put.assert_async().await;
     let id = out["block_id"].as_str().unwrap().to_string();
     let d = after_push(&original, &bodies);
-    let stored = format!("{}/api/file_storage/{WS}/v1/blob/{DOC}/abc.png", server.base_url());
+    let stored = format!(
+        "{}/api/file_storage/{WS}/v1/blob/{DOC}/abc.png",
+        server.base_url()
+    );
     assert_eq!(
         d.blocks[&id].data,
         json!({"url": stored, "caption": "", "align": "center", "image_type": 1, "width": 320})
@@ -236,12 +333,17 @@ async fn an_uploaded_image_keeps_its_own_width_and_sits_in_the_middle() {
 #[tokio::test]
 async fn an_uploaded_file_of_unknown_size_gets_no_width() {
     let server = MockServer::start_async().await;
-    let original = doc_with(&[Start { text: "Above", ..blank() }]);
+    let original = doc_with(&[Start {
+        text: "Above",
+        ..blank()
+    }]);
     let bodies = mock_doc(&server, &original).await;
     server
         .mock_async(|when, then| {
-            when.method(PUT).path(format!("/api/file_storage/{WS}/v1/blob/{DOC}"));
-            then.status(200).json_body(ok(json!({"file_id": "abc.svg"})));
+            when.method(PUT)
+                .path(format!("/api/file_storage/{WS}/v1/blob/{DOC}"));
+            then.status(200)
+                .json_body(ok(json!({"file_id": "abc.svg"})));
         })
         .await;
     let dir = tempfile::tempdir().unwrap();

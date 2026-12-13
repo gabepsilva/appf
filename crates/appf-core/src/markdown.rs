@@ -258,9 +258,9 @@ impl<'a> InlineScan<'a> {
 
     fn escaped_bracket(&self, from: usize, end: usize) -> Option<usize> {
         let bytes = self.text.as_bytes();
-        let table = self.escaped_bracket.get_or_init(|| {
-            first_table(bytes.len(), |at| bytes[at..].starts_with(b"\\]("))
-        });
+        let table = self
+            .escaped_bracket
+            .get_or_init(|| first_table(bytes.len(), |at| bytes[at..].starts_with(b"\\](")));
         before(table[from], end.saturating_sub(2))
     }
 
@@ -350,22 +350,20 @@ fn parse_inline_range(
                     i += 1;
                 }
             },
-            b'!' if bytes.get(i + 1) == Some(&b'[') => {
-                match try_image(scan, i, end) {
-                    Some((close, url_end)) => {
-                        flush(&mut events, &mut plain);
-                        events.push(RichEvent::Image {
-                            alt: text[i + 2..close].to_string(),
-                            url: text[close + 2..url_end].to_string(),
-                        });
-                        i = url_end + 1;
-                    }
-                    None => {
-                        plain.push('!');
-                        i += 1;
-                    }
+            b'!' if bytes.get(i + 1) == Some(&b'[') => match try_image(scan, i, end) {
+                Some((close, url_end)) => {
+                    flush(&mut events, &mut plain);
+                    events.push(RichEvent::Image {
+                        alt: text[i + 2..close].to_string(),
+                        url: text[close + 2..url_end].to_string(),
+                    });
+                    i = url_end + 1;
                 }
-            }
+                None => {
+                    plain.push('!');
+                    i += 1;
+                }
+            },
             b'[' => match try_link(scan, i, end) {
                 Some((close, url_end)) => {
                     flush(&mut events, &mut plain);
@@ -517,7 +515,10 @@ fn try_pair(scan: &InlineScan<'_>, start: usize, end: usize, marker: u8) -> Opti
     if first == marker && (!bold || bytes.get(content_start + 1) == Some(&marker)) {
         return None;
     }
-    let escaped = first == b'\\' && bytes.get(content_start + 1).is_some_and(|b| is_escapable(*b));
+    let escaped = first == b'\\'
+        && bytes
+            .get(content_start + 1)
+            .is_some_and(|b| is_escapable(*b));
     let search_from = content_start + if escaped { 2 } else { 1 };
     let close = scan.unescaped_pair(search_from, end, marker)?;
     if !bold {
@@ -528,7 +529,11 @@ fn try_pair(scan: &InlineScan<'_>, start: usize, end: usize, marker: u8) -> Opti
     if first == marker && stars < 2 && !third {
         return None;
     }
-    Some(if third && stars % 2 == 1 { close + 1 } else { close })
+    Some(if third && stars % 2 == 1 {
+        close + 1
+    } else {
+        close
+    })
 }
 
 fn star_run(bytes: &[u8], start: usize) -> usize {
@@ -597,7 +602,11 @@ fn rich_block(
     resolver: Option<&mut ImageUrlResolver<'_>>,
 ) -> Block {
     let mut run = parse_rich_blocks(text, resolver);
-    let after_head = if run.is_empty() { Vec::new() } else { run.split_off(1) };
+    let after_head = if run.is_empty() {
+        Vec::new()
+    } else {
+        run.split_off(1)
+    };
     let delta = match run.pop().map(|head| head.data) {
         Some(Value::Object(mut head_data)) => head_data.remove("delta"),
         _ => None,
@@ -609,7 +618,11 @@ fn rich_block(
 fn code_block(language: &str, mut text: String) -> Block {
     text.shrink_to_fit();
     let mut data = delta_data(vec![DeltaOp::plain(text)]);
-    data["language"] = json!(if language.is_empty() { "text" } else { language });
+    data["language"] = json!(if language.is_empty() {
+        "text"
+    } else {
+        language
+    });
     Block::new("code", data)
 }
 
@@ -764,9 +777,9 @@ fn todo_item(stripped: &str) -> Option<(bool, &str)> {
 }
 
 fn empty_ordered_item(stripped: &str) -> bool {
-    stripped
-        .strip_suffix('.')
-        .is_some_and(|digits| (1..=9).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit()))
+    stripped.strip_suffix('.').is_some_and(|digits| {
+        (1..=9).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit())
+    })
 }
 
 fn list_indent_level(line: &str) -> usize {

@@ -104,12 +104,7 @@ pub async fn page_rename(ctx: &Ctx, path: &str, new_name: &str) -> Result<()> {
     Ok(())
 }
 
-pub async fn page_move(
-    ctx: &Ctx,
-    path: &str,
-    new_parent: &str,
-    after: Option<&str>,
-) -> Result<()> {
+pub async fn page_move(ctx: &Ctx, path: &str, new_parent: &str, after: Option<&str>) -> Result<()> {
     let ws = ctx.workspace_id().await?;
     let id = ctx.resolve_view_id(&ws, path).await?;
     let parent_id = ctx.resolve_view_id(&ws, new_parent).await?;
@@ -186,9 +181,7 @@ pub async fn page_delete(ctx: &Ctx, view_id: &str, yes: bool) -> Result<()> {
     }
     let ws = ctx.workspace_id().await?;
     let id = ctx.resolve_view_id(&ws, view_id).await?;
-    let trash = ctx
-        .get(&format!("/api/workspace/{ws}/trash"), &[])
-        .await?;
+    let trash = ctx.get(&format!("/api/workspace/{ws}/trash"), &[]).await?;
     if !trash_views(&trash)
         .iter()
         .any(|v| str_field(v, "view_id", "") == id)
@@ -198,7 +191,11 @@ pub async fn page_delete(ctx: &Ctx, view_id: &str, yes: bool) -> Result<()> {
         )));
     }
     let data = ctx
-        .send(Method::DELETE, &format!("/api/workspace/{ws}/trash/{id}"), None)
+        .send(
+            Method::DELETE,
+            &format!("/api/workspace/{ws}/trash/{id}"),
+            None,
+        )
         .await?;
     print_done(
         ctx,
@@ -228,9 +225,7 @@ pub async fn page_duplicate(ctx: &Ctx, path: &str, suffix: Option<&str>) -> Resu
 
 pub async fn trash_list(ctx: &Ctx) -> Result<()> {
     let ws = ctx.workspace_id().await?;
-    let data = ctx
-        .get(&format!("/api/workspace/{ws}/trash"), &[])
-        .await?;
+    let data = ctx.get(&format!("/api/workspace/{ws}/trash"), &[]).await?;
     if ctx.json {
         print_json(&data);
         return Ok(());

@@ -29,8 +29,15 @@ impl Losses {
 }
 
 fn plural(kind: &str) -> String {
-    const AFTER_THE_NOUN: [&str; 7] =
-        [" in ", " inside ", " nested ", " of ", " on ", " with ", " without "];
+    const AFTER_THE_NOUN: [&str; 7] = [
+        " in ",
+        " inside ",
+        " nested ",
+        " of ",
+        " on ",
+        " with ",
+        " without ",
+    ];
     let noun_end = AFTER_THE_NOUN
         .iter()
         .filter_map(|word| kind.find(word))
@@ -41,7 +48,9 @@ fn plural(kind: &str) -> String {
 }
 
 fn plural_noun(noun: &str) -> String {
-    let ends_in_vowel_and_y = ["ay", "ey", "oy", "uy"].iter().any(|end| noun.ends_with(end));
+    let ends_in_vowel_and_y = ["ay", "ey", "oy", "uy"]
+        .iter()
+        .any(|end| noun.ends_with(end));
     match noun.strip_suffix('y') {
         Some(stem) if !ends_in_vowel_and_y => format!("{stem}ies"),
         _ if ["s", "x", "ch", "sh"].iter().any(|end| noun.ends_with(end)) => format!("{noun}es"),
