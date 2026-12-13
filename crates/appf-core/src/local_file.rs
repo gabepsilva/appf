@@ -73,6 +73,8 @@ fn open_regular_file(path: &Path, follow_last_link: bool) -> Result<File, Refuse
     let file = open_for_reading(path, follow_last_link).map_err(|error| {
         if !follow_last_link && is_symbolic_link(path) {
             Refused::SymbolicLink
+        } else if path.is_dir() {
+            Refused::NotARegularFile
         } else {
             Refused::Unreadable(error)
         }
