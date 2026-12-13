@@ -161,11 +161,12 @@ jobs:
           path: files
       - name: Compare the checksums and unpack
         run: |
-          (cd files && shasum -a 256 --check SHA256SUMS)
           mkdir unpacked
           if [ "$RUNNER_OS" = Windows ]; then
+            (cd files && sha256sum --check SHA256SUMS)
             7z x -ounpacked "files/$FILE"
           else
+            (cd files && shasum -a 256 --check SHA256SUMS)
             tar -xzf "files/$FILE" -C unpacked
           fi
       - name: It starts and shows its version
