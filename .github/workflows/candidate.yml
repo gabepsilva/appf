@@ -84,7 +84,9 @@ jobs:
           persist-credentials: false
       - name: Install Rust
         run: rustup toolchain install
+      # In a pull request, the quick checks already run them.
       - name: Offline tests
+        if: github.ref_type == 'tag'
         run: tools/cargo test --workspace --locked --no-fail-fast
       - name: Build on Debian 12
         if: matrix.name == 'Linux'
