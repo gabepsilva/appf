@@ -8,6 +8,7 @@ the commands and the layout.
 
 - Run every cargo command through `tools/cargo`. It caps the number of build jobs.
 - Before you say a change is done, these pass:
+  - `tools/cargo fmt --all -- --check`;
   - `tools/cargo clippy --workspace --all-targets` with no warnings;
   - `tools/cargo test --workspace`;
   - `tools/check-no-comments`.
