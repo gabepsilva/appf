@@ -317,6 +317,14 @@ fn names_a_time_of_day(value: &Value) -> bool {
         .is_some_and(|text| text.trim().contains(['T', ' ']))
 }
 
+const NOON: i64 = 12 * 3600;
+
+fn date_cell_seconds(value: &Value, include_time: bool) -> std::result::Result<i64, String> {
+    let secs = unix_seconds(value)?;
+    let day_alone = value.is_string() && !include_time && !names_a_time_of_day(value);
+    Ok(if day_alone { secs + NOON } else { secs })
+}
+
 fn is_blank(value: &Value) -> bool {
     value.is_null() || value.as_str().is_some_and(|text| text.trim().is_empty())
 }
@@ -544,14 +552,18 @@ pub fn encode_cell(
             let mut entries = JsonMap::new();
             entries.insert(
                 "data".to_string(),
-                json!(unix_seconds(&start).map_err(field_err)?.to_string()),
+                json!(date_cell_seconds(&start, include_time)
+                    .map_err(field_err)?
+                    .to_string()),
             );
             entries.insert("include_time".to_string(), json!(include_time));
             entries.insert("is_range".to_string(), json!(end.is_some()));
             if let Some(end) = end {
                 entries.insert(
                     "end_timestamp".to_string(),
-                    json!(unix_seconds(&end).map_err(field_err)?.to_string()),
+                    json!(date_cell_seconds(&end, include_time)
+                        .map_err(field_err)?
+                        .to_string()),
                 );
             }
             Ok(entries)
@@ -1468,8 +1480,8 @@ mod tests {
             None,
         )
         .unwrap();
-        assert_eq!(cell["data"], json!("1790812800"));
-        assert_eq!(cell["end_timestamp"], json!("1790985600"));
+        assert_eq!(cell["data"], json!("1790856000"));
+        assert_eq!(cell["end_timestamp"], json!("1791028800"));
         assert_eq!(cell["is_range"], json!(true));
         assert_eq!(cell["include_time"], json!(false));
     }
@@ -1491,6 +1503,22 @@ mod tests {
         ] {
             let cell = encode_cell(&due, &value, None).unwrap();
             assert_eq!(cell["include_time"], json!(shown), "{value}");
+        }
+    }
+
+    #[test]
+    fn a_date_without_a_time_is_stored_at_noon_utc_so_it_keeps_its_day_in_other_zones() {
+        let due = field("D", "Due", FIELD_TYPE_DATE_TIME, json!({}));
+        let noon = json!("1798113600");
+        for value in [json!("2026-12-24"), json!({"start": "2026-12-24"})] {
+            assert_eq!(encode_cell(&due, &value, None).unwrap()["data"], noon, "{value}");
+        }
+        for (value, stored) in [
+            (json!("2026-12-24T00:00:00Z"), "1798070400"),
+            (json!({"start": "2026-12-24", "include_time": true}), "1798070400"),
+            (json!(1_798_070_400_i64), "1798070400"),
+        ] {
+            assert_eq!(encode_cell(&due, &value, None).unwrap()["data"], json!(stored), "{value}");
         }
     }
 

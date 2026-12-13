@@ -56,8 +56,9 @@ deleted row brings that row back with its old body and its old values in the cel
 | checklist | `first task,second task`, or `["first task",{"name":"second task","done":true}]` |
 
 - **Date:** write the offset of the user's time zone, and ask for the zone when you do not know it. A
-  time without an offset is stored as UTC. A date that does not exist, such as `2026-02-31`, is
-  accepted and moves to the next month.
+  time without an offset is stored as UTC. A date alone is stored as noon UTC; east of UTC+11, write a
+  time and offset to keep the day. A date that does not exist, such as `2026-02-31`, is accepted and
+  moves to the next month.
 - **`... was created, but these cells are not set`** after `db row add`: the row exists. Run the
   `db row set` command from the message. A second `add` makes a second row.
 - **Change a checklist:**

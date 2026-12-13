@@ -186,8 +186,9 @@ pub fn display_cell(value: &Value) -> String {
         Value::Number(n) => n.to_string(),
         Value::Array(items) => items.iter().map(display_cell).collect::<Vec<_>>().join(", "),
         Value::Object(map) if map.contains_key("start") => {
+            let day_alone = map.get("include_time").and_then(Value::as_bool) == Some(false);
             let pick = |datetime: &str, date: &str, raw: &str| {
-                [datetime, date, raw]
+                [if day_alone { date } else { datetime }, date, raw]
                     .iter()
                     .find_map(|k| map.get(*k).and_then(Value::as_str).filter(|s| !s.is_empty()))
                     .map(str::to_string)

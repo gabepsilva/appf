@@ -34,7 +34,8 @@ Values: multi select `a,b`; checkbox `true` or `false`; date `2026-12-24` or
 A number is digits such as `42`, `-3.5` or `1.5e3`, at most 28 digits long. Text, a currency sign, a percent sign
 or a thousands separator is refused and nothing is written. appf stores the number as plain digits (`1.5e3` as `1500`).
 An empty value (`Count=`, `Due=`) means no number or no date.
-A date with a time shows the time, a date alone hides it. A time without a zone is UTC.
+A date with a time shows the time, a date alone hides it. A time without a zone is UTC. A date alone is
+stored as noon UTC, so it is the same day from UTC-12 to UTC+11 and the next day further east.
 Every value is checked before the row is made. What `db row set` refuses is refused here too.
 appf makes the row first and then writes its checklist and date cells through the collab, as `db row set` does.
 When that second step fails, the row exists: the error gives its id, the cells that are not set and the

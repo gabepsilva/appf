@@ -95,6 +95,16 @@ fn cells_show_as_one_line() {
         display_cell(&json!({"start": "2026-12-24T10:00:00+00:00", "pretty_start_date": "2026-12-24", "end": null})),
         "2026-12-24"
     );
+    let all_day = json!({
+        "start": "2026-12-24T07:00:00-05:00",
+        "include_time": false,
+        "pretty_start_date": "2026-12-24",
+        "pretty_start_datetime": "2026-12-24 07:00:00 EST",
+        "end": "2026-12-26T07:00:00-05:00",
+        "pretty_end_date": "2026-12-26",
+        "pretty_end_datetime": "2026-12-26 07:00:00 EST"
+    });
+    assert_eq!(display_cell(&all_day), "2026-12-24 -> 2026-12-26");
 }
 
 #[tokio::test]

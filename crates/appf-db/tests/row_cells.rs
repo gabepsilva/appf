@@ -233,8 +233,8 @@ async fn an_empty_number_still_clears_the_cell() {
 
 fn due_with_range_and_reminder() -> Value {
     json!({
-        "data": "1790812800",
-        "end_timestamp": "1790985600",
+        "data": "1790856000",
+        "end_timestamp": "1791028800",
         "include_time": false,
         "is_range": true,
         "reminder_id": "reminder-1",
@@ -250,7 +250,7 @@ async fn set_shows_the_time_of_a_value_with_a_time_and_hides_it_for_a_date_alone
     assert_eq!(timed["include_time"], true);
     assert_eq!(timed["reminder_id"], "reminder-1");
     let day = cell_after_set(&start, "Due=2026-12-24", "f3").await;
-    assert_eq!(day["data"], "1798070400");
+    assert_eq!(day["data"], "1798113600");
     assert_eq!(day["include_time"], false);
     assert_eq!(day["reminder_id"], "reminder-1");
 }
