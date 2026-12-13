@@ -300,6 +300,7 @@ tools/install /some/dir                 # ... or into another folder
 tools/install --skill                   # ... and link the skill for AI agents
 tools/cargo build --release -p appf     # only build: the binary is target/release/appf
 tools/cargo test --workspace            # offline tests, no server needed
+e2e/run                                 # e2e tests of target/debug/appf; needs Docker
 tools/cargo fmt --all                   # the standard format
 tools/cargo clippy --workspace --all-targets
 tools/check-no-comments                 # no comments in Rust code
@@ -310,6 +311,12 @@ offline tests on Linux, macOS and Windows. It also scans the dependencies, with 
 `deny.toml`, and looks for secrets in every commit. Compiled dependencies come from a cache; the code
 of this repository is always built again. The workflow is `.github/workflows/quick-checks.yml`, and
 `rust-toolchain.toml` sets the Rust version.
+
+`e2e/run` starts an AppFlowy server in containers, runs the test cases of `e2e/cases.py` against it,
+and deletes the server with its data, also when a test fails. A case fails the run when its result is
+worse than its expected result. The container versions are fixed in `e2e/compose.yml`;
+`e2e/run --newest` takes the newest AppFlowy. `.github/workflows/e2e-tests.yml` runs the tests on
+every pull request, and once a week with the newest AppFlowy.
 
 | Crate | Job |
 |---|---|

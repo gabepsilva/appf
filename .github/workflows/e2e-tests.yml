@@ -1,0 +1,45 @@
+name: E2e tests
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  # Every Monday: does appf still work with the newest AppFlowy?
+  schedule:
+    - cron: "17 6 * * 1"
+  # By hand: the same as on Monday.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-tests-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+jobs:
+  e2e:
+    name: E2e tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build appf
+        run: tools/cargo build -p appf --locked
+      - name: Run the test cases on a throwaway AppFlowy server
+        env:
+          NEWEST: ${{ contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name) && '--newest' || '' }}
+        run: e2e/run $NEWEST

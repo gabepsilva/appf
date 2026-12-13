@@ -1,0 +1,471 @@
+"""The e2e test cases. Each one gets a new, empty page.
+
+A case is a number, a title, a check and the expected result. The check describes what `appf`
+does today: it passes while that stays true. PARTIAL and FAIL cases say in `gap` what is missing.
+"""
+
+import functools
+import json
+import os
+
+from client import Broken, GapClosed, need
+
+PASS, PARTIAL, FAIL = "Pass", "Partial", "Fail"
+CASES = []
+
+PHOTO = b"\x89PNG\r\n\x1a\n photo"
+VIDEO = b"\x00\x00\x00\x18ftypmp42 video"
+SOUND = b"ID3 sound"
+PAPER = b"%PDF-1.4 paper"
+ARCHIVE = b"PK\x05\x06" + bytes(18)
+SITE = "https://example.com"
+
+
+class Case:
+    def __init__(self, number, title, check, expected, gap):
+        self.id = f"TC-{number:03}"
+        self.title = title
+        self.check = check
+        self.expected = expected
+        self.gap = gap
+
+
+def case(number, title, check, expected=PASS, gap=""):
+    need(number == len(CASES) + 1, f"case {number} is out of order")
+    need(bool(gap) == (expected != PASS), f"case {number}: PARTIAL and FAIL need a gap, PASS has none")
+    CASES.append(Case(number, title, check, expected, gap))
+
+
+# Checks that take values and serve several cases.
+
+
+def holds(block, text, data):
+    need(text is None or block.text == text, f"expected the text {text!r}, found {block}")
+    for key, value in data.items():
+        need(block.data.get(key) == value, f"expected {key}={value!r}, found {block}")
+
+
+def adds(*arguments, block, text=None, **data):
+    def check(page):
+        page.add(*arguments)
+        holds(page.block(block), text, data)
+    return check
+
+
+def markdown(source, block, text=None, **data):
+    def check(page):
+        page.append(source)
+        holds(page.block(block), text, data)
+    return check
+
+
+def keeps_mark(source, plain):
+    def check(page):
+        page.add("text", source)
+        holds(page.only_block(), plain, {})
+        need(source in page.markdown(), page.markdown())
+    return check
+
+
+def stays_literal(source):
+    def check(page):
+        page.add("text", source)
+        if page.only_block().text != source:
+            raise GapClosed(f"{source} is now {page.only_block()}")
+    return check
+
+
+def uploads(kind, files, block):
+    def check(page):
+        paths = [page.appf.file(name, content) for name, content in files]
+        page.add(kind, *(part for path in paths for part in ("--file", path)))
+        links = web_addresses(page.block(block).data)
+        need(len(links) == len(files), f"expected {len(files)} links, found {links}")
+        for link, (name, content) in zip(links, files):
+            copy = page.appf.file(f"back-{name}", b"")
+            page.appf.run("file", "download", link, "--output", copy, "--force")
+            with open(copy, "rb") as file:
+                need(file.read() == content, f"{name} came back with another content")
+    return check
+
+
+def web_addresses(data):
+    """Every distinct http address inside the data of a block, in order."""
+    if isinstance(data, str):
+        return [data] if data.startswith("http") else []
+    values = data.values() if isinstance(data, dict) else data if isinstance(data, list) else []
+    return list(dict.fromkeys(link for value in values for link in web_addresses(value)))
+
+
+def new_database(kind):
+    def check(page):
+        page.add(kind, "--name", "Name")
+        page.appf.run("db", "fields", page.block(kind).data["view_id"])
+    return check
+
+
+def linked_database(kind):
+    def check(page):
+        page.add(f"linked-{kind}", "--db", page.sibling("Source", "grid"))
+        need(page.block(kind).data.get("database_id"), "the block has no database id")
+    return check
+
+
+def refuses_kind(kind):
+    def check(page):
+        page.appf.refuses("doc", "add", page.id, kind, because="invalid value")
+        need(all(block.text == "" for block in page.blocks()), "the refused command wrote something")
+    return check
+
+
+@functools.cache
+def vocabulary(appf, *scope):
+    return appf.vocabulary(*scope)
+
+
+def has_no_command(*words, scope=()):
+    def check(page):
+        known = vocabulary(page.appf, *scope)
+        need("add" in known and "help" in known, f"the help could not be read: {known}")
+        found = known.intersection(words)
+        if found:
+            raise GapClosed(f"appf now has a command, option or kind named {found}")
+    return check
+
+
+# 1. The "/" menu.
+
+
+def page_link(page):
+    page.add("page-link", "--page", page.sibling("Target"))
+    page.only_block()
+    need("](" in page.markdown(), page.markdown())
+
+
+def sub_page(page):
+    page.add("sub-page", "Name")
+    page.block("sub_page")
+    need("Name" in page.appf.run("tree", page.id), "the new page is not in the tree")
+
+
+def empty_table(page):
+    page.add("table", "--rows", "3", "--cols", "4")
+    kinds = [block.kind for block in page.blocks()]
+    size = kinds.count("simple_table_row"), kinds.count("simple_table_cell")
+    need(size == (3, 12), f"rows and cells: {size}")
+
+
+def formula_in_its_own_paragraph(page):
+    page.add("inline-math", "--formula", "a^2")
+    need(page.only_block().text == "$", page.blocks())
+    page.add("text", "x $a^2$ y")
+    if page.blocks()[1].text != "x $a^2$ y":
+        raise GapClosed("a formula inside a sentence is now converted")
+
+
+def date_in_its_own_paragraph(page):
+    page.add("date", "--date", "2030-12-24")
+    need(page.only_block().text == "$", page.blocks())
+    need("2030-12-24" in page.markdown(), page.markdown())
+
+
+def refuses_gallery_database(page):
+    page.appf.refuses("page", "create", page.id, "Name", "--layout", "gallery", because="invalid value")
+
+
+NO_COMMAND = "appf has no command for this."
+NO_KIND = "appf makes only grid, board and calendar databases."
+OWN_PARAGRAPH = "It goes into a paragraph of its own, not inside a sentence."
+
+case(1, "appf adds an AI transcript block", has_no_command("ai", "transcript"), FAIL, NO_COMMAND)
+case(2, "appf asks the AI a question from a page", has_no_command("ai", "ask"), FAIL, NO_COMMAND)
+case(3, "appf lets the AI continue the text", has_no_command("ai", "continue"), FAIL, NO_COMMAND)
+case(4, "appf adds a line of text", adds("text", "Hello", block="paragraph", text="Hello"))
+case(5, "appf adds a heading 1", adds("heading1", "Title", block="heading", text="Title", level=1))
+case(6, "appf adds a heading 2", adds("heading2", "Title", block="heading", text="Title", level=2))
+case(7, "appf adds a heading 3", adds("heading3", "Title", block="heading", text="Title", level=3))
+case(8, "appf adds a bulleted list item", adds("bulleted-list", "Item", block="bulleted_list", text="Item"))
+case(9, "appf adds a numbered list item", adds("numbered-list", "Item", block="numbered_list", text="Item"))
+case(10, "appf adds a ticked to-do", adds("todo", "Task", "--checked", block="todo_list", text="Task", checked=True))
+case(11, "appf adds a divider", adds("divider", block="divider"))
+case(12, "appf adds a quote", adds("quote", "Text", block="quote", text="Text"))
+case(13, "appf adds a link to another page inside a sentence", page_link, PARTIAL, OWN_PARAGRAPH)
+case(14, "appf adds a page inside the page", sub_page)
+case(15, "appf adds an empty table of the chosen size", empty_table)
+case(16, "appf adds a callout with a chosen icon", adds("callout", "Note", "--icon", "💡", block="callout", text="Note", icon="💡"))
+case(17, "appf adds a toggle list", adds("toggle-list", "Title", block="toggle_list", text="Title"))
+case(18, "appf adds a toggle heading 1", adds("toggle-heading1", "Title", block="toggle_list", text="Title", level=1))
+case(19, "appf adds a toggle heading 2", adds("toggle-heading2", "Title", block="toggle_list", text="Title", level=2))
+case(20, "appf adds a toggle heading 3", adds("toggle-heading3", "Title", block="toggle_list", text="Title", level=3))
+case(21, "appf uploads an image and shows it in the page", uploads("image", [("photo.png", PHOTO)], "image"))
+case(22, "appf adds a photo gallery with two images", uploads("gallery", [("one.png", PHOTO + b"1"), ("two.png", PHOTO + b"2")], "multi_image"))
+case(23, "appf uploads a video and shows it in the page", uploads("video", [("clip.mp4", VIDEO)], "video"))
+case(24, "appf adds an audio file that plays in the page", uploads("file", [("sound.mp3", SOUND)], "file"), PARTIAL, "It is an attachment, not an audio player.")
+case(25, "appf adds a PDF that can be read in the page", uploads("file", [("paper.pdf", PAPER)], "file"), PARTIAL, "It is an attachment, not a PDF view.")
+case(26, "appf embeds a Google Drive file", refuses_kind("google-drive"), FAIL, NO_COMMAND)
+case(27, "appf adds a web bookmark", adds("bookmark", "--url", SITE, block="link_preview", url=SITE))
+case(28, "appf uploads a file and attaches it to the page", uploads("file", [("archive.zip", ARCHIVE)], "file"))
+case(29, "appf adds a grid database to the page", new_database("grid"))
+case(30, "appf shows an existing database as a grid", linked_database("grid"))
+case(31, "appf adds a Kanban board to the page", new_database("board"))
+case(32, "appf shows an existing database as a Kanban board", linked_database("board"))
+case(33, "appf adds a calendar database to the page", new_database("calendar"))
+case(34, "appf shows an existing database as a calendar", linked_database("calendar"))
+case(35, "appf adds a timeline database to the page", refuses_kind("timeline"), FAIL, NO_KIND)
+case(36, "appf shows an existing database as a timeline", refuses_kind("linked-timeline"), FAIL, NO_KIND)
+case(37, "appf adds a dashboard database to the page", refuses_kind("dashboard"), FAIL, NO_KIND)
+case(38, "appf shows an existing database as a dashboard", refuses_kind("linked-dashboard"), FAIL, NO_KIND)
+case(39, "appf adds a list database to the page", refuses_kind("list"), FAIL, NO_KIND)
+case(40, "appf shows an existing database as a list", refuses_kind("linked-list"), FAIL, NO_KIND)
+case(41, "appf adds a gallery database to the page", refuses_gallery_database, FAIL, "The kind `gallery` is a photo gallery, not a database.")
+case(42, "appf shows an existing database as a gallery", refuses_kind("linked-gallery"), FAIL, NO_KIND)
+case(43, "appf adds a feed database to the page", refuses_kind("feed"), FAIL, NO_KIND)
+case(44, "appf shows an existing database as a feed", refuses_kind("linked-feed"), FAIL, NO_KIND)
+case(45, "appf adds a chart database to the page", refuses_kind("chart"), FAIL, NO_KIND)
+case(46, "appf shows an existing database as a chart", refuses_kind("linked-chart"), FAIL, NO_KIND)
+case(47, "appf adds a table of contents", adds("outline", block="outline"))
+case(48, "appf adds a block equation", adds("math", "E=mc^2", block="math_equation", formula="E=mc^2"))
+case(49, "appf adds a code block with a language", adds("code", "let a = 1;", "--language", "rust", block="code", text="let a = 1;", language="rust"))
+
+
+def mermaid_from_a_file(page):
+    page.add("mermaid", "--file", page.appf.file("flow.mmd", "graph TD; A-->B"))
+    holds(page.only_block(), "graph TD; A-->B", {"language": "mermaid"})
+
+
+case(50, "appf adds a Mermaid diagram from a file", mermaid_from_a_file)
+case(51, "appf adds a formula inside a sentence", formula_in_its_own_paragraph, PARTIAL, OWN_PARAGRAPH)
+case(52, "appf adds an emoji to a text", adds("text", "Done 🎉", block="paragraph", text="Done 🎉"))
+
+
+def date_without_a_reminder(page):
+    date_in_its_own_paragraph(page)
+    has_no_command("reminder", "remind")(page)
+
+
+case(53, "appf adds a date and a reminder inside a sentence", date_without_a_reminder, PARTIAL, OWN_PARAGRAPH + " There are no reminders.")
+
+
+# 2. Creating lines.
+
+
+def line_break(page):
+    page.append("one<br>two")
+    need(page.only_block().text == "one\ntwo", page.blocks())
+
+
+def empty_line(page):
+    for text in ("one", "", "two"):
+        page.add("text", text)
+    need([block.text for block in page.blocks()] == ["one", "", "two"], page.blocks())
+
+
+def six_headings(page):
+    page.append("\n\n".join(f"{'#' * level} Title" for level in range(1, 7)))
+    need([block.data.get("level") for block in page.blocks()] == [1, 2, 3, 4, 5, 6], page.blocks())
+
+
+def list_from_five(page):
+    page.append("5. Item")
+    block = page.only_block()
+    need((block.kind, block.text) == ("numbered_list", "Item"), block)
+    if block.data.get("number") not in (None, 1):
+        raise GapClosed(f"the start number is now kept: {block}")
+
+
+def dividers(page):
+    page.append("---\n\na\n\n***")
+    need([block.kind for block in page.blocks()] == ["divider", "paragraph", "divider"], page.blocks())
+
+
+def nested_list(page):
+    page.append("- one\n  - two")
+    levels = [(block.kind, block.text, block.depth) for block in page.blocks()]
+    need(levels == [("bulleted_list", "one", 0), ("bulleted_list", "two", 1)], levels)
+
+
+def nested_paragraph(page):
+    page.append("one\n\ntwo")
+    one, two = page.blocks()
+    page.appf.run("doc", "move-block", page.id, "--into", one.id, "--", two.id)
+    need([(block.text, block.depth) for block in page.blocks()] == [("one", 0), ("two", 1)], page.blocks())
+
+
+def whole_markdown(page):
+    page.append("## H\n\n- a\n\n- [ ] t\n\n> q\n\n```rust\nx\n```\n\n| a | b |\n| --- | --- |\n| 1 | 2 |")
+    kinds = [block.kind for block in page.blocks() if block.depth == 0]
+    need(kinds == ["heading", "bulleted_list", "todo_list", "quote", "code", "simple_table"], kinds)
+
+
+def table_from_markdown(page):
+    page.add("table", "--file", page.appf.file("table.md", "| a | b |\n| --- | --- |\n| 1 | 2 |\n"))
+    need("| 1 | 2 |" in page.markdown(), page.markdown())
+
+
+def web_address(page):
+    page.add("embed", "--url", SITE)
+    page.add("bookmark", "--url", SITE)
+    page.add("text", f"[site]({SITE})")
+    need(page.markdown().count(SITE) >= 3 and len(page.blocks()) == 3, page.markdown())
+    has_no_command("mention")(page)
+
+
+case(54, "appf adds a new line", adds("text", "Line", block="paragraph", text="Line"))
+case(55, "appf keeps a line break inside one paragraph", line_break)
+case(56, "appf adds an empty line", empty_line)
+case(57, "appf turns Markdown # marks into headings 1 to 6", six_headings)
+case(58, "appf turns a Markdown dash into a bulleted list", markdown("- Item", "bulleted_list", "Item"))
+case(59, "appf turns 1. into a numbered list", markdown("1. Item", "numbered_list", "Item"))
+case(60, "appf starts a numbered list at 5", list_from_five, FAIL, "The start number is lost. The list starts at 1.")
+case(61, "appf turns - [ ] into a to-do", markdown("- [ ] Task", "todo_list", "Task", checked=False))
+case(62, "appf turns - [x] into a ticked to-do", markdown("- [x] Task", "todo_list", "Task", checked=True))
+case(63, "appf turns a Markdown > into a quote", markdown("> Text", "quote", "Text"))
+case(64, "appf makes a toggle list line", adds("toggle-list", "Title", block="toggle_list", text="Title"))
+case(65, "appf makes a toggle heading line", adds("toggle-heading1", "Title", block="toggle_list", text="Title", level=1))
+case(66, "appf turns three backticks into a code block and keeps the language", markdown("```rust\nlet a = 1;\n```", "code", "let a = 1;", language="rust"))
+case(67, "appf turns --- into a divider", dividers)
+case(68, "appf turns $$ into a block equation", markdown("$$a^2$$", "math_equation", formula="a^2"))
+case(69, "appf keeps the levels of a nested list", nested_list)
+case(70, "appf puts a paragraph inside another", nested_paragraph)
+case(71, "appf turns -> into an arrow", stays_literal("a -> b => c -- d"), FAIL, "The characters stay as written.")
+case(72, "appf converts a whole Markdown text", whole_markdown)
+case(73, "appf makes a table from Markdown", table_from_markdown)
+case(74, "appf makes an image from Markdown", markdown(f"![]({SITE}/a.png)", "image", url=f"{SITE}/a.png"))
+case(75, "appf adds a web address as a link, a bookmark, an embed and a mention", web_address, PARTIAL, "There is no mention form.")
+
+
+# 3. Text formatting.
+
+case(76, "appf makes text bold", keeps_mark("**bold**", "bold"))
+case(77, "appf makes text italic", keeps_mark("*italic*", "italic"))
+case(78, "appf underlines text", keeps_mark("<u>under</u>", "under"))
+case(79, "appf strikes text through", keeps_mark("~~gone~~", "gone"))
+case(80, "appf marks text as code", keeps_mark("`code`", "code"))
+case(81, "appf links text to a web address", keeps_mark(f"[site]({SITE})", "site"))
+case(82, "appf puts a formula in the middle of a sentence", formula_in_its_own_paragraph, PARTIAL, OWN_PARAGRAPH)
+case(83, "appf colours text", stays_literal('<span style="color:red">red</span>'), FAIL, "The colour tag stays in the text.")
+case(84, "appf gives text a background colour", stays_literal("<mark>hi</mark>"), FAIL, "The tag stays in the text.")
+case(85, "appf aligns a line to the centre or the right", has_no_command("align"), FAIL, NO_COMMAND)
+case(86, "appf adds a comment to a text", has_no_command("comment", "comments"), FAIL, NO_COMMAND)
+case(87, "appf lets the AI improve a text", has_no_command("ai", "improve"), FAIL, NO_COMMAND)
+
+
+# 4. Mentions.
+
+case(88, "appf mentions a person", has_no_command("mention", "person"), FAIL, NO_COMMAND)
+case(89, "appf mentions a page inside a sentence", page_link, PARTIAL, OWN_PARAGRAPH)
+case(90, "appf mentions a date inside a sentence", date_in_its_own_paragraph, PARTIAL, OWN_PARAGRAPH)
+case(91, "appf sets a reminder", has_no_command("reminder", "remind"), FAIL, NO_COMMAND)
+
+
+# 5. Working with a block.
+
+
+def edit_text(page):
+    page.add("heading1", "Old")
+    page.appf.run("doc", "set-text", page.id, "--", page.only_block().id, "New text")
+    block = page.only_block()
+    need((block.kind, block.text) == ("heading", "New text"), block)
+
+
+def tick(page):
+    page.add("todo", "Task")
+    page.appf.run("doc", "set-text", page.id, "--checked", "true", "--", page.only_block().id)
+    holds(page.only_block(), "Task", {"checked": True})
+
+
+def insert_at_the_top(page):
+    page.add("text", "one")
+    page.add("text", "Hi", "--index", "0")
+    need([block.text for block in page.blocks()] == ["Hi", "one"], page.blocks())
+
+
+def move(page):
+    page.append("one\n\ntwo\n\nthree")
+    one, two, _ = page.blocks()
+    page.appf.run("doc", "move-block", page.id, "--after", two.id, "--", one.id)
+    need([block.text for block in page.blocks()] == ["two", "one", "three"], page.blocks())
+
+
+def delete(page):
+    page.append("one\n\ntwo")
+    page.appf.run("doc", "rm-block", page.id, "--", page.blocks()[0].id)
+    need(page.only_block().text == "two", page.blocks())
+
+
+DOC = ("doc",)
+
+case(92, "appf changes the text of a block", edit_text)
+case(93, "appf ticks a to-do", tick)
+case(94, "appf adds a block at a chosen place", insert_at_the_top)
+case(95, "appf moves a block", move)
+case(96, "appf deletes a block", delete)
+case(97, "appf duplicates one block", has_no_command("duplicate", "copy", scope=DOC), FAIL, "appf copies a whole page, not one block.")
+case(98, "appf turns a block into another kind", has_no_command("turn", "convert", scope=DOC), FAIL, NO_COMMAND)
+case(99, "appf gives a block a background colour", has_no_command("color", "colour", "background", scope=DOC), FAIL, NO_COMMAND)
+case(100, "appf gives the link to one block", has_no_command("share", "permalink", scope=DOC), FAIL, NO_COMMAND)
+case(101, "appf undoes the last change", has_no_command("undo", "redo"), FAIL, NO_COMMAND)
+
+
+# 6. Only in the command line.
+
+
+def columns(page):
+    page.add("columns", "--text", "Left", "--text", "Right")
+    blocks = page.blocks()
+    need([block.kind for block in blocks].count("simple_column") == 2, blocks)
+    need([block.text for block in blocks if block.text] == ["Left", "Right"], blocks)
+
+
+def code_from_a_file(page):
+    page.add("code", "--file", page.appf.file("main.rs", "fn main() {}"), "--language", "rust")
+    holds(page.only_block(), "fn main() {}", {"language": "rust"})
+
+
+def append_a_file(page):
+    page.appf.run("doc", "append", page.id, "--file", page.appf.file("list.md", "- one\n- two\n"))
+    need([block.text for block in page.blocks()] == ["one", "two"], page.blocks())
+
+
+def import_a_folder(page):
+    page.appf.file("notes/first.md", "# A\n")
+    page.appf.file("notes/second.md", "# B\n")
+    page.appf.run("import", page.id, "notes")
+    tree = page.appf.run("tree", page.id)
+    need("first" in tree and "second" in tree, tree)
+
+
+def export_a_page(page):
+    page.append("hello")
+    target = os.path.join(page.appf.folder, "page.md")
+    page.appf.run("export", page.id, "-o", target)
+    with open(target, encoding="utf-8") as file:
+        need("hello" in file.read(), "the exported file does not hold the text of the page")
+
+
+def append_from_a_pipe(page):
+    page.appf.run("doc", "append", page.id, stdin="from a pipe\n")
+    need(page.only_block().text == "from a pipe", page.blocks())
+
+
+def json_output(page):
+    try:
+        json.loads(page.appf.run("--json", "doc", "get", page.id))
+    except ValueError as error:
+        raise Broken(f"not JSON: {error}") from error
+
+
+def text_with_a_dash(page):
+    page.appf.refuses("doc", "append", page.id, "--content", "- Item", because="unexpected argument")
+    page.append("- Item")
+    holds(page.only_block(), "Item", {})
+
+
+case(102, "appf puts text in columns side by side", columns)
+case(103, "appf fills a code block from a file", code_from_a_file)
+case(104, "appf writes a Markdown file into a page", append_a_file)
+case(105, "appf imports a folder of Markdown files", import_a_folder)
+case(106, "appf exports a page to a Markdown file", export_a_page)
+case(107, "appf reads the text from another program", append_from_a_pipe)
+case(108, "appf prints JSON for scripts", json_output)
+case(109, "appf accepts a text that starts with a dash", text_with_a_dash, FAIL, "`--content '- Item'` is refused. `--content='- Item'` works.")
