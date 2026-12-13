@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 #[derive(Debug, Parser)]
 #[command(
     name = "appf",
-    version,
+    version = env!("APPF_VERSION"),
     about = "Command-line client for AppFlowy Cloud"
 )]
 struct Cli {

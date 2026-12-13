@@ -1,0 +1,213 @@
+name: Release candidate
+
+on:
+  push:
+    tags: ["v*-rc.*"]
+  # A change to the build of the files is tried in its pull request, up to the pre-release.
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/candidate.yml
+      - .cargo/config.toml
+      - crates/appf/build.rs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: candidate-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      number: ${{ steps.read.outputs.number }}
+      commit: ${{ steps.read.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Read the version and the commit
+        id: read
+        run: |
+          number=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          test -n "$number"
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse --short=9 HEAD)" >> "$GITHUB_OUTPUT"
+      - name: The tag has this version and is on main
+        if: github.ref_type == 'tag'
+        env:
+          NUMBER: ${{ steps.read.outputs.number }}
+        run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[1-9][0-9]*$ ]]; then
+            echo "::error::The tag $GITHUB_REF_NAME does not look like v0.2.0-rc.1."
+            exit 1
+          fi
+          if [ "${GITHUB_REF_NAME%-rc.*}" != "v$NUMBER" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but Cargo.toml has the version $NUMBER."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::The commit of $GITHUB_REF_NAME is not on main."
+            exit 1
+          fi
+
+  # No cache here: the files that people download are built only from the source.
+  build:
+    name: Build (${{ matrix.name }})
+    needs: version
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, runner: ubuntu-24.04, file: linux-x86_64.tar.gz }
+          - { name: macOS, runner: macos-15, file: macos-arm64.tar.gz }
+          - { name: Windows, runner: windows-2025, file: windows-x86_64.zip }
+    env:
+      APPF_COMMIT: ${{ needs.version.outputs.commit }}
+      FILE: appf-${{ needs.version.outputs.number }}-${{ matrix.file }}
+      # Debian 12 has an older C library than the runner. A file built here starts there and on newer systems.
+      DEBIAN_12_RUST: rust:1.100.1-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install
+      - name: Offline tests
+        run: tools/cargo test --workspace --locked --no-fail-fast
+      - name: Build on Debian 12
+        if: matrix.name == 'Linux'
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" --env APPF_COMMIT \
+            --volume "$PWD:/appf" --workdir /appf "$DEBIAN_12_RUST" \
+            tools/cargo build --release --locked -p appf --target-dir target/files
+      - name: Build
+        if: matrix.name != 'Linux'
+        run: tools/cargo build --release --locked -p appf --target-dir target/files
+      - name: Pack
+        run: |
+          mkdir -p pack out
+          cp LICENSE pack/
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp target/files/release/appf.exe pack/
+            (cd pack && 7z a -tzip "../out/$FILE" appf.exe LICENSE)
+          else
+            cp target/files/release/appf pack/
+            tar -czf "out/$FILE" -C pack appf LICENSE
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: built-${{ matrix.name }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 1
+
+  files:
+    name: Checksums
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: built-*
+          merge-multiple: true
+          path: files
+      - name: Write SHA256SUMS
+        run: cd files && shasum -a 256 appf-* | tee SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: files
+          path: files/
+          if-no-files-found: error
+          retention-days: 7
+
+  test:
+    name: Test the file (${{ matrix.name }})
+    needs: [version, files]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, runner: ubuntu-24.04, file: linux-x86_64.tar.gz }
+          - { name: macOS, runner: macos-15, file: macos-arm64.tar.gz }
+          - { name: Windows, runner: windows-2025, file: windows-x86_64.zip }
+    env:
+      FILE: appf-${{ needs.version.outputs.number }}-${{ matrix.file }}
+      VERSION: appf ${{ needs.version.outputs.number }} (${{ needs.version.outputs.commit }})
+      DEBIAN_12: debian:12-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: files
+          path: files
+      - name: Compare the checksums and unpack
+        run: |
+          (cd files && shasum -a 256 --check SHA256SUMS)
+          mkdir unpacked
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z x -ounpacked "files/$FILE"
+          else
+            tar -xzf "files/$FILE" -C unpacked
+          fi
+      - name: It starts and shows its version
+        run: |
+          shown=$(unpacked/appf --version | tr -d '\r')
+          echo "$shown"
+          test "$shown" = "$VERSION"
+      - name: It starts on Debian 12
+        if: matrix.name == 'Linux'
+        run: |
+          shown=$(docker run --rm --volume "$PWD/unpacked:/unpacked:ro" "$DEBIAN_12" /unpacked/appf --version)
+          echo "$shown"
+          test "$shown" = "$VERSION"
+      - name: It does not need the Visual C++ runtime
+        if: matrix.name == 'Windows'
+        run: |
+          if grep -qai 'vcruntime140' unpacked/appf.exe; then
+            echo "::error::appf.exe needs VCRUNTIME140.dll, which a new Windows does not have."
+            exit 1
+          fi
+      - name: E2e tests
+        if: matrix.name == 'Linux'
+        run: e2e/run --appf unpacked/appf
+
+  pre-release:
+    name: Pre-release
+    if: github.ref_type == 'tag'
+    needs: [version, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: files
+          path: files
+      - name: Publish the tested files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NUMBER: ${{ needs.version.outputs.number }}
+        run: |
+          (cd files && shasum -a 256 --check SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" files/* --prerelease --verify-tag \
+            --title "appf $NUMBER, candidate ${GITHUB_REF_NAME##*.}" \
+            --notes "A candidate for appf $NUMBER, for testing. It is not the release."

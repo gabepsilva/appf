@@ -28,6 +28,9 @@ link_skill_into() {
   echo "skill linked: $link"
 }
 
+# "appf --version" names the commit; "-dirty" means that files were changed after it.
+APPF_COMMIT="$(git describe --always --dirty --abbrev=9 --exclude='*' 2>/dev/null || true)"
+export APPF_COMMIT
 tools/cargo build --release --locked -p appf
 
 mkdir -p "$dest"
