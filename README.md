@@ -305,10 +305,11 @@ tools/cargo clippy --workspace --all-targets
 tools/check-no-comments                 # no comments in Rust code
 ```
 
-Every pull request to `main` runs these checks in GitHub Actions, with the offline tests on Linux, macOS
-and Windows. It also scans the dependencies, with the rules in `deny.toml`, and looks for secrets in
-every commit. The workflow is `.github/workflows/quick-checks.yml`, and `rust-toolchain.toml` sets the
-Rust version.
+Every pull request to `main`, and every merge into it, runs these checks in GitHub Actions, with the
+offline tests on Linux, macOS and Windows. It also scans the dependencies, with the rules in
+`deny.toml`, and looks for secrets in every commit. Compiled dependencies come from a cache; the code
+of this repository is always built again. The workflow is `.github/workflows/quick-checks.yml`, and
+`rust-toolchain.toml` sets the Rust version.
 
 | Crate | Job |
 |---|---|
