@@ -3,17 +3,24 @@ name: Quick checks
 on:
   pull_request:
     branches: [main]
+  # A run on main checks the merged code and saves the cache that new pull requests start from.
+  push:
+    branches: [main]
 
 permissions:
   contents: read
 
 concurrency:
   group: quick-checks-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:
     shell: bash
+
+env:
+  # Backtraces keep file names and line numbers; the rest of the debug information is not built.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
   code:
@@ -26,6 +33,8 @@ jobs:
           persist-credentials: false
       - name: Install Rust
         run: rustup toolchain install
+      # Compiled dependencies only: the code of this repository is built again in every run.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Format
         run: tools/cargo fmt --all -- --check
       - name: No comments in Rust code
@@ -50,6 +59,7 @@ jobs:
           persist-credentials: false
       - name: Install Rust
         run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Build and run the offline tests
         run: tools/cargo test --workspace --locked --no-fail-fast
 
