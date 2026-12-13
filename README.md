@@ -54,11 +54,33 @@ $ echo "- ship it 🚀" | appf doc append "General/Meeting notes"
 
 ## 🚀 Quick start
 
-You need a recent [Rust](https://rustup.rs): run `rustup update` first, as 1.92 is too old.
+Install the newest release with one command in a terminal. The same command updates it.
+
+**Linux** (Intel and AMD, Debian 12 and newer)
 
 ```bash
-git clone https://github.com/gabepsilva/appf && cd appf
-tools/install                                          # installs ~/.local/bin/appf
+mkdir -p ~/.local/bin && curl -fsSL https://github.com/gabepsilva/appf/releases/latest/download/appf-linux-x86_64.tar.gz | tar -xz -C ~/.local/bin appf
+```
+
+**macOS** (Apple silicon)
+
+```bash
+mkdir -p ~/.local/bin && curl -fsSL https://github.com/gabepsilva/appf/releases/latest/download/appf-macos-arm64.tar.gz | tar -xz -C ~/.local/bin appf
+```
+
+**Windows** (Intel and AMD, in PowerShell)
+
+```powershell
+curl.exe -fsSL -o "$env:TEMP\appf.zip" https://github.com/gabepsilva/appf/releases/latest/download/appf-windows-x86_64.zip; tar.exe -xf "$env:TEMP\appf.zip" -C "$env:LOCALAPPDATA\Microsoft\WindowsApps" appf.exe
+```
+
+On Linux and macOS, `~/.local/bin` must be in your `PATH`. On another system, such as a Mac with an
+Intel processor, build it: install [Rust](https://rustup.rs), clone this repository and run
+`tools/install`.
+
+Then sign in and look around:
+
+```bash
 appf --base-url https://appflowy.example.com login     # sign in once
 appf workspaces                                        # see what you have
 appf use "My Workspace"                                # pick your default
