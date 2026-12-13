@@ -1,61 +1,144 @@
-# appf
+<h1 align="center">appf</h1>
 
-A command-line client for AppFlowy Cloud, written in Rust. It works with the hosted service and
-with a self-hosted server.
+<p align="center">
+  <b>⚡ Your AppFlowy workspace, from the terminal ⚡</b><br>
+  Pages, documents, databases and files of <a href="https://appflowy.com">AppFlowy Cloud</a>, hosted or self-hosted.<br>
+  Written in Rust. Made for people, scripts and AI agents.
+</p>
 
-`appf` is a fast rewrite based on two open-source projects:
+<p align="center">
+  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
+  <img alt="Built with Rust" src="https://img.shields.io/badge/built%20with-Rust-orange?logo=rust&logoColor=white">
+  <img alt="Tested with AppFlowy Cloud 0.22.6" src="https://img.shields.io/badge/AppFlowy%20Cloud-0.22.6-8b5cf6">
+  <img alt="Runs on Linux, macOS and Windows" src="https://img.shields.io/badge/runs%20on-Linux%20%7C%20macOS%20%7C%20Windows-2ea44f">
+  <a href="#for-ai-agents"><img alt="Agent skill included" src="https://img.shields.io/badge/agent%20skill-included-ff69b4"></a>
+  <a href="https://github.com/gabepsilva/appf"><img alt="GitHub stars" src="https://img.shields.io/github/stars/gabepsilva/appf?style=flat&logo=github&label=stars"></a>
+</p>
 
-- `weironz/appflowy_mcp` (Apache-2.0): the HTTP client, the Yjs document code and the Markdown
-  code are copied from it. Its MCP server part is not here.
-- `Cosmin-DB/appflowy-mcp-toolkit` (MIT): command ideas and request shapes.
+<p align="center">
+  <a href="#quick-start"><b>Quick start</b></a> •
+  <a href="#sign-in"><b>Authentication</b></a> •
+  <a href="#commands"><b>Commands</b></a> •
+  <a href="#for-ai-agents"><b>AI agents</b></a> •
+  <a href="SAFETY.md"><b>Safety</b></a>
+</p>
 
-It was tested against AppFlowy Cloud 0.22.6. [SAFETY.md](SAFETY.md) lists what `appf` refuses to do and
-how it protects your files and data.
+---
 
-AI agents can use `appf` too: a [skill](#for-ai-agents) teaches them how, whatever the provider.
+```console
+$ appf tree General --depth 1
+[space] General  (a0000001-0000-4000-8000-000000000001)
+  [page] Meeting notes  (a0000002-0000-4000-8000-000000000002)
+  [grid] Bugs  (a0000003-0000-4000-8000-000000000003)
 
-## Build
-
-Run cargo through `tools/cargo`. It caps the number of build jobs and keeps temporary build files
-inside `target/`.
-
-```bash
-tools/install                           # release build, installed as ~/.local/bin/appf
-tools/install /some/dir                 # ... or into another folder
-tools/install --skill                   # ... and link the skill for AI agents
-tools/cargo build --release -p appf     # only build: the binary is target/release/appf
-tools/cargo test --workspace            # offline tests, no server needed
-tools/cargo clippy --workspace --all-targets
+$ echo "- ship it 🚀" | appf doc append "General/Meeting notes"
 ```
 
-## Sign in
+> [!NOTE]
+> `appf` is an independent project. It is not made or endorsed by AppFlowy.
+
+## ✨ What you can do
+
+| | |
+|---|---|
+| 🔎 **Discover** | Walk the page tree and search the full text of a workspace. |
+| 📝 **Write** | Read and edit documents as Markdown, block by block, with tables, columns, callouts and video. |
+| 🗃️ **Databases** | List fields and rows; add, upsert and change rows. |
+| 📎 **Files** | Upload, download and list stored files. |
+| 🔄 **Move in and out** | Export whole trees to Markdown, and import them again. |
+| 🔐 **Sign in your way** | Password, single sign-on in the browser, or a token. |
+| 🤖 **AI ready** | `--json` on every command, and a skill that teaches an agent to use it. |
+| 🛡️ **Careful** | [It refuses](SAFETY.md) to do what could lose your data. |
+
+<a id="quick-start"></a>
+
+## 🚀 Quick start
+
+You need a recent [Rust](https://rustup.rs): run `rustup update` first, as 1.92 is too old.
 
 ```bash
-appf --base-url https://appflowy.example.com login    # asks for email and password
-appf login --email user@example.com < password-file    # for scripts: the password on standard input
-appf login --sso --email user@example.com              # single sign-on, in the browser
-appf login --token-file token.json                     # sign in with a token
-appf whoami
-appf logout                                            # ends the session on the server too
+git clone https://github.com/gabepsilva/appf && cd appf
+tools/install                                          # installs ~/.local/bin/appf
+appf --base-url https://appflowy.example.com login     # sign in once
+appf workspaces                                        # see what you have
+appf use "My Workspace"                                # pick your default
+appf tree                                              # look around
 ```
 
-- `login` saves tokens only, never the password. The file is `credentials.json` in the
-  configuration folder, readable by you alone (mode 600). `appf` makes the folder with mode 700.
-- The password is never a command-line argument, so it stays out of the process list and the shell
-  history. On a terminal `login` asks for it. A script gives it on standard input, or sets
-  `APPFLOWY_PASSWORD`.
-- A single sign-on account has no password. `--sso` opens the browser at the identity provider
-  (SAML) that the server has for the domain of your email address, and saves the session when you
-  have signed in there. The link is printed too.
-  - The browser must be on the same machine as `appf`: it comes back to a port that `appf` listens
-    on at `127.0.0.1`, for five minutes.
-  - The server must allow that return address: `GOTRUE_URI_ALLOW_LIST` includes
-    `http://127.0.0.1:**`.
-- Where `--sso` cannot work, give `--token-file` the access token, or the JSON that the web app
-  keeps under `token` in its local storage. `-` reads it from standard input.
-- When the server gives new tokens during a command, the saved session is updated.
-- `appf` does not use a `credentials.json` that other users can read or write, or that is a
-  symbolic link. It prints a warning that says how to fix the file.
+<a id="sign-in"></a>
+
+## 🔐 Authentication
+
+Sign in once; `appf` keeps the session, never your password.
+
+| You have | Use | |
+|---|---|---|
+| 🔑 An email and a password | `appf login` | [Password](#password) |
+| 🏢 A company account (SAML single sign-on) | `appf login --sso` | [Single sign-on](#single-sign-on) |
+| 🎟️ An access token | `appf login --token-file` | [Token](#token) |
+| 🤖 A script or a CI job | environment variables | [No saved session](#environment) |
+
+On a self-hosted server, add `--base-url https://appflowy.example.com` the first time.
+
+<a id="password"></a>
+
+### 🔑 Email and password
+
+```bash
+appf login                                              # asks for both
+appf login --email user@example.com < password-file     # for scripts: the password on standard input
+```
+
+The password is never a command-line argument, so it stays out of the process list and the shell
+history. On a terminal `login` asks for it. A script gives it on standard input, or sets
+`APPFLOWY_PASSWORD`.
+
+<a id="single-sign-on"></a>
+
+### 🏢 Single sign-on, in the browser
+
+```bash
+appf login --sso --email user@example.com
+```
+
+The domain of your email address picks the identity provider. Your browser opens there, you sign in,
+and the session is saved. The link is printed too.
+
+```mermaid
+sequenceDiagram
+    participant appf
+    participant Server as AppFlowy server
+    participant Browser
+    appf->>Server: who signs in for example.com?
+    Server-->>appf: the address of the identity provider
+    appf->>Browser: open it
+    Browser->>Browser: you sign in
+    Browser-->>appf: a one-time code, to 127.0.0.1
+    appf->>Server: the code and its proof (PKCE)
+    Server-->>appf: the session
+```
+
+> [!IMPORTANT]
+> - The browser must be on the same machine as `appf`: it comes back to a port that `appf` listens
+>   on at `127.0.0.1`, for five minutes. Over SSH, use a [token](#token).
+> - The server must allow that return address: its `GOTRUE_URI_ALLOW_LIST` includes
+>   `http://127.0.0.1:**`.
+> - `--sso` works with SAML. Buttons such as "Continue with Google" are not supported.
+
+<a id="token"></a>
+
+### 🎟️ Token
+
+```bash
+appf login --token-file token.json     # or `-` to read standard input
+```
+
+Give the access token, or the JSON that the web app keeps under `token` in its local storage. This
+is the way in where `--sso` cannot work.
+
+<a id="environment"></a>
+
+### 🤖 Environment variables
 
 The session comes from the first of these that is set:
 
@@ -65,16 +148,32 @@ The session comes from the first of these that is set:
 
 The server address comes from `--base-url`, then `APPFLOWY_BASE_URL`, then the saved session.
 
-- The saved session is sent only to the server it was made at. With another server address,
+### 👋 Check and leave
+
+```bash
+appf whoami
+appf logout      # ends the session on the server too
+```
+
+### 🛡️ What happens to your session
+
+- 💾 `login` saves tokens only, in `credentials.json` in the configuration folder, readable by you
+  alone (mode 600). `appf` makes the folder with mode 700. When the server gives new tokens during a
+  command, the saved session is updated.
+- 🚫 `appf` does not use a `credentials.json` that other users can read or write, or that is a
+  symbolic link. It prints a warning that says how to fix the file.
+- 📍 The saved session is sent only to the server it was made at. With another server address,
   `appf` says that you are not signed in there; `appf --base-url <URL> login` signs in at that
   server and replaces the saved session. `appf logout` ends the saved session at its own server.
-- The server address must start with `https://`. Plain `http://` works for a server on this
+- 🔒 The server address must start with `https://`. Plain `http://` works for a server on this
   machine (`localhost`, `127.0.0.1`, `::1`); for any other host, pass `--allow-http`.
-- `appf` does not follow redirects. Give the final address of the server.
+- ↩️ `appf` does not follow redirects. Give the final address of the server.
 
 The configuration folder is `APPF_CONFIG_DIR`, else `$XDG_CONFIG_HOME/appf`, else `~/.config/appf`.
 
-## Workspace and paths
+<a id="workspaces"></a>
+
+## 🧭 Workspaces and paths
 
 ```bash
 appf workspaces              # * marks the default
@@ -89,23 +188,14 @@ The `doc` commands also take `row:<ROW_ID>`: the body of a database row, the pag
 open the row. `appf db rows <DATABASE>` lists the row ids. A row that has no body yet gets one on
 the first write.
 
-## Options for every command
+<a id="commands"></a>
 
-| Option | Effect |
-|---|---|
-| `--json` | Print raw JSON, not the summary for people. Errors are JSON too. |
-| `-w, --workspace <NAME_OR_ID>` | The workspace for this one command. |
-| `--base-url <URL>` | The server address. |
-| `--allow-http` | Accept a plain `http://` server address for a host that is not this machine. |
-
-A command that fails exits with a code other than 0 and prints `error: ...` on standard error.
-
-## Commands
+## 🧰 Commands
 
 | Command | What it does | Details |
 |---|---|---|
-| `login`, `logout`, `whoami` | The session. | above |
-| `use`, `workspaces` | The default workspace. | above |
+| `login`, `logout`, `whoami` | The session. | [Authentication](#sign-in) |
+| `use`, `workspaces` | The default workspace. | [Workspaces](#workspaces) |
 | `health` | Checks that the server answers and shows its version. | |
 | `ls`, `tree`, `search` | Look at the page tree; full-text search. | [folder](crates/appf-folder/COMMANDS.md) |
 | `page create/info/rename/move/trash/restore/delete/duplicate` | Work on pages. | [folder](crates/appf-folder/COMMANDS.md) |
@@ -123,11 +213,34 @@ A command that fails exits with a code other than 0 and prints `error: ...` on s
 
 `appf <command> --help` shows the arguments of each command.
 
-## Examples
+### ⚙️ Options for every command
+
+| Option | Effect |
+|---|---|
+| `--json` | Print raw JSON, not the summary for people. Errors are JSON too. |
+| `-w, --workspace <NAME_OR_ID>` | The workspace for this one command. |
+| `--base-url <URL>` | The server address. |
+| `--allow-http` | Accept a plain `http://` server address for a host that is not this machine. |
+
+A command that fails exits with a code other than 0 and prints `error: ...` on standard error.
+
+## 📚 Examples
+
+### 🔎 Look around and read
 
 ```bash
 appf tree General --depth 2
+appf search "release" --limit 5
 appf doc get General/Notes/Meeting
+appf db list
+appf db fields QA/Bugs
+appf db rows QA/Bugs --limit 20
+appf db rows QA/Bugs --json | jq -r '.[] | [.cells.Title, .cells.Status] | @tsv'
+```
+
+### ✍️ Write
+
+```bash
 echo "- one more point" | appf doc append General/Notes/Meeting
 appf doc video General/Notes/Meeting --file demo.mp4 --name "Demo"
 appf doc blocks General/Notes/Meeting --all                       # block ids, nested ones too
@@ -142,7 +255,9 @@ appf doc video row:a0000008-0000-4000-8000-000000000008 --file run.mp4   # into 
 appf export General -o ./general-backup
 ```
 
-## For AI agents
+<a id="for-ai-agents"></a>
+
+## 🤖 For AI agents
 
 [skills/appf](skills/appf/SKILL.md) is a skill that teaches an AI agent to use `appf`. It is plain
 Markdown in the open Agent Skills format and is not tied to one AI provider. The agent needs only a
@@ -174,15 +289,19 @@ To give it to an agent:
 The skill tells the agent to ask before it deletes anything. That is advice to the agent and not a
 lock: [SAFETY.md](SAFETY.md) lists what `appf` itself refuses.
 
-## Not tested
+## 🛠️ Development
 
-macOS, calendars and very large workspaces. Windows was tried on one machine, with Windows 11 and
-PowerShell 5.1.
+Run cargo through `tools/cargo`. It caps the number of build jobs and keeps temporary build files
+inside `target/`.
 
-`appf` itself says what it cannot do or keep, at the moment it matters. `appf export --help` lists
-what Markdown cannot hold; read it before you use an export as a backup.
-
-## Layout
+```bash
+tools/install                           # release build, installed as ~/.local/bin/appf
+tools/install /some/dir                 # ... or into another folder
+tools/install --skill                   # ... and link the skill for AI agents
+tools/cargo build --release -p appf     # only build: the binary is target/release/appf
+tools/cargo test --workspace            # offline tests, no server needed
+tools/cargo clippy --workspace --all-targets
+```
 
 | Crate | Job |
 |---|---|
@@ -195,3 +314,24 @@ what Markdown cannot hold; read it before you use an export as a backup.
 | `appf-sync` | Markdown export and import. |
 
 Each command crate exposes `Cmd` (a `clap` sub-command set) and `run(ctx, cmd)`.
+
+## 🚧 Not tested
+
+Very large workspaces. Calendars were tried from the command line only, not seen in the web app. macOS
+was tried on one Apple silicon Mac. Windows was tried on one machine, with Windows 11 and PowerShell 5.1.
+Single sign-on was not tried on Windows.
+
+`appf` itself says what it cannot do or keep, at the moment it matters. `appf export --help` lists
+what Markdown cannot hold; read it before you use an export as a backup.
+
+## 🙏 Credits
+
+`appf` is a fast rewrite based on two open-source projects:
+
+- `weironz/appflowy_mcp` (Apache-2.0): the HTTP client, the Yjs document code and the Markdown
+  code are copied from it. Its MCP server part is not here.
+- `Cosmin-DB/appflowy-mcp-toolkit` (MIT): command ideas and request shapes.
+
+## 📄 License
+
+[Apache-2.0](LICENSE)
