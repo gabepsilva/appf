@@ -26,6 +26,21 @@ fn error_text(output: &Output) -> String {
 }
 
 #[test]
+fn the_version_names_the_commit_when_the_build_was_given_one() {
+    let home = tempfile::tempdir().unwrap();
+    let output = appf(home.path()).arg("--version").output().unwrap();
+    let number = env!("CARGO_PKG_VERSION");
+    let expected = match option_env!("APPF_COMMIT") {
+        Some(commit) if !commit.is_empty() => format!("appf {number} ({commit})"),
+        _ => format!("appf {number}"),
+    };
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim_end(),
+        expected.as_str()
+    );
+}
+
+#[test]
 fn a_usage_error_is_json_when_json_is_asked_for() {
     let home = tempfile::tempdir().unwrap();
     let output = appf(home.path())

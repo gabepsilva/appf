@@ -318,6 +318,13 @@ worse than its expected result. The container versions are fixed in `e2e/compose
 `e2e/run --newest` takes the newest AppFlowy. `.github/workflows/e2e-tests.yml` runs the tests on
 every pull request, and once a week with the newest AppFlowy.
 
+A tag such as `v0.2.0-rc.1` on a commit of `main` makes a release candidate:
+`.github/workflows/candidate.yml` runs the offline tests, builds the files for Linux, macOS and
+Windows once, without a cache, and tests these files. The Linux file runs the e2e tests and starts on
+Debian 12; the other two are started. Only then it publishes them with their checksums, as a
+pre-release. The tag must have the version of `Cargo.toml`. `appf --version` shows the commit of a
+candidate, and of a binary that `tools/install` built.
+
 | Crate | Job |
 |---|---|
 | `appf` | The binary: the command line and the session commands. |
