@@ -31,7 +31,7 @@ Markdown cannot hold everything AppFlowy can. An export followed by an import do
   - a table's header column, column widths, and bold rows and columns;
   - blocks indented under a paragraph or heading, and blocks inside a quote, callout or table cell:
     their text stays, in another place.
-Grids, boards, calendars and chats are skipped. Do not delete pages in AppFlowy because you have
+Databases of every kind and chats are skipped. Do not delete pages in AppFlowy because you have
 an export of them, unless you can do without these. The export reports what it could not hold.";
 
 #[derive(Debug, clap::Subcommand)]

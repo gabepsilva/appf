@@ -38,22 +38,24 @@ blocks.
 
 | Kind | What it makes |
 |---|---|
-| `grid`, `board`, `calendar` | A new database. |
-| `linked-grid`, `linked-board`, `linked-calendar` with `--db` | A view of a database that exists. Edits there change the same rows. |
+| `grid`, `board`, `calendar`, `timeline`, `dashboard`, `list`, `gallery-database`, `feed`, `chart` | A new database. `gallery` without `-database` is a photo gallery. |
+| `linked-grid`, `linked-board`, `linked-calendar`, `linked-timeline`, `linked-dashboard`, `linked-list`, `linked-gallery`, `linked-feed`, `linked-chart` with `--db` | A view of a database that exists. Edits there change the same rows. |
 | `sub-page` | A new page under this one. |
 | `page-link` with `--page` | A link to a page that exists. |
 
 Name a new database or view with TEXT or with `--name "Bugs"`, not both.
 
 `--json` gives the new page as `created_view_id` and the database as `database_id`. For a new
-database, `created_view_id` is the view inside it, always called `Grid`, `Board` or `Calendar`. To
-rename or trash the database, take the id of the page with your name from `appf ls <PATH>`. The `db`
-commands take both.
+database, `created_view_id` is the view inside it, always called after its kind, such as `Grid` or
+`Timeline`. To rename or trash the database, take the id of the page with your name from
+`appf ls <PATH>`. The `db` commands take both. A new dashboard is a page of its own, next to the page
+with your name: to trash it, trash both.
 
 The first three rows of the table do not work on a row body (`row:<ROW_ID>`).
 
 When the error says that a page was created but its block was not added, trash that page as the
-message says, then run the command again.
+message says, then run the command again. When it says that a database may have been created, look
+with `appf ls <PATH>` first.
 
 ## Place
 

@@ -44,7 +44,9 @@ fn layout_words() {
     assert_eq!(layout_word(&json!({})), "page");
     assert_eq!(layout_word(&json!({"layout": 2})), "board");
     assert_eq!(layout_word(&json!({"layout": 4})), "chat");
-    assert_eq!(layout_word(&json!({"layout": 9})), "layout9");
+    assert_eq!(layout_word(&json!({"layout": 5})), "chart");
+    assert_eq!(layout_word(&json!({"layout": 11})), "dashboard");
+    assert_eq!(layout_word(&json!({"layout": 99})), "layout99");
 }
 
 #[tokio::test]

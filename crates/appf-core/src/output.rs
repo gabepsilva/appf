@@ -85,6 +85,22 @@ pub fn print_table(headers: &[&str], rows: &[Vec<String>]) {
     }
 }
 
+pub fn database_layout(layout: i64) -> Option<&'static str> {
+    Some(match layout {
+        1 => "grid",
+        2 => "board",
+        3 => "calendar",
+        5 => "chart",
+        6 => "list",
+        7 => "gallery",
+        8 => "feed",
+        9 => "form",
+        10 => "timeline",
+        11 => "dashboard",
+        _ => return None,
+    })
+}
+
 pub fn layout_name(view: &Value) -> &'static str {
     if view.get("is_space").and_then(Value::as_bool) == Some(true)
         || view
@@ -97,10 +113,8 @@ pub fn layout_name(view: &Value) -> &'static str {
     }
     match view.get("layout").and_then(Value::as_i64) {
         Some(0) => "page",
-        Some(1) => "grid",
-        Some(2) => "board",
-        Some(3) => "calendar",
         Some(4) => "chat",
-        _ => "view",
+        Some(n) => database_layout(n).unwrap_or("view"),
+        None => "view",
     }
 }

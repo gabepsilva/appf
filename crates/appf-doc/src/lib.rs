@@ -1,3 +1,4 @@
+mod database;
 pub mod edit;
 pub mod modify;
 pub mod ops;

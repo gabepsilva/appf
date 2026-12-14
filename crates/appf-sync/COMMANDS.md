@@ -22,7 +22,7 @@ Writes pages as Markdown files.
   goes on. Remove or rename the link, or export into a new folder. DEST itself may be a link.
 
 Inline formatting (bold, italic, code, links), tables, nested lists, to-dos and math come through.
-Grids, boards, calendars and chats are skipped and reported. A page that cannot be fetched is
+Databases of every kind and chats are skipped and reported. A page that cannot be fetched is
 reported, and the rest of the export goes on. Up to 8 pages are fetched at once.
 
 The DEST folder must be new or empty. The one exception: a folder that holds an earlier

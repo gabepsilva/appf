@@ -333,7 +333,7 @@ fn the_help_of_export_says_what_an_import_does_not_bring_back() {
             "mentions and inline formulas",
             "colours",
             "first row becomes the header",
-            "Grids, boards, calendars and chats",
+            "Databases of every kind and chats",
         ] {
             assert!(help.contains(part), "{part} is missing in: {help}");
         }

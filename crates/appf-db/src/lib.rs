@@ -30,13 +30,13 @@ pub enum DbCmd {
 
 #[derive(Debug, Args)]
 pub struct DbArg {
-    #[arg(help = "Database id, or PATH / view id of a grid, board or calendar view")]
+    #[arg(help = "Database id, or PATH / view id of a database view, such as a grid or a list")]
     pub db: String,
 }
 
 #[derive(Debug, Args)]
 pub struct RowsArgs {
-    #[arg(help = "Database id, or PATH / view id of a grid, board or calendar view")]
+    #[arg(help = "Database id, or PATH / view id of a database view, such as a grid or a list")]
     pub db: String,
     #[arg(long, help = "Show at most this many rows")]
     pub limit: Option<usize>,
@@ -64,14 +64,18 @@ pub struct CellArgs {
 pub enum RowCmd {
     #[command(about = "Show one row with all its cells")]
     Get {
-        #[arg(help = "Database id, or PATH / view id of a grid, board or calendar view")]
+        #[arg(
+            help = "Database id, or PATH / view id of a database view, such as a grid or a list"
+        )]
         db: String,
         #[arg(help = "Row id")]
         row_id: String,
     },
     #[command(about = "Create a row")]
     Add {
-        #[arg(help = "Database id, or PATH / view id of a grid, board or calendar view")]
+        #[arg(
+            help = "Database id, or PATH / view id of a database view, such as a grid or a list"
+        )]
         db: String,
         #[command(flatten)]
         cells: CellArgs,
@@ -88,7 +92,9 @@ pub enum RowCmd {
         about = "Create or update a row by its upsert key (the same key always addresses the same row)"
     )]
     Upsert {
-        #[arg(help = "Database id, or PATH / view id of a grid, board or calendar view")]
+        #[arg(
+            help = "Database id, or PATH / view id of a database view, such as a grid or a list"
+        )]
         db: String,
         #[arg(
             long,
@@ -115,7 +121,9 @@ pub enum RowCmd {
     },
     #[command(about = "Change cells of an existing row")]
     Set {
-        #[arg(help = "Database id, or PATH / view id of a grid, board or calendar view")]
+        #[arg(
+            help = "Database id, or PATH / view id of a database view, such as a grid or a list"
+        )]
         db: String,
         #[arg(help = "Row id")]
         row_id: String,
@@ -124,7 +132,9 @@ pub enum RowCmd {
     },
     #[command(about = "Delete rows (hidden in every view, like the web app does)")]
     Rm {
-        #[arg(help = "Database id, or PATH / view id of a grid, board or calendar view")]
+        #[arg(
+            help = "Database id, or PATH / view id of a database view, such as a grid or a list"
+        )]
         db: String,
         #[arg(required = true, help = "Row ids")]
         row_ids: Vec<String>,
@@ -140,7 +150,9 @@ pub enum RowCmd {
 pub enum FieldCmd {
     #[command(about = "Add a field (column)")]
     Add {
-        #[arg(help = "Database id, or PATH / view id of a grid, board or calendar view")]
+        #[arg(
+            help = "Database id, or PATH / view id of a database view, such as a grid or a list"
+        )]
         db: String,
         #[arg(help = "Name of the new field")]
         name: String,
@@ -153,7 +165,9 @@ pub enum FieldCmd {
     },
     #[command(about = "Delete a field (column) for good, with its settings in every view")]
     Rm {
-        #[arg(help = "Database id, or PATH / view id of a grid, board or calendar view")]
+        #[arg(
+            help = "Database id, or PATH / view id of a database view, such as a grid or a list"
+        )]
         db: String,
         #[arg(help = "Field name (case does not matter) or field id")]
         field: String,
@@ -170,7 +184,9 @@ pub enum FieldCmd {
     Option(OptionCmd),
     #[command(about = "Give a field (column) a new name")]
     Rename {
-        #[arg(help = "Database id, or PATH / view id of a grid, board or calendar view")]
+        #[arg(
+            help = "Database id, or PATH / view id of a database view, such as a grid or a list"
+        )]
         db: String,
         #[arg(help = "Field name (case does not matter) or field id")]
         field: String,
@@ -183,7 +199,9 @@ pub enum FieldCmd {
 pub enum OptionCmd {
     #[command(about = "Add options to a select or multi select field")]
     Add {
-        #[arg(help = "Database id, or PATH / view id of a grid, board or calendar view")]
+        #[arg(
+            help = "Database id, or PATH / view id of a database view, such as a grid or a list"
+        )]
         db: String,
         #[arg(help = "Field name (case does not matter) or field id")]
         field: String,

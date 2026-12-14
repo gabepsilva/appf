@@ -12,7 +12,7 @@ appf export "General" -o ./general-2026-12-24          # a space, or a page with
   by hand is kept as `Page.md.local-copy` when its page changed too, and a warning names it.
 - A single file is never overwritten: the new one gets ` (2)` in its name. The output says which
   path was written.
-- Grids, boards, calendars and chats are skipped. Read a database with `appf --json db rows`.
+- Databases of every kind and chats are skipped. Read a database with `appf --json db rows`.
 - Exit code 1 can come with a part of the pages written. Read `failed`, `failures` and
   `skipped_views` with `--json`.
 

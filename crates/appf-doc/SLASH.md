@@ -140,17 +140,42 @@ new `paragraph` (`data` `{}`): the given TEXT, then that one character.
 | Linked Grid | Linked Grid | `grid` | the same keys, `view_id` is a new view of an existing database | `linked-grid --db` |
 | Linked Kanban | Linked Kanban | `board` | the same | `linked-board --db` |
 | Linked Calendar | Linked Calendar | `calendar` | the same | `linked-calendar --db` |
+| not checked | Timeline | `timeline` | the same keys as a new grid | `timeline` |
+| not checked | Dashboard | `dashboard` | the same keys, `view_id` is the dashboard | `dashboard` |
+| not checked | List | `list` | the same keys | `list` |
+| not checked | Gallery | `gallery` | the same keys | `gallery-database` (`gallery` is the photo gallery) |
+| not checked | Feed | `feed` | the same keys | `feed` |
+| not checked | Chart | `chart` | the same keys | `chart` |
+| not checked | Linked Timeline, Linked Dashboard, Linked List, Linked Gallery, Linked Feed, Linked Chart | the same as the new one | the same, `view_id` is a new view of an existing database | `linked-timeline`, `linked-dashboard`, `linked-list`, `linked-gallery`, `linked-feed`, `linked-chart`, each with `--db` |
 
 - The desktop app writes `{"parent_id", "view_id"}`. The web app adds `view_ids` and `database_id`.
   `appf` writes all four (and leaves `database_id` out only when the server did not give it).
-- **New database.** `appf` creates a page of the wanted layout under the document. Server 0.22.6
+- **New grid, board or calendar.** `appf` creates a page of the wanted layout under the document. Server 0.22.6
   answers with a container page (it carries the name) and one view inside it ("Grid", "Board" or
   "Calendar"); the block points at that view. With no name, the server names the page
   "New database".
-- **Linked database.** `appf` does as the web app does: it asks the server for a new view of the
+- **New timeline, list, gallery, feed or chart.** `appf` sends the request of the web app,
+  `v2/page-view/database/default`, with ids that it makes itself. The server chooses the fields. The
+  database starts with three empty rows, a timeline with none. With no name, the page is called
+  "New Database". The date field of a timeline gets the time zone saved in the user's profile, or UTC;
+  the web app takes the one of the browser.
+- **New dashboard.** The server makes no database as a dashboard. As the web app does, `appf` makes a
+  grid, adds a view named "Dashboard" next to it, and writes the empty settings of a dashboard
+  (`layout_settings["9"]`: `rows` and `global_filters`). The block shows the dashboard; `--name` names
+  the page of the grid.
+- **Linked grid, board or calendar.** `appf` does as the web app does: it asks the server for a new view of the
   database under the document (`embedded: true`), named "View of NAME" unless `--name` is given.
   The desktop app creates the linked view under the source database and sets `parent_id` to the
   source view. `--db` takes the path or view id of a database page or view, or a database id.
+- **Linked timeline, list, gallery, feed or chart.** The request is `v2/page-view/database-view/default`.
+  The new view starts with the settings of the view that `--db` names, or of the first view of the
+  database that is not a dashboard. For a timeline, the server adds a date field to a database that has
+  none.
+- **Linked dashboard.** A new empty dashboard of the database. The web app can also start it as a copy
+  of an existing dashboard; `appf` does not.
+- **Repeats.** When the server answers the `v2` requests with "retry later" (code -5), `appf` sends the
+  same request again, at most 16 times in 30 seconds, as the web app does. After any other failure it
+  does not repeat: the database could be there already.
 
 ## Not supported
 
@@ -161,5 +186,4 @@ new `paragraph` (`data` `{}`): the given TEXT, then that one character.
 | Date **reminder** | both | A reminder also lives in the user's reminder list, outside the document. `date` makes the date only. |
 | AI meeting notes (`ai_meeting`) | web | AI item. |
 | Audio (`audio`), PDF Embed (`pdf`), Google Drive (`google_drive`) | web | Web-only blocks; no such block was found in a real document on server 0.22.6 to check against. A PDF or audio file can go in as a `file` block. |
-| Timeline, Dashboard, List, Gallery (database), Feed, Chart, and their linked forms | web | Database layouts of the newer web app; not tried on server 0.22.6. |
 | Outline `depth`, image height and alignment other than centre, table header column, column widths and colours, callout colour | both | Settings changed after the block exists, not by the menu item. |

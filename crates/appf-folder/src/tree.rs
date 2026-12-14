@@ -1,4 +1,4 @@
-use appf_core::output::{print_json, print_table, str_field, term_safe_line};
+use appf_core::output::{database_layout, print_json, print_table, str_field, term_safe_line};
 use appf_core::{Ctx, Result};
 use serde_json::Value;
 
@@ -14,11 +14,8 @@ pub fn layout_word(view: &Value) -> String {
     }
     match view.get("layout").and_then(Value::as_i64) {
         None | Some(0) => "page".into(),
-        Some(1) => "grid".into(),
-        Some(2) => "board".into(),
-        Some(3) => "calendar".into(),
         Some(4) => "chat".into(),
-        Some(n) => format!("layout{n}"),
+        Some(n) => database_layout(n).map_or_else(|| format!("layout{n}"), str::to_string),
     }
 }
 
@@ -50,7 +47,7 @@ pub async fn ls(ctx: &Ctx, path: Option<&str>) -> Result<()> {
     }
     for kid in &kids {
         println!(
-            "{:<8} {}  {}",
+            "{:<9} {}  {}",
             layout_word(kid),
             term_safe_line(str_field(kid, "view_id", "?")),
             term_safe_line(str_field(kid, "name", ""))
