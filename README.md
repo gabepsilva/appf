@@ -352,11 +352,12 @@ target/python/bin/playwright install --only-shell chromium
 target/python/bin/python e2e/compare
 ```
 
-The same workflow builds the Linux file of the pull request, to test the change before it is merged. It
-is in the artifact `appf-linux-x86_64-pr-NUMBER-COMMIT` of the run for 30 days. Every push adds a comment
-to the pull request with the link to its file; or run `gh run download RUN`.
-GitHub asks you to sign in before it gives an artifact. A pull request from a fork gets no comment:
-open its checks, then "Pull request", then "Artifacts".
+The same workflow builds the Linux file of the pull request, to test the change before it is merged.
+Every push adds a comment to the pull request, with the link to the file
+`appf-linux-x86_64-pr-NUMBER-COMMIT` and the commands that download it in a terminal. It is the program
+itself, not an archive, so `gh run download` cannot take it. GitHub keeps it for 30 days and asks you to
+sign in. A pull request from a fork gets no comment: open its checks, then "Pull request", then
+"Artifacts".
 
 Every merge into `main` makes a release candidate with `.github/workflows/release-candidate.yml`. It
 tags the code with the date, such as `v2026.12.14-rc.1` (`rc.2` is the second one of that day), builds
