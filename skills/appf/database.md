@@ -1,7 +1,7 @@
 # Databases
 
-`<DB>` is the PATH or view id of a grid, board or calendar, or a database id. `appf db list` shows
-them all.
+`<DB>` is the PATH or view id of a grid, board, calendar or other database page, or a database id.
+`appf db list` shows them all.
 
 ## Look first
 

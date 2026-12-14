@@ -102,7 +102,7 @@ def linked(item):
     def steps(page, things):
         page.menu(item)
         page.type(things.database_name)
-        page.tab.get_by_test_id("linked-database-option").get_by_text(things.database_name).click()
+        page.tab.get_by_test_id("linked-database-option").get_by_text(things.database_name, exact=True).click()
     return steps
 
 
@@ -149,8 +149,8 @@ pair(18, "Toggle heading 1", menu("toggleHeading1", "Title"), add("toggle-headin
 pair(19, "Toggle heading 2", menu("toggleHeading2", "Title"), add("toggle-heading2", "Title"))
 pair(20, "Toggle heading 3", menu("toggleHeading3", "Title"), add("toggle-heading3", "Title"))
 pair(21, "Image from a file", upload("image"), add_file("image"), Known(
-    GAP, "appf shows the image at its own width, the web app over the width of the text",
-    data=["image_type", "name", "source", "width"], picture=True))
+    ALLOWED, "the web app also notes the name and the source of the image, and another type for it",
+    data=["image_type", "name", "source"]))
 pair(23, "Video from a file", upload("video", "film"), add_file("video", "film"), Known(
     ALLOWED, "the web app also notes the size, the length and the position of the video",
     data=["align", "duration_in_second", "height", "width"]))
@@ -163,6 +163,18 @@ pair(31, "Kanban board", new_page("board"), add("board", "--name", "New Database
 pair(32, "Linked Kanban board", linked("linkedKanban"), add_linked("linked-board"))
 pair(33, "Calendar", new_page("calendar"), add("calendar", "--name", "New Database"))
 pair(34, "Linked calendar", linked("linkedCalendar"), add_linked("linked-calendar"))
+pair(35, "Timeline", new_page("timeline"), add("timeline"))
+pair(36, "Linked timeline", linked("linkedTimeline"), add_linked("linked-timeline"))
+pair(37, "Dashboard", new_page("dashboard"), add("dashboard"))
+pair(38, "Linked dashboard", linked("linkedDashboard"), add_linked("linked-dashboard"))
+pair(39, "List", new_page("list"), add("list"))
+pair(40, "Linked list", linked("linkedList"), add_linked("linked-list"))
+pair(41, "Gallery database", new_page("databaseGallery"), add("gallery-database"))
+pair(42, "Linked gallery", linked("linkedGallery"), add_linked("linked-gallery"))
+pair(43, "Feed", new_page("feed"), add("feed"))
+pair(44, "Linked feed", linked("linkedFeed"), add_linked("linked-feed"))
+pair(45, "Chart", new_page("chart"), add("chart"))
+pair(46, "Linked chart", linked("linkedChart"), add_linked("linked-chart"))
 pair(47, "Table of contents", menu("outline"), add("outline"))
 pair(48, "Block equation", menu_and_button("math", "E=mc^2", "Insert"), add("math", "E=mc^2"))
 pair(49, "Code with a language", code_in_rust, add("code", "let a = 1;", "--language", "rust"))

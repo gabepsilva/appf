@@ -580,16 +580,6 @@ pub enum Source<'a> {
 }
 
 pub async fn upload(ctx: &Ctx, ws: &str, doc_id: &str, file: &Path) -> Result<(String, usize)> {
-    let (url, content) = upload_content(ctx, ws, doc_id, file).await?;
-    Ok((url, content.len()))
-}
-
-async fn upload_content(
-    ctx: &Ctx,
-    ws: &str,
-    doc_id: &str,
-    file: &Path,
-) -> Result<(String, Vec<u8>)> {
     let content = appf_core::local_file::read_regular_file(file)
         .map_err(|e| Error::Other(format!("Cannot read {}: {e}", file.display())))?;
     let content_type = mime_guess::from_path(file)
@@ -619,7 +609,7 @@ async fn upload_content(
     let base = ctx.client.base_url().await;
     let base = base.trim_end_matches('/');
     let url = format!("{base}/api/file_storage/{ws}/v1/blob/{doc_id}/{file_id}");
-    Ok((url, content))
+    Ok((url, content.len()))
 }
 
 pub(crate) fn file_name(source: &Source<'_>) -> String {
@@ -662,93 +652,10 @@ pub fn video_data(url: &str, name: &str, uploaded_size: Option<usize>) -> Value 
     }
 }
 
-pub fn image_data(url: &str, uploaded: bool) -> Value {
-    json!({"url": url, "caption": "", "align": "center", "image_type": if uploaded { 1 } else { 2 }})
-}
-
-fn be16(bytes: &[u8], at: usize) -> Option<u32> {
-    let pair: [u8; 2] = bytes.get(at..at.checked_add(2)?)?.try_into().ok()?;
-    Some(u32::from(u16::from_be_bytes(pair)))
-}
-
-fn le16(bytes: &[u8], at: usize) -> Option<u32> {
-    let pair: [u8; 2] = bytes.get(at..at.checked_add(2)?)?.try_into().ok()?;
-    Some(u32::from(u16::from_le_bytes(pair)))
-}
-
-fn be32(bytes: &[u8], at: usize) -> Option<u32> {
-    let four: [u8; 4] = bytes.get(at..at.checked_add(4)?)?.try_into().ok()?;
-    Some(u32::from_be_bytes(four))
-}
-
-fn le24(bytes: &[u8], at: usize) -> Option<u32> {
-    let three = bytes.get(at..at.checked_add(3)?)?;
-    Some(
-        three
-            .iter()
-            .rev()
-            .fold(0, |sum, byte| (sum << 8) | u32::from(*byte)),
-    )
-}
-
-fn jpeg_size(bytes: &[u8]) -> Option<(u32, u32)> {
-    let mut at = 2;
-    loop {
-        if *bytes.get(at)? != 0xFF {
-            return None;
-        }
-        let marker = *bytes.get(at + 1)?;
-        if marker == 0xFF {
-            at += 1;
-            continue;
-        }
-        if marker == 0x01 || (0xD0..=0xD8).contains(&marker) {
-            at += 2;
-            continue;
-        }
-        let frame = matches!(marker, 0xC0..=0xCF) && !matches!(marker, 0xC4 | 0xC8 | 0xCC);
-        if frame {
-            return Some((be16(bytes, at + 7)?, be16(bytes, at + 5)?));
-        }
-        if matches!(marker, 0xD9 | 0xDA) {
-            return None;
-        }
-        at = at
-            .checked_add(2)?
-            .checked_add(be16(bytes, at + 2)? as usize)?;
-    }
-}
-
-fn webp_size(bytes: &[u8]) -> Option<(u32, u32)> {
-    match bytes.get(12..16)? {
-        b"VP8X" => Some((le24(bytes, 24)? + 1, le24(bytes, 27)? + 1)),
-        b"VP8 " => Some((le16(bytes, 26)? & 0x3FFF, le16(bytes, 28)? & 0x3FFF)),
-        b"VP8L" => {
-            let bits = u32::from_le_bytes(bytes.get(21..25)?.try_into().ok()?);
-            Some(((bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1))
-        }
-        _ => None,
-    }
-}
-
-pub fn image_size(bytes: &[u8]) -> Option<(u32, u32)> {
-    let size = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        (be32(bytes, 16)?, be32(bytes, 20)?)
-    } else if bytes.starts_with(b"GIF8") {
-        (le16(bytes, 6)?, le16(bytes, 8)?)
-    } else if bytes.starts_with(&[0xFF, 0xD8]) {
-        jpeg_size(bytes)?
-    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP".as_slice()) {
-        webp_size(bytes)?
-    } else {
-        return None;
-    };
-    (size.0 > 0 && size.1 > 0).then_some(size)
-}
-
-pub fn uploaded_image_data(url: &str, content: &[u8]) -> Value {
-    let mut data = image_data(url, true);
-    if let (Some((width, _)), Some(map)) = (image_size(content), data.as_object_mut()) {
+pub fn image_data(url: &str, uploaded: bool, width: Option<u32>) -> Value {
+    let mut data =
+        json!({"url": url, "align": "center", "image_type": if uploaded { 1 } else { 2 }});
+    if let (Some(width), Some(map)) = (width, data.as_object_mut()) {
         map.insert("width".into(), json!(width));
     }
     data
@@ -761,6 +668,7 @@ pub async fn insert_media(
     source: Source<'_>,
     name: Option<&str>,
     index: Option<u32>,
+    width: Option<u32>,
 ) -> Result<Value> {
     match source {
         Source::Url(url) => check_link(url)?,
@@ -772,13 +680,13 @@ pub async fn insert_media(
         .unwrap_or_else(|| file_name(&source));
     let data = match source {
         Source::Url(url) if ty == "video" => video_data(url, &name, None),
-        Source::Url(url) => image_data(url, false),
+        Source::Url(url) => image_data(url, false, width),
         Source::File(file) => {
-            let (url, content) = upload_content(ctx, &open.ws, &open.id, file).await?;
+            let (url, size) = upload(ctx, &open.ws, &open.id, file).await?;
             if ty == "video" {
-                video_data(&url, &name, Some(content.len()))
+                video_data(&url, &name, Some(size))
             } else {
-                uploaded_image_data(&url, &content)
+                image_data(&url, true, width)
             }
         }
     };

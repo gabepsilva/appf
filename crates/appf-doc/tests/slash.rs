@@ -534,6 +534,12 @@ fn the_command_line_reads_kind_text_and_options() {
         ("link-to-page", Kind::PageLink),
         ("kanban", Kind::Board),
         ("linked-kanban", Kind::LinkedBoard),
+        ("gallery", Kind::Gallery),
+        ("gallery-database", Kind::GalleryDatabase),
+        ("database-gallery", Kind::GalleryDatabase),
+        ("linked-gallery", Kind::LinkedGallery),
+        ("timeline", Kind::Timeline),
+        ("linked-dashboard", Kind::LinkedDashboard),
     ] {
         assert_eq!(parse(&["P", word]).unwrap().kind, kind, "{word}");
     }
@@ -616,6 +622,10 @@ fn wrong_arguments_are_refused_with_what_to_do() {
     a.name = Some("b".into());
     cases.push((a, "name once"));
     cases.push((args(Kind::LinkedGrid), "needs --db PATH"));
+    cases.push((args(Kind::LinkedFeed), "needs --db PATH"));
+    let mut a = args(Kind::GalleryDatabase);
+    a.url = vec!["https://example.com/a.png".into()];
+    cases.push((a, "--url does not go with `gallery-database`"));
     for (args, want) in cases {
         let err = args.validate().expect_err(want).to_string();
         assert!(err.contains(want), "{:?}: {err}", args.kind);
@@ -886,7 +896,7 @@ async fn image_and_video_kinds_make_what_doc_image_and_doc_video_make() {
     assert_eq!(added.doc.blocks[&added.id].ty, "image");
     assert_eq!(
         added.doc.blocks[&added.id].data,
-        appf_doc::ops::image_data("https://example.com/a.png", false)
+        appf_doc::ops::image_data("https://example.com/a.png", false, None)
     );
     assert_eq!(added.out["kind"], "image");
 

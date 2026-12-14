@@ -6,12 +6,8 @@ the commands and the layout.
 
 ## Build and check
 
-- Run every cargo command through `tools/cargo`. It caps the number of build jobs.
-- Before you say a change is done, these pass:
-  - `tools/cargo fmt --all -- --check`;
-  - `tools/cargo clippy --workspace --all-targets` with no warnings;
-  - `tools/cargo test --workspace`;
-  - `tools/check-no-comments`.
+Run cargo only through `tools/cargo`. Before you say a change is done, the format, clippy, test and
+no-comments checks under "Development" in `README.md` pass, with no warnings.
 
 ## No comments in Rust code
 
@@ -24,20 +20,14 @@ no `#[doc = "..."]`. `tools/check-no-comments` finds them and fails.
 - What a reader of the repository must know goes in `README.md`, a crate's `COMMANDS.md`, or the
   commit message.
 
-## Secrets and private data
 
-- Never print, log or copy a password, a token or the contents of `credentials.json`.
-- Personal names, email addresses and home-directory paths stay out of files, commits and logs.
-  Tests use made-up values such as `user@example.com`.
+# QA TABLE
 
-## Tests against a real server
+Before you test `appf`, or add or fix a bug, read the QA guide. It is the page `QA/For AI Agents`
+in the AppFlowy workspace AppFlowy-cli:
 
-- Offline tests with `httpmock` are the default. They need no network.
-- A run against a real AppFlowy server writes only under a scratch page made for the test, and
-  deletes it afterwards. No command may empty the trash, or create or delete a workspace or a space.
+```bash
+appf --workspace AppFlowy-cli doc get "QA/For AI Agents"
+```
 
-## Commits
-
-- Commit as `AREA: plain sentence`, for example `DOC: doc video takes an index`.
-- A commit message describes the change only: no attribution or co-author lines.
-- A new dependency is named in the report with the reason.
+Follow it, and use its run report and bug report templates.

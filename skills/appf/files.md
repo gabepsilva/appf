@@ -11,6 +11,8 @@ appf doc add "General/Notes" gallery --file a.png --file b.png
 
 Each uploads the file and adds the block in one step. `--url URL` in place of `--file` links to a
 file on the web and uploads nothing. `--index N` sets the place; without it the block goes last.
+An image fills the width of the text; `--width PIXELS` sets another width, with `doc image` and with
+`doc add PATH image`.
 The same commands take `row:<ROW_ID>`.
 
 `appf file upload` only stores the file: nothing shows on the page. Use it when you need the URL and

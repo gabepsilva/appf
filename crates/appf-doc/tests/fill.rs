@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use appf_core::collab::Document;
@@ -5,6 +6,7 @@ use appf_core::delta::DeltaOp;
 use appf_doc::edit::dangling_ids;
 use appf_doc::ops::{self, Source};
 use appf_doc::slash::{self, AddArgs, Kind};
+use clap::{Parser, ValueEnum};
 use httpmock::prelude::*;
 use serde_json::{json, Value};
 use yrs::types::text::TextPrelim;
@@ -237,6 +239,7 @@ async fn an_image_on_a_new_page_also_takes_the_place_of_the_empty_paragraph() {
         Source::Url("https://example.com/a.png"),
         None,
         None,
+        None,
     )
     .await
     .expect("doc image");
@@ -247,91 +250,31 @@ async fn an_image_on_a_new_page_also_takes_the_place_of_the_empty_paragraph() {
     assert_eq!(d.children_map["page"], vec![id.clone()]);
     assert_eq!(
         d.blocks[&id].data,
-        json!({"url": "https://example.com/a.png", "caption": "", "align": "center", "image_type": 2})
+        json!({"url": "https://example.com/a.png", "align": "center", "image_type": 2})
     );
 }
 
-fn png(width: u32, height: u32) -> Vec<u8> {
-    let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
-    bytes.extend_from_slice(&width.to_be_bytes());
-    bytes.extend_from_slice(&height.to_be_bytes());
-    bytes.extend_from_slice(&[8, 6, 0, 0, 0]);
-    bytes
+const LINK: &str = "https://example.com/a.png";
+
+#[derive(Debug, Parser)]
+struct Cli {
+    #[command(subcommand)]
+    cmd: appf_doc::Cmd,
 }
 
-#[test]
-fn image_size_reads_the_pixel_size_of_png_gif_jpeg_and_webp() {
-    assert_eq!(ops::image_size(&png(320, 200)), Some((320, 200)));
-    let gif = b"GIF89a\x40\x01\xc8\x00\x80\x00\x00";
-    assert_eq!(ops::image_size(gif), Some((320, 200)));
-    let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x4A, 0x46];
-    jpeg.extend_from_slice(&[0xFF, 0xDB, 0x00, 0x03, 0x00]);
-    jpeg.extend_from_slice(&[0xFF, 0xC2, 0x00, 0x0B, 0x08, 0x00, 0xC8, 0x01, 0x40, 0x03]);
-    assert_eq!(ops::image_size(&jpeg), Some((320, 200)));
-    let mut lossy = b"RIFF\x00\x00\x00\x00WEBPVP8 \x00\x00\x00\x00".to_vec();
-    lossy.extend_from_slice(&[0x00, 0x00, 0x00, 0x9D, 0x01, 0x2A, 0x40, 0x01, 0xC8, 0x00]);
-    assert_eq!(ops::image_size(&lossy), Some((320, 200)));
-    let mut extended = b"RIFF\x00\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00\x00\x00\x00\x00".to_vec();
-    extended.extend_from_slice(&[0x3F, 0x01, 0x00, 0xC7, 0x00, 0x00]);
-    assert_eq!(ops::image_size(&extended), Some((320, 200)));
-    let mut lossless = b"RIFF\x00\x00\x00\x00WEBPVP8L\x00\x00\x00\x00\x2f".to_vec();
-    lossless.extend_from_slice(&((319u32) | (199u32 << 14)).to_le_bytes());
-    assert_eq!(ops::image_size(&lossless), Some((320, 200)));
+const COMMANDS: [&[&str]; 2] = [&["doc", "image", DOC], &["doc", "add", DOC, "image"]];
+
+fn small_png(folder: &tempfile::TempDir) -> PathBuf {
+    let file = folder.path().join("a.png");
+    std::fs::write(
+        &file,
+        b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x50\0\0\0\x3c\x08\x06\0\0\0",
+    )
+    .unwrap();
+    file
 }
 
-#[test]
-fn image_size_gives_nothing_for_other_or_cut_off_files() {
-    assert_eq!(ops::image_size(b""), None);
-    assert_eq!(
-        ops::image_size(b"<svg xmlns='http://www.w3.org/2000/svg'/>"),
-        None
-    );
-    assert_eq!(ops::image_size(&png(320, 200)[..18]), None);
-    assert_eq!(ops::image_size(&png(0, 200)), None);
-    assert_eq!(ops::image_size(&[0xFF, 0xD8, 0xFF, 0xE0, 0xFF, 0xFF]), None);
-    assert_eq!(ops::image_size(&[0xFF, 0xD8, 0xFF, 0xD9]), None);
-    assert_eq!(ops::image_size(b"RIFF\x00\x00\x00\x00WEBPVP8 "), None);
-}
-
-#[tokio::test]
-async fn an_uploaded_image_keeps_its_own_width_and_sits_in_the_middle() {
-    let server = MockServer::start_async().await;
-    let original = doc_with(&[Start {
-        text: "Above",
-        ..blank()
-    }]);
-    let bodies = mock_doc(&server, &original).await;
-    let put = server
-        .mock_async(|when, then| {
-            when.method(PUT)
-                .path(format!("/api/file_storage/{WS}/v1/blob/{DOC}"));
-            then.status(200)
-                .json_body(ok(json!({"file_id": "abc.png"})));
-        })
-        .await;
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("small.png");
-    std::fs::write(&file, png(320, 200)).unwrap();
-    let ctx = ctx_for(&server).await;
-    let mut a = AddArgs::new(DOC, Kind::Image);
-    a.file = vec![file];
-    let out = slash::add(&ctx, &a).await.expect("doc add image");
-    put.assert_async().await;
-    let id = out["block_id"].as_str().unwrap().to_string();
-    let d = after_push(&original, &bodies);
-    let stored = format!(
-        "{}/api/file_storage/{WS}/v1/blob/{DOC}/abc.png",
-        server.base_url()
-    );
-    assert_eq!(
-        d.blocks[&id].data,
-        json!({"url": stored, "caption": "", "align": "center", "image_type": 1, "width": 320})
-    );
-    assert_eq!(d.children_map["page"], vec!["first".to_string(), id]);
-}
-
-#[tokio::test]
-async fn an_uploaded_file_of_unknown_size_gets_no_width() {
+async fn image_made_by(command: &[&str], options: &[&str]) -> Value {
     let server = MockServer::start_async().await;
     let original = doc_with(&[Start {
         text: "Above",
@@ -343,19 +286,103 @@ async fn an_uploaded_file_of_unknown_size_gets_no_width() {
             when.method(PUT)
                 .path(format!("/api/file_storage/{WS}/v1/blob/{DOC}"));
             then.status(200)
-                .json_body(ok(json!({"file_id": "abc.svg"})));
+                .json_body(ok(json!({"file_id": "abc.png"})));
         })
         .await;
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("drawing.svg");
-    std::fs::write(&file, b"<svg xmlns='http://www.w3.org/2000/svg'/>").unwrap();
-    let ctx = ctx_for(&server).await;
-    let out = ops::insert_media(&ctx, DOC, "image", Source::File(&file), None, None)
+    let line = [&["appf"], command, options].concat();
+    let cli = Cli::try_parse_from(line).unwrap_or_else(|error| panic!("{error}"));
+    appf_doc::run(&ctx_for(&server).await, cli.cmd)
         .await
-        .expect("doc image");
-    let d = after_push(&original, &bodies);
-    let data = &d.blocks[out["block_id"].as_str().unwrap()].data;
-    assert_eq!(data.get("width"), None);
-    assert_eq!(data["align"], "center");
-    assert_eq!(data["image_type"], 1);
+        .expect("the image is added");
+    let after = after_push(&original, &bodies);
+    let mut images = after.blocks.values().filter(|block| block.ty == "image");
+    let mut data = images.next().expect("an image block").data.clone();
+    assert!(images.next().is_none(), "one image block");
+    let stored = server.url(format!("/api/file_storage/{WS}/v1/blob/{DOC}/abc.png"));
+    if data["url"] == json!(stored) {
+        data["url"] = json!("STORED");
+    }
+    data
+}
+
+#[tokio::test]
+async fn an_uploaded_image_stores_no_width() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = small_png(&folder);
+    for command in COMMANDS {
+        assert_eq!(
+            image_made_by(command, &["--file", file.to_str().unwrap()]).await,
+            json!({"url": "STORED", "align": "center", "image_type": 1}),
+            "{command:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_uploaded_image_stores_the_width_that_was_asked_for() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = small_png(&folder);
+    for command in COMMANDS {
+        let options = ["--file", file.to_str().unwrap(), "--width", "320"];
+        assert_eq!(
+            image_made_by(command, &options).await,
+            json!({"url": "STORED", "align": "center", "image_type": 1, "width": 320}),
+            "{command:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_linked_image_stores_the_width_that_was_asked_for() {
+    for command in COMMANDS {
+        assert_eq!(
+            image_made_by(command, &["--url", LINK, "--width", "320"]).await,
+            json!({"url": LINK, "align": "center", "image_type": 2, "width": 320}),
+            "{command:?}"
+        );
+    }
+}
+
+#[test]
+fn a_width_that_is_not_a_whole_number_above_zero_is_refused() {
+    for command in COMMANDS {
+        for width in ["0", "-5", "1.5", "wide", "320px", ""] {
+            let line = [&["appf"], command, &["--url", LINK, "--width", width]].concat();
+            let error = Cli::try_parse_from(line)
+                .expect_err("a refused width")
+                .to_string();
+            assert!(
+                error.contains("--width <PIXELS>") && !error.contains("unexpected argument"),
+                "{command:?} --width {width:?}: {error}"
+            );
+        }
+    }
+}
+
+fn add_args(kind: Kind) -> AddArgs {
+    let name = kind.name();
+    let line = ["appf", "doc", "add", DOC, &name, "--width", "320"];
+    match Cli::try_parse_from(line)
+        .unwrap_or_else(|error| panic!("{error}"))
+        .cmd
+    {
+        appf_doc::Cmd::Doc(appf_doc::DocCmd::Add(args)) => args,
+        other => panic!("not doc add: {other:?}"),
+    }
+}
+
+#[test]
+fn a_width_is_refused_by_every_kind_but_image() {
+    for kind in Kind::value_variants() {
+        let error = add_args(*kind)
+            .validate()
+            .expect_err("no link, no file")
+            .to_string();
+        let refused = format!("--width does not go with `{}`", kind.name());
+        assert_eq!(
+            error.contains(&refused),
+            *kind != Kind::Image,
+            "{kind:?}: {error}"
+        );
+    }
 }

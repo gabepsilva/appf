@@ -31,7 +31,7 @@ The type in `ls` and `tree` says how:
 | Type | Read it with |
 |---|---|
 | `page` | `appf doc get <PATH>` |
-| `grid`, `board`, `calendar` | `appf db rows <PATH>`, see [database.md](database.md) |
+| `grid`, `board`, `calendar`, `timeline`, `dashboard`, `list`, `gallery`, `feed`, `chart` | `appf db rows <PATH>`, see [database.md](database.md) |
 | `space` | `appf ls <PATH>` |
 
 `doc get` prints Markdown. Blocks that Markdown cannot show appear as HTML comments that name them,

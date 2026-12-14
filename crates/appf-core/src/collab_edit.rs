@@ -1093,6 +1093,35 @@ pub fn rename_database_field(
     Ok(())
 }
 
+const DASHBOARD_SETTINGS_KEY: &str = "9";
+
+pub fn seed_dashboard(doc: &Doc, database_id: &str, view_id: &str) -> Result<()> {
+    let root = doc.get_or_insert_map("data");
+    let view = {
+        let txn = doc.transact();
+        let database = database_map(&root, &txn, database_id)?;
+        let views = database.get(&txn, "views");
+        match views {
+            Some(Out::YMap(views)) => views.get(&txn, view_id),
+            _ => None,
+        }
+    };
+    let Some(Out::YMap(view)) = view else {
+        return Err(Error::Other(format!(
+            "Database {database_id} has no view {view_id}."
+        )));
+    };
+    let mut txn = doc.transact_mut();
+    let settings: MapRef = view.get_or_init(&mut txn, "layout_settings");
+    let dashboard: MapRef = settings.get_or_init(&mut txn, DASHBOARD_SETTINGS_KEY);
+    for key in ["rows", "global_filters"] {
+        if !dashboard.contains_key(&txn, key) {
+            dashboard.insert(&mut txn, key, Any::Array(Vec::new().into()));
+        }
+    }
+    Ok(())
+}
+
 const OPTION_COLORS: [&str; 9] = [
     "Purple",
     "Pink",

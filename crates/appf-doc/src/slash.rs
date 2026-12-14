@@ -18,6 +18,7 @@ use yrs::{
     TransactionMut,
 };
 
+use crate::database::{self, view_to_copy, Layout, SourceDatabase};
 use crate::edit::{self, map_str, parts, Parts};
 use crate::ops::{self, Source};
 
@@ -136,6 +137,33 @@ pub enum Kind {
     LinkedBoard,
     #[value(help = "Calendar view of the database --db, shown inside the page")]
     LinkedCalendar,
+    #[value(help = "New timeline database inside the page")]
+    Timeline,
+    #[value(help = "Timeline view of the database --db, shown inside the page")]
+    LinkedTimeline,
+    #[value(help = "New database inside the page, shown as an empty dashboard")]
+    Dashboard,
+    #[value(help = "Empty dashboard of the database --db, shown inside the page")]
+    LinkedDashboard,
+    #[value(help = "New list database inside the page")]
+    List,
+    #[value(help = "List view of the database --db, shown inside the page")]
+    LinkedList,
+    #[value(
+        alias = "database-gallery",
+        help = "New gallery database inside the page. `gallery` is the photo gallery"
+    )]
+    GalleryDatabase,
+    #[value(help = "Gallery view of the database --db, shown inside the page")]
+    LinkedGallery,
+    #[value(help = "New feed database inside the page")]
+    Feed,
+    #[value(help = "Feed view of the database --db, shown inside the page")]
+    LinkedFeed,
+    #[value(help = "New chart database inside the page")]
+    Chart,
+    #[value(help = "Chart view of the database --db, shown inside the page")]
+    LinkedChart,
 }
 
 impl Kind {
@@ -156,29 +184,44 @@ impl Kind {
             Mermaid => &["TEXT", "--file"],
             Divider | Outline => &[],
             Math => &["TEXT", "--formula"],
-            Image | Gallery => &["--url", "--file"],
+            Image => &["--url", "--file", "--width"],
+            Gallery => &["--url", "--file"],
             Video | File => &["--url", "--file", "--name"],
             Bookmark | Embed => &["--url"],
             Columns => &["--cols", "--text"],
             Table => &["TEXT", "--file", "--rows", "--cols"],
-            SubPage | Grid | Board | Calendar => &["TEXT", "--name"],
+            SubPage | Grid | Board | Calendar | Timeline | Dashboard | List | GalleryDatabase
+            | Feed | Chart => &["TEXT", "--name"],
             PageLink => &["TEXT", "--page"],
             Date => &["TEXT", "--date"],
             InlineMath => &["TEXT", "--formula"],
-            LinkedGrid | LinkedBoard | LinkedCalendar => &["TEXT", "--name", "--db"],
+            LinkedGrid | LinkedBoard | LinkedCalendar | LinkedTimeline | LinkedDashboard
+            | LinkedList | LinkedGallery | LinkedFeed | LinkedChart => &["TEXT", "--name", "--db"],
         }
     }
 
-    fn database(self) -> Option<(&'static str, i64, bool)> {
-        match self {
-            Kind::Grid => Some(("grid", 1, false)),
-            Kind::Board => Some(("board", 2, false)),
-            Kind::Calendar => Some(("calendar", 3, false)),
-            Kind::LinkedGrid => Some(("grid", 1, true)),
-            Kind::LinkedBoard => Some(("board", 2, true)),
-            Kind::LinkedCalendar => Some(("calendar", 3, true)),
-            _ => None,
-        }
+    fn database(self) -> Option<(Layout, bool)> {
+        Some(match self {
+            Kind::Grid => (Layout::Grid, false),
+            Kind::Board => (Layout::Board, false),
+            Kind::Calendar => (Layout::Calendar, false),
+            Kind::Timeline => (Layout::Timeline, false),
+            Kind::Dashboard => (Layout::Dashboard, false),
+            Kind::List => (Layout::List, false),
+            Kind::GalleryDatabase => (Layout::Gallery, false),
+            Kind::Feed => (Layout::Feed, false),
+            Kind::Chart => (Layout::Chart, false),
+            Kind::LinkedGrid => (Layout::Grid, true),
+            Kind::LinkedBoard => (Layout::Board, true),
+            Kind::LinkedCalendar => (Layout::Calendar, true),
+            Kind::LinkedTimeline => (Layout::Timeline, true),
+            Kind::LinkedDashboard => (Layout::Dashboard, true),
+            Kind::LinkedList => (Layout::List, true),
+            Kind::LinkedGallery => (Layout::Gallery, true),
+            Kind::LinkedFeed => (Layout::Feed, true),
+            Kind::LinkedChart => (Layout::Chart, true),
+            _ => return None,
+        })
     }
 }
 
@@ -211,7 +254,7 @@ pub struct AddArgs {
         value_name = "LANG",
         help = "code: the language, for example rust"
     )]
-    pub language: Option<String>,
+    pub language: Option<Box<str>>,
     #[arg(
         long,
         value_name = "LOCAL",
@@ -223,6 +266,14 @@ pub struct AddArgs {
         help = "file, image, video, bookmark, embed, gallery: a link on the web"
     )]
     pub url: Vec<String>,
+    #[arg(
+        long,
+        value_name = "PIXELS",
+        value_parser = clap::value_parser!(u32).range(1..),
+        allow_negative_numbers = true,
+        help = "image: its width in the page. Default: the width of the text"
+    )]
+    pub width: Option<u32>,
     #[arg(long, help = "math, inline-math: the formula in LaTeX")]
     pub formula: Option<Box<str>>,
     #[arg(
@@ -263,7 +314,7 @@ pub struct AddArgs {
     #[arg(
         long,
         value_name = "PATH",
-        help = "linked-grid, linked-board, linked-calendar: path or view id of the database to show"
+        help = "linked-grid and the other linked kinds: path or view id of the database to show"
     )]
     pub db: Option<String>,
 }
@@ -280,6 +331,7 @@ impl AddArgs {
             language: None,
             file: Vec::new(),
             url: Vec::new(),
+            width: None,
             formula: None,
             name: None,
             rows: None,
@@ -299,6 +351,7 @@ impl AddArgs {
             ("--language", self.language.is_some()),
             ("--file", !self.file.is_empty()),
             ("--url", !self.url.is_empty()),
+            ("--width", self.width.is_some()),
             ("--formula", self.formula.is_some()),
             ("--name", self.name.is_some()),
             ("--rows", self.rows.is_some()),
@@ -1074,12 +1127,10 @@ impl AddArgs {
                     ));
                 }
             }
-            Kind::SubPage | Kind::Grid | Kind::Board | Kind::Calendar => {
+            kind if kind == Kind::SubPage || kind.database().is_some() => {
                 self.page_name()?;
-            }
-            Kind::LinkedGrid | Kind::LinkedBoard | Kind::LinkedCalendar => {
-                self.page_name()?;
-                if self.db.is_none() {
+                let linked = matches!(kind.database(), Some((_, true)));
+                if linked && self.db.is_none() {
                     return Err(Error::Validation(format!(
                         "`{}` needs --db PATH: the database to show. `appf db list` lists them.",
                         self.kind.name()
@@ -1093,9 +1144,10 @@ impl AddArgs {
 }
 
 #[derive(Default)]
-struct Made {
-    view_id: Option<String>,
-    database_id: Option<String>,
+pub(crate) struct Made {
+    pub view_id: Option<String>,
+    pub database_id: Option<String>,
+    pub pages_to_trash: Vec<String>,
 }
 
 async fn create_view(
@@ -1126,27 +1178,30 @@ fn view_id_of(answer: &Value, what: &str) -> Result<String> {
     }
 }
 
-async fn resolve_database(ctx: &Ctx, ws: &str, arg: &str) -> Result<(String, String)> {
+async fn resolve_database(ctx: &Ctx, ws: &str, arg: &str) -> Result<SourceDatabase> {
     let list_path = format!("/api/workspace/{ws}/database");
     let (list, node) = tokio::join!(ctx.get(&list_path, &[]), ctx.resolve_path(ws, Some(arg)));
     let list = list?;
-    let find = |token: &str| -> Option<(String, String)> {
+    let find = |token: &str| -> Option<SourceDatabase> {
         for db in list.as_array().into_iter().flatten() {
             let Some(id) = db.get("id").and_then(Value::as_str) else {
                 continue;
             };
-            let views = db.get("views").and_then(Value::as_array);
-            let mut names = views
-                .into_iter()
-                .flatten()
-                .map(|v| (str_field(v, "view_id", ""), str_field(v, "name", "")));
-            if id == token {
-                let first = names.next().map(|(_, name)| name).unwrap_or_default();
-                return Some((id.to_string(), first.to_string()));
+            let views = views_in(db, "views");
+            let named = views.iter().find(|v| str_field(v, "view_id", "") == token);
+            if named.is_none() && id != token {
+                continue;
             }
-            if let Some((_, name)) = names.find(|(view, _)| *view == token) {
-                return Some((id.to_string(), name.to_string()));
-            }
+            return Some(SourceDatabase {
+                id: id.to_string(),
+                name: named
+                    .or(views.first())
+                    .map_or("", |v| str_field(v, "name", ""))
+                    .to_string(),
+                view_id: view_to_copy(views, Some(token))
+                    .or_else(|| view_to_copy(views, None))
+                    .map(str::to_string),
+            });
         }
         None
     };
@@ -1156,24 +1211,41 @@ async fn resolve_database(ctx: &Ctx, ws: &str, arg: &str) -> Result<(String, Str
         Err(e) if is_uuid(trimmed) => return find(trimmed).ok_or(e),
         Err(e) => return Err(e),
     };
-    let from_extra = node
-        .pointer("/extra/database_id")
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    let id = find(str_field(&node, "view_id", ""))
-        .map(|(id, _)| id)
-        .or(from_extra);
-    match id {
-        Some(id) => Ok((id, str_field(&node, "name", "").to_string())),
+    let from_extra = || {
+        let id = node.pointer("/extra/database_id").and_then(Value::as_str)?;
+        Some(SourceDatabase {
+            id: id.to_string(),
+            name: String::new(),
+            view_id: view_to_copy(views_in(&node, "children"), None).map(str::to_string),
+        })
+    };
+    let source = find(str_field(&node, "view_id", "")).or_else(from_extra);
+    match source {
+        Some(source) => Ok(SourceDatabase {
+            name: str_field(&node, "name", "").to_string(),
+            ..source
+        }),
         None => Err(Error::Other(format!(
             "'{arg}' is not a database. `appf db list` lists the databases."
         ))),
     }
 }
 
-async fn build(ctx: &Ctx, ws: &str, doc_id: &str, args: &AddArgs) -> Result<(BlockSpec, Made)> {
+fn views_in<'a>(value: &'a Value, key: &str) -> &'a [Value] {
+    value
+        .get(key)
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
+
+async fn build(
+    ctx: &Ctx,
+    ws: &str,
+    doc_id: &str,
+    args: &AddArgs,
+    made: &mut Made,
+) -> Result<BlockSpec> {
     let text = args.text.as_deref().unwrap_or("");
-    let mut made = Made::default();
     let spec = match args.kind {
         Kind::Code => code_spec(
             &args.code_text()?.unwrap_or_default(),
@@ -1224,6 +1296,7 @@ async fn build(ctx: &Ctx, ws: &str, doc_id: &str, args: &AddArgs) -> Result<(Blo
             let answer = create_view(ctx, ws, doc_id, 0, args.page_name()?).await?;
             let view_id = view_id_of(&answer, "page")?;
             let spec = sub_page_spec(&view_id);
+            made.pages_to_trash.push(view_id.clone());
             made.view_id = Some(view_id);
             spec
         }
@@ -1237,21 +1310,16 @@ async fn build(ctx: &Ctx, ws: &str, doc_id: &str, args: &AddArgs) -> Result<(Blo
             date_spec(text, &date, include_time)
         }
         Kind::InlineMath => inline_math_spec(text, args.formula.as_deref().unwrap_or_default()),
-        Kind::Grid
-        | Kind::Board
-        | Kind::Calendar
-        | Kind::LinkedGrid
-        | Kind::LinkedBoard
-        | Kind::LinkedCalendar => build_database(ctx, ws, doc_id, args, &mut made).await?,
         Kind::Image | Kind::Video => {
             return Err(Error::Other(
                 "Images and videos go through `insert_media`.".into(),
             ))
         }
+        kind if kind.database().is_some() => build_database(ctx, ws, doc_id, args, made).await?,
         kind => text_spec(kind, text, args.checked, args.icon.as_deref())
             .ok_or_else(|| Error::Other(format!("`{}` is not supported yet.", kind.name())))?,
     };
-    Ok((spec, made))
+    Ok(spec)
 }
 
 async fn build_database(
@@ -1261,59 +1329,82 @@ async fn build_database(
     args: &AddArgs,
     made: &mut Made,
 ) -> Result<BlockSpec> {
-    let Some((ty, layout, linked)) = args.kind.database() else {
+    let Some((layout, linked)) = args.kind.database() else {
         return Err(Error::Other(format!(
             "`{}` is not a database kind.",
             args.kind.name()
         )));
     };
     let name = args.page_name()?;
-    let (view_id, database_id) = if linked {
-        let (database_id, source_name) =
-            resolve_database(ctx, ws, args.db.as_deref().unwrap_or_default()).await?;
+    if linked {
+        let source = resolve_database(ctx, ws, args.db.as_deref().unwrap_or_default()).await?;
         let name = name
             .map(str::to_string)
-            .unwrap_or_else(|| format!("View of {source_name}").trim_end().to_string());
-        let body = json!({
-            "parent_view_id": doc_id,
-            "database_id": database_id,
-            "layout": layout,
-            "name": name,
-            "embedded": true,
-        });
-        let answer = ctx
-            .send(
-                Method::POST,
-                &format!("/api/workspace/{ws}/page-view/{doc_id}/database-view"),
-                Some(body),
-            )
-            .await
-            .map_err(|e| {
-                Error::Other(format!(
-                    "The server did not make a view of that database inside the page. Nothing was added. ({e})"
-                ))
-            })?;
-        (view_id_of(&answer, "database view")?, Some(database_id))
-    } else {
-        let answer = create_view(ctx, ws, doc_id, layout, name).await?;
-        let database_id = answer
+            .unwrap_or_else(|| format!("View of {}", source.name).trim_end().to_string());
+        if layout.uses_older_request() {
+            let body = json!({
+                "parent_view_id": doc_id,
+                "database_id": source.id,
+                "layout": layout.number_in_folder(),
+                "name": name,
+                "embedded": true,
+            });
+            let view = add_database_view(ctx, ws, doc_id, body)
+                .await
+                .map_err(|error| database::not_created(&error, None))?;
+            made.pages_to_trash.push(view.clone());
+            made.view_id = Some(view);
+            made.database_id = Some(source.id);
+        } else {
+            database::create_linked_view(ctx, ws, doc_id, layout, &name, &source, made).await?;
+        }
+    } else if layout.uses_older_request() {
+        let answer = create_view(ctx, ws, doc_id, layout.number_in_folder(), name).await?;
+        made.database_id = answer
             .get("database_id")
             .and_then(Value::as_str)
             .filter(|id| !id.is_empty())
             .map(str::to_string);
-        (view_id_of(&answer, "database")?, database_id)
-    };
-    let spec = database_spec(ty, doc_id, &view_id, database_id.as_deref());
-    made.view_id = Some(view_id);
-    made.database_id = database_id;
-    Ok(spec)
+        made.view_id = Some(view_id_of(&answer, "database")?);
+    } else if layout == Layout::Dashboard {
+        database::create_dashboard(ctx, ws, doc_id, name, made).await?;
+    } else {
+        database::create_database(ctx, ws, doc_id, layout, name, made).await?;
+    }
+    Ok(database_spec(
+        layout.block_type(),
+        doc_id,
+        made.view_id.as_deref().unwrap_or_default(),
+        made.database_id.as_deref(),
+    ))
 }
 
-fn how_to_remove(kind: Kind, view: &str) -> String {
-    match kind.database() {
-        Some((_, _, false)) => "It is inside a new database under this page: find that database with `appf ls <PATH>` and remove it with `appf page trash`".into(),
-        _ => format!("Remove it with `appf page trash {view}`"),
+pub(crate) async fn add_database_view(
+    ctx: &Ctx,
+    ws: &str,
+    beside: &str,
+    body: Value,
+) -> Result<String> {
+    let answer = ctx
+        .send(
+            Method::POST,
+            &format!("/api/workspace/{ws}/page-view/{beside}/database-view"),
+            Some(body),
+        )
+        .await?;
+    view_id_of(&answer, "database view")
+}
+
+fn how_to_remove(made: &Made) -> String {
+    if made.pages_to_trash.is_empty() {
+        return "It is inside a new database under this page: find that database with `appf ls <PATH>` and remove it with `appf page trash`".into();
     }
+    let commands: Vec<String> = made
+        .pages_to_trash
+        .iter()
+        .map(|page| format!("`appf page trash {page}`"))
+        .collect();
+    format!("Remove it with {}", commands.join(" and "))
 }
 
 pub async fn add(ctx: &Ctx, args: &AddArgs) -> Result<Value> {
@@ -1331,6 +1422,7 @@ pub async fn add(ctx: &Ctx, args: &AddArgs) -> Result<Value> {
             args.one_source()?,
             args.name.as_deref(),
             args.index,
+            args.width,
         )
         .await?;
         if let Some(map) = out.as_object_mut() {
@@ -1346,13 +1438,25 @@ pub async fn add(ctx: &Ctx, args: &AddArgs) -> Result<Value> {
         )));
     }
     let open = ops::OpenDoc::for_new_blocks(ctx, &args.path).await?;
-    let (spec, made) = build(ctx, &open.ws, &open.id, args).await?;
+    let mut made = Made::default();
+    let spec = build(ctx, &open.ws, &open.id, args, &mut made)
+        .await
+        .map_err(|e| {
+            if made.pages_to_trash.is_empty() {
+                return e;
+            }
+            Error::Other(format!(
+                "The `{}` was created only in part, and its block was not added to the document: {e}. {}, then run this again.",
+                args.kind.name(),
+                how_to_remove(&made)
+            ))
+        })?;
     let (block_id, at, blank) = insert_in_place_of_blank_start(&open.doc, &spec, args.index)?;
     let bytes = open.push(ctx).await.map_err(|e| match &made.view_id {
         Some(view) => Error::Other(format!(
             "The {} {view} was created, but its block was not added to the document: {e}. {}, then run this again.",
             if args.kind.database().is_some() { "view" } else { "page" },
-            how_to_remove(args.kind, view)
+            how_to_remove(&made)
         )),
         None => e,
     })?;

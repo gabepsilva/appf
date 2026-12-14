@@ -1,6 +1,6 @@
 # appf db
 
-`<DB>` is a database id, or the PATH or view id of a grid, board or calendar view
+`<DB>` is a database id, or the PATH or view id of a grid, board, calendar or other database view
 (for example `QA/Bugs` or a view id). The id that `appf ls` shows for a database works too.
 Add `--json` for raw JSON.
 

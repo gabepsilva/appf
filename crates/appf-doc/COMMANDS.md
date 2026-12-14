@@ -81,12 +81,14 @@ Put a video block into a document. `--url` links a video on the web.
 
 Put an image block into a document, from a link or an uploaded file.
 
-    appf doc image <PATH> (--url URL | --file LOCAL) [--index N]
+    appf doc image <PATH> (--url URL | --file LOCAL) [--index N] [--width PIXELS]
 
     appf doc image "General/Notes/Meeting" --url https://example.com/chart.png --index 0
 
-The image is centred. An uploaded PNG, JPEG, GIF or WebP file is shown at its own width in pixels;
-an image from a link fills the text width until it is resized in the app.
+    appf doc image "General/Notes/Meeting" --file logo.png --width 320
+
+The image is centred. It fills the width of the text, as in the web app, until it is resized in the
+app. `--width` sets its width in pixels, a whole number above 0; the height follows.
 
 ## doc rm-block
 
@@ -181,23 +183,29 @@ work. `--index` sets the top-level position (0 is the top); the default is the e
 | `mermaid` | TEXT or `--file F` | A code block with the language `mermaid` (web app). |
 | `divider`, `outline` | none | A divider line; the table of contents of the page. |
 | `math` | `--formula F` or TEXT | A math equation block. |
-| `image`, `video` | `--url URL` or `--file LOCAL`; `--name` for a video | The same blocks as `doc image` and `doc video`. |
+| `image`, `video` | `--url URL` or `--file LOCAL`; `--width PIXELS` for an image; `--name` for a video | The same blocks as `doc image` and `doc video`. |
 | `file` | `--url URL` or `--file LOCAL`, `--name NAME` | A file attachment. `--file` uploads into the document's storage. |
 | `bookmark`, `embed` | `--url URL` | A link preview card; an embedded link. |
-| `gallery` | `--url URL` and `--file LOCAL`, each any number of times | A photo gallery. |
+| `gallery` | `--url URL` and `--file LOCAL`, each any number of times | A photo gallery. The database shown as a gallery is `gallery-database`. |
 | `columns` | `--count 2..4` (the same as `--cols`), `--text MARKDOWN` once per column | Columns side by side. Each `--text` is the content of one column, from left to right. A column without text holds one empty paragraph. |
 | `table` | a Markdown table as TEXT, `--file F` or `-` for standard input; or `--rows R`, `--cols C` (default 2 by 2) | A table. From Markdown: the first row is the header row, and the cells keep bold text and links. With `--rows` and `--cols`: empty cells. |
 | `sub-page` | TEXT or `--name NAME` | A new page under this one, and the block that shows it. |
 | `page-link` | `--page PATH`, TEXT before it | A paragraph with a link to a page. |
 | `date` | `--date YYYY-MM-DD[THH:MM]` (default today), TEXT before it | A paragraph with a date. |
 | `inline-math` | `--formula F`, TEXT before it | A paragraph with an inline formula. |
-| `grid`, `board`, `calendar` | TEXT or `--name NAME` | A new database inside the page. The server puts the view in it and names that view after its kind, for example `Grid`: `created_view_id` is the view, and the name is on the database above it in `appf ls`. |
-| `linked-grid`, `linked-board`, `linked-calendar` | `--db PATH`, `--name NAME` | A new view of an existing database, shown inside the page. |
+| `grid`, `board`, `calendar`, `timeline`, `dashboard`, `list`, `gallery-database`, `feed`, `chart` | TEXT or `--name NAME` | A new database inside the page. The server puts the view in it and names that view after its kind, for example `Grid`: `created_view_id` is the view, and the name is on the database above it in `appf ls`. |
+| `linked-grid`, `linked-board`, `linked-calendar`, `linked-timeline`, `linked-dashboard`, `linked-list`, `linked-gallery`, `linked-feed`, `linked-chart` | `--db PATH`, `--name NAME` | A new view of an existing database, shown inside the page. |
 
 An option that does not go with the kind is refused before anything is sent. `--db` takes the path
 or view id of a database, or a database id (`appf db list`). `sub-page` and the database kinds
 create a page first; they do not work on a row body (`row:<ROW_ID>`).
 
+- **Dashboard.** `dashboard` makes a database with a grid, and next to it an empty dashboard, which the
+  page shows. `linked-dashboard` makes an empty dashboard of the database `--db`. Widgets are added in
+  the app.
+- **When a database is not confirmed.** If the connection breaks while the server makes a database of
+  the newer kinds (`timeline` to `chart`, and their linked forms), `appf` does not ask again, because
+  that could make a second one. The message says how to look for it and how to remove it.
 - **Table.** A Markdown table has a header row, a line of dashes, then the rows. A short row is
   filled with empty cells. The limit is 100 rows and 50 columns. Text that is not exactly one
   Markdown table is refused, and so is a Markdown table together with `--rows` or `--cols`.

@@ -122,3 +122,68 @@ fn a_byte_order_mark_does_not_reach_the_document() {
     assert!(from_pipe.status.success(), "{}", error_text(&from_pipe));
     heading.assert_calls(2);
 }
+
+#[test]
+fn a_refused_image_width_uploads_and_writes_nothing() {
+    let home = tempfile::tempdir().unwrap();
+    let file = home.path().join("a.png");
+    std::fs::write(&file, b"made-up picture").unwrap();
+    let file = file.to_str().unwrap();
+    let server = MockServer::start();
+    server.mock(|when, then| {
+        when.method(POST).path("/gotrue/token");
+        then.status(200).json_body(json!({
+            "access_token": "a.b.c", "refresh_token": "r", "expires_in": 3600,
+            "user": {"id": WS, "email": "user@example.com"},
+        }));
+    });
+    let after_sign_in = server.mock(|when, then| {
+        when.path_prefix("/api");
+        then.status(500);
+    });
+    let image: &[&str] = &["image", DOC];
+    let add_image: &[&str] = &["add", DOC, "image"];
+    for (command, width, refusal) in [
+        (image, "0", "invalid value '0' for '--width <PIXELS>'"),
+        (image, "-5", "invalid value '-5' for '--width <PIXELS>'"),
+        (image, "wide", "invalid value 'wide' for '--width <PIXELS>'"),
+        (add_image, "0", "invalid value '0' for '--width <PIXELS>'"),
+        (add_image, "-5", "invalid value '-5' for '--width <PIXELS>'"),
+        (
+            add_image,
+            "wide",
+            "invalid value 'wide' for '--width <PIXELS>'",
+        ),
+        (
+            &["add", DOC, "video"],
+            "320",
+            "--width does not go with `video`",
+        ),
+        (
+            &["add", DOC, "gallery"],
+            "320",
+            "--width does not go with `gallery`",
+        ),
+        (
+            &["video", DOC],
+            "320",
+            "unexpected argument '--width' found",
+        ),
+    ] {
+        let output = appf(home.path())
+            .env("APPFLOWY_EMAIL", "user@example.com")
+            .env("APPFLOWY_PASSWORD", "made-up")
+            .args(["--base-url", &server.base_url(), "-w", WS, "doc"])
+            .args(command)
+            .args(["--file", file, "--width", width])
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{command:?} --width {width}");
+        let error = error_text(&output);
+        assert!(
+            error.contains(refusal),
+            "{command:?} --width {width}: {error}"
+        );
+    }
+    after_sign_in.assert_calls(0);
+}
