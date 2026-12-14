@@ -105,7 +105,7 @@ jobs:
         env:
           PULL_REQUEST: ${{ github.event.pull_request.number }}
         run: |
-          export APPF_BUILD="pr-$PULL_REQUEST, $(git rev-parse --short=9 HEAD)"
+          export APPF_BUILD="pr-$PULL_REQUEST $(git rev-parse --short=9 HEAD)"
           docker run --rm --user "$(id -u):$(id -g)" --env APPF_BUILD \
             --volume "$PWD:/appf" --workdir /appf "$DEBIAN_12_RUST" \
             tools/cargo build --release --locked -p appf --target-dir target/files

@@ -364,8 +364,8 @@ the five files below without a cache, starts each one, and publishes them with t
 pre-release. The notes of the pre-release list the pull requests merged since the one before. The
 install commands above keep taking the newest final release, never a candidate.
 
-`appf --version` shows which build it is: `appf 0.1.1 (pr-12, 4a436f66a)` for a pull request,
-`appf 0.1.1 (2026.12.14-rc.1, 4a436f66a)` for a candidate, and only the commit for a binary that
+`appf --version` shows which build it is: `appf 0.1.1 (pr-12 4a436f66a)` for a pull request,
+`appf 0.1.1 (2026.12.14-rc.1 4a436f66a)` for a candidate, and only the commit for a binary that
 `tools/install` built.
 
 | File | For |

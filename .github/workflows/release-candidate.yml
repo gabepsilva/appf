@@ -46,7 +46,7 @@ jobs:
             gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$(git rev-parse HEAD)" --silent
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "build=${tag#v}, $(git rev-parse --short=9 HEAD)" >> "$GITHUB_OUTPUT"
+          echo "build=${tag#v} $(git rev-parse --short=9 HEAD)" >> "$GITHUB_OUTPUT"
 
   # No cache here: the files that people download are built only from the source.
   build:
