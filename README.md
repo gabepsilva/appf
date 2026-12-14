@@ -330,10 +330,10 @@ tools/check-no-comments                 # no comments in Rust code
 ```
 
 Every pull request to `main`, and every merge into it, runs these checks in GitHub Actions, with the
-offline tests on Linux, macOS and Windows. It also scans the dependencies, with the rules in
-`deny.toml`, and looks for secrets in every commit. Compiled dependencies come from a cache; the code
-of this repository is always built again. The workflow is `.github/workflows/quick-checks.yml`, and
-`rust-toolchain.toml` sets the Rust version.
+offline tests on Linux only; a release candidate runs them on macOS and Windows too. It also scans the
+dependencies, with the rules in `deny.toml`, and looks for secrets in every commit. Compiled
+dependencies come from a cache; the code of this repository is always built again. The workflow is
+`.github/workflows/quick-checks.yml`, and `rust-toolchain.toml` sets the Rust version.
 
 `e2e/run` starts an AppFlowy server in containers, runs the test cases of `e2e/cases.py` against it,
 and deletes the server with its data, also when a test fails. A case fails the run when its result is
@@ -356,8 +356,8 @@ target/python/bin/python e2e/compare
 ```
 
 A tag such as `v0.2.0-rc.1` on a commit of `main` makes a release candidate:
-`.github/workflows/candidate.yml` runs the offline tests, builds the five files below once, without a
-cache, and tests these files. Every file is started. Both Linux files run the e2e tests and start on
+`.github/workflows/candidate.yml` runs the offline tests on every system, builds the five files below
+once, without a cache, and tests these files. Every file is started. Both Linux files run the e2e tests and start on
 Debian 12, and the one for Intel and AMD is compared with the web app. Only then it publishes them with
 their checksums, as a pre-release. The tag must have the version of `Cargo.toml`. `appf --version`
 shows the commit of a candidate, and of a binary that `tools/install` built.

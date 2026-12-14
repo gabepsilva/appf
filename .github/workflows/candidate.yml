@@ -87,7 +87,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
       - name: Install Rust
         run: rustup toolchain install
-      # In a pull request, the quick checks already run them.
+      # In a pull request, the quick checks run them, on Linux only.
       - name: Offline tests
         if: github.ref_type == 'tag'
         run: tools/cargo test --workspace --locked --no-fail-fast

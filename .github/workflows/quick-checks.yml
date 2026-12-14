@@ -42,17 +42,11 @@ jobs:
       - name: Clippy
         run: tools/cargo clippy --workspace --all-targets --locked -- -D warnings
 
+  # A release candidate runs these tests on macOS and Windows too.
   tests:
-    name: Offline tests (${{ matrix.name }})
-    runs-on: ${{ matrix.runner }}
+    name: Offline tests (Linux)
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: Linux, runner: ubuntu-24.04 }
-          - { name: macOS, runner: macos-15 }
-          - { name: Windows, runner: windows-2025 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
