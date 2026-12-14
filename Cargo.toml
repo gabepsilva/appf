@@ -28,7 +28,7 @@ thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "fs", "sync", "time", "io-util", "io-std", "net"] }
 url = "2"
 uuid = { version = "1", features = ["v4", "v5"] }
-yrs = "0.28"
+yrs = { version = "0.28", features = ["small-client"] }
 httpmock = "0.8"
 tempfile = "3"
 
