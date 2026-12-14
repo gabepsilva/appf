@@ -1725,6 +1725,64 @@ mod tests {
         );
     }
 
+    fn client_ids_in(update_bytes: &[u8]) -> Vec<u64> {
+        Update::decode_v1(update_bytes)
+            .unwrap()
+            .state_vector()
+            .iter()
+            .map(|(client, _)| client.get())
+            .collect()
+    }
+
+    #[test]
+    fn an_edit_sent_to_the_server_carries_only_client_ids_that_fit_in_32_bits() {
+        for _ in 0..40 {
+            let server_copy = row_doc();
+            let server_state = server_copy
+                .transact()
+                .encode_state_as_update_v1(&StateVector::default());
+            let before = server_copy.transact().state_vector();
+            let doc = doc_from_state(&server_state, "").unwrap();
+            let staged = vec![StagedCell {
+                field: status_field(),
+                entries: encode_cell(&status_field(), &json!("Doing"), None).unwrap(),
+            }];
+            mutate_row_cells(&doc, "DB", &staged, "R").unwrap();
+            let sent = doc.transact().encode_diff_v1(&before);
+            let clients = client_ids_in(&sent);
+            assert!(!clients.is_empty());
+            for client in clients {
+                assert!(
+                    client <= u64::from(u32::MAX),
+                    "client id {client} does not fit in 32 bits"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_client_id_above_32_bits_from_the_server_is_read_as_its_low_32_bits() {
+        let wide = (1u64 << 40) + 7;
+        let source = Doc::with_client_id(wide);
+        {
+            let root = source.get_or_insert_map("data");
+            let mut txn = source.transact_mut();
+            root.insert(&mut txn, "k", In::from("v"));
+            txn.commit();
+        }
+        let state = source
+            .transact()
+            .encode_state_as_update_v1(&StateVector::default());
+        let doc = doc_from_state(&state, "").unwrap();
+        let known: Vec<u64> = doc
+            .transact()
+            .state_vector()
+            .iter()
+            .map(|(client, _)| client.get())
+            .collect();
+        assert_eq!(known, vec![7]);
+    }
+
     #[test]
     fn mutate_rejects_a_foreign_database() {
         let doc = row_doc();
