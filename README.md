@@ -353,10 +353,10 @@ target/python/bin/python e2e/compare
 ```
 
 The same workflow builds the Linux file of the pull request, to test the change before it is merged. It
-is in the artifact `appf-linux-x86_64-pr-NUMBER` of the run for 30 days: open the checks of the pull
-request, then "Pull request", then "Artifacts"; or run
-`gh run download RUN --name appf-linux-x86_64-pr-NUMBER`. GitHub asks you to sign in before it gives
-an artifact.
+is in the artifact `appf-linux-x86_64-pr-NUMBER` of the run for 30 days. A comment in the pull request
+links to the file of the last push; or run `gh run download RUN --name appf-linux-x86_64-pr-NUMBER`.
+GitHub asks you to sign in before it gives an artifact. A pull request from a fork gets no comment:
+open its checks, then "Pull request", then "Artifacts".
 
 Every merge into `main` makes a release candidate with `.github/workflows/release-candidate.yml`. It
 tags the code with the date, such as `v2026.12.14-rc.1` (`rc.2` is the second one of that day), builds

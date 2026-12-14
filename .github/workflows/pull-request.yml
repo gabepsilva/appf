@@ -91,6 +91,10 @@ jobs:
     name: Linux file for QA
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      name: ${{ env.NAME }}
+      url: ${{ steps.upload.outputs.artifact-url }}
+      build: ${{ steps.build.outputs.build }}
     env:
       NAME: appf-linux-x86_64-pr-${{ github.event.pull_request.number }}
       # Debian 12 has an older C library than the runner. A file built here starts there and on newer systems.
@@ -102,6 +106,7 @@ jobs:
           # The last commit of the pull request, and not the merge commit that GitHub makes for the run.
           ref: ${{ github.event.pull_request.head.sha }}
       - name: Build on Debian 12
+        id: build
         env:
           PULL_REQUEST: ${{ github.event.pull_request.number }}
         run: |
@@ -111,14 +116,43 @@ jobs:
             tools/cargo build --release --locked -p appf --target-dir target/files
           target/files/release/appf --version | tee -a "$GITHUB_STEP_SUMMARY"
           target/files/release/appf --version | grep -qF "($APPF_BUILD)"
+          echo "build=$APPF_BUILD" >> "$GITHUB_OUTPUT"
       - name: Pack
         run: |
           mkdir -p pack out
           cp LICENSE target/files/release/appf pack/
           tar -czf "out/$NAME.tar.gz" -C pack appf LICENSE
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
         with:
           name: ${{ env.NAME }}
           path: out/
           if-no-files-found: error
           retention-days: 30
+
+  # Its own job, so that the code of the pull request never runs with the right to write comments.
+  # A pull request from a fork does not get that right.
+  link:
+    name: Link the file in the pull request
+    needs: linux-file
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Write the comment, or change the one of the last push
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PULL_REQUEST: ${{ github.event.pull_request.number }}
+          NAME: ${{ needs.linux-file.outputs.name }}
+          URL: ${{ needs.linux-file.outputs.url }}
+          BUILD: ${{ needs.linux-file.outputs.build }}
+        run: |
+          cat > comment.md <<TEXT
+          **Linux file for QA:** [$NAME]($URL)
+
+          \`appf --version\` shows the build \`$BUILD\`. The file stays for 30 days. Sign in to GitHub to download it.
+          TEXT
+          gh pr comment "$PULL_REQUEST" --body-file comment.md --edit-last --create-if-none
