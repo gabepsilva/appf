@@ -97,10 +97,10 @@ def web_addresses(data):
     return list(dict.fromkeys(link for value in values for link in web_addresses(value)))
 
 
-def new_database(kind):
+def new_database(kind, block=None):
     def check(page):
         page.add(kind, "--name", "Name")
-        page.appf.run("db", "fields", page.block(kind).data["view_id"])
+        page.appf.run("db", "fields", page.block(block or kind).data["view_id"])
     return check
 
 
@@ -169,12 +169,7 @@ def date_in_its_own_paragraph(page):
     need("2030-12-24" in page.markdown(), page.markdown())
 
 
-def refuses_gallery_database(page):
-    page.appf.refuses("page", "create", page.id, "Name", "--layout", "gallery", because="invalid value")
-
-
 NO_COMMAND = "appf has no command for this."
-NO_KIND = "appf makes only grid, board and calendar databases."
 OWN_PARAGRAPH = "It goes into a paragraph of its own, not inside a sentence."
 
 case(1, "appf adds an AI transcript block", has_no_command("ai", "transcript"), FAIL, NO_COMMAND)
@@ -211,18 +206,18 @@ case(31, "appf adds a Kanban board to the page", new_database("board"))
 case(32, "appf shows an existing database as a Kanban board", linked_database("board"))
 case(33, "appf adds a calendar database to the page", new_database("calendar"))
 case(34, "appf shows an existing database as a calendar", linked_database("calendar"))
-case(35, "appf adds a timeline database to the page", refuses_kind("timeline"), FAIL, NO_KIND)
-case(36, "appf shows an existing database as a timeline", refuses_kind("linked-timeline"), FAIL, NO_KIND)
-case(37, "appf adds a dashboard database to the page", refuses_kind("dashboard"), FAIL, NO_KIND)
-case(38, "appf shows an existing database as a dashboard", refuses_kind("linked-dashboard"), FAIL, NO_KIND)
-case(39, "appf adds a list database to the page", refuses_kind("list"), FAIL, NO_KIND)
-case(40, "appf shows an existing database as a list", refuses_kind("linked-list"), FAIL, NO_KIND)
-case(41, "appf adds a gallery database to the page", refuses_gallery_database, FAIL, "The kind `gallery` is a photo gallery, not a database.")
-case(42, "appf shows an existing database as a gallery", refuses_kind("linked-gallery"), FAIL, NO_KIND)
-case(43, "appf adds a feed database to the page", refuses_kind("feed"), FAIL, NO_KIND)
-case(44, "appf shows an existing database as a feed", refuses_kind("linked-feed"), FAIL, NO_KIND)
-case(45, "appf adds a chart database to the page", refuses_kind("chart"), FAIL, NO_KIND)
-case(46, "appf shows an existing database as a chart", refuses_kind("linked-chart"), FAIL, NO_KIND)
+case(35, "appf adds a timeline database to the page", new_database("timeline"))
+case(36, "appf shows an existing database as a timeline", linked_database("timeline"))
+case(37, "appf adds a dashboard database to the page", new_database("dashboard"))
+case(38, "appf shows an existing database as a dashboard", linked_database("dashboard"))
+case(39, "appf adds a list database to the page", new_database("list"))
+case(40, "appf shows an existing database as a list", linked_database("list"))
+case(41, "appf adds a gallery database to the page", new_database("gallery-database", block="gallery"))
+case(42, "appf shows an existing database as a gallery", linked_database("gallery"))
+case(43, "appf adds a feed database to the page", new_database("feed"))
+case(44, "appf shows an existing database as a feed", linked_database("feed"))
+case(45, "appf adds a chart database to the page", new_database("chart"))
+case(46, "appf shows an existing database as a chart", linked_database("chart"))
 case(47, "appf adds a table of contents", adds("outline", block="outline"))
 case(48, "appf adds a block equation", adds("math", "E=mc^2", block="math_equation", formula="E=mc^2"))
 case(49, "appf adds a code block with a language", adds("code", "let a = 1;", "--language", "rust", block="code", text="let a = 1;", language="rust"))
