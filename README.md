@@ -344,8 +344,9 @@ every pull request, and once a week with the newest AppFlowy.
 `e2e/compare` makes the same things twice on such a server: with `appf`, and with the "/" menu of the
 AppFlowy web app in a browser. It compares the stored data and the pictures of both pages, pixel by
 pixel. `e2e/pairs.py` names each known difference with its reason; any other difference fails the run.
-The pictures and `report.md` go to `target/compare`. It runs for every release candidate, and once a
-week with the newest AppFlowy. It needs Docker, the packages in `e2e/requirements.txt`, and Chromium:
+The pictures and `report.md` go to `target/compare`. It runs for every pull request, for every
+release candidate, and once a week with the newest AppFlowy. It needs Docker, the packages in
+`e2e/requirements.txt`, and Chromium:
 
 ```bash
 python3 -m venv target/python
@@ -360,6 +361,13 @@ cache, and tests these files. Every file is started. Both Linux files run the e2
 Debian 12, and the one for Intel and AMD is compared with the web app. Only then it publishes them with
 their checksums, as a pre-release. The tag must have the version of `Cargo.toml`. `appf --version`
 shows the commit of a candidate, and of a binary that `tools/install` built.
+
+Every pull request to `main` gets the same five files, to try a change before it is merged. The same
+workflow builds them from the last commit of the pull request, tests them the same way, and stops
+before the pre-release. The files and their checksums are in the artifact `files` of that run, for 7
+days: open the checks of the pull request, then "Release candidate", then "Artifacts"; or run
+`gh run download RUN --name files`. GitHub asks you to sign in before it gives an artifact.
+`appf --version` shows the commit of the pull request.
 
 | File | For |
 |---|---|
