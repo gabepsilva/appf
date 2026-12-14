@@ -886,7 +886,7 @@ async fn image_and_video_kinds_make_what_doc_image_and_doc_video_make() {
     assert_eq!(added.doc.blocks[&added.id].ty, "image");
     assert_eq!(
         added.doc.blocks[&added.id].data,
-        appf_doc::ops::image_data("https://example.com/a.png", false)
+        appf_doc::ops::image_data("https://example.com/a.png", false, None)
     );
     assert_eq!(added.out["kind"], "image");
 

@@ -159,6 +159,7 @@ async fn video_url_pushes_a_video_block_at_the_end() {
         Source::Url("https://example.com/clips/demo.mp4?x=1"),
         None,
         None,
+        None,
     )
     .await
     .expect("video");
@@ -204,6 +205,7 @@ async fn video_file_uploads_then_links_the_raw_file_id() {
         Source::File(&file),
         Some("Clip"),
         Some(1),
+        None,
     )
     .await
     .expect("video upload");
@@ -241,6 +243,7 @@ async fn image_url_pushes_an_image_block() {
         Source::Url("https://example.com/a.png"),
         None,
         Some(0),
+        None,
     )
     .await
     .unwrap();
@@ -262,6 +265,7 @@ async fn video_rejects_a_missing_file_before_any_request() {
         DOC,
         "video",
         Source::File(Path::new("/no/such.mp4")),
+        None,
         None,
         None,
     )

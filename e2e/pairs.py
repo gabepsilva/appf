@@ -149,8 +149,8 @@ pair(18, "Toggle heading 1", menu("toggleHeading1", "Title"), add("toggle-headin
 pair(19, "Toggle heading 2", menu("toggleHeading2", "Title"), add("toggle-heading2", "Title"))
 pair(20, "Toggle heading 3", menu("toggleHeading3", "Title"), add("toggle-heading3", "Title"))
 pair(21, "Image from a file", upload("image"), add_file("image"), Known(
-    GAP, "appf shows the image at its own width, the web app over the width of the text",
-    data=["image_type", "name", "source", "width"], picture=True))
+    ALLOWED, "the web app also notes the name and the source of the image, and another type for it",
+    data=["image_type", "name", "source"]))
 pair(23, "Video from a file", upload("video", "film"), add_file("video", "film"), Known(
     ALLOWED, "the web app also notes the size, the length and the position of the video",
     data=["align", "duration_in_second", "height", "width"]))

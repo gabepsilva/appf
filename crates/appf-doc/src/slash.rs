@@ -156,7 +156,8 @@ impl Kind {
             Mermaid => &["TEXT", "--file"],
             Divider | Outline => &[],
             Math => &["TEXT", "--formula"],
-            Image | Gallery => &["--url", "--file"],
+            Image => &["--url", "--file", "--width"],
+            Gallery => &["--url", "--file"],
             Video | File => &["--url", "--file", "--name"],
             Bookmark | Embed => &["--url"],
             Columns => &["--cols", "--text"],
@@ -211,7 +212,7 @@ pub struct AddArgs {
         value_name = "LANG",
         help = "code: the language, for example rust"
     )]
-    pub language: Option<String>,
+    pub language: Option<Box<str>>,
     #[arg(
         long,
         value_name = "LOCAL",
@@ -223,6 +224,14 @@ pub struct AddArgs {
         help = "file, image, video, bookmark, embed, gallery: a link on the web"
     )]
     pub url: Vec<String>,
+    #[arg(
+        long,
+        value_name = "PIXELS",
+        value_parser = clap::value_parser!(u32).range(1..),
+        allow_negative_numbers = true,
+        help = "image: its width in the page. Default: the width of the text"
+    )]
+    pub width: Option<u32>,
     #[arg(long, help = "math, inline-math: the formula in LaTeX")]
     pub formula: Option<Box<str>>,
     #[arg(
@@ -280,6 +289,7 @@ impl AddArgs {
             language: None,
             file: Vec::new(),
             url: Vec::new(),
+            width: None,
             formula: None,
             name: None,
             rows: None,
@@ -299,6 +309,7 @@ impl AddArgs {
             ("--language", self.language.is_some()),
             ("--file", !self.file.is_empty()),
             ("--url", !self.url.is_empty()),
+            ("--width", self.width.is_some()),
             ("--formula", self.formula.is_some()),
             ("--name", self.name.is_some()),
             ("--rows", self.rows.is_some()),
@@ -1331,6 +1342,7 @@ pub async fn add(ctx: &Ctx, args: &AddArgs) -> Result<Value> {
             args.one_source()?,
             args.name.as_deref(),
             args.index,
+            args.width,
         )
         .await?;
         if let Some(map) = out.as_object_mut() {

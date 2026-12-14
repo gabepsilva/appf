@@ -62,7 +62,7 @@ Where the apps differ from each other, and what `appf` does:
 |---|---|---|---|---|---|
 | Divider | Divider | `divider` | `{}` | none | `divider` |
 | Math equation | Math equation | `math_equation` | `{"formula": "E = mc^2"}` | none | `math` (`--formula` or TEXT) |
-| Image | Image | `image` | `{"url": "...", "caption": "", "align": "center", "image_type": 2}`; an uploaded file also gets `"width": 320` | none | `image` (same code as `doc image`) |
+| Image | Image | `image` | `{"url": "...", "caption": "", "align": "center", "image_type": 2}`; with `--width 320` also `"width": 320` | none | `image` (`--url` or `--file`, `--width`; same code as `doc image`) |
 | (none) | Video | `video` | `{"url": "...", "name": "...", "url_type": "network", "video_type": 2, ...}` | none | `video` (same code as `doc video`) |
 | File | File | `file` | `{"url": "...", "name": "a.pdf", "uploaded_at": 1700000000000, "url_type": 1}` | none | `file` (`--url` or `--file`, `--name`) |
 | (none) | Bookmark | `link_preview` | `{"url": "...", "preview_type": "bookmark"}` | none | `bookmark` |
@@ -79,9 +79,9 @@ Notes:
   link on the web (0 is a file on the local disk, which `appf` never writes). The web menu item
   writes `"align": "center"`, and so does `appf`. Both apps show an image without `width` at the
   full text width (web: `ImageRender.tsx`, `width || '100%'`), so a small picture is stretched.
-  For an uploaded PNG, JPEG, GIF or WebP file `appf` reads the width from the file and writes it
-  as `width`, in pixels; the apps shrink it to the text width when it is wider. An image from a
-  link gets no `width`: `appf` does not download it. `appf` does not write `height`.
+  The web app stores no `width` for a new image, and neither does `appf` without `--width`. With it
+  `appf` writes `width` as a number, in pixels; the apps shrink the image to the text width when it
+  is wider. `appf` does not write `height`.
 - **File.** `url_type`: 1 is a link, 2 is a file in AppFlowy's storage. `uploaded_at` is in
   milliseconds. The name is `--name`, else the file name, else the last part of the link.
 - **Link preview.** The desktop app makes `{"url"}` alone for a pasted link shown as a bookmark,

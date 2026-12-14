@@ -81,12 +81,14 @@ Put a video block into a document. `--url` links a video on the web.
 
 Put an image block into a document, from a link or an uploaded file.
 
-    appf doc image <PATH> (--url URL | --file LOCAL) [--index N]
+    appf doc image <PATH> (--url URL | --file LOCAL) [--index N] [--width PIXELS]
 
     appf doc image "General/Notes/Meeting" --url https://example.com/chart.png --index 0
 
-The image is centred. An uploaded PNG, JPEG, GIF or WebP file is shown at its own width in pixels;
-an image from a link fills the text width until it is resized in the app.
+    appf doc image "General/Notes/Meeting" --file logo.png --width 320
+
+The image is centred. It fills the width of the text, as in the web app, until it is resized in the
+app. `--width` sets its width in pixels, a whole number above 0; the height follows.
 
 ## doc rm-block
 
@@ -181,7 +183,7 @@ work. `--index` sets the top-level position (0 is the top); the default is the e
 | `mermaid` | TEXT or `--file F` | A code block with the language `mermaid` (web app). |
 | `divider`, `outline` | none | A divider line; the table of contents of the page. |
 | `math` | `--formula F` or TEXT | A math equation block. |
-| `image`, `video` | `--url URL` or `--file LOCAL`; `--name` for a video | The same blocks as `doc image` and `doc video`. |
+| `image`, `video` | `--url URL` or `--file LOCAL`; `--width PIXELS` for an image; `--name` for a video | The same blocks as `doc image` and `doc video`. |
 | `file` | `--url URL` or `--file LOCAL`, `--name NAME` | A file attachment. `--file` uploads into the document's storage. |
 | `bookmark`, `embed` | `--url URL` | A link preview card; an embedded link. |
 | `gallery` | `--url URL` and `--file LOCAL`, each any number of times | A photo gallery. |

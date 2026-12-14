@@ -66,13 +66,21 @@ pub enum DocCmd {
     },
     #[command(
         about = "Put an image block into a document, from a link or an uploaded file",
-        after_help = "appf does not download the file behind --url, so such an image fills the text width. To show it at its own width, use --file with a PNG, JPEG, GIF or WebP file, or resize it in the app."
+        after_help = "Without --width the image fills the width of the text, as in the web app."
     )]
     Image {
         #[arg(help = "Space/Page path or document id")]
         path: String,
         #[command(flatten)]
         media: Media,
+        #[arg(
+            long,
+            value_name = "PIXELS",
+            value_parser = clap::value_parser!(u32).range(1..),
+            allow_negative_numbers = true,
+            help = "Width of the image in the page. Default: the width of the text"
+        )]
+        width: Option<u32>,
     },
     #[command(about = "Remove blocks (and everything inside them) by id")]
     RmBlock {
@@ -246,13 +254,22 @@ async fn run_doc(ctx: &Ctx, cmd: DocCmd) -> Result<()> {
                 media.source()?,
                 name.as_deref(),
                 media.index,
+                None,
             )
             .await?;
             print_media(ctx, &out);
         }
-        DocCmd::Image { path, media } => {
-            let out =
-                ops::insert_media(ctx, &path, "image", media.source()?, None, media.index).await?;
+        DocCmd::Image { path, media, width } => {
+            let out = ops::insert_media(
+                ctx,
+                &path,
+                "image",
+                media.source()?,
+                None,
+                media.index,
+                width,
+            )
+            .await?;
             print_media(ctx, &out);
         }
         DocCmd::RmBlock { path, block_ids } => {
