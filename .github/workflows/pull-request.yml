@@ -93,6 +93,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       name: ${{ steps.build.outputs.name }}
+      id: ${{ steps.upload.outputs.artifact-id }}
       url: ${{ steps.upload.outputs.artifact-url }}
       build: ${{ steps.build.outputs.build }}
     env:
@@ -149,6 +150,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           PULL_REQUEST: ${{ github.event.pull_request.number }}
           NAME: ${{ needs.linux-file.outputs.name }}
+          ID: ${{ needs.linux-file.outputs.id }}
           URL: ${{ needs.linux-file.outputs.url }}
           BUILD: ${{ needs.linux-file.outputs.build }}
         run: |
@@ -157,6 +159,12 @@ jobs:
 
           \`appf --version\` shows the build \`$BUILD\`. The file stays for 30 days. Sign in to GitHub to download it.
 
-          It is the program itself: run \`chmod +x $NAME\` once, then \`./$NAME\`.
+          It is the program itself: run \`chmod +x\` on it once. Or download it in a terminal:
+
+          \`\`\`bash
+          gh api repos/$GH_REPO/actions/artifacts/$ID/zip > $NAME
+          chmod +x $NAME
+          ./$NAME --version
+          \`\`\`
           TEXT
           gh pr comment "$PULL_REQUEST" --body-file comment.md
