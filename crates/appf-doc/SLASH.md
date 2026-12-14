@@ -62,7 +62,7 @@ Where the apps differ from each other, and what `appf` does:
 |---|---|---|---|---|---|
 | Divider | Divider | `divider` | `{}` | none | `divider` |
 | Math equation | Math equation | `math_equation` | `{"formula": "E = mc^2"}` | none | `math` (`--formula` or TEXT) |
-| Image | Image | `image` | `{"url": "...", "caption": "", "align": "center", "image_type": 2}`; with `--width 320` also `"width": 320` | none | `image` (`--url` or `--file`, `--width`; same code as `doc image`) |
+| Image | Image | `image` | `{"url": "...", "align": "center", "image_type": 2}`; with `--width 320` also `"width": 320` | none | `image` (`--url` or `--file`, `--width`; same code as `doc image`) |
 | (none) | Video | `video` | `{"url": "...", "name": "...", "url_type": "network", "video_type": 2, ...}` | none | `video` (same code as `doc video`) |
 | File | File | `file` | `{"url": "...", "name": "a.pdf", "uploaded_at": 1700000000000, "url_type": 1}` | none | `file` (`--url` or `--file`, `--name`) |
 | (none) | Bookmark | `link_preview` | `{"url": "...", "preview_type": "bookmark"}` | none | `bookmark` |

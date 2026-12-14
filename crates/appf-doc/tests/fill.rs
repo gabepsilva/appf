@@ -250,7 +250,7 @@ async fn an_image_on_a_new_page_also_takes_the_place_of_the_empty_paragraph() {
     assert_eq!(d.children_map["page"], vec![id.clone()]);
     assert_eq!(
         d.blocks[&id].data,
-        json!({"url": "https://example.com/a.png", "caption": "", "align": "center", "image_type": 2})
+        json!({"url": "https://example.com/a.png", "align": "center", "image_type": 2})
     );
 }
 
@@ -312,7 +312,7 @@ async fn an_uploaded_image_stores_no_width() {
     for command in COMMANDS {
         assert_eq!(
             image_made_by(command, &["--file", file.to_str().unwrap()]).await,
-            json!({"url": "STORED", "caption": "", "align": "center", "image_type": 1}),
+            json!({"url": "STORED", "align": "center", "image_type": 1}),
             "{command:?}"
         );
     }
@@ -326,7 +326,7 @@ async fn an_uploaded_image_stores_the_width_that_was_asked_for() {
         let options = ["--file", file.to_str().unwrap(), "--width", "320"];
         assert_eq!(
             image_made_by(command, &options).await,
-            json!({"url": "STORED", "caption": "", "align": "center", "image_type": 1, "width": 320}),
+            json!({"url": "STORED", "align": "center", "image_type": 1, "width": 320}),
             "{command:?}"
         );
     }
@@ -337,7 +337,7 @@ async fn a_linked_image_stores_the_width_that_was_asked_for() {
     for command in COMMANDS {
         assert_eq!(
             image_made_by(command, &["--url", LINK, "--width", "320"]).await,
-            json!({"url": LINK, "caption": "", "align": "center", "image_type": 2, "width": 320}),
+            json!({"url": LINK, "align": "center", "image_type": 2, "width": 320}),
             "{command:?}"
         );
     }

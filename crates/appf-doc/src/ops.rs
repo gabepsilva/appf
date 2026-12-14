@@ -653,7 +653,8 @@ pub fn video_data(url: &str, name: &str, uploaded_size: Option<usize>) -> Value 
 }
 
 pub fn image_data(url: &str, uploaded: bool, width: Option<u32>) -> Value {
-    let mut data = json!({"url": url, "caption": "", "align": "center", "image_type": if uploaded { 1 } else { 2 }});
+    let mut data =
+        json!({"url": url, "align": "center", "image_type": if uploaded { 1 } else { 2 }});
     if let (Some(width), Some(map)) = (width, data.as_object_mut()) {
         map.insert("width".into(), json!(width));
     }
