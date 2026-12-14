@@ -353,8 +353,8 @@ target/python/bin/python e2e/compare
 ```
 
 The same workflow builds the Linux file of the pull request, to test the change before it is merged. It
-is in the artifact `appf-linux-x86_64-pr-NUMBER` of the run for 30 days. A comment in the pull request
-links to the file of the last push; or run `gh run download RUN --name appf-linux-x86_64-pr-NUMBER`.
+is in the artifact `appf-linux-x86_64-pr-NUMBER-COMMIT` of the run for 30 days. Every push adds a comment
+to the pull request with the link to its file; or run `gh run download RUN`.
 GitHub asks you to sign in before it gives an artifact. A pull request from a fork gets no comment:
 open its checks, then "Pull request", then "Artifacts".
 
