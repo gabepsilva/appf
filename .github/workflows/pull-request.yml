@@ -93,6 +93,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       name: ${{ steps.build.outputs.name }}
+      id: ${{ steps.upload.outputs.artifact-id }}
       url: ${{ steps.upload.outputs.artifact-url }}
       build: ${{ steps.build.outputs.build }}
     env:
@@ -118,18 +119,16 @@ jobs:
           target/files/release/appf --version | grep -qF "($APPF_BUILD)"
           echo "build=$APPF_BUILD" >> "$GITHUB_OUTPUT"
           echo "name=appf-linux-x86_64-pr-$PULL_REQUEST-$commit" >> "$GITHUB_OUTPUT"
-      - name: Pack
+      - name: Name the file
         env:
           NAME: ${{ steps.build.outputs.name }}
-        run: |
-          mkdir -p pack out
-          cp LICENSE target/files/release/appf pack/
-          tar -czf "out/$NAME.tar.gz" -C pack appf LICENSE
+        run: mv target/files/release/appf "$NAME"
+      # Without an archive, GitHub gives the program itself and names the artifact after the file.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
         with:
-          name: ${{ steps.build.outputs.name }}
-          path: out/
+          path: ${{ steps.build.outputs.name }}
+          archive: false
           if-no-files-found: error
           retention-days: 30
 
@@ -151,6 +150,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           PULL_REQUEST: ${{ github.event.pull_request.number }}
           NAME: ${{ needs.linux-file.outputs.name }}
+          ID: ${{ needs.linux-file.outputs.id }}
           URL: ${{ needs.linux-file.outputs.url }}
           BUILD: ${{ needs.linux-file.outputs.build }}
         run: |
@@ -158,5 +158,13 @@ jobs:
           **Linux file for QA:** [$NAME]($URL)
 
           \`appf --version\` shows the build \`$BUILD\`. The file stays for 30 days. Sign in to GitHub to download it.
+
+          It is the program itself: run \`chmod +x\` on it once. Or download it in a terminal:
+
+          \`\`\`bash
+          gh api repos/$GH_REPO/actions/artifacts/$ID/zip > $NAME
+          chmod +x $NAME
+          ./$NAME --version
+          \`\`\`
           TEXT
           gh pr comment "$PULL_REQUEST" --body-file comment.md
