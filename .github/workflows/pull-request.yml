@@ -1,18 +1,15 @@
-name: Quick checks
+name: Pull request
 
 on:
   pull_request:
-    branches: [main]
-  # A run on main checks the merged code and saves the cache that new pull requests start from.
-  push:
     branches: [main]
 
 permissions:
   contents: read
 
 concurrency:
-  group: quick-checks-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: pull-request-${{ github.ref }}
+  cancel-in-progress: true
 
 defaults:
   run:
@@ -42,7 +39,6 @@ jobs:
       - name: Clippy
         run: tools/cargo clippy --workspace --all-targets --locked -- -D warnings
 
-  # A release candidate runs these tests on macOS and Windows too.
   tests:
     name: Offline tests (Linux)
     runs-on: ubuntu-24.04
@@ -89,3 +85,40 @@ jobs:
         run: '"$RUNNER_TEMP/scanners/cargo-deny" --locked check'
       - name: Secrets in every commit
         run: '"$RUNNER_TEMP/scanners/gitleaks" git --no-banner --redact .'
+
+  # The same build as the Linux file of a release candidate, so that QA tests what users will get.
+  linux-file:
+    name: Linux file for QA
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      NAME: appf-linux-x86_64-pr-${{ github.event.pull_request.number }}
+      # Debian 12 has an older C library than the runner. A file built here starts there and on newer systems.
+      DEBIAN_12_RUST: rust:1.100.1-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The last commit of the pull request, and not the merge commit that GitHub makes for the run.
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Build on Debian 12
+        env:
+          PULL_REQUEST: ${{ github.event.pull_request.number }}
+        run: |
+          export APPF_BUILD="pr-$PULL_REQUEST, $(git rev-parse --short=9 HEAD)"
+          docker run --rm --user "$(id -u):$(id -g)" --env APPF_BUILD \
+            --volume "$PWD:/appf" --workdir /appf "$DEBIAN_12_RUST" \
+            tools/cargo build --release --locked -p appf --target-dir target/files
+          target/files/release/appf --version | tee -a "$GITHUB_STEP_SUMMARY"
+          target/files/release/appf --version | grep -qF "($APPF_BUILD)"
+      - name: Pack
+        run: |
+          mkdir -p pack out
+          cp LICENSE target/files/release/appf pack/
+          tar -czf "out/$NAME.tar.gz" -C pack appf LICENSE
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.NAME }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 30

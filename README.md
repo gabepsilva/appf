@@ -329,23 +329,20 @@ tools/cargo clippy --workspace --all-targets
 tools/check-no-comments                 # no comments in Rust code
 ```
 
-Every pull request to `main`, and every merge into it, runs these checks in GitHub Actions, with the
-offline tests on Linux only; a release candidate runs them on macOS and Windows too. It also scans the
-dependencies, with the rules in `deny.toml`, and looks for secrets in every commit. Compiled
-dependencies come from a cache; the code of this repository is always built again. The workflow is
-`.github/workflows/quick-checks.yml`, and `rust-toolchain.toml` sets the Rust version.
+Every pull request to `main` starts `.github/workflows/pull-request.yml`, on Linux only. It runs these
+checks with the offline tests, scans the dependencies with the rules in `deny.toml`, and looks for
+secrets in every commit. `rust-toolchain.toml` sets the Rust version. The e2e tests do not run in
+GitHub Actions: run them on your own computer.
 
 `e2e/run` starts an AppFlowy server in containers, runs the test cases of `e2e/cases.py` against it,
 and deletes the server with its data, also when a test fails. A case fails the run when its result is
 worse than its expected result. The container versions are fixed in `e2e/compose.yml`;
-`e2e/run --newest` takes the newest AppFlowy. `.github/workflows/e2e-tests.yml` runs the tests on
-every pull request, and once a week with the newest AppFlowy.
+`e2e/run --newest` takes the newest AppFlowy.
 
 `e2e/compare` makes the same things twice on such a server: with `appf`, and with the "/" menu of the
 AppFlowy web app in a browser. It compares the stored data and the pictures of both pages, pixel by
 pixel. `e2e/pairs.py` names each known difference with its reason; any other difference fails the run.
-The pictures and `report.md` go to `target/compare`. It runs for every pull request, for every
-release candidate, and once a week with the newest AppFlowy. It needs Docker, the packages in
+The pictures and `report.md` go to `target/compare`. It needs Docker, the packages in
 `e2e/requirements.txt`, and Chromium:
 
 ```bash
@@ -355,19 +352,21 @@ target/python/bin/playwright install --only-shell chromium
 target/python/bin/python e2e/compare
 ```
 
-A tag such as `v0.2.0-rc.1` on a commit of `main` makes a release candidate:
-`.github/workflows/candidate.yml` runs the offline tests on every system, builds the five files below
-once, without a cache, and tests these files. Every file is started. Both Linux files run the e2e tests and start on
-Debian 12, and the one for Intel and AMD is compared with the web app. Only then it publishes them with
-their checksums, as a pre-release. The tag must have the version of `Cargo.toml`. `appf --version`
-shows the commit of a candidate, and of a binary that `tools/install` built.
+The same workflow builds the Linux file of the pull request, to test the change before it is merged. It
+is in the artifact `appf-linux-x86_64-pr-NUMBER` of the run for 30 days: open the checks of the pull
+request, then "Pull request", then "Artifacts"; or run
+`gh run download RUN --name appf-linux-x86_64-pr-NUMBER`. GitHub asks you to sign in before it gives
+an artifact.
 
-Every pull request to `main` gets the same five files, to try a change before it is merged. The same
-workflow builds them from the last commit of the pull request, tests them the same way, and stops
-before the pre-release. The files and their checksums are in the artifact `files` of that run, for 7
-days: open the checks of the pull request, then "Release candidate", then "Artifacts"; or run
-`gh run download RUN --name files`. GitHub asks you to sign in before it gives an artifact.
-`appf --version` shows the commit of the pull request.
+Every merge into `main` makes a release candidate with `.github/workflows/release-candidate.yml`. It
+tags the code with the date, such as `v2026.12.14-rc.1` (`rc.2` is the second one of that day), builds
+the five files below without a cache, starts each one, and publishes them with their checksums as a
+pre-release. The notes of the pre-release list the pull requests merged since the one before. The
+install commands above keep taking the newest final release, never a candidate.
+
+`appf --version` shows which build it is: `appf 0.1.1 (pr-12, 4a436f66a)` for a pull request,
+`appf 0.1.1 (2026.12.14-rc.1, 4a436f66a)` for a candidate, and only the commit for a binary that
+`tools/install` built.
 
 | File | For |
 |---|---|
@@ -376,10 +375,6 @@ days: open the checks of the pull request, then "Release candidate", then "Artif
 | `appf-macos-arm64.tar.gz` | Mac with Apple silicon (M1 and newer) |
 | `appf-macos-x86_64.tar.gz` | Mac with an Intel processor |
 | `appf-windows-x86_64.zip` | Windows on Intel and AMD |
-
-To release a candidate, start the workflow `.github/workflows/release.yml` with its tag. It waits for
-the approval of the owner, compares the checksums, publishes the same files as `v0.2.0`, and installs
-them on every system.
 
 | Crate | Job |
 |---|---|

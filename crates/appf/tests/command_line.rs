@@ -26,12 +26,12 @@ fn error_text(output: &Output) -> String {
 }
 
 #[test]
-fn the_version_names_the_commit_when_the_build_was_given_one() {
+fn the_version_names_the_build_when_it_was_given_one() {
     let home = tempfile::tempdir().unwrap();
     let output = appf(home.path()).arg("--version").output().unwrap();
     let number = env!("CARGO_PKG_VERSION");
-    let expected = match option_env!("APPF_COMMIT") {
-        Some(commit) if !commit.is_empty() => format!("appf {number} ({commit})"),
+    let expected = match option_env!("APPF_BUILD") {
+        Some(build) if !build.is_empty() => format!("appf {number} ({build})"),
         _ => format!("appf {number}"),
     };
     assert_eq!(
