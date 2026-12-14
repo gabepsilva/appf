@@ -3,17 +3,10 @@ name: Release candidate
 on:
   push:
     tags: ["v*-rc.*"]
-  # A change to the build of the files is tried in its pull request, up to the pre-release.
+  # Every pull request gets the same files, built and tested the same way, up to the pre-release.
+  # They stay in the artifact "files" of the run for 7 days, to try a change before it is merged.
   pull_request:
     branches: [main]
-    paths:
-      - .github/workflows/candidate.yml
-      - .cargo/config.toml
-      - crates/appf/build.rs
-      - e2e/compare
-      - e2e/pairs.py
-      - e2e/requirements.txt
-      - e2e/webapp.py
 
 permissions:
   contents: read
@@ -38,6 +31,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The last commit of the pull request, which appf --version then shows. Empty for a tag:
+          # the tag itself is built.
+          ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
       - name: Read the version and the commit
         id: read
@@ -88,6 +84,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
       - name: Install Rust
         run: rustup toolchain install
       # In a pull request, the quick checks already run them.
@@ -163,6 +160,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: files
@@ -208,6 +206,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: files
