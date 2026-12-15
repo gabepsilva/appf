@@ -442,6 +442,18 @@ async fn a_linked_view_never_copies_the_settings_of_a_dashboard() {
 }
 
 #[tokio::test]
+async fn a_linked_view_is_named_after_the_page_of_its_database_however_it_is_given() {
+    for db in ["Tasks", "Tasks/Grid", CONTAINER, PRIMARY, DATABASE] {
+        let server = MockServer::start_async().await;
+        mock_source_database(&server).await;
+        let views = mock_dashboard_view(&server).await;
+        let page = Page::on(&server).await;
+        page.add(&linked(Kind::LinkedGrid, db)).await;
+        assert_eq!(only(&views)["name"], "View of Tasks", "{db}");
+    }
+}
+
+#[tokio::test]
 async fn a_linked_dashboard_is_an_empty_dashboard_of_the_database() {
     let server = MockServer::start_async().await;
     mock_source_database(&server).await;

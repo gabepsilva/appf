@@ -165,8 +165,10 @@ new `paragraph` (`data` `{}`): the given TEXT, then that one character.
   the page of the grid.
 - **Linked grid, board or calendar.** `appf` does as the web app does: it asks the server for a new view of the
   database under the document (`embedded: true`), named "View of NAME" unless `--name` is given.
-  The desktop app creates the linked view under the source database and sets `parent_id` to the
-  source view. `--db` takes the path or view id of a database page or view, or a database id.
+  NAME is the name of the database's page, as in the web app's list of databases, whether `--db`
+  gives that page, one of its views, or the database id. The desktop app creates the linked view
+  under the source database and sets `parent_id` to the source view. `--db` takes the path or view id
+  of a database page or view, or a database id.
 - **Linked timeline, list, gallery, feed or chart.** The request is `v2/page-view/database-view/default`.
   The new view starts with the settings of the view that `--db` names, or of the first view of the
   database that is not a dashboard. For a timeline, the server adds a date field to a database that has

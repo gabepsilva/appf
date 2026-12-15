@@ -1179,6 +1179,37 @@ fn view_id_of(answer: &Value, what: &str) -> Result<String> {
 }
 
 async fn resolve_database(ctx: &Ctx, ws: &str, arg: &str) -> Result<SourceDatabase> {
+    let source = find_database(ctx, ws, arg).await?;
+    let page_name = match ctx.folder_tree(ws).await {
+        Ok(tree) => database_page_name(&tree, &source.id),
+        Err(_) => None,
+    };
+    Ok(SourceDatabase {
+        name: page_name.unwrap_or(source.name),
+        ..source
+    })
+}
+
+fn database_page_name(tree: &Value, database_id: &str) -> Option<String> {
+    let mut open = vec![tree];
+    while let Some(view) = open.pop() {
+        let extra = view.get("extra");
+        let is_container = extra
+            .and_then(|extra| extra.get("is_database_container"))
+            .and_then(Value::as_bool)
+            == Some(true);
+        let database = extra
+            .and_then(|extra| extra.get("database_id"))
+            .and_then(Value::as_str);
+        if is_container && database == Some(database_id) {
+            return Some(str_field(view, "name", "").to_string());
+        }
+        open.extend(views_in(view, "children"));
+    }
+    None
+}
+
+async fn find_database(ctx: &Ctx, ws: &str, arg: &str) -> Result<SourceDatabase> {
     let list_path = format!("/api/workspace/{ws}/database");
     let (list, node) = tokio::join!(ctx.get(&list_path, &[]), ctx.resolve_path(ws, Some(arg)));
     let list = list?;
