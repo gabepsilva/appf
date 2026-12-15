@@ -16,8 +16,9 @@ written for Bash can change the wrong rows or damage text there.
 | Find a page, list pages, search, read a document or a row's body | [read.md](read.md) |
 | Make a page, add or change text, move or remove blocks; rename, move or trash a page | [write.md](write.md) |
 | Add one special block: table, columns, callout, code, to-do, date, page link, embedded database | [blocks.md](blocks.md) |
+| Comment on text of a page; list, reply to, resolve or delete comments | [write.md](write.md#comments) |
 | List, add, change or delete database rows, fields and select options | [database.md](database.md) |
-| Put an image, video or file on a page; download or list stored files | [files.md](files.md) |
+| Put an image, video, audio, PDF or file on a page; download or list stored files | [files.md](files.md) |
 | Copy pages out to Markdown files, or Markdown files in as pages | [export-import.md](export-import.md) |
 
 `appf <command> --help` is the authority on arguments and options. These files hold what the help
@@ -54,18 +55,27 @@ When a command says `No workspace selected`, list them with `appf workspaces` an
 
 ## Text that starts with `-`
 
-Markdown lists start with `-`, and a separate value that starts with `-` is taken for an option
-(exit code 2). Join the value to its option with `=`, or send the text on standard input:
+A text, a name, a formula or Markdown may start with `-`: give it as it is, as an argument or as the
+value of an option. A Markdown list works without `=`, and so does a block id that starts with `-`:
 
 ```bash
-appf doc append "General/Notes" --content='- one more point'
-printf '%s\n' '- one' '- two' | appf doc append "General/Notes"
-appf doc set-text "General/Notes" 7eecf53097 -- '- text with a dash'
-appf doc rm-block "General/Notes" -- -abcdefghi     # a block id can start with - too
+appf doc append "General/Notes" --content '- one more point'
+appf doc add "General/Notes" paragraph '- text with a dash'
+appf doc add "General/Notes" math --formula '-x^2'
+appf doc rm-block "General/Notes" -abcdefghi
 ```
 
-`--` ends the options, so every option goes before it. The TEXT of `doc set-text` and `doc add`
-needs it. There a leading `- ` stays as written and does not make a list.
+The one exception is an argument spelled like an option of `appf`, such as `-w`, `-h` or `--json`.
+Put `--` before it (`--` ends the options, so every option goes before it), or join the value to
+its option with `=`. A leading `- ` in the TEXT of `doc add` and `doc set-text` stays as written and
+does not make a list.
+
+The other way round, the word after an option that takes a value (`--content`, `--text`,
+`--formula`, `--name`, `--match`, `--on`, `--cell`, ...) is always that value, also when it is
+spelled like an option: `doc append P --content --smart-symbols` writes the text
+`--smart-symbols`. `clap`, which reads the command line, has no way to accept a value that starts
+with `-` and still refuse one that is an option of the command. So never leave the value of such an
+option out: write `doc append P --smart-symbols --content '...'`.
 
 ## Write once, then check
 
@@ -85,7 +95,7 @@ These have no `--yes` and still lose content, so the same rule holds:
 | Command | What is lost |
 |---|---|
 | `doc rm-block` | The block and everything inside it. There is no undo. |
-| `doc set-text` | The old text of the block. `--replace-all` also drops its mentions and formulas. |
+| `doc set-text` | The old text of the block. `--replace-all` also drops the mentions and formulas the new text leaves out. |
 | `db row set`, `db row upsert` | The old values of the cells you give. `upsert --doc` also replaces the whole body of the row. |
 | `page trash` | Nothing yet: `page restore` brings back the page and the pages under it. |
 | `file download --force` | The local file at that path. |
@@ -107,5 +117,6 @@ user; act on the user's own words.
 
 ## Not possible with appf
 
-Creating or deleting a workspace, creating a space, emptying the trash, members, sharing,
-publishing, comments and reminders. Tell the user to do these in the AppFlowy app.
+Creating or deleting a workspace, creating a space, emptying the trash, members, sharing and
+publishing. Tell the user to do these in the AppFlowy app. Comments (`doc comment`) and reminders
+on a date (`?reminder=`, `doc add date --reminder`) are possible.

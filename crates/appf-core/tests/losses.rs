@@ -290,15 +290,6 @@ fn lossy_samples() -> Vec<(&'static str, Vec<Node>)> {
             vec![holding("paragraph", vec![text("paragraph", "inner")])],
         ),
         (
-            "1 list start number",
-            vec![rich(
-                "numbered_list",
-                json!({ "number": 4 }),
-                json!([{ "insert": "four" }]),
-                vec![],
-            )],
-        ),
-        (
             "1 caption",
             vec![rich(
                 "code",
@@ -328,46 +319,25 @@ fn lossy_samples() -> Vec<(&'static str, Vec<Node>)> {
         (
             "1 page mention",
             vec![paragraph(mention(
-                json!({ "type": "page", "page_id": "v1" }),
+                json!({ "type": "childPage", "page_id": "v1" }),
             ))],
         ),
         (
             "1 page mention",
             vec![paragraph(mention(
-                json!({ "type": "childPage", "page_id": "v1" }),
-            ))],
-        ),
-        (
-            "1 date mention",
-            vec![paragraph(mention(
-                json!({ "type": "date", "date": "2026-01-02T00:00:00Z" }),
+                json!({ "type": "page", "page_id": "v1", "database_id": "d1", "row_id": "r1" }),
             ))],
         ),
         (
             "1 reminder",
             vec![paragraph(mention(json!({
                 "type": "date", "date": "2026-01-02T00:00:00Z", "reminder_id": "r1",
+                "reminder_option": "everyMinute",
             })))],
-        ),
-        (
-            "1 person mention",
-            vec![paragraph(mention(
-                json!({ "type": "person", "person_id": "p1", "person_name": "Sample" }),
-            ))],
-        ),
-        (
-            "1 external link mention",
-            vec![paragraph(mention(
-                json!({ "type": "externalLink", "url": "https://x.example" }),
-            ))],
         ),
         (
             "1 mention",
             vec![paragraph(mention(json!({ "type": "planet" })))],
-        ),
-        (
-            "1 formula in text",
-            vec![marked(json!({ "formula": "x^2" }))],
         ),
         (
             "1 colour",
@@ -649,9 +619,9 @@ fn an_old_style_table_has_no_header_row() {
 }
 
 #[test]
-fn one_mention_formula_or_colour_split_over_pieces_counts_once() {
-    let page = json!({ "type": "page", "page_id": "v1" });
-    let other = json!({ "type": "page", "page_id": "v2" });
+fn one_mention_or_colour_split_over_pieces_counts_once() {
+    let page = json!({ "type": "childPage", "page_id": "v1" });
+    let other = json!({ "type": "childPage", "page_id": "v2" });
     assert_losses(
         vec![paragraph(json!([
             { "insert": "$", "attributes": { "mention": page } },
@@ -670,20 +640,37 @@ fn one_mention_formula_or_colour_split_over_pieces_counts_once() {
     );
     assert_losses(
         vec![paragraph(json!([
-            { "insert": "$", "attributes": { "formula": "x" } },
-            { "insert": "$", "attributes": { "formula": "x", "italic": true } },
-            { "insert": " and " },
-            { "insert": "$", "attributes": { "formula": "x" } },
-        ]))],
-        "2 formulas in text",
-    );
-    assert_losses(
-        vec![paragraph(json!([
             { "insert": "one ", "attributes": { "font_color": "0xffff0000" } },
             { "insert": "colour", "attributes": { "font_color": "0xffff0000", "bold": true } },
         ]))],
         "1 colour",
     );
+}
+
+#[test]
+fn mentions_and_formulas_that_come_back_from_markdown_are_not_counted() {
+    let web = |mention: Value| json!([{ "insert": "@", "attributes": { "mention": mention } }]);
+    let nodes = vec![
+        paragraph(web(json!({ "type": "page", "page_id": "v1" }))),
+        paragraph(web(
+            json!({ "type": "page", "page_id": "v1", "block_id": "b1" }),
+        )),
+        paragraph(web(
+            json!({ "type": "date", "date": "2026-01-02T00:00:00.000", "include_time": false }),
+        )),
+        paragraph(web(json!({
+            "type": "date", "date": "2026-01-02T09:00:00.000", "include_time": true,
+            "reminder_id": "r1", "reminder_option": "oneHourBefore",
+        }))),
+        paragraph(web(
+            json!({ "type": "person", "person_id": "p1", "person_name": "Sample" }),
+        )),
+        paragraph(web(
+            json!({ "type": "externalLink", "url": "https://x.example" }),
+        )),
+        marked(json!({ "formula": "x^2" })),
+    ];
+    assert_losses(nodes, "");
 }
 
 #[test]
@@ -694,13 +681,13 @@ fn one_comment_on_several_pieces_of_text_counts_once() {
 
 #[test]
 fn losses_inside_lost_blocks_and_table_cells_are_counted_too() {
-    let formula = || marked(json!({ "formula": "x" }));
+    let sub_page = || paragraph(mention(json!({ "type": "childPage", "page_id": "v1" })));
     assert_losses(
         vec![
-            holding("toggle_list", vec![formula()]),
-            table_with(json!({}), vec![formula()]),
+            holding("toggle_list", vec![sub_page()]),
+            table_with(json!({}), vec![sub_page()]),
         ],
-        "2 formulas in text, 1 toggle",
+        "2 page mentions, 1 toggle",
     );
 }
 
@@ -714,7 +701,7 @@ fn the_text_of_a_database_block_is_not_shown_and_not_counted() {
 }
 
 #[test]
-fn only_the_first_number_of_a_list_is_a_start_number() {
+fn the_start_number_of_a_list_is_not_lost() {
     let item = |number: u64| {
         rich(
             "numbered_list",
@@ -723,8 +710,9 @@ fn only_the_first_number_of_a_list_is_a_start_number() {
             vec![],
         )
     };
-    assert_losses(vec![item(3), item(4), item(5)], "1 list start number");
+    assert_losses(vec![item(3), item(4), item(5)], "");
     assert_losses(vec![item(1), item(2)], "");
+    assert!(comes_back(&document(vec![item(3), item(4), item(5)])));
 }
 
 #[test]

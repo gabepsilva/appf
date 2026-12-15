@@ -1,6 +1,7 @@
 pub mod b64;
 pub mod client;
 pub mod collab;
+pub mod collab_dashboard;
 pub mod collab_doc;
 pub mod collab_edit;
 pub mod config;
@@ -10,10 +11,13 @@ pub mod error;
 pub mod local_file;
 pub mod losses;
 pub mod markdown;
+pub mod mention;
+pub mod mention_lookup;
 pub mod output;
 pub mod render;
 pub mod sha256;
 pub mod sso;
+pub mod symbols;
 pub mod text_input;
 
 pub use client::AppFlowyClient;

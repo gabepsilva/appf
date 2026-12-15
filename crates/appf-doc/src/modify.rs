@@ -4,9 +4,10 @@ use std::io::IsTerminal as _;
 use appf_core::collab::refuse_nested_value;
 use appf_core::collab_doc::replace_block_text;
 use appf_core::delta::DeltaOp;
-use appf_core::markdown::parse_rich_text;
+use appf_core::markdown::{parse_rich_text, parse_rich_text_checked};
+use appf_core::mention_lookup::{keep_reminder_ids, Mentions};
 use appf_core::output::{print_json, print_table, term_safe_line};
-use appf_core::render::{inline_objects, is_database_block};
+use appf_core::render::{is_database_block, unwritable_inline_objects, writable_inline_objects};
 use appf_core::text_input::read_text_from;
 use appf_core::{Ctx, Error, Result};
 use clap::Args;
@@ -15,9 +16,10 @@ use yrs::types::text::{TextPrelim, YChange};
 use yrs::types::{Attrs, Delta};
 use yrs::{
     Any, Array, ArrayPrelim, ArrayRef, Doc, In, Map, MapPrelim, MapRef, Out, ReadTxn, Text,
-    Transact,
+    Transact, TransactionMut,
 };
 
+use crate::comment::COMMENT_IDS_KEY;
 use crate::edit::{self, block_id as plain_id, map_str, parts, Parts};
 use crate::ops;
 
@@ -54,7 +56,7 @@ pub const FIXED_TYPES: [&str; 5] = [
     "table/cell",
 ];
 
-const UNCHANGED: &str = "Nothing was changed.";
+pub(crate) const UNCHANGED: &str = "Nothing was changed.";
 
 const TABLE_AND_COLUMN_PARTS: [&str; 7] = [
     "simple_table",
@@ -74,10 +76,12 @@ fn rm_block_id(id: &str) -> String {
     }
 }
 
-const BLOCKS_ADD_MAKES: [&str; 8] = [
+const BLOCKS_ADD_MAKES: [&str; 10] = [
     "image",
     "video",
+    "audio",
     "file",
+    "pdf",
     "divider",
     "math_equation",
     "link_preview",
@@ -99,20 +103,20 @@ fn instead_of_text(ty: &str, id: &str) -> String {
     }
 }
 
-fn unknown_block(id: &str) -> Error {
+pub(crate) fn unknown_block(id: &str) -> Error {
     Error::Validation(format!(
         "Block {id} is not in this document. Run `appf doc blocks --all` to see the ids. {UNCHANGED}"
     ))
 }
 
-fn block_map(p: &Parts, txn: &impl ReadTxn, id: &str) -> Result<MapRef> {
+pub(crate) fn block_map(p: &Parts, txn: &impl ReadTxn, id: &str) -> Result<MapRef> {
     match p.blocks.get(txn, id) {
         Some(Out::YMap(block)) => Ok(block),
         _ => Err(unknown_block(id)),
     }
 }
 
-fn type_of(block: &MapRef, txn: &impl ReadTxn) -> String {
+pub(crate) fn type_of(block: &MapRef, txn: &impl ReadTxn) -> String {
     map_str(block, txn, "ty").unwrap_or_default()
 }
 
@@ -127,6 +131,16 @@ pub fn set_block_text(
     doc: &Doc,
     id: &str,
     text: Option<&str>,
+    checked: Option<bool>,
+) -> Result<TextChange> {
+    set_block_text_as(doc, id, text, None, checked)
+}
+
+pub fn set_block_text_as(
+    doc: &Doc,
+    id: &str,
+    text: Option<&str>,
+    written: Option<Vec<DeltaOp>>,
     checked: Option<bool>,
 ) -> Result<TextChange> {
     if text.is_none() && checked.is_none() {
@@ -213,7 +227,7 @@ pub fn set_block_text(
         let ops = if ty == "code" {
             vec![DeltaOp::plain(text)]
         } else {
-            parse_rich_text(text)
+            written.unwrap_or_else(|| parse_rich_text(text))
         };
         replace_block_text(doc, id, &ops, &TEXT_TYPES)?;
     }
@@ -229,7 +243,7 @@ pub fn set_block_text(
     })
 }
 
-fn text_of(p: &Parts, txn: &impl ReadTxn, block: &MapRef) -> Vec<DeltaOp> {
+pub(crate) fn text_of(p: &Parts, txn: &impl ReadTxn, block: &MapRef) -> Vec<DeltaOp> {
     let text = map_str(block, txn, "external_id")
         .filter(|key| !key.is_empty())
         .and_then(|key| p.text_map.as_ref()?.get(txn, &key));
@@ -259,21 +273,75 @@ fn text_of(p: &Parts, txn: &impl ReadTxn, block: &MapRef) -> Vec<DeltaOp> {
         .unwrap_or_default()
 }
 
-pub fn refuse_to_drop_inline_objects(doc: &Doc, id: &str) -> Result<()> {
-    let p = parts(doc)?;
+pub fn current_text(doc: &Doc, id: &str) -> Option<(String, Vec<DeltaOp>)> {
+    let p = parts(doc).ok()?;
     let txn = doc.transact();
-    let block = block_map(&p, &txn, id)?;
-    let held = inline_objects(&text_of(&p, &txn, &block));
-    if held.is_empty() {
+    let block = block_map(&p, &txn, id).ok()?;
+    Some((type_of(&block, &txn), text_of(&p, &txn, &block)))
+}
+
+pub fn refuse_to_drop_inline_objects(id: &str, old: &[DeltaOp], new: &[DeltaOp]) -> Result<()> {
+    let fixed = unwritable_inline_objects(old);
+    if !fixed.is_empty() {
+        return Err(Error::Validation(format!(
+            "The text of block {id} holds {fixed}, which set-text cannot write, so the new text would drop it. Change the text in the AppFlowy app, or give --replace-all to drop it. {UNCHANGED}"
+        )));
+    }
+    let dropped = writable_inline_objects(old).beyond(&writable_inline_objects(new));
+    if dropped.is_empty() {
         return Ok(());
     }
     Err(Error::Validation(format!(
-        "The text of block {id} holds {held}, which set-text cannot write, so the new text would drop it. Change the text in the AppFlowy app, or give --replace-all to drop it. {UNCHANGED}"
+        "The new text drops {dropped} that block {id} holds. Write each one as `appf doc get` prints it, for example @[Plan](PAGE_ID) or $a^2$, or give --replace-all to drop it. {UNCHANGED}"
+    )))
+}
+
+pub fn commented_threads(text: &[DeltaOp]) -> Vec<String> {
+    let mut threads: Vec<String> = Vec::new();
+    let marks = text
+        .iter()
+        .filter_map(|op| op.attributes.as_ref()?.get(COMMENT_IDS_KEY));
+    for mark in marks {
+        let ids = match mark {
+            Value::Array(ids) => ids.iter().filter_map(Value::as_str).collect(),
+            Value::String(id) => vec![id.as_str()],
+            _ => Vec::new(),
+        };
+        for id in ids.into_iter().filter(|id| !id.is_empty()) {
+            if !threads.iter().any(|known| known == id) {
+                threads.push(id.to_string());
+            }
+        }
+    }
+    threads
+}
+
+pub fn refuse_to_drop_comment_marks(id: &str, old: &[DeltaOp]) -> Result<()> {
+    let threads = commented_threads(old);
+    if threads.is_empty() {
+        return Ok(());
+    }
+    let what = match threads.len() {
+        1 => "a comment".to_string(),
+        n => format!("{n} comments"),
+    };
+    Err(Error::Validation(format!(
+        "The text of block {id} has {what} on it. A new text takes the comment marks off: the comments then lose the text they belong to and no longer show in the Comments panel. Change the text in the AppFlowy app, or give --replace-all to write it all the same. {UNCHANGED}"
     )))
 }
 
 fn checked_data(block: &MapRef, txn: &impl ReadTxn, id: &str, checked: bool) -> Result<String> {
-    let mut data = match block.get(txn, "data") {
+    let mut data = data_object(block, txn, id)?;
+    data.insert("checked".into(), Value::Bool(checked));
+    Ok(serde_json::to_string(&Value::Object(data))?)
+}
+
+pub(crate) fn data_object(
+    block: &MapRef,
+    txn: &impl ReadTxn,
+    id: &str,
+) -> Result<serde_json::Map<String, Value>> {
+    Ok(match block.get(txn, "data") {
         None | Some(Out::Any(Any::Null)) => serde_json::Map::new(),
         Some(Out::Any(Any::String(raw))) if raw.trim().is_empty() => serde_json::Map::new(),
         Some(Out::Any(Any::String(raw))) => match serde_json::from_str::<Value>(&raw) {
@@ -290,9 +358,7 @@ fn checked_data(block: &MapRef, txn: &impl ReadTxn, id: &str, checked: bool) -> 
                 "The data of block {id} is not text, and appf does not overwrite it. {UNCHANGED}"
             )));
         }
-    };
-    data.insert("checked".into(), Value::Bool(checked));
-    Ok(serde_json::to_string(&Value::Object(data))?)
+    })
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -313,18 +379,18 @@ pub struct Moved {
     pub changed: bool,
 }
 
-type Piece = (Any, Option<Box<Attrs>>);
+pub(crate) type Piece = (Any, Option<Box<Attrs>>);
 
-struct Source {
-    old_id: String,
-    new_id: String,
-    fields: Vec<(String, Any)>,
-    kids: Vec<String>,
-    text: Option<Vec<Piece>>,
-    has_text_id: bool,
+pub(crate) struct Source {
+    pub(crate) old_id: String,
+    pub(crate) new_id: String,
+    pub(crate) fields: Vec<(String, Any)>,
+    pub(crate) kids: Vec<String>,
+    pub(crate) text: Option<Vec<Piece>>,
+    pub(crate) has_text_id: bool,
 }
 
-fn child_list(p: &Parts, txn: &impl ReadTxn, block: &MapRef) -> Option<ArrayRef> {
+pub(crate) fn child_list(p: &Parts, txn: &impl ReadTxn, block: &MapRef) -> Option<ArrayRef> {
     let key = map_str(block, txn, "children")?;
     match p.children_map.get(txn, &key) {
         Some(Out::YArray(list)) => Some(list),
@@ -332,7 +398,11 @@ fn child_list(p: &Parts, txn: &impl ReadTxn, block: &MapRef) -> Option<ArrayRef>
     }
 }
 
-fn holder_of(p: &Parts, txn: &impl ReadTxn, id: &str) -> Option<(String, ArrayRef, u32)> {
+pub(crate) fn holder_of(
+    p: &Parts,
+    txn: &impl ReadTxn,
+    id: &str,
+) -> Option<(String, ArrayRef, u32)> {
     let (key, list, index) = p.children_map.iter(txn).find_map(|(key, out)| match out {
         Out::YArray(list) => list
             .iter(txn)
@@ -363,7 +433,7 @@ fn ancestors(p: &Parts, txn: &impl ReadTxn, id: &str) -> Vec<(String, String, St
     chain
 }
 
-fn move_the_whole(p: &Parts, txn: &impl ReadTxn, id: &str) -> String {
+pub(crate) fn move_the_whole(p: &Parts, txn: &impl ReadTxn, id: &str) -> String {
     ancestors(p, txn, id)
         .into_iter()
         .find_map(|(_, parent, ty)| match ty.as_str() {
@@ -386,7 +456,7 @@ fn beside_instead(p: &Parts, txn: &impl ReadTxn, id: &str) -> String {
         )
 }
 
-fn read_subtree(p: &Parts, txn: &impl ReadTxn, id: &str) -> Result<Vec<Source>> {
+pub(crate) fn read_subtree(p: &Parts, txn: &impl ReadTxn, id: &str) -> Result<Vec<Source>> {
     let mut seen: HashSet<String> = HashSet::from([id.to_string()]);
     let mut stack = vec![id.to_string()];
     let mut out = Vec::new();
@@ -480,12 +550,19 @@ fn remap_reference(raw: &Any, ids: &HashMap<String, String>) -> Option<Any> {
     }
 }
 
-fn copied_text(pieces: &[Piece], ids: &HashMap<String, String>) -> Vec<Delta<In>> {
+fn copied_text(
+    pieces: &[Piece],
+    ids: &HashMap<String, String>,
+    comments: CommentIds,
+) -> Vec<Delta<In>> {
     pieces
         .iter()
         .map(|(insert, attributes)| {
             let mut attributes = attributes.clone();
             if let Some(attrs) = attributes.as_mut() {
+                if comments == CommentIds::Drop {
+                    attrs.remove("comment-ids");
+                }
                 if let Some(remapped) = attrs.get("reference").and_then(|r| remap_reference(r, ids))
                 {
                     attrs.insert("reference".into(), remapped);
@@ -494,6 +571,68 @@ fn copied_text(pieces: &[Piece], ids: &HashMap<String, String>) -> Vec<Delta<In>
             Delta::Inserted(In::Any(insert.clone()), attributes)
         })
         .collect()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CommentIds {
+    Keep,
+    Drop,
+}
+
+pub(crate) fn write_copy(
+    txn: &mut TransactionMut,
+    p: &Parts,
+    sources: &[Source],
+    parent_id: &str,
+    target: &ArrayRef,
+    at: u32,
+    comments: CommentIds,
+) {
+    let ids: HashMap<String, String> = sources
+        .iter()
+        .map(|s| (s.old_id.clone(), s.new_id.clone()))
+        .collect();
+    let parent_of: HashMap<&str, &str> = sources
+        .iter()
+        .flat_map(|s| s.kids.iter().map(|kid| (kid.as_str(), s.new_id.as_str())))
+        .collect();
+    for source in sources {
+        let new_id = source.new_id.as_str();
+        let new_parent = parent_of
+            .get(source.old_id.as_str())
+            .copied()
+            .unwrap_or(parent_id);
+        let mut fields: Vec<(&str, In)> = source
+            .fields
+            .iter()
+            .filter(|(key, _)| !matches!(key.as_str(), "id" | "children" | "parent"))
+            .map(|(key, value)| match key.as_str() {
+                "external_id" if source.has_text_id => (key.as_str(), In::from(new_id)),
+                _ => (key.as_str(), In::Any(value.clone())),
+            })
+            .collect();
+        fields.push(("id", In::from(new_id)));
+        fields.push(("children", In::from(new_id)));
+        fields.push(("parent", In::from(new_parent)));
+        p.blocks.insert(txn, new_id, MapPrelim::from_iter(fields));
+        let kids: Vec<In> = source
+            .kids
+            .iter()
+            .filter_map(|kid| ids.get(kid))
+            .map(|kid| In::from(kid.as_str()))
+            .collect();
+        p.children_map.insert(txn, new_id, ArrayPrelim::from(kids));
+        if let (Some(texts), Some(pieces)) = (&p.text_map, &source.text) {
+            let text = texts.insert(txn, new_id, TextPrelim::new(""));
+            let delta = copied_text(pieces, &ids, comments);
+            if !delta.is_empty() {
+                text.apply_delta(txn, delta);
+            }
+        }
+    }
+    if let Some(root) = sources.first() {
+        target.insert(txn, at, In::from(root.new_id.as_str()));
+    }
 }
 
 pub fn move_block(doc: &Doc, id: &str, place: &Place) -> Result<Moved> {
@@ -601,55 +740,18 @@ pub fn move_block(doc: &Doc, id: &str, place: &Place) -> Result<Moved> {
         (sources, target, parent_id, at, final_index)
     };
 
-    let ids: HashMap<String, String> = sources
-        .iter()
-        .map(|s| (s.old_id.clone(), s.new_id.clone()))
-        .collect();
-    let new_root = ids.get(id).cloned().unwrap_or_default();
-    let parent_of: HashMap<&str, &str> = sources
-        .iter()
-        .flat_map(|s| s.kids.iter().map(|kid| (kid.as_str(), s.new_id.as_str())))
-        .collect();
+    let new_root = sources[0].new_id.clone();
     {
         let mut txn = doc.transact_mut();
-        let texts = p.text_map.clone();
-        for source in &sources {
-            let new_id = source.new_id.as_str();
-            let new_parent = parent_of
-                .get(source.old_id.as_str())
-                .copied()
-                .unwrap_or(parent_id.as_str());
-            let mut fields: Vec<(&str, In)> = source
-                .fields
-                .iter()
-                .filter(|(key, _)| !matches!(key.as_str(), "id" | "children" | "parent"))
-                .map(|(key, value)| match key.as_str() {
-                    "external_id" if source.has_text_id => (key.as_str(), In::from(new_id)),
-                    _ => (key.as_str(), In::Any(value.clone())),
-                })
-                .collect();
-            fields.push(("id", In::from(new_id)));
-            fields.push(("children", In::from(new_id)));
-            fields.push(("parent", In::from(new_parent)));
-            p.blocks
-                .insert(&mut txn, new_id, MapPrelim::from_iter(fields));
-            let kids: Vec<In> = source
-                .kids
-                .iter()
-                .filter_map(|kid| ids.get(kid))
-                .map(|kid| In::from(kid.as_str()))
-                .collect();
-            p.children_map
-                .insert(&mut txn, new_id, ArrayPrelim::from(kids));
-            if let (Some(texts), Some(pieces)) = (&texts, &source.text) {
-                let text = texts.insert(&mut txn, new_id, TextPrelim::new(""));
-                let delta = copied_text(pieces, &ids);
-                if !delta.is_empty() {
-                    text.apply_delta(&mut txn, delta);
-                }
-            }
-        }
-        target.insert(&mut txn, at, In::from(new_root.as_str()));
+        write_copy(
+            &mut txn,
+            &p,
+            &sources,
+            &parent_id,
+            &target,
+            at,
+            CommentIds::Keep,
+        );
         txn.commit();
     }
     edit::remove_blocks(doc, &[id.to_string()])?;
@@ -662,6 +764,13 @@ pub fn move_block(doc: &Doc, id: &str, place: &Place) -> Result<Moved> {
     })
 }
 
+pub struct NewText<'t> {
+    pub text: Option<&'t str>,
+    pub checked: Option<bool>,
+    pub replace_all: bool,
+    pub notify: bool,
+}
+
 pub async fn set_text(
     ctx: &Ctx,
     path: &str,
@@ -670,19 +779,66 @@ pub async fn set_text(
     checked: Option<bool>,
     replace_all: bool,
 ) -> Result<Value> {
+    let change = NewText {
+        text,
+        checked,
+        replace_all,
+        notify: false,
+    };
+    set_text_and_tell(ctx, path, block_id, &change).await
+}
+
+pub async fn set_text_and_tell(
+    ctx: &Ctx,
+    path: &str,
+    block_id: &str,
+    new: &NewText<'_>,
+) -> Result<Value> {
+    let NewText {
+        text,
+        checked,
+        replace_all,
+        notify,
+    } = *new;
     let open = ops::OpenDoc::existing(ctx, path).await?;
-    if text.is_some() && !replace_all {
-        refuse_to_drop_inline_objects(&open.doc, block_id)?;
+    let mut mentions = Mentions::new(ctx, &open.ws, Some(&open.id));
+    let mut written = None;
+    if let (Some(_), false) = (text, replace_all) {
+        if let Some((_, old)) = current_text(&open.doc, block_id) {
+            refuse_to_drop_comment_marks(block_id, &old)?;
+        }
     }
-    let change = set_block_text(&open.doc, block_id, text, checked)?;
+    let current = current_text(&open.doc, block_id).filter(|(ty, _)| ty != "code");
+    if let (Some(text), Some((_, old))) = (text, &current) {
+        let mut ops = parse_rich_text_checked(text).map_err(Error::Validation)?;
+        keep_reminder_ids(old, &mut ops);
+        if !replace_all {
+            refuse_to_drop_inline_objects(block_id, old, &ops)?;
+        }
+        mentions.resolve(&mut ops, Some(block_id)).await?;
+        written = Some(ops);
+    }
+    let change = set_block_text_as(&open.doc, block_id, text, written, checked)?;
     let bytes = open.push(ctx).await?;
     if text.is_some_and(|t| !t.is_empty()) {
         ops::mark_row_body_filled(ctx, &open.ws, path).await?;
     }
-    Ok(json!({
+    if let Some((_, old)) = &current {
+        mentions.forget_people_in(old);
+    }
+    let mut out = json!({
         "view_id": open.id, "block_id": block_id, "type": change.ty,
         "text_changed": text.is_some(), "checked": change.checked, "update_bytes": bytes,
-    }))
+    });
+    if ops::row_id_of(path)?.is_none() {
+        if let Some(warning) = mentions
+            .tell_the_people_or_warn(Some(block_id), notify)
+            .await
+        {
+            out["warning"] = json!(warning);
+        }
+    }
+    Ok(out)
 }
 
 pub async fn move_to(ctx: &Ctx, path: &str, block_id: &str, place: &Place) -> Result<Value> {
@@ -730,6 +886,7 @@ pub struct SetTextArgs {
     )]
     block_id: String,
     #[arg(
+        allow_hyphen_values = true,
         help = "The new text, one line. Markdown marks such as **bold** and [a link](https://...) work. Left out or `-`: read standard input"
     )]
     text: Option<String>,
@@ -737,9 +894,11 @@ pub struct SetTextArgs {
     checked: Option<bool>,
     #[arg(
         long,
-        help = "Replace the text also when it holds a mention (a date, a page, a person) or a formula, which set-text cannot write. They are dropped"
+        help = "Replace the text also when the new text drops a mention or a formula that the block holds, when the block holds one that set-text cannot write, such as a link to a database row, or when the text has comments on it. They are dropped"
     )]
     replace_all: bool,
+    #[arg(long, help = crate::NOTIFY_HELP)]
+    notify: bool,
 }
 
 impl SetTextArgs {
@@ -763,15 +922,13 @@ impl SetTextArgs {
 
 pub async fn run_set_text(ctx: &Ctx, args: SetTextArgs) -> Result<()> {
     let text = args.new_text()?;
-    let out = set_text(
-        ctx,
-        &args.path,
-        &args.block_id,
-        text.as_deref(),
-        args.checked,
-        args.replace_all,
-    )
-    .await?;
+    let change = NewText {
+        text: text.as_deref(),
+        checked: args.checked,
+        replace_all: args.replace_all,
+        notify: args.notify,
+    };
+    let out = set_text_and_tell(ctx, &args.path, &args.block_id, &change).await?;
     if ctx.json {
         print_json(&out);
         return Ok(());

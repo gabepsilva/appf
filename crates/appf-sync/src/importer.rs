@@ -16,7 +16,8 @@ use appf_core::local_file::{
     CHECKS_HARD_LINKS,
 };
 use appf_core::markdown::{parse_markdown_to_blocks, Block};
-use appf_core::{AppFlowyClient, Error, Result};
+use appf_core::mention_lookup::Mentions;
+use appf_core::{AppFlowyClient, Ctx, Error, Result};
 
 use crate::progress::Progress;
 
@@ -336,20 +337,38 @@ impl MarkdownImporter {
         let content = self.read_markdown_checked(markdown_path).await?;
         let before = self.uploaded_assets.len();
         let markdown_dir = markdown_path.parent().unwrap_or(markdown_path);
-        let blocks = self
+        let mut blocks = self
             .parse_markdown_with_uploads(&content, markdown_dir, &view_id, upload_assets)
             .await;
-        self.create_page(
-            parent_view_id,
-            title,
-            blocks,
-            &view_id,
-            &collab_id,
-            markdown_path,
-            page_kind,
-            self.uploaded_assets.len() - before,
-        )
-        .await
+        let lookup = Ctx::for_client(self.client.clone(), &self.workspace_id);
+        let mut mentions = Mentions::new(&lookup, &self.workspace_id, Some(&view_id));
+        for kept in mentions.resolve_or_keep_as_text(&mut blocks).await {
+            self.warnings.push(format!(
+                "Mention kept as plain text in {}: {} ({})",
+                markdown_path.display(),
+                kept.text,
+                kept.reason
+            ));
+        }
+        let page = self
+            .create_page(
+                parent_view_id,
+                title,
+                blocks,
+                &view_id,
+                &collab_id,
+                markdown_path,
+                page_kind,
+                self.uploaded_assets.len() - before,
+            )
+            .await?;
+        if let Err(e) = mentions.tell_the_people(None, false).await {
+            self.warnings.push(format!(
+                "The page of {} was imported, but the server was not told about the members it mentions, so they may not see the mention: {e}",
+                markdown_path.display()
+            ));
+        }
+        Some(page)
     }
 
     async fn create_sibling_markdown_pages(

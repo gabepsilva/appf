@@ -10,11 +10,54 @@ Print a document. Markdown by default; `--format json` prints the server's
 JSON form of the document (blocks, children map, text map).
 Every block with content is shown: one with no Markdown form is an HTML comment that names it, for example
 `<!-- outline: table of contents of this page -->`. A line break inside a block is written as `<br>`.
+Mentions and inline formulas are printed in the form that writes them, so the text can go back
+through `doc set-text` or `doc append` unchanged: see [Mentions, dates and formulas inside a
+line](#mentions-dates-and-formulas-inside-a-line).
 In Markdown, a page mention, sub-page or database block shows the name from the folder tree, which is fetched only when the document names other views; an id the tree does not list, or a folder request that fails or takes longer than 5 seconds, leaves the stored or generic label.
 
     appf doc get <PATH> [--format markdown|json]
 
     appf doc get "General/Notes/Meeting"
+
+## Mentions, dates and formulas inside a line
+
+The web app puts a mention (`@`), a date, a reminder or an inline equation anywhere in a line. In
+the text of `doc append`, `save`, `doc add` and `doc set-text` they are written like this, and
+`doc get` prints them the same way:
+
+| Write | What the line holds |
+| --- | --- |
+| `@[Plan](General/Plan)` or `@[Plan](VIEW_ID)` | A mention of a page. `VIEW_ID#BLOCK_ID` points at one block of it. |
+| `@[Example](https://example.com)` | A mention of a web address (the web app: paste it, choose Mention). |
+| `@[Ada](person:ada@example.com)` | A mention of a member of the workspace, by email, name or id. |
+| `@[24 Dec](date:2026-12-24)` | A date. `date:2026-12-24T09:00` shows the time too; `date:START/END` is a range. |
+| `@[Call](date:2026-12-24T09:00?reminder=oneHourBefore)` | A date with a reminder. |
+| `$E=mc^2$` | An inline formula. |
+
+- The text in `[ ]` is only a label for the reader: the app shows the page's current name, the date
+  in the reader's format, and the member's name. `doc get` writes the page name, the date and the
+  member's name there.
+- The reminders are those of the web app's date picker: `atTimeOfEvent`, `fiveMinsBefore`,
+  `tenMinsBefore`, `fifteenMinsBefore`, `thirtyMinsBefore`, `oneHourBefore`, `twoHoursBefore`,
+  `onDayOfEvent`, `oneDayBefore`, `twoDaysBefore`, `oneWeekBefore`, and `none`. A reminder is stored
+  in the mention, with an id and the option, as the web app stores it; the server reads it from the
+  document. To remove one, write the date without `?reminder=` (or with `?reminder=none`) in
+  `doc set-text`: the reminder keeps its id and is set to `none`, as the web app's "None" does.
+- A mention of a member is stored with the member's id and name, the page and the block, as the web
+  app stores it. When the member is someone else, `appf` tells the server, as the web app does, so the
+  member sees the mention; `--notify` also sends a notification, as the web app's switch "Send
+  notification" does. Mentioning yourself tells nobody. When telling the server fails after the text
+  is written, the command still succeeds: a warning on standard error (and `warning` in `--json`)
+  says so. Do not run the command again then: the text is in the document already.
+- A formula starts with `$` that is followed by a character other than a space, and ends at the next
+  `$` that follows a character other than a space and is not followed by a digit. So "It costs $5 and
+  $10" stays text. Write `\$` and `\@` for the signs themselves; `doc get` writes them so where they
+  would otherwise start a formula or a mention.
+- A date that is not a date, an unknown reminder, a reminder from `atTimeOfEvent` to
+  `twoHoursBefore` on a date without a time (the web app offers those only with a time), a member
+  that is not in the workspace and a page that is not there are refused before anything is
+  written. This holds for every text: also the `--text` of `doc add columns` and the cells of
+  `doc add table`. `import` keeps such a mention as plain text instead, with a warning.
 
 ## doc blocks
 
@@ -40,9 +83,10 @@ and `doc move-block`.
 Add Markdown at the end of a document. The text comes from `--file`,
 `--content`, or standard input.
 
-    appf doc append <PATH> [--file F | --content TEXT]
+    appf doc append <PATH> [--file F | --content TEXT] [--smart-symbols] [--notify]
 
     echo "- one more point" | appf doc append "General/Notes/Meeting"
+    appf doc append "General/Notes/Meeting" --content 'See @[Plan](General/Plan) by @[24 Dec](date:2026-12-24)'
 
 - When the document holds only an empty paragraph (a new page, a new row body), the text takes its
   place. `--json` then also prints `replaced_empty_paragraph`, the id of the removed block. The
@@ -57,15 +101,29 @@ Add Markdown at the end of a document. The text comes from `--file`,
   the document. Do not run the same command again: append only the rest.
 - A byte order mark at the start of a file or of standard input is dropped. This holds for `save`,
   `doc add` and `doc set-text` too.
+- A numbered list keeps its first number: `5. Item` starts the list at 5. Each item stores its
+  number, the first one plus its place in the list, as the web app does with pasted Markdown. This
+  holds for `save` and `import` too.
+- An image `![alt](URL)` keeps its alt text as its caption. `![](URL)` stores no caption, as a new
+  image of the web app, so the web app shows no "Write a caption..." under it.
+- `--smart-symbols` turns `->` into →, `=>` into ⇒ and `--` into —, as the web app does while you
+  type. Without it the text stays as written, as when you paste it into the web app. The text is
+  read from left to right as it would be typed: `---` becomes `—-` and `-->` becomes `—>`. A code
+  block, inline code, a formula, a mention, the address of a link and a web address in the text
+  (`https://...`, `www....`, `mailto:...`) stay as written; the text of a link is changed.
 
 ## save
 
 Make a new page under PARENT_PATH with Markdown as its content, and print the
 new page's view id.
 
-    appf save <PARENT_PATH> <TITLE> [--file F | --content TEXT]
+    appf save <PARENT_PATH> <TITLE> [--file F | --content TEXT] [--smart-symbols] [--notify]
 
     appf save "General/Notes" "Summary" --file summary.md
+
+`--smart-symbols` and `--notify` work as in `doc append`. The new page gets its view id from
+`appf`, so a mention of a member in it is stored with that page and the server is told, as in
+`doc append`.
 
 ## doc video
 
@@ -107,19 +165,26 @@ marks such as `**bold**`, `*italic*`, `` `code` `` and `[a link](https://...)` w
 its id, its kind, its data (the level of a heading, the tick of a to-do) and the blocks inside it.
 Leave TEXT out, or give `-`, to read it from standard input.
 
-    appf doc set-text <PATH> <BLOCK_ID> [TEXT] [--checked true|false] [--replace-all]
+    appf doc set-text <PATH> <BLOCK_ID> [TEXT] [--checked true|false] [--replace-all] [--notify]
 
     appf doc set-text "General/Notes/Meeting" 7eecf53097 "The **new** plan, see [the site](https://example.com)"
     appf doc set-text "General/Notes/Meeting" MjMt60s-4r "Send the minutes" --checked true
     appf doc set-text "General/Notes/Meeting" MjMt60s-4r --checked false
     echo "Text from a script" | appf doc set-text row:a0000008-0000-4000-8000-000000000008 7eecf53097
+    appf doc set-text "General/Notes/Meeting" 7eecf53097 'See @[Plan](General/Plan) for $a^2$'
 
 - `--checked true|false` ticks or clears a to-do block. With `--checked` and no TEXT, only the tick
   changes, and standard input is not read.
 - A code block takes text of several lines and keeps it as it is, without Markdown.
-- A text that holds a mention (a date, a page, a person) or a formula is refused, because set-text
-  cannot write those and the new text would drop them. `--replace-all` drops them. `--checked`
-  alone changes only the tick, so it is never refused for this.
+- Mentions and formulas are written as `doc get` prints them (see above). A new text that holds
+  fewer of them than the block holds is refused, so that none is lost by mistake; so is any text for
+  a block that holds one that set-text cannot write, such as a mention of a database row or a
+  sub-page. `--replace-all` writes the text all the same and drops them.
+- A block whose text has comments on it (`doc comment`) is refused too: a new text takes the marks
+  of the comments off, and the comments then belong to no text and no longer show in the Comments
+  panel. `--replace-all` writes the text all the same; delete such comments with
+  `doc comment delete`. `--checked` alone changes
+  only the tick, so it is never refused for this.
 - A block that has no text (an image, a divider, a table, the page itself) is refused, and so is
   text of several lines for a block that is not a code block. Nothing is changed then.
 
@@ -150,6 +215,127 @@ exactly one place:
   of a table and a column, which do not move on their own; the only block of a column.
 - When the block is already at that place, the command says so and sends nothing.
 
+## doc comment
+
+Comments on the text of a page, as the web app's "Add a comment" and its Comments panel. A comment
+goes on a piece of text in one block: the text is marked with the comment's id, and the comment and
+its replies are kept on the server.
+
+    appf doc comment list <PATH> [--show open|resolved|all]
+    appf doc comment add <PATH> <BLOCK_ID> <TEXT> [--on WORDS [--nth N]]
+    appf doc comment reply <PATH> <COMMENT_ID> <TEXT>
+    appf doc comment resolve <PATH> <COMMENT_ID> [--reopen]
+    appf doc comment delete <PATH> <COMMENT_ID>
+
+    appf doc comment add "General/Notes/Meeting" MjMt60s-4r "Which date?" --on "next week"
+    appf doc comment add "General/Notes/Meeting" MjMt60s-4r "Check the whole line"
+    appf doc comment list "General/Notes/Meeting"
+    appf doc comment reply "General/Notes/Meeting" 0f9e5c1a-... "The 12th."
+    appf doc comment resolve "General/Notes/Meeting" 0f9e5c1a-...
+    appf doc comment delete "General/Notes/Meeting" 0f9e5c1a-...
+
+- `add` comments on the words `--on` (the first time they appear in the block; `--nth 2` for the
+  second), or on all the text of the block without `--on`. The block needs text: a code block, an
+  image or an empty paragraph is refused, as in the web app, before anything is sent. The server
+  makes the comment, then appf marks the text with its id (the `comment-ids` mark of the web app).
+  When the mark cannot be saved, the comment is deleted again.
+- `list` shows the threads as the panel does: the newest first, each with the text it is on and its
+  replies, oldest first. `--show` is the panel's filter; the default is the open threads. A thread
+  whose text was deleted from the page is not shown, as in the panel.
+- `reply` to a reply goes into the same thread. A resolved thread takes no reply: open it with
+  `resolve --reopen` first.
+- `resolve` takes the first comment of a thread; a reply is refused.
+- `delete` of the first comment of a thread also takes the mark off the text. The server keeps no
+  copy to restore.
+- They work on a row's body too (`row:<ROW_ID>`). The comments of the row itself, the ones under
+  the fields when a row is open, are a different kind that appf does not read or write.
+
+## Block actions
+
+These commands do what the menus of the AppFlowy web app do to one block: the text toolbar (Text
+color, Background color, Align) and the block menu of the handle with six dots (Duplicate, Turn into,
+Background color, Copy link to block). Each takes PATH and the BLOCK_ID that `appf doc blocks --all`
+shows.
+
+    appf doc text-color <PATH> <BLOCK_ID> <COLOR> [--match TEXT]
+    appf doc text-background <PATH> <BLOCK_ID> <COLOR> [--match TEXT]
+    appf doc block-background <PATH> <BLOCK_ID> <COLOR>
+    appf doc align <PATH> <BLOCK_ID> left|center|right
+    appf doc duplicate <PATH> <BLOCK_ID>
+    appf doc turn-into <PATH> <BLOCK_ID> <KIND>
+    appf doc link <PATH> <BLOCK_ID>
+
+    appf doc text-color "General/Notes/Meeting" 7eecf53097 rose --match "urgent"
+    appf doc text-background "General/Notes/Meeting" 7eecf53097 mango
+    appf doc block-background "General/Notes/Meeting" 7eecf53097 azure
+    appf doc align "General/Notes/Meeting" 7eecf53097 center
+    appf --json doc duplicate "General/Notes/Meeting" 7eecf53097
+    appf doc turn-into "General/Notes/Meeting" 7eecf53097 heading1
+    appf doc link "General/Notes/Meeting" 7eecf53097
+
+### Colours
+
+The three colour commands take the same names, those of the web app's colour menus: `default`,
+`mauve`, `lavender`, `lilac`, `mallow`, `camellia`, `rose`, `papaya`, `mango`, `lemon`, `olive`,
+`grass`, `jade`, `azure`, `iron`. Case does not matter. `default` takes the colour away.
+`text-color` and `text-background` also take a colour of your own, `#RRGGBB` or `#RRGGBBAA`, as the
+web app's custom colour does; a block background takes a name only.
+
+| Command | What it stores, as the web app does |
+|---|---|
+| `text-color` | On the text: `font_color` (the colour of the light theme, for example `#cc4e4e` for rose) and `af_text_color` (the name of the colour in the web app's palette, for example `text-color-1`). The web app shows the palette colour of the theme in use. A colour of your own is stored as `font_color` `0xAARRGGBB`, with no `af_text_color`: `#RRGGBB` gives `0xffRRGGBB`, as the web app's custom colour picker for text stores it (AppFlowy-Web 0.22.6, `CustomColorPicker.tsx`, `rgbaToArgb`). |
+| `text-background` | The same with `bg_color` and `af_background_color` (`#fad9d9` and `bg-color-1` for rose). A colour of your own `#RRGGBB` is stored as `0x99RRGGBB`, partly transparent, as the web app's picker for the background stores it (`BgColor.tsx` gives it the opacity `99`). `#RRGGBBAA` keeps its own opacity in both. |
+| `block-background` | `bgColor` in the data of the block, for example `appflowy_them_color_tint13` for rose. |
+
+- Without `--match`, the colour goes on the whole text of the block. With `--match TEXT`, it goes on
+  each place where the block holds TEXT, exactly, with capitals. When TEXT is not there, nothing is
+  changed. The rest of the marks (bold, links) stay.
+- The text colours work on every block with text, a code block too. A block background works on a
+  paragraph, a heading, a quote, a list item, a to-do, a toggle, a callout and the table of contents.
+  A callout and a table of contents are grey by default and have no `iron`; `default` gives them the
+  grey back.
+
+### doc align
+
+Stores `align` (`left`, `center` or `right`) in the data of the block. It works on a paragraph, a
+heading, a quote, a list item, a to-do, a toggle and a callout, as the Align button of the web app;
+not on a code block. When the block is aligned so already, nothing is sent.
+
+### doc duplicate
+
+Puts a copy of the block, with the blocks inside it, right after the block, inside the same parent,
+as Duplicate in the web app. The copies get new ids: the command prints the id of the copy; with
+`--json`, `ids` maps each old id to the id of its copy. The text keeps its marks and colours; marks
+of comments are not copied, as in the web app.
+
+- Refused, with nothing changed: the page itself (use `appf page duplicate`); a row, a cell or a
+  column of a table or of columns, which the web app copies only with the whole table; and a block
+  that is or holds a sub-page or a database, because the web app copies that page or database too.
+
+### doc turn-into
+
+Changes the kind of a block of text and keeps its text, as Turn into in the web app. KIND is one of
+the kinds of the web app's menu: `text`, `heading1`, `heading2`, `heading3`, `bulleted-list`,
+`numbered-list`, `todo`, `toggle-list`, `quote`, `callout`, `code`.
+
+- The block gets the data the web app gives a new block of that kind: `{"level":1}` for a heading 1,
+  `{"checked":false}` for a to-do, `{"collapsed":false}` for a toggle, `{"language":"plaintext"}` for
+  code, and the web app's default icon for a callout. Other data, such as an alignment or a
+  background colour, is dropped, as in the web app.
+- The block keeps its id, unless it holds blocks and becomes a heading or a code block, which cannot
+  hold blocks. Then, as in the web app, the blocks inside it move out to follow it, and the block and
+  those blocks get new ids: the command prints the new id; with `--json`, `ids` maps old to new.
+- Only a block with text turns: a paragraph, a heading, a quote, a list item, a to-do, a toggle, a
+  callout or a code block. When the block is that kind already, nothing is sent.
+
+### doc link
+
+Prints the link to the block, as Copy link to block in the web app:
+`SERVER/app/WORKSPACE_ID/PAGE_ID?blockId=BLOCK_ID`. SERVER is the address of the server, and
+`https://appflowy.com` for AppFlowy's own cloud (`https://beta.appflowy.cloud`). The web app opens the
+page and scrolls to the block. With `--json`, the link is in `link`. A `row:<ROW_ID>` is refused: the
+body of a row has no page address of its own.
+
 ## Rows: `row:<ROW_ID>`
 
 Every `doc` command takes `row:<ROW_ID>` in place of PATH. It names the body of a database row: the
@@ -169,6 +355,8 @@ appf doc blocks row:a0000008-0000-4000-8000-000000000008
 Add one block of the kind that a "/" menu item of the AppFlowy apps makes, and print the new block
 id. TEXT is the text of the block; Markdown marks such as `**bold**` and `[a link](https://...)`
 work. `--index` sets the top-level position (0 is the top); the default is the end.
+`--smart-symbols` turns `->`, `=>` and `--` in the text into →, ⇒ and —, as in `doc append`; a
+code block keeps its text as written.
 [SLASH.md](SLASH.md) lists every "/" item, the block it makes, and the items that are not here.
 
     appf doc add <PATH> <KIND> [TEXT] [--index N] [options of the kind]
@@ -184,25 +372,37 @@ work. `--index` sets the top-level position (0 is the top); the default is the e
 | `divider`, `outline` | none | A divider line; the table of contents of the page. |
 | `math` | `--formula F` or TEXT | A math equation block. |
 | `image`, `video` | `--url URL` or `--file LOCAL`; `--width PIXELS` for an image; `--name` for a video | The same blocks as `doc image` and `doc video`. |
-| `file` | `--url URL` or `--file LOCAL`, `--name NAME` | A file attachment. `--file` uploads into the document's storage. |
+| `file` | `--url URL` or `--file LOCAL`, `--name NAME` | A file attachment, for any file, a PDF too. `--file` uploads into the document's storage. |
+| `audio` | `--url URL` or `--file LOCAL`, `--name NAME` | An audio player, as the web app's Audio item: .mp3, .mpga, .wav, .ogg, .flac, .aac, .wma, .alac, .aiff or .m4a. |
+| `pdf` | `--url URL` or `--file LOCAL`, `--name NAME` | A PDF shown in the page, as the web app's PDF Embed item: a .pdf only. |
 | `bookmark`, `embed` | `--url URL` | A link preview card; an embedded link. |
 | `gallery` | `--url URL` and `--file LOCAL`, each any number of times | A photo gallery. The database shown as a gallery is `gallery-database`. |
 | `columns` | `--count 2..4` (the same as `--cols`), `--text MARKDOWN` once per column | Columns side by side. Each `--text` is the content of one column, from left to right. A column without text holds one empty paragraph. |
 | `table` | a Markdown table as TEXT, `--file F` or `-` for standard input; or `--rows R`, `--cols C` (default 2 by 2) | A table. From Markdown: the first row is the header row, and the cells keep bold text and links. With `--rows` and `--cols`: empty cells. |
 | `sub-page` | TEXT or `--name NAME` | A new page under this one, and the block that shows it. |
 | `page-link` | `--page PATH`, TEXT before it | A paragraph with a link to a page. |
-| `date` | `--date YYYY-MM-DD[THH:MM]` (default today), TEXT before it | A paragraph with a date. |
+| `date` | `--date YYYY-MM-DD[THH:MM]` (default today), `--reminder WHEN`, TEXT before it | A paragraph with a date, and a reminder if asked; the reminders that need a time need `THH:MM`. |
 | `inline-math` | `--formula F`, TEXT before it | A paragraph with an inline formula. |
 | `grid`, `board`, `calendar`, `timeline`, `dashboard`, `list`, `gallery-database`, `feed`, `chart` | TEXT or `--name NAME` | A new database inside the page. The server puts the view in it and names that view after its kind, for example `Grid`: `created_view_id` is the view, and the name is on the database above it in `appf ls`. |
 | `linked-grid`, `linked-board`, `linked-calendar`, `linked-timeline`, `linked-dashboard`, `linked-list`, `linked-gallery`, `linked-feed`, `linked-chart` | `--db PATH`, `--name NAME` | A new view of an existing database, shown inside the page. |
+
+`page-link`, `date` and `inline-math` put their item at the end of the line. To put one anywhere in a
+line, write it in TEXT of `text` (or any other text kind), as shown in [Mentions, dates and formulas
+inside a line](#mentions-dates-and-formulas-inside-a-line). `--notify` sends a notification to the
+members the text mentions.
 
 An option that does not go with the kind is refused before anything is sent. `--db` takes the path
 or view id of a database, or a database id (`appf db list`). `sub-page` and the database kinds
 create a page first; they do not work on a row body (`row:<ROW_ID>`).
 
 - **Dashboard.** `dashboard` makes a database with a grid, and next to it an empty dashboard, which the
-  page shows. `linked-dashboard` makes an empty dashboard of the database `--db`. Widgets are added in
-  the app.
+  page shows. `linked-dashboard` makes an empty dashboard of the database `--db`. When `--db` names a
+  dashboard (its view id, or its path), the new one starts as a copy of it, as in the web app: the same
+  rows of widgets and global filters, and its own copies of the views those widgets own (a table or
+  chart made on that dashboard), next to the originals. A widget that shows a view of its own database
+  tab stays shared. Widgets are added in the app.
+
+      appf doc add "General/Report" linked-dashboard --db "General/Sales/Dashboard"
 - **When a database is not confirmed.** If the connection breaks while the server makes a database of
   the newer kinds (`timeline` to `chart`, and their linked forms), `appf` does not ask again, because
   that could make a second one. The message says how to look for it and how to remove it.
@@ -220,11 +420,15 @@ create a page first; they do not work on a row body (`row:<ROW_ID>`).
     appf doc add "General/Notes/Meeting" code --language rust --file src/main.rs
     cargo --version | appf doc add "General/Notes/Meeting" code -
     appf doc add "General/Notes/Meeting" file --file report.pdf --name "Report"
+    appf doc add "General/Notes/Meeting" pdf --file report.pdf
+    appf doc add "General/Notes/Meeting" audio --file interview.mp3
     appf doc add "General/Notes/Meeting" table --rows 3 --cols 4
     appf doc add "General/Notes/Meeting" table --file prices.md
     printf '| Item | Price |\n| --- | --- |\n| **Tea** | 2 |\n' | appf doc add "General/Notes/Meeting" table -
     appf doc add "General/Notes/Meeting" columns --text "Left **side**" --text "Right side"
     appf doc add "General/Notes/Meeting" columns --count 3
     appf doc add "General/Notes/Meeting" page-link "See " --page "General/Notes/Plan"
+    appf doc add "General/Notes/Meeting" text 'See @[Plan](General/Notes/Plan) for the details.'
+    appf doc add "General/Notes/Meeting" date "Call " --date 2026-12-24T09:00 --reminder oneHourBefore
     appf doc add "General/Notes/Meeting" linked-grid --db "QA/Bugs"
     appf --json doc add "General/Notes/Meeting" sub-page "Action items"

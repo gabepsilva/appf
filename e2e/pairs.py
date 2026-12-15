@@ -183,6 +183,4 @@ pair(51, "Inline equation", menu_and_button("inlineMath", "a^2", "Done"), add("i
 pair(52, "Emoji in a text", text_with_emoji, add("text", "Done 🎉"))
 pair(53, "Date of today", today, add("date"), Known(
     ALLOWED, "the character that holds the place of the date is another one", data=["text"]))
-pair(111, "Linked grid, the database by its id", linked("linkedGrid"), add_linked_by_id, Known(
-    GAP, "appf names the view after the first view of the database, the web app after the database",
-    data=["markdown"], picture=True))
+pair(111, "Linked grid, the database by its id", linked("linkedGrid"), add_linked_by_id)

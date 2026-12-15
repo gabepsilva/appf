@@ -5,8 +5,13 @@ use std::sync::Arc;
 use appf_core::collab::refuse_nested_value;
 use appf_core::ctx::is_uuid;
 use appf_core::delta::DeltaOp;
-use appf_core::markdown::{parse_content_to_blocks, parse_rich_text, Block};
+use appf_core::markdown::{
+    parse_content_to_blocks, parse_rich_text, parse_rich_text_checked, Block,
+};
+use appf_core::mention::{add_reminder, timed_reminder_without_time};
+use appf_core::mention_lookup::{with_block_of_people, Mentions};
 use appf_core::output::{print_json, str_field, term_safe_line};
+use appf_core::symbols::ops_with_typed_symbols;
 use appf_core::text_input::{read_text_file, read_text_from};
 use appf_core::{Ctx, Error, Method, Result};
 use clap::{Args, ValueEnum};
@@ -81,8 +86,15 @@ pub enum Kind {
     Image,
     #[value(help = "Video, from --url or --file (the same as `doc video`)")]
     Video,
-    #[value(help = "File attachment, from --url or --file")]
+    #[value(help = "Audio player, from --url or --file (the web app's Audio)")]
+    Audio,
+    #[value(help = "File attachment, from --url or --file. Any file, a PDF too")]
     File,
+    #[value(
+        alias = "pdf-embed",
+        help = "PDF shown and readable in the page, from --url or --file (the web app's PDF Embed)"
+    )]
+    Pdf,
     #[value(
         alias = "link-preview",
         help = "Link preview card for --url (the web app calls it Bookmark)"
@@ -143,7 +155,9 @@ pub enum Kind {
     LinkedTimeline,
     #[value(help = "New database inside the page, shown as an empty dashboard")]
     Dashboard,
-    #[value(help = "Empty dashboard of the database --db, shown inside the page")]
+    #[value(
+        help = "Dashboard of the database --db, shown inside the page: empty, or a copy of the dashboard --db names"
+    )]
     LinkedDashboard,
     #[value(help = "New list database inside the page")]
     List,
@@ -186,14 +200,14 @@ impl Kind {
             Math => &["TEXT", "--formula"],
             Image => &["--url", "--file", "--width"],
             Gallery => &["--url", "--file"],
-            Video | File => &["--url", "--file", "--name"],
+            Video | Audio | File | Pdf => &["--url", "--file", "--name"],
             Bookmark | Embed => &["--url"],
             Columns => &["--cols", "--text"],
             Table => &["TEXT", "--file", "--rows", "--cols"],
             SubPage | Grid | Board | Calendar | Timeline | Dashboard | List | GalleryDatabase
             | Feed | Chart => &["TEXT", "--name"],
             PageLink => &["TEXT", "--page"],
-            Date => &["TEXT", "--date"],
+            Date => &["TEXT", "--date", "--reminder"],
             InlineMath => &["TEXT", "--formula"],
             LinkedGrid | LinkedBoard | LinkedCalendar | LinkedTimeline | LinkedDashboard
             | LinkedList | LinkedGallery | LinkedFeed | LinkedChart => &["TEXT", "--name", "--db"],
@@ -232,7 +246,8 @@ pub struct AddArgs {
     #[arg(value_enum, help = "The slash-menu item to add")]
     pub kind: Kind,
     #[arg(
-        help = "The text of the block; Markdown marks such as **bold** work. For `code` and `table`, `-` reads standard input"
+        allow_hyphen_values = true,
+        help = "The text of the block; Markdown marks such as **bold** work, and mentions, dates and formulas inside the line (see below). For `code` and `table`, `-` reads standard input"
     )]
     pub text: Option<String>,
     #[arg(
@@ -258,12 +273,12 @@ pub struct AddArgs {
     #[arg(
         long,
         value_name = "LOCAL",
-        help = "file, image, video, gallery: a local file to upload. code, mermaid: read the text from this file. table: read the Markdown table from this file"
+        help = "file, image, video, audio, pdf, gallery: a local file to upload. code, mermaid: read the text from this file. table: read the Markdown table from this file"
     )]
     pub file: Vec<PathBuf>,
     #[arg(
         long,
-        help = "file, image, video, bookmark, embed, gallery: a link on the web"
+        help = "file, image, video, audio, pdf, bookmark, embed, gallery: a link on the web"
     )]
     pub url: Vec<String>,
     #[arg(
@@ -274,11 +289,16 @@ pub struct AddArgs {
         help = "image: its width in the page. Default: the width of the text"
     )]
     pub width: Option<u32>,
-    #[arg(long, help = "math, inline-math: the formula in LaTeX")]
+    #[arg(
+        long,
+        allow_hyphen_values = true,
+        help = "math, inline-math: the formula in LaTeX"
+    )]
     pub formula: Option<Box<str>>,
     #[arg(
         long,
-        help = "file, video: the name shown. sub-page and databases: the name of the new page"
+        allow_hyphen_values = true,
+        help = "file, video, audio, pdf: the name shown. sub-page and databases: the name of the new page"
     )]
     pub name: Option<String>,
     #[arg(
@@ -297,6 +317,7 @@ pub struct AddArgs {
     #[arg(
         long = "text",
         value_name = "MARKDOWN",
+        allow_hyphen_values = true,
         help = "columns: the Markdown of one column. Give it once per column, from left to right"
     )]
     pub column_text: Vec<String>,
@@ -313,10 +334,20 @@ pub struct AddArgs {
     pub date: Option<Box<str>>,
     #[arg(
         long,
+        value_name = "WHEN",
+        help = "date: set a reminder, as the date picker of the web app: atTimeOfEvent, fiveMinsBefore, tenMinsBefore, fifteenMinsBefore, thirtyMinsBefore, oneHourBefore, twoHoursBefore (these need a time in --date), onDayOfEvent, oneDayBefore, twoDaysBefore, oneWeekBefore"
+    )]
+    pub reminder: Option<Box<str>>,
+    #[arg(long, help = crate::NOTIFY_HELP)]
+    pub notify: bool,
+    #[arg(
+        long,
         value_name = "PATH",
         help = "linked-grid and the other linked kinds: path or view id of the database to show"
     )]
     pub db: Option<String>,
+    #[arg(long, help = crate::SMART_SYMBOLS_HELP)]
+    pub smart_symbols: bool,
 }
 
 impl AddArgs {
@@ -339,7 +370,10 @@ impl AddArgs {
             column_text: Vec::new(),
             page: None,
             date: None,
+            reminder: None,
+            notify: false,
             db: None,
+            smart_symbols: false,
         }
     }
 
@@ -359,6 +393,7 @@ impl AddArgs {
             ("--text", !self.column_text.is_empty()),
             ("--page", self.page.is_some()),
             ("--date", self.date.is_some()),
+            ("--reminder", self.reminder.is_some()),
             ("--db", self.db.is_some()),
         ];
         let allowed = self.kind.options();
@@ -413,6 +448,15 @@ impl BlockSpec {
             text: None,
             children,
         }
+    }
+}
+
+pub fn spec_with_typed_symbols(spec: &mut BlockSpec) {
+    if let (false, Some(text)) = (spec.ty == "code", spec.text.as_mut()) {
+        ops_with_typed_symbols(text);
+    }
+    for child in &mut spec.children {
+        spec_with_typed_symbols(child);
     }
 }
 
@@ -480,6 +524,38 @@ pub fn file_spec(url: &str, name: &str, uploaded: bool, uploaded_at_ms: i64) -> 
             "url_type": if uploaded { 2 } else { 1 },
         }),
     )
+}
+
+pub fn audio_spec(url: &str, name: &str, uploaded: bool, uploaded_at_ms: i64) -> BlockSpec {
+    BlockSpec::bare(
+        "audio",
+        json!({
+            "url": url,
+            "name": name,
+            "uploaded_at": uploaded_at_ms,
+            "url_type": if uploaded { "cloud" } else { "network" },
+            "retry_local_url": "",
+            "pending_upload_id": "",
+            "upload_error": false,
+            "upload_error_code": null,
+        }),
+    )
+}
+
+pub fn pdf_spec(url: &str, name: &str, uploaded: bool, uploaded_at_ms: i64) -> BlockSpec {
+    let mut data = json!({
+        "url": url,
+        "name": name,
+        "uploaded_at": uploaded_at_ms,
+        "url_type": if uploaded { "cloud" } else { "network" },
+        "retry_local_url": "",
+        "pending_upload_id": "",
+    });
+    if let (false, Some(map)) = (uploaded, data.as_object_mut()) {
+        map.insert("needPassword".into(), json!(false));
+        map.insert("upload_error".into(), json!(false));
+    }
+    BlockSpec::bare("pdf", data)
 }
 
 pub fn link_preview_spec(url: &str, preview_type: &str) -> BlockSpec {
@@ -630,10 +706,14 @@ pub fn page_link_spec(before: &str, page_id: &str) -> BlockSpec {
 }
 
 pub fn date_spec(before: &str, date: &str, include_time: bool) -> BlockSpec {
-    inline_spec(
+    date_mention_spec(
         before,
-        inline_op(json!({"mention": {"type": "date", "date": date, "include_time": include_time}})),
+        json!({"type": "date", "date": date, "include_time": include_time}),
     )
+}
+
+pub fn date_mention_spec(before: &str, mention: Value) -> BlockSpec {
+    inline_spec(before, inline_op(json!({ "mention": mention })))
 }
 
 pub fn inline_math_spec(before: &str, formula: &str) -> BlockSpec {
@@ -767,7 +847,11 @@ impl Writer<'_> {
     fn write(&self, txn: &mut TransactionMut, spec: &BlockSpec, parent: &str) -> Result<String> {
         let id = edit::new_block_id();
         let data = serde_json::to_string(&spec.data)?;
-        let delta = spec.text.as_deref().map(delta_of).transpose()?;
+        let delta = spec
+            .text
+            .as_deref()
+            .map(|ops| delta_of(&with_block_of_people(ops, &id)))
+            .transpose()?;
         let mut child_ids = Vec::with_capacity(spec.children.len());
         for child in &spec.children {
             child_ids.push(In::from(self.write(txn, child, &id)?));
@@ -968,6 +1052,41 @@ pub(crate) fn check_link(url: &str) -> Result<()> {
     }
 }
 
+pub const AUDIO_EXTENSIONS: [&str; 10] = [
+    "mp3", "mpga", "wav", "ogg", "flac", "aac", "wma", "alac", "aiff", "m4a",
+];
+
+fn extension_of(source: &Source<'_>) -> String {
+    let name = match source {
+        Source::File(file) => file.to_string_lossy().into_owned(),
+        Source::Url(url) => url.split(['?', '#']).next().unwrap_or_default().to_string(),
+    };
+    name.rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase())
+        .filter(|ext| !ext.contains('/'))
+        .unwrap_or_default()
+}
+
+fn check_media_type(kind: Kind, source: &Source<'_>) -> Result<()> {
+    let ext = extension_of(source);
+    let what = match source {
+        Source::File(_) => "file",
+        Source::Url(_) => "link",
+    };
+    match kind {
+        Kind::Audio if !AUDIO_EXTENSIONS.contains(&ext.as_str()) => Err(Error::Validation(format!(
+            "The {what} is not an audio file: `audio` takes .{}, as the web app does. Use `file` for an attachment{}.",
+            AUDIO_EXTENSIONS.join(", ."),
+            if what == "link" { " or `bookmark` for a link card" } else { "" }
+        ))),
+        Kind::Pdf if ext != "pdf" => Err(Error::Validation(format!(
+            "The {what} is not a PDF: `pdf` takes a .pdf, as the web app does. Use `file` for an attachment{}.",
+            if what == "link" { " or `bookmark` for a link card" } else { "" }
+        ))),
+        _ => Ok(()),
+    }
+}
+
 pub(crate) fn check_file(file: &Path) -> Result<()> {
     if file.is_file() {
         Ok(())
@@ -1028,9 +1147,24 @@ impl AddArgs {
 
     pub fn validate(&self) -> Result<()> {
         self.check_options()?;
+        let rich_text = !matches!(
+            self.kind,
+            Kind::Code | Kind::Mermaid | Kind::Math | Kind::Table
+        );
+        if let Some(text) = self.text.as_deref().filter(|_| rich_text) {
+            parse_rich_text_checked(text).map_err(Error::Validation)?;
+        }
         match self.kind {
             Kind::Image | Kind::Video | Kind::File => {
                 match self.one_source()? {
+                    Source::Url(url) => check_link(url)?,
+                    Source::File(file) => check_file(file)?,
+                };
+            }
+            Kind::Audio | Kind::Pdf => {
+                let source = self.one_source()?;
+                check_media_type(self.kind, &source)?;
+                match source {
                     Source::Url(url) => check_link(url)?,
                     Source::File(file) => check_file(file)?,
                 };
@@ -1085,6 +1219,9 @@ impl AddArgs {
                         self.column_text.len()
                     )));
                 }
+                for text in &self.column_text {
+                    markdown_specs(text)?;
+                }
             }
             Kind::Table => {
                 let filled = self.text.is_some() || !self.file.is_empty();
@@ -1109,6 +1246,9 @@ impl AddArgs {
                         "`table` takes --rows 1 to 100 and --cols 1 to 50.{instead}"
                     )));
                 }
+                if let Some(text) = self.text.as_deref().filter(|text| *text != "-") {
+                    table_from_markdown(text)?;
+                }
             }
             Kind::PageLink => {
                 if self.page.is_none() {
@@ -1118,7 +1258,14 @@ impl AddArgs {
                 }
             }
             Kind::Date => {
-                date_value(self.date.as_deref(), (1970, 1, 1))?;
+                let (_, include_time) = date_value(self.date.as_deref(), (1970, 1, 1))?;
+                if let Some(name) = self.reminder.as_deref() {
+                    if timed_reminder_without_time(name, include_time).map_err(Error::Validation)? {
+                        return Err(Error::Validation(format!(
+                            "The reminder {name} needs a time: give --date YYYY-MM-DDTHH:MM."
+                        )));
+                    }
+                }
             }
             Kind::Code | Kind::Mermaid => {
                 if self.file.len() > 1 || (self.text.is_some() && !self.file.is_empty()) {
@@ -1179,6 +1326,37 @@ fn view_id_of(answer: &Value, what: &str) -> Result<String> {
 }
 
 async fn resolve_database(ctx: &Ctx, ws: &str, arg: &str) -> Result<SourceDatabase> {
+    let source = find_database(ctx, ws, arg).await?;
+    let page_name = match ctx.folder_tree(ws).await {
+        Ok(tree) => database_page_name(&tree, &source.id),
+        Err(_) => None,
+    };
+    Ok(SourceDatabase {
+        name: page_name.unwrap_or(source.name),
+        ..source
+    })
+}
+
+fn database_page_name(tree: &Value, database_id: &str) -> Option<String> {
+    let mut open = vec![tree];
+    while let Some(view) = open.pop() {
+        let extra = view.get("extra");
+        let is_container = extra
+            .and_then(|extra| extra.get("is_database_container"))
+            .and_then(Value::as_bool)
+            == Some(true);
+        let database = extra
+            .and_then(|extra| extra.get("database_id"))
+            .and_then(Value::as_str);
+        if is_container && database == Some(database_id) {
+            return Some(str_field(view, "name", "").to_string());
+        }
+        open.extend(views_in(view, "children"));
+    }
+    None
+}
+
+async fn find_database(ctx: &Ctx, ws: &str, arg: &str) -> Result<SourceDatabase> {
     let list_path = format!("/api/workspace/{ws}/database");
     let (list, node) = tokio::join!(ctx.get(&list_path, &[]), ctx.resolve_path(ws, Some(arg)));
     let list = list?;
@@ -1201,6 +1379,9 @@ async fn resolve_database(ctx: &Ctx, ws: &str, arg: &str) -> Result<SourceDataba
                 view_id: view_to_copy(views, Some(token))
                     .or_else(|| view_to_copy(views, None))
                     .map(str::to_string),
+                dashboard: named
+                    .filter(|view| is_dashboard(view))
+                    .map(|_| token.to_string()),
             });
         }
         None
@@ -1217,6 +1398,7 @@ async fn resolve_database(ctx: &Ctx, ws: &str, arg: &str) -> Result<SourceDataba
             id: id.to_string(),
             name: String::new(),
             view_id: view_to_copy(views_in(&node, "children"), None).map(str::to_string),
+            dashboard: None,
         })
     };
     let source = find(str_field(&node, "view_id", "")).or_else(from_extra);
@@ -1231,11 +1413,25 @@ async fn resolve_database(ctx: &Ctx, ws: &str, arg: &str) -> Result<SourceDataba
     }
 }
 
+fn is_dashboard(view: &Value) -> bool {
+    view.get("layout").and_then(Value::as_i64) == Some(Layout::Dashboard.number_in_folder())
+}
+
 fn views_in<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     value
         .get(key)
         .and_then(Value::as_array)
         .map_or(&[], Vec::as_slice)
+}
+
+async fn resolve_mentions_in(mentions: &mut Mentions<'_>, spec: &mut BlockSpec) -> Result<()> {
+    if let Some(text) = spec.text.as_mut() {
+        mentions.resolve(text, None).await?;
+    }
+    for child in &mut spec.children {
+        Box::pin(resolve_mentions_in(mentions, child)).await?;
+    }
+    Ok(())
 }
 
 async fn build(
@@ -1267,6 +1463,19 @@ async fn build(
             };
             let name = args.name.clone().unwrap_or_else(|| ops::file_name(&source));
             file_spec(&url, &name, uploaded, ops::now_ms())
+        }
+        Kind::Audio | Kind::Pdf => {
+            let source = args.one_source()?;
+            let (url, uploaded) = match source {
+                Source::Url(url) => (url.to_string(), false),
+                Source::File(file) => (ops::upload(ctx, ws, doc_id, file).await?.0, true),
+            };
+            let name = args.name.clone().unwrap_or_else(|| ops::file_name(&source));
+            if args.kind == Kind::Audio {
+                audio_spec(&url, &name, uploaded, ops::now_ms())
+            } else {
+                pdf_spec(&url, &name, uploaded, ops::now_ms())
+            }
         }
         Kind::Bookmark | Kind::Embed => {
             let url = args.url.first().map(String::as_str).unwrap_or_default();
@@ -1307,7 +1516,11 @@ async fn build(
         }
         Kind::Date => {
             let (date, include_time) = date_value(args.date.as_deref(), local_today())?;
-            date_spec(text, &date, include_time)
+            let mut mention = json!({"type": "date", "date": date, "include_time": include_time});
+            if let Some(name) = args.reminder.as_deref() {
+                add_reminder(&mut mention, name).map_err(Error::Validation)?;
+            }
+            date_mention_spec(text, mention)
         }
         Kind::InlineMath => inline_math_spec(text, args.formula.as_deref().unwrap_or_default()),
         Kind::Image | Kind::Video => {
@@ -1439,7 +1652,7 @@ pub async fn add(ctx: &Ctx, args: &AddArgs) -> Result<Value> {
     }
     let open = ops::OpenDoc::for_new_blocks(ctx, &args.path).await?;
     let mut made = Made::default();
-    let spec = build(ctx, &open.ws, &open.id, args, &mut made)
+    let mut spec = build(ctx, &open.ws, &open.id, args, &mut made)
         .await
         .map_err(|e| {
             if made.pages_to_trash.is_empty() {
@@ -1451,6 +1664,11 @@ pub async fn add(ctx: &Ctx, args: &AddArgs) -> Result<Value> {
                 how_to_remove(&made)
             ))
         })?;
+    if args.smart_symbols {
+        spec_with_typed_symbols(&mut spec);
+    }
+    let mut mentions = Mentions::new(ctx, &open.ws, Some(&open.id));
+    resolve_mentions_in(&mut mentions, &mut spec).await?;
     let (block_id, at, blank) = insert_in_place_of_blank_start(&open.doc, &spec, args.index)?;
     let bytes = open.push(ctx).await.map_err(|e| match &made.view_id {
         Some(view) => Error::Other(format!(
@@ -1465,6 +1683,14 @@ pub async fn add(ctx: &Ctx, args: &AddArgs) -> Result<Value> {
         "view_id": open.id, "block_id": block_id, "type": spec.ty, "kind": args.kind.name(),
         "index": at, "data": spec.data, "update_bytes": bytes,
     });
+    if ops::row_id_of(&args.path)?.is_none() {
+        if let Some(warning) = mentions
+            .tell_the_people_or_warn(Some(&block_id), args.notify)
+            .await
+        {
+            out["warning"] = json!(warning);
+        }
+    }
     if let Some(map) = out.as_object_mut() {
         if let Some(blank) = blank {
             map.insert("replaced_empty_paragraph".into(), json!(blank));

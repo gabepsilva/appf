@@ -1,4 +1,4 @@
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
@@ -6,6 +6,33 @@ use regex::Regex;
 use serde_json::{json, Map, Value};
 
 use crate::delta::DeltaOp;
+use crate::mention::{mention_of_target, MENTION_CHAR};
+
+thread_local! {
+    static PROBLEMS: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+}
+
+fn note_problem(problem: String) {
+    PROBLEMS.with(|problems| {
+        if let Some(found) = problems.borrow_mut().as_mut() {
+            found.push(problem);
+        }
+    });
+}
+
+fn checked<T>(parse: impl FnOnce() -> T) -> Result<T, String> {
+    let outer = PROBLEMS.with(|problems| problems.borrow_mut().replace(Vec::new()));
+    let parsed = parse();
+    let found = PROBLEMS.with(|problems| std::mem::replace(&mut *problems.borrow_mut(), outer));
+    match found.unwrap_or_default().into_iter().next() {
+        Some(problem) => Err(problem),
+        None => Ok(parsed),
+    }
+}
+
+pub fn parse_rich_text_checked(text: &str) -> Result<Vec<DeltaOp>, String> {
+    checked(|| parse_rich_text(text))
+}
 
 fn heading_pattern() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
@@ -14,7 +41,7 @@ fn heading_pattern() -> &'static Regex {
 
 fn ordered_list_pattern() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^\d+\.\s+(.+)$").expect("ORDERED_LIST_PATTERN must compile"))
+    RE.get_or_init(|| Regex::new(r"^(\d+)\.\s+(.+)$").expect("ORDERED_LIST_PATTERN must compile"))
 }
 
 fn image_pattern() -> &'static Regex {
@@ -143,6 +170,8 @@ struct InlineScan<'a> {
     backtick: OnceCell<Vec<usize>>,
     underline_close: OnceCell<Vec<usize>>,
     star_counts: OnceCell<Vec<usize>>,
+    dollar: OnceCell<Vec<usize>>,
+    newline: OnceCell<Vec<usize>>,
 }
 
 fn touches_text_before(text: &str, at: usize) -> bool {
@@ -223,7 +252,25 @@ impl<'a> InlineScan<'a> {
             backtick: OnceCell::new(),
             underline_close: OnceCell::new(),
             star_counts: OnceCell::new(),
+            dollar: OnceCell::new(),
+            newline: OnceCell::new(),
         }
+    }
+
+    fn unescaped_dollar(&self, from: usize, end: usize) -> Option<usize> {
+        let bytes = self.text.as_bytes();
+        let table = self
+            .dollar
+            .get_or_init(|| unescaped_table(bytes, |at| bytes[at] == b'$'));
+        before(table[from], end)
+    }
+
+    fn newline(&self, from: usize, end: usize) -> Option<usize> {
+        let bytes = self.text.as_bytes();
+        let table = self
+            .newline
+            .get_or_init(|| first_table(bytes.len(), |at| matches!(bytes[at], b'\n' | b'\r')));
+        before(table[from], end)
     }
 
     fn unescaped_bracket(&self, from: usize, end: usize) -> Option<usize> {
@@ -378,6 +425,37 @@ fn parse_inline_range(
                     i += 1;
                 }
             },
+            b'@' if bytes.get(i + 1) == Some(&b'[') => match try_link(scan, i + 1, end) {
+                Some((close, url_end)) => {
+                    let label = &text[i + 2..close];
+                    match mention_of_target(&text[close + 2..url_end], label) {
+                        Ok(mention) => {
+                            flush(&mut events, &mut plain);
+                            push_op(&mut events, MENTION_CHAR, "mention", mention);
+                        }
+                        Err(problem) => {
+                            note_problem(problem);
+                            plain.push_str(&text[i..=url_end]);
+                        }
+                    }
+                    i = url_end + 1;
+                }
+                None => {
+                    plain.push('@');
+                    i += 1;
+                }
+            },
+            b'$' => match try_formula(scan, i, end) {
+                Some(close) => {
+                    flush(&mut events, &mut plain);
+                    push_op(&mut events, "$", "formula", json!(&text[i + 1..close]));
+                    i = close + 1;
+                }
+                None => {
+                    plain.push('$');
+                    i += 1;
+                }
+            },
             b'*' => {
                 let bold = try_pair(scan, i, end, b'*').map(|close| (close, 2, "bold"));
                 let found = bold.or_else(|| {
@@ -449,7 +527,10 @@ fn parse_inline_range(
 }
 
 fn starts_inline_markup(b: u8) -> bool {
-    matches!(b, b'\\' | b'`' | b'!' | b'[' | b'*' | b'~' | b'<')
+    matches!(
+        b,
+        b'\\' | b'`' | b'!' | b'[' | b'*' | b'~' | b'<' | b'@' | b'$'
+    )
 }
 
 pub(crate) fn has_no_inline_markup(text: &str) -> bool {
@@ -459,7 +540,7 @@ pub(crate) fn has_no_inline_markup(text: &str) -> bool {
 fn is_escapable(b: u8) -> bool {
     matches!(
         b,
-        b'\\' | b'`' | b'*' | b'[' | b']' | b'~' | b'#' | b'-' | b'>' | b'.' | b'$' | b'<'
+        b'\\' | b'`' | b'*' | b'[' | b']' | b'~' | b'#' | b'-' | b'>' | b'.' | b'$' | b'<' | b'@'
     )
 }
 
@@ -468,6 +549,27 @@ fn line_break_tag(rest: &[u8]) -> Option<usize> {
         .into_iter()
         .find(|tag| rest.starts_with(tag))
         .map(<[u8]>::len)
+}
+
+fn try_formula(scan: &InlineScan<'_>, start: usize, end: usize) -> Option<usize> {
+    let text = scan.text;
+    let after_dollar = text[..start].ends_with('$');
+    let opens = !after_dollar
+        && text[start + 1..end]
+            .chars()
+            .next()
+            .is_some_and(|ch| !ch.is_whitespace() && ch != '$');
+    if !opens {
+        return None;
+    }
+    let close = scan.unescaped_dollar(start + 1, end)?;
+    let closes = touches_text_before(text, close)
+        && !text[close + 1..end]
+            .chars()
+            .next()
+            .is_some_and(|ch| ch.is_ascii_digit());
+    let one_line = scan.newline(start + 1, close).is_none();
+    (closes && one_line).then_some(close)
 }
 
 fn try_code(scan: &InlineScan<'_>, start: usize, end: usize) -> Option<usize> {
@@ -638,10 +740,12 @@ pub fn paragraph_block(text: &str) -> Block {
 }
 
 pub fn image_block(url: impl Into<String>, caption: impl Into<String>) -> Block {
-    Block::new(
-        "image",
-        json!({ "url": url.into(), "caption": caption.into() }),
-    )
+    let caption = caption.into();
+    let mut data = object([("url", Value::String(url.into()))]);
+    if !caption.is_empty() {
+        data["caption"] = Value::String(caption);
+    }
+    Block::new("image", data)
 }
 
 pub fn math_block(formula: impl Into<String>) -> Block {
@@ -1041,16 +1145,20 @@ pub fn parse_markdown_to_blocks(
             None
         };
         let ordered = match ordered_line {
-            Some(ordered) => Some(ordered.get(1).map(|m| m.as_str()).unwrap_or("")),
-            None if empty_ordered_item(stripped) => Some(""),
+            Some(ordered) => Some((
+                ordered.get(1).map_or("", |m| m.as_str()),
+                ordered.get(2).map_or("", |m| m.as_str()),
+            )),
+            None if empty_ordered_item(stripped) => Some((stripped.trim_end_matches('.'), "")),
             None => None,
         };
-        if let Some(text) = ordered {
+        if let Some((digits, text)) = ordered {
+            let data = json!({ "number": list_start_number(digits) });
             push_list_item(
                 &mut blocks,
                 &mut list_stack,
                 list_indent_level(line),
-                rich_block("numbered_list", json!({}), text, resolver.as_deref_mut()),
+                rich_block("numbered_list", data, text, resolver.as_deref_mut()),
             );
             i += 1;
             continue;
@@ -1099,7 +1207,30 @@ pub fn parse_markdown_to_blocks(
         push_non_list_block(&mut blocks, &mut list_stack, code_level, block);
     }
 
+    continue_numbering(&mut blocks);
     blocks
+}
+
+fn list_start_number(digits: &str) -> u64 {
+    match digits.len() {
+        1..=9 if digits.bytes().all(|b| b.is_ascii_digit()) => digits.parse().unwrap_or(1),
+        _ => 1,
+    }
+}
+
+fn continue_numbering(blocks: &mut [Block]) {
+    let mut previous: Option<u64> = None;
+    for block in blocks {
+        previous = if block.ty == "numbered_list" {
+            if let Some(number) = previous {
+                block.data["number"] = json!(number + 1);
+            }
+            block.data["number"].as_u64()
+        } else {
+            None
+        };
+        continue_numbering(&mut block.children);
+    }
 }
 
 pub fn parse_plain_text_to_blocks(content: &str) -> Vec<Block> {
@@ -1120,7 +1251,7 @@ pub fn parse_plain_text_to_blocks(content: &str) -> Vec<Block> {
 pub fn parse_content_to_blocks(content: &str, content_format: &str) -> Result<Vec<Block>, String> {
     let normalized = content_format.trim().to_lowercase();
     match normalized.as_str() {
-        "markdown" | "md" => Ok(parse_markdown_to_blocks(content, None)),
+        "markdown" | "md" => checked(|| parse_markdown_to_blocks(content, None)),
         "plain_text" | "plaintext" | "text" | "plain" => Ok(parse_plain_text_to_blocks(content)),
         _ => Err("content_format must be 'markdown' or 'plain_text'.".to_string()),
     }

@@ -330,7 +330,7 @@ fn the_help_of_export_says_what_an_import_does_not_bring_back() {
     ] {
         for part in [
             "toggles, callouts and columns",
-            "mentions and inline formulas",
+            "mentions of a sub-page or a database row",
             "colours",
             "first row becomes the header",
             "Databases of every kind and chats",

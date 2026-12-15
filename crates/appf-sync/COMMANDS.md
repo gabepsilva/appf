@@ -59,7 +59,9 @@ an export followed by an import does not bring back
 - the kind of toggles, callouts and columns (their text stays, as plain blocks);
 - the kind of videos, files, link previews, photo galleries, sub-pages and embedded databases (they
   become links or images);
-- mentions and inline formulas (they become links or text);
+- mentions of a sub-page or of a database row (they become text), and the name shown on a mention
+  of a web address. Mentions of a page, a web address, a member, a date and a reminder, and inline
+  formulas, are written as `@[..](..)` and `$..$` and come back;
 - colours, fonts, text sizes, alignment, right-to-left direction, and comments on text;
 - the size, alignment and link of an image, and the captions of other blocks;
 - a table without a header row (its first row becomes the header);
@@ -72,7 +74,7 @@ in how many pages. With `--json` the same is under `losses`: `total` has the cou
 `files` lists each file that lost something, as `path` and `counts`. Both are empty when nothing
 was lost. Pages that did not change are not counted; export into a new folder to count them all.
 
-A mention of a page is a link with the page's name and its view id. When that page gets another
+A mention of a page is written `@[Name](VIEW_ID)`, with the page's name and its view id. When that page gets another
 name, the page with the mention is written again.
 
 Example:
@@ -128,6 +130,15 @@ for files with a second name (hard link); import only a folder whose files are y
 appf import General/Notes ./notes
 # warning: Skipped Markdown file, not imported: ./notes/linked.md (it has more than one hard link, ...)
 ```
+
+Mentions, dates, reminders and inline formulas are read as `doc append` reads them (see
+`crates/appf-doc/COMMANDS.md`): a page named by its path is looked up, a member by email, name or
+id. A mention that cannot be found (a page that is not there, a person who is not a member of the
+workspace) is not written as a mention: it stays in the page as plain text, `@` and the page path
+or the name, and a warning names the file and the reason. A page that the same import makes
+cannot be mentioned by its path, as it does not exist yet when the mention is looked up. When a
+mentioned member is someone else, `appf` tells the server, as `doc append` does; when that fails,
+the page is imported all the same, with a warning.
 
 PATH must be a space or a page, not the workspace root.
 

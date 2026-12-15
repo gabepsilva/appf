@@ -9,11 +9,17 @@
 | Change the text of one block, or tick a to-do | `appf doc set-text` |
 | Add a block at a place | `appf doc add ... --index N`, see [blocks.md](blocks.md) |
 | Move a block | `appf doc move-block` |
+| Copy a block below itself; change its kind; get its link | `appf doc duplicate`, `doc turn-into`, `doc link` |
+| Colour text, colour a block, align a line | `appf doc text-color`, `doc text-background`, `doc block-background`, `doc align` |
 | Remove blocks | `appf doc rm-block` |
 | Make an empty page or a new database | `appf page create <PARENT> <NAME> --layout grid` |
 
-`save` and `doc append` read Markdown from `--file F`, `--content=TEXT` or standard input. They do
+`save` and `doc append` read Markdown from `--file F`, `--content TEXT` or standard input. They do
 not upload local images: use `appf import` for Markdown with images, or [files.md](files.md).
+
+The web app turns `->`, `=>` and `--` into →, ⇒ and — while you type, not when you paste. `appf`
+keeps them as written. Add `--smart-symbols` to `save`, `doc append` or `doc add` to get the
+characters of typing; code, formulas and web addresses stay as written.
 
 Make a page that has content with `save`, in one step.
 
@@ -29,12 +35,31 @@ appf doc set-text "General/Notes/Meeting" 7eecf53097 "The **new** plan"
 appf doc set-text "General/Notes/Meeting" MjMt60s-4r --checked true      # only the tick
 ```
 
-The block keeps its id, its kind and the blocks inside it. To change the kind, add a new block and
-remove the old one. `set-text` takes one line; a code block takes several.
+The block keeps its id, its kind and the blocks inside it. To change the kind, use `doc turn-into`.
+`set-text` takes one line; a code block takes several, and it drops the colours of the text.
 
-`set-text` cannot write a mention (a date, a page, a person) or a formula, so it refuses a block that
-holds one. Keep such a block and add a new one beside it. `--replace-all` drops what it holds: use it
-only when the user agreed to lose that.
+Write mentions and formulas as `doc get` prints them, anywhere in the line; `doc append` and
+`doc add` read them too:
+
+```bash
+appf doc set-text "General/Notes/Meeting" 7eecf53097 'See @[Plan](General/Plan) by @[24 Dec](date:2026-12-24) for $a^2$'
+```
+
+| Write | For |
+|---|---|
+| `@[Plan](General/Plan)` or `@[Plan](VIEW_ID)` | a page |
+| `@[Example](https://example.com)` | a web address |
+| `@[Ada](person:ada@example.com)` | a member, by email, name or id |
+| `@[24 Dec](date:2026-12-24)`, `date:2026-12-24T09:00`, `date:START/END` | a date |
+| `@[Call](date:2026-12-24T09:00?reminder=oneHourBefore)` | a date with a reminder |
+| `$a^2$` | a formula |
+
+`\@` and `\$` write the signs themselves. A text that holds fewer mentions or formulas than the block
+holds is refused; so is a block with one that set-text cannot write (a database row, a sub-page), and
+a block whose text has comments on it (the comments would lose their text and leave the Comments
+panel). `--replace-all` drops them: use it only when the user agreed to lose that. A reminder notifies the
+user who set it: set one only when asked, and remove it by writing the date without `?reminder=`.
+Mentioning another member shows it to them; `--notify` also notifies them: pass it only when asked.
 
 ## Move a block
 
@@ -44,6 +69,31 @@ appf --json doc move-block "General/Notes/Meeting" 7eecf53097 --after MjMt60s-4r
 
 **The moved block and the blocks inside it get new ids.** Take the next ids from the answer
 (`block_id`, and `ids` from old to new), or run `doc blocks` again.
+
+## Style, copy and link a block
+
+```bash
+appf doc text-color "General/Notes/Meeting" 7eecf53097 rose --match "urgent"   # or the whole text
+appf doc text-background "General/Notes/Meeting" 7eecf53097 mango
+appf doc block-background "General/Notes/Meeting" 7eecf53097 azure
+appf doc align "General/Notes/Meeting" 7eecf53097 center
+appf doc turn-into "General/Notes/Meeting" 7eecf53097 heading1
+appf --json doc duplicate "General/Notes/Meeting" 7eecf53097
+appf doc link "General/Notes/Meeting" 7eecf53097
+```
+
+- Colours are the web app's names: `default` (no colour), `mauve`, `lavender`, `lilac`, `mallow`,
+  `camellia`, `rose`, `papaya`, `mango`, `lemon`, `olive`, `grass`, `jade`, `azure`, `iron`. The two
+  text commands also take `#RRGGBB`.
+- `--match` is exact, with capitals, and colours every place the text is in the block.
+- `doc get` does not show colours or alignment. `appf doc get <PATH> --format json` shows the
+  alignment and the block background (`align` and `bgColor` in the `data` of the block), but not
+  the colours of text: it holds the text without its marks. appf cannot read text colours back;
+  `appf --json export <PAGE> -o FILE` only counts them, as `colour` under `losses`. Ask the user to
+  look in the AppFlowy app.
+- `doc duplicate` gives the copy and the blocks inside it new ids: take `block_id` and `ids`.
+- `doc turn-into` keeps the id, except when a block that holds blocks becomes a heading or code:
+  then the blocks inside move out after it, and all of them get new ids.
 
 ## Write in the middle of a page
 
@@ -104,3 +154,21 @@ appf page restore <VIEW_ID>
   prints it, and `appf trash list` shows it later.
 - `page trash` covers "delete this page": the user can still take it back. `page delete <VIEW_ID>
   --yes` is for good, and works only on a page already in the trash.
+
+## Comments
+
+```bash
+appf doc blocks "General/Notes"
+appf doc comment add "General/Notes" <BLOCK_ID> "Which date?" --on "next week"
+appf doc comment list "General/Notes"
+appf doc comment reply "General/Notes" <COMMENT_ID> "The 12th."
+appf doc comment resolve "General/Notes" <COMMENT_ID>
+appf doc comment delete "General/Notes" <COMMENT_ID>
+```
+
+- A comment goes on text in one block: the words of `--on`, or all the block's text without it.
+  `--nth 2` takes the second time the words appear. Take the block id from `doc blocks`.
+- `list` shows the open threads; `--show resolved` or `--show all` shows the others. The ids for
+  `reply`, `resolve` and `delete` come from there.
+- `resolve` takes the first comment of a thread. Deleting it also removes the mark on the text, and
+  cannot be undone: ask the user first.

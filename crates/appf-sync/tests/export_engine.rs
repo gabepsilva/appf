@@ -277,7 +277,7 @@ fn test_list_images_survive_export_import_round_trip() {
             },
             {
                 "type": "numbered_list",
-                "data": {"delta": [{"insert": "one"}]},
+                "data": {"number": 1, "delta": [{"insert": "one"}]},
                 "children": [{
                     "type": "image",
                     "data": {"url": "https://x.example/n.png", "caption": "n"},

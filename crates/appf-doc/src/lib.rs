@@ -1,3 +1,6 @@
+pub mod actions;
+pub mod comment;
+mod dashboard_copy;
 mod database;
 pub mod edit;
 pub mod modify;
@@ -19,16 +22,37 @@ use ops::Source;
 pub enum Cmd {
     #[command(subcommand, about = "Read and edit the content of a document page")]
     Doc(DocCmd),
-    #[command(about = "Make a new page from Markdown and print its view id")]
+    #[command(
+        about = "Make a new page from Markdown and print its view id",
+        after_help = INLINE_ITEMS_HELP
+    )]
     Save {
         #[arg(help = "Space/Page path or view id of the parent")]
         parent_path: String,
-        #[arg(help = "Name of the new page")]
+        #[arg(allow_hyphen_values = true, help = "Name of the new page")]
         title: String,
         #[command(flatten)]
         input: Input,
+        #[arg(long, help = NOTIFY_HELP)]
+        notify: bool,
     },
 }
+
+pub const INLINE_ITEMS_HELP: &str = "Inside a line of text, as `appf doc get` prints them:
+  @[Plan](Space/Plan)                   a mention of a page, by path or id; ID#BLOCK for a block of it
+  @[Example](https://example.com)       a mention of a web address
+  @[Ada](person:ada@example.com)        a mention of a member, by email, name or id
+  @[24 Dec](date:2026-12-24)            a date; date:2026-12-24T09:00 shows the time too
+  @[Call](date:2026-12-24T09:00?reminder=oneHourBefore)
+                                        a date with a reminder: atTimeOfEvent, fiveMinsBefore,
+                                        tenMinsBefore, fifteenMinsBefore, thirtyMinsBefore,
+                                        oneHourBefore, twoHoursBefore, onDayOfEvent, oneDayBefore,
+                                        twoDaysBefore, oneWeekBefore, or none
+  $E=mc^2$                              a formula
+The text in [ ] is only a label: the app shows the page's name, the date or the member's name.
+Write \\@ or \\$ for the sign itself.";
+
+pub const NOTIFY_HELP: &str = "Send a notification to the members the text mentions, as the switch \"Send notification\" of the web app's @ menu. Without it they only see the mention";
 
 #[derive(Debug, Subcommand)]
 pub enum DocCmd {
@@ -49,12 +73,17 @@ pub enum DocCmd {
         )]
         all: bool,
     },
-    #[command(about = "Add Markdown at the end of a document")]
+    #[command(
+        about = "Add Markdown at the end of a document",
+        after_help = INLINE_ITEMS_HELP
+    )]
     Append {
         #[arg(help = "Space/Page path or document id")]
         path: String,
         #[command(flatten)]
         input: Input,
+        #[arg(long, help = NOTIFY_HELP)]
+        notify: bool,
     },
     #[command(about = "Put a video block into a document, from a link or an uploaded file")]
     Video {
@@ -62,7 +91,11 @@ pub enum DocCmd {
         path: String,
         #[command(flatten)]
         media: Media,
-        #[arg(long, help = "Name shown for the video. Default: the file name")]
+        #[arg(
+            long,
+            allow_hyphen_values = true,
+            help = "Name shown for the video. Default: the file name"
+        )]
         name: Option<String>,
     },
     #[command(
@@ -87,19 +120,59 @@ pub enum DocCmd {
     RmBlock {
         #[arg(help = "Space/Page path or document id")]
         path: String,
-        #[arg(required = true, help = "Block ids, as `appf doc blocks` shows them")]
+        #[arg(
+            required = true,
+            allow_hyphen_values = true,
+            help = "Block ids, as `appf doc blocks` shows them"
+        )]
         block_ids: Vec<String>,
     },
-    #[command(about = "Add one block of the kind a \"/\" menu item of the AppFlowy apps makes")]
-    Add(slash::AddArgs),
     #[command(
-        about = "Change the text of one block; it keeps its kind, its data and the blocks inside it"
+        about = "Add one block of the kind a \"/\" menu item of the AppFlowy apps makes",
+        after_help = INLINE_ITEMS_HELP
+    )]
+    Add(Box<slash::AddArgs>),
+    #[command(
+        about = "Change the text of one block; it keeps its kind, its data and the blocks inside it",
+        after_help = INLINE_ITEMS_HELP
     )]
     SetText(modify::SetTextArgs),
     #[command(
         about = "Move one block, with the blocks inside it, to another place in the document"
     )]
     MoveBlock(modify::MoveArgs),
+    #[command(
+        subcommand,
+        visible_alias = "comments",
+        about = "List, add, reply to, resolve and delete the comments on the text of a page"
+    )]
+    Comment(comment::CommentCmd),
+    #[command(
+        about = "Colour the text of one block, or the parts of it that match --match (web app: Text color)"
+    )]
+    TextColor(actions::TextColourArgs),
+    #[command(
+        about = "Give the text of one block, or the parts that match --match, a background colour (web app: Background color in the text toolbar)"
+    )]
+    TextBackground(actions::TextColourArgs),
+    #[command(
+        about = "Give one block a background colour (web app: block menu, Background color)"
+    )]
+    BlockBackground(actions::BlockColourArgs),
+    #[command(about = "Align the text of one block to the left, the centre or the right")]
+    Align(actions::AlignArgs),
+    #[command(
+        about = "Copy one block, with the blocks inside it, right below it (web app: block menu, Duplicate)"
+    )]
+    Duplicate(actions::BlockArgs),
+    #[command(
+        about = "Turn one block of text into another kind, keeping its text (web app: block menu, Turn into)"
+    )]
+    TurnInto(actions::TurnIntoArgs),
+    #[command(
+        about = "Print the web app's link to one block of a page (web app: block menu, Copy link to block)"
+    )]
+    Link(actions::BlockArgs),
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -117,9 +190,20 @@ pub struct Input {
         help = "Read the Markdown from this file"
     )]
     file: Option<PathBuf>,
-    #[arg(long, value_name = "TEXT", help = "The Markdown itself")]
+    #[arg(
+        long,
+        value_name = "TEXT",
+        allow_hyphen_values = true,
+        help = "The Markdown itself"
+    )]
     content: Option<String>,
+    #[arg(long, help = SMART_SYMBOLS_HELP)]
+    smart_symbols: bool,
 }
+
+pub const SMART_SYMBOLS_HELP: &str =
+    "Turn -> into →, => into ⇒ and -- into —, as the web app does while you type. \
+Code, formulas and web addresses stay as written";
 
 impl Input {
     fn read(&self) -> Result<String> {
@@ -175,8 +259,17 @@ pub async fn run(ctx: &Ctx, cmd: Cmd) -> Result<()> {
             parent_path,
             title,
             input,
+            notify,
         } => {
-            let out = ops::save(ctx, &parent_path, &title, &input.read()?).await?;
+            let out = ops::save_with(
+                ctx,
+                &parent_path,
+                &title,
+                &input.read()?,
+                input.smart_symbols,
+                notify,
+            )
+            .await?;
             if ctx.json {
                 print_json(&out);
             } else {
@@ -227,8 +320,13 @@ async fn run_doc(ctx: &Ctx, cmd: DocCmd) -> Result<()> {
                 });
             }
         }
-        DocCmd::Append { path, input } => {
-            let out = ops::append(ctx, &path, &input.read()?).await?;
+        DocCmd::Append {
+            path,
+            input,
+            notify,
+        } => {
+            let out =
+                ops::append_with(ctx, &path, &input.read()?, input.smart_symbols, notify).await?;
             if ctx.json {
                 print_json(&out);
             } else {
@@ -285,9 +383,21 @@ async fn run_doc(ctx: &Ctx, cmd: DocCmd) -> Result<()> {
                 println!("Removed {n} block(s), counting the ones inside them.");
             }
         }
-        DocCmd::Add(args) => slash::run(ctx, args).await?,
+        DocCmd::Add(args) => slash::run(ctx, *args).await?,
         DocCmd::SetText(args) => modify::run_set_text(ctx, args).await?,
         DocCmd::MoveBlock(args) => modify::run_move(ctx, args).await?,
+        DocCmd::Comment(cmd) => comment::run(ctx, cmd).await?,
+        DocCmd::TextColor(args) => {
+            actions::run_text_colour(ctx, args, actions::Layer::Text).await?
+        }
+        DocCmd::TextBackground(args) => {
+            actions::run_text_colour(ctx, args, actions::Layer::Background).await?
+        }
+        DocCmd::BlockBackground(args) => actions::run_block_background(ctx, args).await?,
+        DocCmd::Align(args) => actions::run_align(ctx, args).await?,
+        DocCmd::Duplicate(args) => actions::run_duplicate(ctx, args).await?,
+        DocCmd::TurnInto(args) => actions::run_turn_into(ctx, args).await?,
+        DocCmd::Link(args) => actions::run_link(ctx, args).await?,
     }
     Ok(())
 }

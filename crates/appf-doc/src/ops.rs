@@ -11,8 +11,10 @@ use appf_core::collab_edit::{
 };
 use appf_core::ctx::{is_uuid, resolve_in_tree, view_names};
 use appf_core::markdown::{parse_content_to_blocks, Block};
+use appf_core::mention_lookup::Mentions;
 use appf_core::output::str_field;
 use appf_core::render::{document_to_markdown_with_names, names_other_views};
+use appf_core::symbols::blocks_with_typed_symbols;
 use appf_core::{Ctx, Error, Method, Result};
 use serde_json::{json, Value};
 use yrs::{Any, Doc, In, Map, MapPrelim, MapRef, Out, ReadTxn, StateVector, Transact};
@@ -455,23 +457,39 @@ pub fn server_order(mut block: Value) -> Value {
     block
 }
 
-fn parse_markdown(content: &str) -> Result<Vec<Block>> {
+fn parse_markdown(content: &str, smart_symbols: bool) -> Result<Vec<Block>> {
     if content.trim().is_empty() {
         return Err(Error::Validation(
             "The content is empty. Give --content, --file, or text on standard input.".into(),
         ));
     }
-    parse_content_to_blocks(content, "markdown").map_err(Error::Other)
+    let mut blocks = parse_content_to_blocks(content, "markdown").map_err(Error::Other)?;
+    if smart_symbols {
+        blocks_with_typed_symbols(&mut blocks);
+    }
+    Ok(blocks)
 }
 
 pub async fn append(ctx: &Ctx, path: &str, content: &str) -> Result<Value> {
-    let blocks = parse_markdown(content)?;
+    append_with(ctx, path, content, false, false).await
+}
+
+pub async fn append_with(
+    ctx: &Ctx,
+    path: &str,
+    content: &str,
+    smart_symbols: bool,
+    notify: bool,
+) -> Result<Value> {
+    let blocks = parse_markdown(content, smart_symbols)?;
     let ws = ctx.workspace_id().await?;
     let (id, _) = resolve_doc_for_write(ctx, &ws, path).await?;
-    let blocks = blocks
+    let mut blocks = blocks
         .into_iter()
         .map(|block| serde_json::to_value(block).map(server_order))
         .collect::<std::result::Result<Vec<Value>, _>>()?;
+    let mut mentions = Mentions::new(ctx, &ws, Some(&id));
+    mentions.resolve_blocks(&mut blocks).await?;
     let first_read = lone_blank_paragraph(ctx, &ws, &id).await;
     let count = match append_blocks(ctx, &ws, &id, blocks).await {
         Ok(count) => count,
@@ -484,6 +502,11 @@ pub async fn append(ctx: &Ctx, path: &str, content: &str) -> Result<Value> {
     };
     mark_row_body_filled(ctx, &ws, path).await?;
     let mut out = json!({"view_id": id, "block_count": count});
+    if row_id_of(path)?.is_none() {
+        if let Some(warning) = mentions.tell_the_people_or_warn(None, notify).await {
+            out["warning"] = json!(warning);
+        }
+    }
     if count == 0 {
         return Ok(out);
     }
@@ -542,6 +565,17 @@ async fn remove_blank_above_content(ctx: &Ctx, ws: &str, id: &str, blank: &str) 
 }
 
 pub async fn save(ctx: &Ctx, parent: &str, title: &str, content: &str) -> Result<Value> {
+    save_with(ctx, parent, title, content, false, false).await
+}
+
+pub async fn save_with(
+    ctx: &Ctx,
+    parent: &str,
+    title: &str,
+    content: &str,
+    smart_symbols: bool,
+    notify: bool,
+) -> Result<Value> {
     if parent.trim_matches('/').is_empty() {
         return Err(Error::Validation(
             "Save needs a space or page as PARENT_PATH; a page made at the workspace root would become a space.".into(),
@@ -550,8 +584,15 @@ pub async fn save(ctx: &Ctx, parent: &str, title: &str, content: &str) -> Result
     if title.trim().is_empty() {
         return Err(Error::Validation("The title is empty.".into()));
     }
-    let blocks = parse_markdown(content)?;
+    let blocks = parse_markdown(content, smart_symbols)?;
     let ws = ctx.workspace_id().await?;
+    let mut blocks = blocks
+        .into_iter()
+        .map(serde_json::to_value)
+        .collect::<std::result::Result<Vec<Value>, _>>()?;
+    let view_id = uuid::Uuid::new_v4().to_string();
+    let mut mentions = Mentions::new(ctx, &ws, Some(&view_id));
+    mentions.resolve_blocks(&mut blocks).await?;
     let parent_id = ctx.resolve_view_id(&ws, parent).await?;
     if parent_id == ws {
         return Err(Error::Validation(
@@ -568,10 +609,16 @@ pub async fn save(ctx: &Ctx, parent: &str, title: &str, content: &str) -> Result
                 "layout": 0,
                 "name": title,
                 "page_data": {"type": "page", "children": blocks},
+                "view_id": view_id,
+                "collab_id": view_id,
             })),
         )
         .await?;
-    Ok(json!({"page": page, "block_count": count}))
+    let mut out = json!({"page": page, "block_count": count});
+    if let Some(warning) = mentions.tell_the_people_or_warn(None, notify).await {
+        out["warning"] = json!(warning);
+    }
+    Ok(out)
 }
 
 pub enum Source<'a> {

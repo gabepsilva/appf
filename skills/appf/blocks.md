@@ -12,8 +12,10 @@ appf doc add "General/Notes" date "Due " --date 2026-12-24
 appf doc add "General/Notes" page-link "See " --page "General/Plan"
 ```
 
-TEXT is one paragraph and takes Markdown marks: `**bold**`, `[a link](https://example.com)`. `code`
-keeps its text as it is.
+TEXT is one paragraph and takes Markdown marks: `**bold**`, `[a link](https://example.com)`, and
+mentions and formulas anywhere in the line, such as `@[Plan](General/Plan)` and `$a^2$` (see
+[write.md](write.md)). `code` keeps its text as it is. `date` takes `--reminder oneHourBefore` and the
+other reminders of the web app.
 
 ## Table
 
@@ -50,6 +52,9 @@ database, `created_view_id` is the view inside it, always called after its kind,
 `Timeline`. To rename or trash the database, take the id of the page with your name from
 `appf ls <PATH>`. The `db` commands take both. A new dashboard is a page of its own, next to the page
 with your name: to trash it, trash both.
+
+`linked-dashboard --db` with a dashboard (its view id or path) starts as a copy of that dashboard, with
+its own copies of the tables and charts made on it; with the database it starts empty.
 
 The first three rows of the table do not work on a row body (`row:<ROW_ID>`).
 

@@ -224,8 +224,11 @@ the first write.
 | `trash list`, `space list` | Read only. | [folder](crates/appf-folder/COMMANDS.md) |
 | `doc get/blocks/append/rm-block` | Read and change a document. `doc blocks --all` lists nested blocks too. | [doc](crates/appf-doc/COMMANDS.md) |
 | `doc set-text`, `doc move-block` | Change the text of one block (and the tick of a to-do); move a block with the blocks inside it. | [doc](crates/appf-doc/COMMANDS.md) |
+| `doc text-color`, `doc text-background`, `doc block-background`, `doc align` | Colour text or its background, give a block a background colour, align a line: the web app's colour names. | [doc](crates/appf-doc/COMMANDS.md) |
+| `doc duplicate`, `doc turn-into`, `doc link` | Copy one block below itself; turn a block of text into another kind; print the link to a block. | [doc](crates/appf-doc/COMMANDS.md) |
 | `doc video`, `doc image` | Add a video or image block, from a link or an uploaded file. | [doc](crates/appf-doc/COMMANDS.md) |
-| `doc add <KIND>` | Add a block of the kind a "/" menu item of the apps makes (48 kinds). A table takes a Markdown table or a size; columns take text per column. | [doc](crates/appf-doc/COMMANDS.md), [kinds](crates/appf-doc/SLASH.md) |
+| `doc comment list/add/reply/resolve/delete` | Comments on a piece of text of a page, as the web app's Comments panel. | [doc](crates/appf-doc/COMMANDS.md) |
+| `doc add <KIND>` | Add a block of the kind a "/" menu item of the apps makes (50 kinds). A table takes a Markdown table or a size; columns take text per column. | [doc](crates/appf-doc/COMMANDS.md), [kinds](crates/appf-doc/SLASH.md) |
 | `save` | Make a new page from Markdown. | [doc](crates/appf-doc/COMMANDS.md) |
 | `db list/fields/rows` | Read databases. | [db](crates/appf-db/COMMANDS.md) |
 | `db row get/add/upsert/set/rm` | Change rows. | [db](crates/appf-db/COMMANDS.md) |
@@ -268,6 +271,8 @@ appf doc video General/Notes/Meeting --file demo.mp4 --name "Demo"
 appf doc blocks General/Notes/Meeting --all                       # block ids, nested ones too
 appf doc set-text General/Notes/Meeting 469va5cpHK 'The **new** first line'
 appf doc move-block General/Notes/Meeting 469va5cpHK --top
+appf doc text-color General/Notes/Meeting 469va5cpHK rose --match 'urgent'
+appf doc turn-into General/Notes/Meeting 469va5cpHK heading2
 printf '| Step | Done |\n|---|---|\n| Build | yes |\n' | appf doc add General/Notes/Meeting table -
 appf doc add General/Notes/Meeting columns --text 'Left' --text 'Right'
 appf db row add QA/Bugs --cell 'Title=Crash on start' --cell 'Done=false'

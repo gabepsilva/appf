@@ -1,7 +1,9 @@
 use appf_core::collab::Document;
 use appf_core::delta::DeltaOp;
 use appf_doc::edit::{dangling_ids, top_level_blocks};
-use appf_doc::slash::{self, AddArgs, BlockSpec, Kind};
+use appf_doc::slash::{
+    self, code_spec, columns_with, spec_with_typed_symbols, AddArgs, BlockSpec, Kind,
+};
 use clap::Parser;
 use httpmock::prelude::*;
 use serde_json::{json, Value};
@@ -501,7 +503,7 @@ fn parse(args: &[&str]) -> Result<AddArgs, clap::Error> {
     let mut line = vec!["appf", "doc", "add"];
     line.extend_from_slice(args);
     match Cli::try_parse_from(line)?.cmd {
-        appf_doc::Cmd::Doc(appf_doc::DocCmd::Add(args)) => Ok(args),
+        appf_doc::Cmd::Doc(appf_doc::DocCmd::Add(args)) => Ok(*args),
         other => panic!("not doc add: {other:?}"),
     }
 }
@@ -621,6 +623,19 @@ fn wrong_arguments_are_refused_with_what_to_do() {
     a.text = Some("a".into());
     a.name = Some("b".into());
     cases.push((a, "name once"));
+    let mut a = args(Kind::Audio);
+    a.url = vec!["https://example.com/talk.html".into()];
+    cases.push((a, "not an audio file"));
+    let mut a = args(Kind::Pdf);
+    a.url = vec!["https://example.com/paper.html".into()];
+    cases.push((a, "not a PDF"));
+    let mut a = args(Kind::Pdf);
+    a.file = vec!["notes.txt".into()];
+    cases.push((a, "not a PDF"));
+    cases.push((
+        args(Kind::Audio),
+        "exactly one of --url LINK and --file LOCAL",
+    ));
     cases.push((args(Kind::LinkedGrid), "needs --db PATH"));
     cases.push((args(Kind::LinkedFeed), "needs --db PATH"));
     let mut a = args(Kind::GalleryDatabase);
@@ -910,6 +925,99 @@ async fn image_and_video_kinds_make_what_doc_image_and_doc_video_make() {
     assert_eq!(data["name"], "Clip");
     assert_eq!(data["url_type"], "network");
     assert_eq!(data["video_type"], 2);
+}
+
+#[tokio::test]
+async fn audio_from_a_link_is_an_audio_block_with_the_data_of_the_web_app() {
+    let server = MockServer::start_async().await;
+    let mut a = args(Kind::Audio);
+    a.url = vec!["https://example.com/sounds/talk.mp3?v=2".into()];
+    let added = add_on(&server, &a).await;
+    let block = &added.doc.blocks[&added.id];
+    assert_eq!(block.ty, "audio");
+    assert_eq!(added.out["kind"], "audio");
+    let mut data = block.data.clone();
+    assert!(data["uploaded_at"].as_i64().unwrap() > 0);
+    data.as_object_mut().unwrap().remove("uploaded_at");
+    assert_eq!(
+        data,
+        json!({
+            "url": "https://example.com/sounds/talk.mp3?v=2", "name": "talk.mp3",
+            "url_type": "network", "retry_local_url": "", "pending_upload_id": "",
+            "upload_error": false, "upload_error_code": null,
+        })
+    );
+}
+
+#[tokio::test]
+async fn audio_and_pdf_files_upload_and_point_at_the_cloud_copy() {
+    for (kind, file_name, ty) in [
+        (Kind::Audio, "tone.wav", "audio"),
+        (Kind::Pdf, "paper.pdf", "pdf"),
+    ] {
+        let server = MockServer::start_async().await;
+        let put = server
+            .mock_async(|when, then| {
+                when.method(PUT)
+                    .path(format!("/api/file_storage/{WS}/v1/blob/{DOC}"));
+                then.status(200)
+                    .json_body(ok(json!({"file_id": "stored.bin"})));
+            })
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(file_name);
+        std::fs::write(&file, b"data").unwrap();
+        let mut a = args(kind);
+        a.file = vec![file];
+        let added = add_on(&server, &a).await;
+        put.assert_async().await;
+        let stored = format!(
+            "{}/api/file_storage/{WS}/v1/blob/{DOC}/stored.bin",
+            server.base_url()
+        );
+        let block = &added.doc.blocks[&added.id];
+        assert_eq!(block.ty, ty);
+        let mut data = block.data.clone();
+        assert!(data["uploaded_at"].as_i64().unwrap() > 0);
+        data.as_object_mut().unwrap().remove("uploaded_at");
+        let mut want = json!({
+            "url": stored, "name": file_name, "url_type": "cloud",
+            "retry_local_url": "", "pending_upload_id": "",
+        });
+        if kind == Kind::Audio {
+            let map = want.as_object_mut().unwrap();
+            map.insert("upload_error".into(), json!(false));
+            map.insert("upload_error_code".into(), json!(null));
+        }
+        assert_eq!(data, want, "{ty}");
+    }
+}
+
+#[tokio::test]
+async fn pdf_from_a_link_is_a_pdf_view_and_the_file_kind_stays_an_attachment() {
+    let server = MockServer::start_async().await;
+    let mut a = args(Kind::Pdf);
+    a.url = vec!["https://example.com/docs/paper.pdf".into()];
+    a.name = Some("The paper".into());
+    let added = add_on(&server, &a).await;
+    let block = &added.doc.blocks[&added.id];
+    assert_eq!(block.ty, "pdf");
+    let mut data = block.data.clone();
+    data.as_object_mut().unwrap().remove("uploaded_at");
+    assert_eq!(
+        data,
+        json!({
+            "url": "https://example.com/docs/paper.pdf", "name": "The paper",
+            "url_type": "network", "retry_local_url": "", "pending_upload_id": "",
+            "needPassword": false, "upload_error": false,
+        })
+    );
+
+    let server = MockServer::start_async().await;
+    let mut a = args(Kind::File);
+    a.url = vec!["https://example.com/docs/paper.pdf".into()];
+    let added = add_on(&server, &a).await;
+    assert_eq!(added.doc.blocks[&added.id].ty, "file");
 }
 
 #[tokio::test]
@@ -1313,4 +1421,265 @@ async fn a_missing_document_is_named_before_anything_is_created() {
         .to_string();
     assert!(err.contains("No document with id"), "{err}");
     assert_eq!(create.calls_async().await, 0);
+}
+
+#[tokio::test]
+async fn smart_symbols_turn_arrows_and_dashes_into_the_characters_the_web_app_types() {
+    let server = MockServer::start_async().await;
+    let mut a = args(Kind::Text);
+    a.text = Some("a -> b => c -- d `e -> f`".into());
+    a.smart_symbols = true;
+    let added = add_on(&server, &a).await;
+    assert_eq!(
+        added.doc.text_map[&added.id],
+        vec![
+            DeltaOp::plain("a → b ⇒ c — d "),
+            DeltaOp::with_attributes("e -> f", attrs(json!({"code": true}))),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn without_smart_symbols_the_text_stays_as_written() {
+    let server = MockServer::start_async().await;
+    let mut a = args(Kind::Text);
+    a.text = Some("a -> b => c -- d".into());
+    let added = add_on(&server, &a).await;
+    assert_eq!(
+        added.doc.text_map[&added.id],
+        vec![DeltaOp::plain("a -> b => c -- d")]
+    );
+}
+
+#[test]
+fn smart_symbols_leave_a_code_block_as_written() {
+    let mut code = code_spec("a -> b", None);
+    let mut columns =
+        columns_with(2, &["x -> y".to_string(), "```\nz -> w\n```".to_string()]).unwrap();
+    spec_with_typed_symbols(&mut code);
+    spec_with_typed_symbols(&mut columns);
+    assert_eq!(text_of(&code), vec![DeltaOp::plain("a -> b")]);
+    assert_eq!(
+        text_of(&columns.children[0].children[0]),
+        vec![DeltaOp::plain("x → y")]
+    );
+    assert_eq!(
+        text_of(&columns.children[1].children[0]),
+        vec![DeltaOp::plain("z -> w")]
+    );
+}
+
+#[test]
+fn the_command_line_takes_smart_symbols() {
+    assert!(
+        parse(&["P", "paragraph", "a -> b", "--smart-symbols"])
+            .unwrap()
+            .smart_symbols
+    );
+    assert!(!parse(&["P", "paragraph", "a -> b"]).unwrap().smart_symbols);
+}
+
+fn mention_in(op: &DeltaOp) -> Value {
+    op.attributes
+        .as_ref()
+        .and_then(|attributes| attributes.get("mention"))
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
+#[tokio::test]
+async fn a_date_can_carry_a_reminder_as_the_web_apps_date_picker_sets_it() {
+    let server = MockServer::start_async().await;
+    let mut a = args(Kind::Date);
+    a.date = Some("2026-02-03T09:05".into());
+    a.reminder = Some("oneHourBefore".into());
+    let added = add_on(&server, &a).await;
+    let mention = mention_in(&added.doc.text_map[&added.id][0]);
+    assert_eq!(mention["date"], "2026-02-03T09:05:00.000");
+    assert_eq!(mention["include_time"], true);
+    assert_eq!(mention["reminder_option"], "oneHourBefore");
+    let id = mention["reminder_id"].as_str().expect("a reminder id");
+    assert_eq!(uuid::Uuid::parse_str(id).unwrap().to_string(), id);
+}
+
+#[test]
+fn a_reminder_is_refused_when_it_is_unknown_or_needs_a_time_the_date_lacks() {
+    for (date, reminder, want) in [
+        ("2026-02-03", "oneHourBefore", "needs a time"),
+        ("2026-02-03T09:00", "soon", "is not a reminder"),
+    ] {
+        let mut a = args(Kind::Date);
+        a.date = Some(date.into());
+        a.reminder = Some(reminder.into());
+        let err = a.validate().expect_err(want).to_string();
+        assert!(err.contains(want), "{err}");
+    }
+    let mut a = args(Kind::Date);
+    a.date = Some("2026-02-03".into());
+    a.reminder = Some("oneDayBefore".into());
+    a.validate().expect("a whole-day reminder needs no time");
+}
+
+#[tokio::test]
+async fn text_holds_mentions_and_formulas_anywhere_in_the_line() {
+    let server = MockServer::start_async().await;
+    let mut a = args(Kind::Text);
+    a.text = Some(format!(
+        "See @[Plan]({OTHER}) and @[x](https://example.com) for $a^2$, due @[x](date:2026-12-24)."
+    ));
+    let added = add_on(&server, &a).await;
+    let text = &added.doc.text_map[&added.id];
+    let inserts: Vec<&str> = text.iter().map(|op| op.insert.as_str()).collect();
+    assert_eq!(
+        inserts,
+        ["See ", "@", " and ", "@", " for ", "$", ", due ", "@", "."]
+    );
+    assert_eq!(
+        mention_in(&text[1]),
+        json!({"type": "page", "page_id": OTHER})
+    );
+    assert_eq!(
+        mention_in(&text[3]),
+        json!({"type": "externalLink", "url": "https://example.com"})
+    );
+    assert_eq!(mention_in(&text[7])["date"], "2026-12-24T00:00:00.000");
+}
+
+#[test]
+fn a_bad_mention_in_the_text_is_refused_before_anything_is_sent() {
+    let mut a = args(Kind::Text);
+    a.text = Some("Due @[x](date:2026-02-30x)".into());
+    let err = a.validate().expect_err("a bad date").to_string();
+    assert!(err.contains("is not a date"), "{err}");
+}
+
+const ADA: &str = "a2222222-2222-4222-8222-222222222222";
+const PLAN: &str = "a5555555-5555-4555-8555-555555555555";
+
+async fn mock_people_and_pages(server: &MockServer) {
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/mentionable-person"));
+            then.status(200).json_body(ok(json!({"persons": [
+                {"person_id": ADA, "name": "Ada Example", "email": "ada@example.com"}
+            ]})));
+        })
+        .await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path(format!("/api/workspace/{WS}/folder"));
+            then.status(200).json_body(ok(json!({
+                "view_id": WS, "name": "Workspace", "children": [
+                    {"view_id": "a6666666-6666-4666-8666-666666666666", "name": "General", "children": [
+                        {"view_id": PLAN, "name": "Plan", "children": []},
+                        {"view_id": DOC, "name": "Doc", "children": []}
+                    ]}
+                ]
+            })));
+        })
+        .await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path("/api/user/profile");
+            then.status(200).json_body(ok(json!({"uuid": ADA})));
+        })
+        .await;
+}
+
+fn mentions_in(doc: &Document) -> Vec<Value> {
+    let mut found: Vec<Value> = doc
+        .text_map
+        .values()
+        .flatten()
+        .map(mention_in)
+        .filter(|mention| !mention.is_null())
+        .collect();
+    found.sort_by_key(|mention| mention["type"].to_string());
+    found
+}
+
+#[tokio::test]
+async fn the_texts_of_columns_and_of_a_table_get_their_mentions_looked_up() {
+    let server = MockServer::start_async().await;
+    mock_people_and_pages(&server).await;
+    let mut columns = args(Kind::Columns);
+    columns.column_text = vec![
+        "See @[P](General/Plan)".into(),
+        "Ask @[A](person:ada@example.com)".into(),
+    ];
+    let added = add_on(&server, &columns).await;
+    let found = mentions_in(&added.doc);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert_eq!(found[0], json!({"type": "page", "page_id": PLAN}));
+    assert_eq!(found[1]["person_id"], ADA);
+    assert_eq!(found[1]["page_id"], DOC);
+
+    let server = MockServer::start_async().await;
+    mock_people_and_pages(&server).await;
+    let mut table = args(Kind::Table);
+    table.text = Some("| A | B |\n| --- | --- |\n| @[P](General/Plan) | x |".into());
+    let added = add_on(&server, &table).await;
+    assert_eq!(
+        mentions_in(&added.doc),
+        [json!({"type": "page", "page_id": PLAN})]
+    );
+}
+
+#[tokio::test]
+async fn a_missing_page_or_member_in_a_column_or_a_table_is_refused_before_anything_is_written() {
+    let mut cases = Vec::new();
+    let mut columns = args(Kind::Columns);
+    columns.column_text = vec!["a".into(), "See @[P](General/Gone)".into()];
+    cases.push(columns);
+    let mut table = args(Kind::Table);
+    table.text = Some("| A |\n| --- |\n| @[B](person:bob@example.com) |".into());
+    cases.push(table);
+    for case in cases {
+        let server = MockServer::start_async().await;
+        mock_people_and_pages(&server).await;
+        mock_collab_get(&server, &sample_doc(true)).await;
+        let bodies = mock_web_update(&server).await;
+        let ctx = ctx_for(&server).await;
+        slash::add(&ctx, &case).await.expect_err("refused");
+        assert!(bodies.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn a_bad_mention_in_a_column_or_a_table_is_refused_by_validate() {
+    let mut columns = args(Kind::Columns);
+    columns.column_text = vec!["a".into(), "Due @[x](date:2026-02-30x)".into()];
+    let err = columns.validate().expect_err("a bad date").to_string();
+    assert!(err.contains("is not a date"), "{err}");
+    let mut table = args(Kind::Table);
+    table.text = Some("| A |\n| --- |\n| @[x](date:soon) |".into());
+    let err = table.validate().expect_err("a bad date").to_string();
+    assert!(err.contains("is not a date"), "{err}");
+}
+
+#[tokio::test]
+async fn a_failure_to_tell_the_server_after_the_block_is_added_is_a_warning() {
+    let server = MockServer::start_async().await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path("/api/user/profile");
+            then.status(200)
+                .json_body(ok(json!({"uuid": "a1111111-1111-4111-8111-111111111111"})));
+        })
+        .await;
+    mock_people_and_pages(&server).await;
+    server
+        .mock_async(|when, then| {
+            when.method(PUT).path_includes("/page-mention");
+            then.status(400)
+                .json_body(json!({"code": 1, "message": "refused"}));
+        })
+        .await;
+    let mut a = args(Kind::Text);
+    a.text = Some("Ask @[A](person:ada@example.com)".into());
+    let added = add_on(&server, &a).await;
+    assert_eq!(added.pushes, 1);
+    let warning = added.out["warning"].as_str().expect("a warning");
+    assert!(warning.contains("The text is saved"), "{warning}");
 }

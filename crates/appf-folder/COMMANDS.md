@@ -24,7 +24,8 @@ Example: `appf page create General/Notes "Weekly" --layout grid`
 
 ## page info
 `appf page info <PATH>`
-Shows name, id, type, parent, dates, child count and flags.
+Shows name, id, type, parent, dates, child count and flags. The children are the pages right under it,
+as `appf tree` and the sidebar show them; with `--json`, `children` lists them.
 Example: `appf page info General/Notes`
 
 ## page rename

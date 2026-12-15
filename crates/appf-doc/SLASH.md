@@ -64,7 +64,9 @@ Where the apps differ from each other, and what `appf` does:
 | Math equation | Math equation | `math_equation` | `{"formula": "E = mc^2"}` | none | `math` (`--formula` or TEXT) |
 | Image | Image | `image` | `{"url": "...", "align": "center", "image_type": 2}`; with `--width 320` also `"width": 320` | none | `image` (`--url` or `--file`, `--width`; same code as `doc image`) |
 | (none) | Video | `video` | `{"url": "...", "name": "...", "url_type": "network", "video_type": 2, ...}` | none | `video` (same code as `doc video`) |
+| (none) | Audio | `audio` | `{"url": "...", "name": "a.mp3", "uploaded_at": 1700000000000, "url_type": "network", "retry_local_url": "", "pending_upload_id": "", "upload_error": false, "upload_error_code": null}`; uploaded: `"url_type": "cloud"` | none | `audio` (`--url` or `--file`, `--name`) |
 | File | File | `file` | `{"url": "...", "name": "a.pdf", "uploaded_at": 1700000000000, "url_type": 1}` | none | `file` (`--url` or `--file`, `--name`) |
+| (none) | PDF Embed | `pdf` | `{"url": "...", "name": "a.pdf", "uploaded_at": 1700000000000, "url_type": "network", "retry_local_url": "", "pending_upload_id": "", "needPassword": false, "upload_error": false}`; uploaded: `"url_type": "cloud"`, without the last two | none | `pdf` (`--url` or `--file`, `--name`) |
 | (none) | Bookmark | `link_preview` | `{"url": "...", "preview_type": "bookmark"}` | none | `bookmark` |
 | (paste a link, "Embed") | Embed | `link_preview` | `{"url": "...", "preview_type": "embed"}` | none | `embed` |
 | Photo gallery | Photo gallery | `multi_image` | `{"images": [{"url": "...", "type": 2}], "layout": 0}` | none | `gallery` (`--url`, `--file`, many) |
@@ -118,17 +120,24 @@ new `paragraph` (`data` `{}`): the given TEXT, then that one character.
 | Desktop item | Web item | Attributes on the character | `doc add` kind |
 |---|---|---|---|
 | Link to page | Link to page | `{"mention": {"type": "page", "page_id": "<view id>"}}` | `page-link` (`--page`) |
-| Date or reminder | Date or reminder | `{"mention": {"type": "date", "date": "2026-01-02T00:00:00.000", "include_time": false}}` | `date` (`--date`) |
+| Date or reminder | Date or reminder | `{"mention": {"type": "date", "date": "2026-01-02T00:00:00.000", "include_time": false}}`, with a reminder also `"reminder_id"` and `"reminder_option"` | `date` (`--date`, `--reminder`) |
 | (none) | Inline equation | `{"formula": "a^2"}` | `inline-math` (`--formula`) |
 | Emoji | Emoji | none: the emoji is plain text | not a kind: write the emoji in TEXT |
 
 - The character is `$`, as in the desktop app. The web app uses `@` for mentions.
+- Inside a line of text, `@[label](target)` writes a mention with the character `@`, as the web
+  app's `@` menu does, and `$formula$` an inline formula (see COMMANDS.md). `--reminder` on `date`
+  adds `reminder_id` (a new UUID) and `reminder_option`, as the web app's reminders do.
 - **Date.** The desktop app stores the local time without a zone (`2026-01-02T15:30:00.000`); the
   web app stores UTC with a `Z`. `appf` stores the date as given: `YYYY-MM-DD` gives midnight and
   `include_time: false`; `YYYY-MM-DDTHH:MM` gives `include_time: true`; a final `Z` is kept. With
   no `--date`, it is today's local date.
-- A reminder also stores `reminder_id` and `reminder_option` and belongs to a user's reminder list.
-  `appf` does not make reminders.
+- **Reminder.** `--reminder` adds `reminder_id` (a new UUID) and `reminder_option` to the date
+  mention, and nothing else: the web app's date picker writes only these two keys into the
+  document and sends no other request (AppFlowy-Web 0.22.6, `MentionDate.tsx` and
+  `reminder-options.ts`); the server reads the reminder from the document. The reminders
+  `atTimeOfEvent` to `twoHoursBefore` need a time in `--date`, as the web app offers them only for
+  a date with a time; the same holds for `?reminder=` inside a line.
 
 ## Databases
 
@@ -165,14 +174,28 @@ new `paragraph` (`data` `{}`): the given TEXT, then that one character.
   the page of the grid.
 - **Linked grid, board or calendar.** `appf` does as the web app does: it asks the server for a new view of the
   database under the document (`embedded: true`), named "View of NAME" unless `--name` is given.
-  The desktop app creates the linked view under the source database and sets `parent_id` to the
-  source view. `--db` takes the path or view id of a database page or view, or a database id.
+  NAME is the name of the database's page, as in the web app's list of databases, whether `--db`
+  gives that page, one of its views, or the database id. The desktop app creates the linked view
+  under the source database and sets `parent_id` to the source view. `--db` takes the path or view id
+  of a database page or view, or a database id.
 - **Linked timeline, list, gallery, feed or chart.** The request is `v2/page-view/database-view/default`.
   The new view starts with the settings of the view that `--db` names, or of the first view of the
   database that is not a dashboard. For a timeline, the server adds a date field to a database that has
   none.
-- **Linked dashboard.** A new empty dashboard of the database. The web app can also start it as a copy
-  of an existing dashboard; `appf` does not.
+- **Linked dashboard.** The request is the older `page-view/{DOC}/database-view` with layout 11, as in
+  the web app. When `--db` gives the database (its page, a table view, or its id), the dashboard
+  starts empty: `appf` writes `layout_settings["9"]` with empty `rows` and `global_filters`. When
+  `--db` names one of its dashboards (as the web app's list offers them under the database), the new
+  dashboard starts as a copy, as the web app's `duplicateLinkedDatabaseDashboardView` does:
+  - It copies the whole `layout_settings["9"]` of that dashboard.
+  - Each widget view that the dashboard owns (`extra.dashboard_owner` in the folder, or
+    `dashboard_owner` on the view in the database) gets a copy: a new view of the same layout and
+    name, asked for beside the original (`page-view/{VIEW}/database-view`, under the same parent),
+    with the original's `field_orders`, `field_settings`, `form_field_settings`, `filters`, `groups`,
+    `layout_settings`, `sorts`, `calculations`, `open_pages_in` and visible `row_orders`. The copy
+    is owned by the new dashboard, in the database and in the folder `extra`, and the new
+    dashboard's widgets point at the copies. Other widgets keep showing the same views.
+  - A failure after the first view is made names every page to remove.
 - **Repeats.** When the server answers the `v2` requests with "retry later" (code -5), `appf` sends the
   same request again, at most 16 times in 30 seconds, as the web app does. After any other failure it
   does not repeat: the database could be there already.
@@ -183,7 +206,6 @@ new `paragraph` (`data` `{}`): the given TEXT, then that one character.
 |---|---|---|
 | Continue writing, AI writer, Ask AI anything | both | AI items: not wanted in the command line. |
 | Emoji | both | Not a block: write the emoji in TEXT. |
-| Date **reminder** | both | A reminder also lives in the user's reminder list, outside the document. `date` makes the date only. |
 | AI meeting notes (`ai_meeting`) | web | AI item. |
-| Audio (`audio`), PDF Embed (`pdf`), Google Drive (`google_drive`) | web | Web-only blocks; no such block was found in a real document on server 0.22.6 to check against. A PDF or audio file can go in as a `file` block. |
+| Google Drive (`google_drive`) | web | Web-only block; it needs a Google account linked in the web app. |
 | Outline `depth`, image height and alignment other than centre, table header column, column widths and colours, callout colour | both | Settings changed after the block exists, not by the menu item. |

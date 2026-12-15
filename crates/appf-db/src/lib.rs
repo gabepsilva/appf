@@ -52,6 +52,7 @@ pub struct CellArgs {
     #[arg(
         long = "cell",
         value_name = "FIELD=VALUE",
+        allow_hyphen_values = true,
         help = "A cell as 'Field name=value' (or 'field id=value'); repeat for more cells. \
                 Multi select: a,b. Checkbox: true or false. Number: 42, -3.5 or 1.5e3. \
                 Date: 2026-12-24, or 2026-12-24T10:00:00Z to show the time. \
@@ -85,7 +86,11 @@ pub enum RowCmd {
             help = "Read the row's document (Markdown) from this file"
         )]
         doc_file: Option<std::path::PathBuf>,
-        #[arg(long, help = "The row's document (Markdown) as text")]
+        #[arg(
+            long,
+            allow_hyphen_values = true,
+            help = "The row's document (Markdown) as text"
+        )]
         doc: Option<String>,
     },
     #[command(
@@ -98,6 +103,7 @@ pub enum RowCmd {
         db: String,
         #[arg(
             long,
+            allow_hyphen_values = true,
             help = "The upsert key; the same key addresses the same row. appf may add an ending to it, \
                     so another program that sends the plain key reaches a different row"
         )]
@@ -116,7 +122,11 @@ pub enum RowCmd {
             help = "Read the row's document (Markdown) from this file"
         )]
         doc_file: Option<std::path::PathBuf>,
-        #[arg(long, help = "The row's document (Markdown) as text")]
+        #[arg(
+            long,
+            allow_hyphen_values = true,
+            help = "The row's document (Markdown) as text"
+        )]
         doc: Option<String>,
     },
     #[command(about = "Change cells of an existing row")]
@@ -154,7 +164,7 @@ pub enum FieldCmd {
             help = "Database id, or PATH / view id of a database view, such as a grid or a list"
         )]
         db: String,
-        #[arg(help = "Name of the new field")]
+        #[arg(allow_hyphen_values = true, help = "Name of the new field")]
         name: String,
         #[arg(
             long = "type",
@@ -190,7 +200,7 @@ pub enum FieldCmd {
         db: String,
         #[arg(help = "Field name (case does not matter) or field id")]
         field: String,
-        #[arg(help = "The new name")]
+        #[arg(allow_hyphen_values = true, help = "The new name")]
         new_name: String,
     },
 }
@@ -205,7 +215,11 @@ pub enum OptionCmd {
         db: String,
         #[arg(help = "Field name (case does not matter) or field id")]
         field: String,
-        #[arg(required = true, help = "Names of the new options")]
+        #[arg(
+            required = true,
+            allow_hyphen_values = true,
+            help = "Names of the new options"
+        )]
         names: Vec<String>,
     },
 }

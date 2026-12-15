@@ -10,6 +10,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 use yrs::{ReadTxn, Transact};
 
+use crate::dashboard_copy::copy_dashboard;
 use crate::slash::{add_database_view, Made};
 
 const NEVER_RESTORED: &str = "00000000-0000-0000-0000-000000000000";
@@ -90,6 +91,7 @@ pub(crate) struct SourceDatabase {
     pub id: String,
     pub name: String,
     pub view_id: Option<String>,
+    pub dashboard: Option<String>,
 }
 
 pub(crate) fn view_to_copy<'a>(views: &'a [Value], wanted: Option<&str>) -> Option<&'a str> {
@@ -177,7 +179,7 @@ pub(crate) async fn create_dashboard(
         "name": Layout::Dashboard.facts().view_name,
         "embedded": true,
     });
-    add_dashboard_view(ctx, ws, &grid, &database, body, made).await
+    add_dashboard_view(ctx, ws, &grid, &database, body, None, made).await
 }
 
 pub(crate) async fn create_linked_view(
@@ -198,7 +200,8 @@ pub(crate) async fn create_linked_view(
             "name": name,
             "embedded": true,
         });
-        return add_dashboard_view(ctx, ws, parent, &source.id, body, made).await;
+        let copy_of = source.dashboard.as_deref();
+        return add_dashboard_view(ctx, ws, parent, &source.id, body, copy_of, made).await;
     }
     let state_path = format!(
         "/api/workspace/{ws}/database/{}/restore-state",
@@ -238,6 +241,7 @@ async fn add_dashboard_view(
     beside: &str,
     database: &str,
     body: Value,
+    copy_of: Option<&str>,
     made: &mut Made,
 ) -> Result<()> {
     let view = add_database_view(ctx, ws, beside, body)
@@ -251,6 +255,11 @@ async fn add_dashboard_view(
             }
         })?;
     made.pages_to_trash.push(view.clone());
+    if let Some(source) = copy_of {
+        copy_dashboard(ctx, ws, database, source, &view, made).await?;
+        made.view_id = Some(view);
+        return Ok(());
+    }
     let doc = fetch_collab_doc(&ctx.client, ws, database, COLLAB_TYPE_DATABASE).await?;
     let before = doc.transact().state_vector();
     seed_dashboard(&doc, database, &view)?;
@@ -305,7 +314,7 @@ pub(crate) fn not_created(error: &Error, page: Option<&str>) -> Error {
     })
 }
 
-fn is_retry_later(error: &Error) -> bool {
+pub(crate) fn is_retry_later(error: &Error) -> bool {
     matches!(
         error,
         Error::Api {
@@ -323,7 +332,7 @@ fn is_refusal(error: &Error) -> bool {
     }
 }
 
-fn delay_before_repeat(refusals: u32, elapsed: Duration) -> Option<Duration> {
+pub(crate) fn delay_before_repeat(refusals: u32, elapsed: Duration) -> Option<Duration> {
     if refusals >= MAX_ATTEMPTS {
         return None;
     }

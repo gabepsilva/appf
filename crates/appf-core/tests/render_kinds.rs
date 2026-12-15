@@ -494,12 +494,12 @@ fn names_given_by_the_caller_replace_the_generic_labels() {
     ]);
     assert_eq!(
         document_to_markdown_with_names(&document, None, &names),
-        format!("[Road \\[map\\]]({page})\n\n[Tasks](v-1)\n\nSee [Road \\[map\\]]({page})\n")
+        format!("[Road \\[map\\]]({page})\n\n[Tasks](v-1)\n\nSee @[Road \\[map\\]]({page})\n")
     );
 }
 
 #[test]
-fn page_mentions_show_a_link_to_the_page_instead_of_the_mention_character() {
+fn page_mentions_print_as_an_at_sign_and_a_link_to_the_page() {
     assert_eq!(
         inline(json!([
             { "insert": "See " },
@@ -511,12 +511,12 @@ fn page_mentions_show_a_link_to_the_page_instead_of_the_mention_character() {
             { "insert": " and " },
             { "insert": "$", "attributes": { "mention": { "type": "page", "page_id": "p-4", "data": { "title": "Row one" } } } }
         ])),
-        "See [Page](p-1) and [Sub-page](p-2) and [Page](p-3#b-9) and [Row one](p-4)"
+        "See @[Page](p-1) and [Sub-page](p-2) and @[Page](p-3#b-9) and @[Row one](p-4)"
     );
 }
 
 #[test]
-fn date_mentions_show_the_date_and_the_time_only_when_asked() {
+fn date_mentions_print_the_date_and_the_time_only_when_asked() {
     assert_eq!(
         inline(json!([
             { "insert": "$", "attributes": { "mention": { "type": "date", "date": "2026-01-02T00:00:00.000" } } },
@@ -529,12 +529,12 @@ fn date_mentions_show_the_date_and_the_time_only_when_asked() {
             { "insert": " / " },
             { "insert": "$", "attributes": { "mention": { "type": "date" } } }
         ])),
-        "2026-01-02 / 2026-01-02 09:30 UTC / 2026-03-04 to 2026-03-06 / next \\*week\\* / <!-- mention: date -->"
+        "@[2026-01-02](date:2026-01-02) / @[2026-01-02 09:30 UTC](date:2026-01-02T09:30:00Z) / 2026-03-04 to 2026-03-06 / next \\*week\\* / <!-- mention: date -->"
     );
 }
 
 #[test]
-fn person_and_external_link_mentions_show_the_name_and_the_link() {
+fn person_and_external_link_mentions_print_the_name_and_what_they_point_at() {
     assert_eq!(
         inline(json!([
             { "insert": "@", "attributes": { "mention": { "type": "person", "person_id": "u-1", "person_name": "Ada Example" } } },
@@ -545,7 +545,7 @@ fn person_and_external_link_mentions_show_the_name_and_the_link() {
             { "insert": " " },
             { "insert": "$", "attributes": { "mention": { "type": "externalLink", "url": "https://x.example/c" } } }
         ])),
-        "@Ada Example @u-2 [Site](https://x.example/a%20b) [https://x.example/c](https://x.example/c)"
+        "@[Ada Example](person:u-1) @[u-2](person:u-2) @[Site](https://x.example/a%20b) @[https://x.example/c](https://x.example/c)"
     );
 }
 
@@ -570,7 +570,7 @@ fn mention_keeps_the_marks_around_it() {
             { "insert": "due ", "attributes": { "bold": true } },
             { "insert": "$", "attributes": { "bold": true, "mention": { "type": "date", "date": "2026-01-02" } } }
         ])),
-        "**due 2026-01-02**"
+        "**due @[2026-01-02](date:2026-01-02)**"
     );
 }
 
@@ -828,7 +828,7 @@ fn every_kind_doc_add_can_make_renders_without_a_placeholder() {
         "column",
         "[Sub-page](v-1)",
         "[Calendar database](v-1)",
-        "[Page](p-1)2026-01-02$a^2$",
+        "@[Page](p-1)@[2026-01-02](date:2026-01-02)$a^2$",
         "<!-- outline:",
     ] {
         assert!(
