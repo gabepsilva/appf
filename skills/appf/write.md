@@ -15,6 +15,10 @@
 `save` and `doc append` read Markdown from `--file F`, `--content TEXT` or standard input. They do
 not upload local images: use `appf import` for Markdown with images, or [files.md](files.md).
 
+The web app turns `->`, `=>` and `--` into →, ⇒ and — while you type, not when you paste. `appf`
+keeps them as written. Add `--smart-symbols` to `save`, `doc append` or `doc add` to get the
+characters of typing; code, formulas and web addresses stay as written.
+
 Make a page that has content with `save`, in one step.
 
 ## Edit one block

@@ -40,7 +40,7 @@ and `doc move-block`.
 Add Markdown at the end of a document. The text comes from `--file`,
 `--content`, or standard input.
 
-    appf doc append <PATH> [--file F | --content TEXT]
+    appf doc append <PATH> [--file F | --content TEXT] [--smart-symbols]
 
     echo "- one more point" | appf doc append "General/Notes/Meeting"
 
@@ -62,15 +62,22 @@ Add Markdown at the end of a document. The text comes from `--file`,
   holds for `save` and `import` too.
 - An image `![alt](URL)` keeps its alt text as its caption. `![](URL)` stores no caption, as a new
   image of the web app, so the web app shows no "Write a caption..." under it.
+- `--smart-symbols` turns `->` into →, `=>` into ⇒ and `--` into —, as the web app does while you
+  type. Without it the text stays as written, as when you paste it into the web app. The text is
+  read from left to right as it would be typed: `---` becomes `—-` and `-->` becomes `—>`. A code
+  block, inline code, a formula, a mention, the address of a link and a web address in the text
+  (`https://...`, `www....`, `mailto:...`) stay as written; the text of a link is changed.
 
 ## save
 
 Make a new page under PARENT_PATH with Markdown as its content, and print the
 new page's view id.
 
-    appf save <PARENT_PATH> <TITLE> [--file F | --content TEXT]
+    appf save <PARENT_PATH> <TITLE> [--file F | --content TEXT] [--smart-symbols]
 
     appf save "General/Notes" "Summary" --file summary.md
+
+`--smart-symbols` works as in `doc append`.
 
 ## doc video
 
@@ -174,6 +181,8 @@ appf doc blocks row:a0000008-0000-4000-8000-000000000008
 Add one block of the kind that a "/" menu item of the AppFlowy apps makes, and print the new block
 id. TEXT is the text of the block; Markdown marks such as `**bold**` and `[a link](https://...)`
 work. `--index` sets the top-level position (0 is the top); the default is the end.
+`--smart-symbols` turns `->`, `=>` and `--` in the text into →, ⇒ and —, as in `doc append`; a
+code block keeps its text as written.
 [SLASH.md](SLASH.md) lists every "/" item, the block it makes, and the items that are not here.
 
     appf doc add <PATH> <KIND> [TEXT] [--index N] [options of the kind]

@@ -7,6 +7,7 @@ use appf_core::ctx::is_uuid;
 use appf_core::delta::DeltaOp;
 use appf_core::markdown::{parse_content_to_blocks, parse_rich_text, Block};
 use appf_core::output::{print_json, str_field, term_safe_line};
+use appf_core::symbols::ops_with_typed_symbols;
 use appf_core::text_input::{read_text_file, read_text_from};
 use appf_core::{Ctx, Error, Method, Result};
 use clap::{Args, ValueEnum};
@@ -326,6 +327,8 @@ pub struct AddArgs {
         help = "linked-grid and the other linked kinds: path or view id of the database to show"
     )]
     pub db: Option<String>,
+    #[arg(long, help = crate::SMART_SYMBOLS_HELP)]
+    pub smart_symbols: bool,
 }
 
 impl AddArgs {
@@ -349,6 +352,7 @@ impl AddArgs {
             page: None,
             date: None,
             db: None,
+            smart_symbols: false,
         }
     }
 
@@ -422,6 +426,15 @@ impl BlockSpec {
             text: None,
             children,
         }
+    }
+}
+
+pub fn spec_with_typed_symbols(spec: &mut BlockSpec) {
+    if let (false, Some(text)) = (spec.ty == "code", spec.text.as_mut()) {
+        ops_with_typed_symbols(text);
+    }
+    for child in &mut spec.children {
+        spec_with_typed_symbols(child);
     }
 }
 
@@ -1487,7 +1500,7 @@ pub async fn add(ctx: &Ctx, args: &AddArgs) -> Result<Value> {
     }
     let open = ops::OpenDoc::for_new_blocks(ctx, &args.path).await?;
     let mut made = Made::default();
-    let spec = build(ctx, &open.ws, &open.id, args, &mut made)
+    let mut spec = build(ctx, &open.ws, &open.id, args, &mut made)
         .await
         .map_err(|e| {
             if made.pages_to_trash.is_empty() {
@@ -1499,6 +1512,9 @@ pub async fn add(ctx: &Ctx, args: &AddArgs) -> Result<Value> {
                 how_to_remove(&made)
             ))
         })?;
+    if args.smart_symbols {
+        spec_with_typed_symbols(&mut spec);
+    }
     let (block_id, at, blank) = insert_in_place_of_blank_start(&open.doc, &spec, args.index)?;
     let bytes = open.push(ctx).await.map_err(|e| match &made.view_id {
         Some(view) => Error::Other(format!(

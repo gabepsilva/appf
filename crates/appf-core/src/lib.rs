@@ -15,6 +15,7 @@ pub mod output;
 pub mod render;
 pub mod sha256;
 pub mod sso;
+pub mod symbols;
 pub mod text_input;
 
 pub use client::AppFlowyClient;

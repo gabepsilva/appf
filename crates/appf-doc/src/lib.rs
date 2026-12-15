@@ -133,7 +133,13 @@ pub struct Input {
         help = "The Markdown itself"
     )]
     content: Option<String>,
+    #[arg(long, help = SMART_SYMBOLS_HELP)]
+    smart_symbols: bool,
 }
+
+pub const SMART_SYMBOLS_HELP: &str =
+    "Turn -> into →, => into ⇒ and -- into —, as the web app does while you type. \
+Code, formulas and web addresses stay as written";
 
 impl Input {
     fn read(&self) -> Result<String> {
@@ -190,7 +196,14 @@ pub async fn run(ctx: &Ctx, cmd: Cmd) -> Result<()> {
             title,
             input,
         } => {
-            let out = ops::save(ctx, &parent_path, &title, &input.read()?).await?;
+            let out = ops::save_with(
+                ctx,
+                &parent_path,
+                &title,
+                &input.read()?,
+                input.smart_symbols,
+            )
+            .await?;
             if ctx.json {
                 print_json(&out);
             } else {
@@ -242,7 +255,7 @@ async fn run_doc(ctx: &Ctx, cmd: DocCmd) -> Result<()> {
             }
         }
         DocCmd::Append { path, input } => {
-            let out = ops::append(ctx, &path, &input.read()?).await?;
+            let out = ops::append_with(ctx, &path, &input.read()?, input.smart_symbols).await?;
             if ctx.json {
                 print_json(&out);
             } else {

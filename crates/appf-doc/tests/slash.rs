@@ -1,7 +1,9 @@
 use appf_core::collab::Document;
 use appf_core::delta::DeltaOp;
 use appf_doc::edit::{dangling_ids, top_level_blocks};
-use appf_doc::slash::{self, AddArgs, BlockSpec, Kind};
+use appf_doc::slash::{
+    self, code_spec, columns_with, spec_with_typed_symbols, AddArgs, BlockSpec, Kind,
+};
 use clap::Parser;
 use httpmock::prelude::*;
 use serde_json::{json, Value};
@@ -1313,4 +1315,60 @@ async fn a_missing_document_is_named_before_anything_is_created() {
         .to_string();
     assert!(err.contains("No document with id"), "{err}");
     assert_eq!(create.calls_async().await, 0);
+}
+
+#[tokio::test]
+async fn smart_symbols_turn_arrows_and_dashes_into_the_characters_the_web_app_types() {
+    let server = MockServer::start_async().await;
+    let mut a = args(Kind::Text);
+    a.text = Some("a -> b => c -- d `e -> f`".into());
+    a.smart_symbols = true;
+    let added = add_on(&server, &a).await;
+    assert_eq!(
+        added.doc.text_map[&added.id],
+        vec![
+            DeltaOp::plain("a → b ⇒ c — d "),
+            DeltaOp::with_attributes("e -> f", attrs(json!({"code": true}))),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn without_smart_symbols_the_text_stays_as_written() {
+    let server = MockServer::start_async().await;
+    let mut a = args(Kind::Text);
+    a.text = Some("a -> b => c -- d".into());
+    let added = add_on(&server, &a).await;
+    assert_eq!(
+        added.doc.text_map[&added.id],
+        vec![DeltaOp::plain("a -> b => c -- d")]
+    );
+}
+
+#[test]
+fn smart_symbols_leave_a_code_block_as_written() {
+    let mut code = code_spec("a -> b", None);
+    let mut columns =
+        columns_with(2, &["x -> y".to_string(), "```\nz -> w\n```".to_string()]).unwrap();
+    spec_with_typed_symbols(&mut code);
+    spec_with_typed_symbols(&mut columns);
+    assert_eq!(text_of(&code), vec![DeltaOp::plain("a -> b")]);
+    assert_eq!(
+        text_of(&columns.children[0].children[0]),
+        vec![DeltaOp::plain("x → y")]
+    );
+    assert_eq!(
+        text_of(&columns.children[1].children[0]),
+        vec![DeltaOp::plain("z -> w")]
+    );
+}
+
+#[test]
+fn the_command_line_takes_smart_symbols() {
+    assert!(
+        parse(&["P", "paragraph", "a -> b", "--smart-symbols"])
+            .unwrap()
+            .smart_symbols
+    );
+    assert!(!parse(&["P", "paragraph", "a -> b"]).unwrap().smart_symbols);
 }

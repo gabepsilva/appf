@@ -365,6 +365,49 @@ async fn append_sends_one_call_per_block_in_order() {
     assert_eq!(kids, vec!["b", "c"]);
 }
 
+async fn appended_texts(content: &str, smart_symbols: bool) -> Vec<Value> {
+    let server = MockServer::start_async().await;
+    let path = format!("/api/workspace/{WS}/page-view/{DOC}/append-block");
+    let bodies = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let keep = bodies.clone();
+    server
+        .mock_async(|when, then| {
+            when.method(POST).path(path.as_str()).is_true(move |req| {
+                if let Ok(v) = serde_json::from_slice::<Value>(req.body().as_ref()) {
+                    keep.lock().unwrap().push(v);
+                }
+                true
+            });
+            then.status(200).json_body(ok(Value::Null));
+        })
+        .await;
+    let ctx = ctx_for(&server).await;
+    ops::append_with(&ctx, DOC, content, smart_symbols)
+        .await
+        .unwrap();
+    let bodies = bodies.lock().unwrap().clone();
+    bodies
+        .iter()
+        .map(|b| b["blocks"][0]["data"]["delta"].clone())
+        .collect()
+}
+
+#[tokio::test]
+async fn append_with_smart_symbols_types_arrows_and_dashes_but_not_in_code() {
+    let content = "a -> b => c -- d `x -> y`\n\n```\ne -> f\n```\n";
+    assert_eq!(
+        appended_texts(content, true).await,
+        vec![
+            json!([{"insert": "a → b ⇒ c — d "}, {"insert": "x -> y", "attributes": {"code": true}}]),
+            json!([{"insert": "e -> f"}]),
+        ]
+    );
+    assert_eq!(
+        appended_texts(content, false).await[0][0]["insert"],
+        "a -> b => c -- d "
+    );
+}
+
 #[tokio::test]
 async fn append_rejects_empty_content() {
     let server = MockServer::start_async().await;
