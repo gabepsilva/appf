@@ -11,6 +11,7 @@ use appf_core::collab_edit::{
 };
 use appf_core::ctx::{is_uuid, resolve_in_tree, view_names};
 use appf_core::markdown::{parse_content_to_blocks, Block};
+use appf_core::mention_lookup::Mentions;
 use appf_core::output::str_field;
 use appf_core::render::{document_to_markdown_with_names, names_other_views};
 use appf_core::symbols::blocks_with_typed_symbols;
@@ -19,7 +20,6 @@ use serde_json::{json, Value};
 use yrs::{Any, Doc, In, Map, MapPrelim, MapRef, Out, ReadTxn, StateVector, Transact};
 
 use crate::edit;
-use crate::mentions::Mentions;
 use crate::slash::{check_file, check_link, insert_in_place_of_blank_start, BlankState, BlockSpec};
 
 pub const MULTIPART_THRESHOLD: usize = 5 * 1024 * 1024;
@@ -501,10 +501,12 @@ pub async fn append_with(
         }
     };
     mark_row_body_filled(ctx, &ws, path).await?;
-    if row_id_of(path)?.is_none() {
-        mentions.tell_the_people(None, notify).await?;
-    }
     let mut out = json!({"view_id": id, "block_count": count});
+    if row_id_of(path)?.is_none() {
+        if let Some(warning) = mentions.tell_the_people_or_warn(None, notify).await {
+            out["warning"] = json!(warning);
+        }
+    }
     if count == 0 {
         return Ok(out);
     }
@@ -563,7 +565,7 @@ async fn remove_blank_above_content(ctx: &Ctx, ws: &str, id: &str, blank: &str) 
 }
 
 pub async fn save(ctx: &Ctx, parent: &str, title: &str, content: &str) -> Result<Value> {
-    save_with(ctx, parent, title, content, false).await
+    save_with(ctx, parent, title, content, false, false).await
 }
 
 pub async fn save_with(
@@ -572,6 +574,7 @@ pub async fn save_with(
     title: &str,
     content: &str,
     smart_symbols: bool,
+    notify: bool,
 ) -> Result<Value> {
     if parent.trim_matches('/').is_empty() {
         return Err(Error::Validation(
@@ -587,9 +590,9 @@ pub async fn save_with(
         .into_iter()
         .map(serde_json::to_value)
         .collect::<std::result::Result<Vec<Value>, _>>()?;
-    Mentions::new(ctx, &ws, None)
-        .resolve_blocks(&mut blocks)
-        .await?;
+    let view_id = uuid::Uuid::new_v4().to_string();
+    let mut mentions = Mentions::new(ctx, &ws, Some(&view_id));
+    mentions.resolve_blocks(&mut blocks).await?;
     let parent_id = ctx.resolve_view_id(&ws, parent).await?;
     if parent_id == ws {
         return Err(Error::Validation(
@@ -606,10 +609,16 @@ pub async fn save_with(
                 "layout": 0,
                 "name": title,
                 "page_data": {"type": "page", "children": blocks},
+                "view_id": view_id,
+                "collab_id": view_id,
             })),
         )
         .await?;
-    Ok(json!({"page": page, "block_count": count}))
+    let mut out = json!({"page": page, "block_count": count});
+    if let Some(warning) = mentions.tell_the_people_or_warn(None, notify).await {
+        out["warning"] = json!(warning);
+    }
+    Ok(out)
 }
 
 pub enum Source<'a> {

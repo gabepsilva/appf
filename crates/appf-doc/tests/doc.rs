@@ -482,3 +482,74 @@ fn server_order_reverses_only_tables() {
         .collect();
     assert_eq!(kids, vec!["y", "z"]);
 }
+
+#[tokio::test]
+async fn save_tells_the_server_about_a_mentioned_member_of_the_new_page() {
+    const ME: &str = "a1111111-1111-4111-8111-111111111111";
+    const ADA: &str = "a2222222-2222-4222-8222-222222222222";
+    let parent = "33333333-3333-3333-3333-333333333333";
+    for answer in [200, 400] {
+        let server = MockServer::start_async().await;
+        server
+            .mock_async(|when, then| {
+                when.method(GET)
+                    .path(format!("/api/workspace/{WS}/mentionable-person"));
+                then.status(200).json_body(ok(json!({"persons": [
+                    {"person_id": ADA, "name": "Ada Example", "email": "ada@example.com"}
+                ]})));
+            })
+            .await;
+        server
+            .mock_async(|when, then| {
+                when.method(GET).path("/api/user/profile");
+                then.status(200).json_body(ok(json!({"uuid": ME})));
+            })
+            .await;
+        server
+            .mock_async(|when, then| {
+                when.method(GET).path(format!("/api/workspace/{WS}/folder"));
+                then.status(200)
+                    .json_body(ok(json!({"view_id": WS, "name": "", "children": []})));
+            })
+            .await;
+        let created = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let keep = created.clone();
+        server
+            .mock_async(move |when, then| {
+                when.method(POST)
+                    .path(format!("/api/workspace/{WS}/page-view"))
+                    .is_true(move |req| {
+                        if let Ok(v) = serde_json::from_slice::<Value>(req.body().as_ref()) {
+                            keep.lock().unwrap().push(v);
+                        }
+                        true
+                    });
+                then.status(200)
+                    .json_body(ok(json!({"view_id": "new-view"})));
+            })
+            .await;
+        let told = server
+            .mock_async(|when, then| {
+                when.method(PUT)
+                    .path_includes("/page-mention")
+                    .json_body_includes(json!({"person_id": ADA}).to_string());
+                then.status(answer)
+                    .json_body(json!({"code": i32::from(answer == 400), "message": "refused"}));
+            })
+            .await;
+        let ctx = ctx_for(&server).await;
+        let out = ops::save(&ctx, parent, "Notes", "Ask @[Ada](person:ada@example.com)")
+            .await
+            .expect("saved");
+        told.assert_async().await;
+        let body = created.lock().unwrap()[0].clone();
+        let view_id = body["view_id"].as_str().expect("a view id of the new page");
+        assert_eq!(body["collab_id"], view_id);
+        assert_eq!(
+            body["page_data"]["children"][0]["data"]["delta"][1]["attributes"]["mention"]
+                ["page_id"],
+            view_id
+        );
+        assert_eq!(out.get("warning").is_some(), answer == 400, "{out}");
+    }
+}

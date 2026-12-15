@@ -116,6 +116,20 @@ fn a_bad_date_or_reminder_is_refused_with_the_reason() {
 }
 
 #[test]
+fn a_reminder_that_needs_a_time_is_refused_on_a_date_without_one_as_in_doc_add_date() {
+    let refused =
+        parse_rich_text_checked("@[x](date:2027-02-01?reminder=oneHourBefore)").unwrap_err();
+    assert!(refused.contains("needs a time"), "{refused}");
+    for text in [
+        "@[x](date:2027-02-01?reminder=oneDayBefore)",
+        "@[x](date:2027-02-01?reminder=none)",
+        "@[x](date:2027-02-01T09:00?reminder=oneHourBefore)",
+    ] {
+        assert!(parse_rich_text_checked(text).is_ok(), "{text}");
+    }
+}
+
+#[test]
 fn an_inline_formula_stands_between_dollar_signs() {
     let parsed = parse_rich_text("Area $a^2$ here.");
     assert_eq!(parsed.len(), 3, "{parsed:?}");

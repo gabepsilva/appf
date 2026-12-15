@@ -46,13 +46,18 @@ the text of `doc append`, `save`, `doc add` and `doc set-text` they are written 
 - A mention of a member is stored with the member's id and name, the page and the block, as the web
   app stores it. When the member is someone else, `appf` tells the server, as the web app does, so the
   member sees the mention; `--notify` also sends a notification, as the web app's switch "Send
-  notification" does. Mentioning yourself tells nobody.
+  notification" does. Mentioning yourself tells nobody. When telling the server fails after the text
+  is written, the command still succeeds: a warning on standard error (and `warning` in `--json`)
+  says so. Do not run the command again then: the text is in the document already.
 - A formula starts with `$` that is followed by a character other than a space, and ends at the next
   `$` that follows a character other than a space and is not followed by a digit. So "It costs $5 and
   $10" stays text. Write `\$` and `\@` for the signs themselves; `doc get` writes them so where they
   would otherwise start a formula or a mention.
-- A date that is not a date, an unknown reminder, a member that is not in the workspace and a page
-  that is not there are refused before anything is written.
+- A date that is not a date, an unknown reminder, a reminder from `atTimeOfEvent` to
+  `twoHoursBefore` on a date without a time (the web app offers those only with a time), a member
+  that is not in the workspace and a page that is not there are refused before anything is
+  written. This holds for every text: also the `--text` of `doc add columns` and the cells of
+  `doc add table`. `import` keeps such a mention as plain text instead, with a warning.
 
 ## doc blocks
 
@@ -112,11 +117,13 @@ Add Markdown at the end of a document. The text comes from `--file`,
 Make a new page under PARENT_PATH with Markdown as its content, and print the
 new page's view id.
 
-    appf save <PARENT_PATH> <TITLE> [--file F | --content TEXT] [--smart-symbols]
+    appf save <PARENT_PATH> <TITLE> [--file F | --content TEXT] [--smart-symbols] [--notify]
 
     appf save "General/Notes" "Summary" --file summary.md
 
-`--smart-symbols` works as in `doc append`.
+`--smart-symbols` and `--notify` work as in `doc append`. The new page gets its view id from
+`appf`, so a mention of a member in it is stored with that page and the server is told, as in
+`doc append`.
 
 ## doc video
 
@@ -172,7 +179,11 @@ Leave TEXT out, or give `-`, to read it from standard input.
 - Mentions and formulas are written as `doc get` prints them (see above). A new text that holds
   fewer of them than the block holds is refused, so that none is lost by mistake; so is any text for
   a block that holds one that set-text cannot write, such as a mention of a database row or a
-  sub-page. `--replace-all` writes the text all the same and drops them. `--checked` alone changes
+  sub-page. `--replace-all` writes the text all the same and drops them.
+- A block whose text has comments on it (`doc comment`) is refused too: a new text takes the marks
+  of the comments off, and the comments then belong to no text and no longer show in the Comments
+  panel. `--replace-all` writes the text all the same; delete such comments with
+  `doc comment delete`. `--checked` alone changes
   only the tick, so it is never refused for this.
 - A block that has no text (an image, a divider, a table, the page itself) is refused, and so is
   text of several lines for a block that is not a code block. Nothing is changed then.
@@ -272,8 +283,8 @@ web app's custom colour does; a block background takes a name only.
 
 | Command | What it stores, as the web app does |
 |---|---|
-| `text-color` | On the text: `font_color` (the colour of the light theme, for example `#cc4e4e` for rose) and `af_text_color` (the name of the colour in the web app's palette, for example `text-color-1`). The web app shows the palette colour of the theme in use. A colour of your own is stored as `font_color` `0xAARRGGBB`, with no `af_text_color`. |
-| `text-background` | The same with `bg_color` and `af_background_color` (`#fad9d9` and `bg-color-1` for rose). |
+| `text-color` | On the text: `font_color` (the colour of the light theme, for example `#cc4e4e` for rose) and `af_text_color` (the name of the colour in the web app's palette, for example `text-color-1`). The web app shows the palette colour of the theme in use. A colour of your own is stored as `font_color` `0xAARRGGBB`, with no `af_text_color`: `#RRGGBB` gives `0xffRRGGBB`, as the web app's custom colour picker for text stores it (AppFlowy-Web 0.22.6, `CustomColorPicker.tsx`, `rgbaToArgb`). |
+| `text-background` | The same with `bg_color` and `af_background_color` (`#fad9d9` and `bg-color-1` for rose). A colour of your own `#RRGGBB` is stored as `0x99RRGGBB`, partly transparent, as the web app's picker for the background stores it (`BgColor.tsx` gives it the opacity `99`). `#RRGGBBAA` keeps its own opacity in both. |
 | `block-background` | `bgColor` in the data of the block, for example `appflowy_them_color_tint13` for rose. |
 
 - Without `--match`, the colour goes on the whole text of the block. With `--match TEXT`, it goes on

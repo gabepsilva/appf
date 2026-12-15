@@ -1,5 +1,5 @@
 use appf_core::markdown::parse_content_to_blocks;
-use appf_doc::mentions::Mentions;
+use appf_core::mention_lookup::Mentions;
 use httpmock::prelude::*;
 use serde_json::{json, Value};
 

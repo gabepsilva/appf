@@ -12,6 +12,7 @@ pub mod local_file;
 pub mod losses;
 pub mod markdown;
 pub mod mention;
+pub mod mention_lookup;
 pub mod output;
 pub mod render;
 pub mod sha256;

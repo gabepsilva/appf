@@ -159,8 +159,20 @@ fn the_colour_names_are_the_fifteen_of_the_web_app() {
     );
     assert_eq!(colour("default"), Colour::Default);
     assert_eq!(colour("Rose"), Colour::Named("rose"));
-    assert_eq!(colour("#FF8800"), Colour::Custom("0xffff8800".into()));
-    assert_eq!(colour("#ff880080"), Colour::Custom("0x80ff8800".into()));
+    assert_eq!(
+        colour("#FF8800"),
+        Colour::Custom {
+            rgb: "ff8800".into(),
+            alpha: None
+        }
+    );
+    assert_eq!(
+        colour("#ff880080"),
+        Colour::Custom {
+            rgb: "ff8800".into(),
+            alpha: Some("80".into())
+        }
+    );
     let err = "red".parse::<Colour>().unwrap_err();
     assert!(err.contains("rose") && err.contains("#RRGGBB"), "{err}");
     assert!("#ff88".parse::<Colour>().is_err());
@@ -242,6 +254,41 @@ fn a_custom_colour_is_stored_as_argb_without_a_token_and_default_removes_the_col
     assert_eq!(
         text_of(&decoded(&doc), "para"),
         vec![DeltaOp::plain("Red word here")]
+    );
+}
+
+#[test]
+fn a_custom_colour_gets_the_opacity_of_the_web_apps_picker_text_full_background_99() {
+    let doc = sample_doc();
+    colour_text(
+        &doc,
+        "para",
+        Layer::Background,
+        &colour("#00FF00"),
+        Some("Red"),
+    )
+    .unwrap();
+    colour_text(&doc, "para", Layer::Text, &colour("#00ff00"), Some("word")).unwrap();
+    colour_text(
+        &doc,
+        "para",
+        Layer::Background,
+        &colour("#00ff0040"),
+        Some("here"),
+    )
+    .unwrap();
+    let after = text_of(&decoded(&doc), "para");
+    assert_eq!(
+        after[0],
+        DeltaOp::with_attributes("Red", attrs(&[("bg_color", "0x9900ff00")]))
+    );
+    assert_eq!(
+        after[2],
+        DeltaOp::with_attributes("word", attrs(&[("font_color", "0xff00ff00")]))
+    );
+    assert_eq!(
+        after[4],
+        DeltaOp::with_attributes("here", attrs(&[("bg_color", "0x4000ff00")]))
     );
 }
 

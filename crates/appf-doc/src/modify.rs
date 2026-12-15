@@ -5,6 +5,7 @@ use appf_core::collab::refuse_nested_value;
 use appf_core::collab_doc::replace_block_text;
 use appf_core::delta::DeltaOp;
 use appf_core::markdown::{parse_rich_text, parse_rich_text_checked};
+use appf_core::mention_lookup::{keep_reminder_ids, Mentions};
 use appf_core::output::{print_json, print_table, term_safe_line};
 use appf_core::render::{is_database_block, unwritable_inline_objects, writable_inline_objects};
 use appf_core::text_input::read_text_from;
@@ -18,8 +19,8 @@ use yrs::{
     Transact, TransactionMut,
 };
 
+use crate::comment::COMMENT_IDS_KEY;
 use crate::edit::{self, block_id as plain_id, map_str, parts, Parts};
-use crate::mentions::{keep_reminder_ids, Mentions};
 use crate::ops;
 
 pub const TEXT_TYPES: [&str; 9] = [
@@ -292,6 +293,40 @@ pub fn refuse_to_drop_inline_objects(id: &str, old: &[DeltaOp], new: &[DeltaOp])
     }
     Err(Error::Validation(format!(
         "The new text drops {dropped} that block {id} holds. Write each one as `appf doc get` prints it, for example @[Plan](PAGE_ID) or $a^2$, or give --replace-all to drop it. {UNCHANGED}"
+    )))
+}
+
+pub fn commented_threads(text: &[DeltaOp]) -> Vec<String> {
+    let mut threads: Vec<String> = Vec::new();
+    let marks = text
+        .iter()
+        .filter_map(|op| op.attributes.as_ref()?.get(COMMENT_IDS_KEY));
+    for mark in marks {
+        let ids = match mark {
+            Value::Array(ids) => ids.iter().filter_map(Value::as_str).collect(),
+            Value::String(id) => vec![id.as_str()],
+            _ => Vec::new(),
+        };
+        for id in ids.into_iter().filter(|id| !id.is_empty()) {
+            if !threads.iter().any(|known| known == id) {
+                threads.push(id.to_string());
+            }
+        }
+    }
+    threads
+}
+
+pub fn refuse_to_drop_comment_marks(id: &str, old: &[DeltaOp]) -> Result<()> {
+    let threads = commented_threads(old);
+    if threads.is_empty() {
+        return Ok(());
+    }
+    let what = match threads.len() {
+        1 => "a comment".to_string(),
+        n => format!("{n} comments"),
+    };
+    Err(Error::Validation(format!(
+        "The text of block {id} has {what} on it. A new text takes the comment marks off: the comments then lose the text they belong to and no longer show in the Comments panel. Change the text in the AppFlowy app, or give --replace-all to write it all the same. {UNCHANGED}"
     )))
 }
 
@@ -768,6 +803,11 @@ pub async fn set_text_and_tell(
     let open = ops::OpenDoc::existing(ctx, path).await?;
     let mut mentions = Mentions::new(ctx, &open.ws, Some(&open.id));
     let mut written = None;
+    if let (Some(_), false) = (text, replace_all) {
+        if let Some((_, old)) = current_text(&open.doc, block_id) {
+            refuse_to_drop_comment_marks(block_id, &old)?;
+        }
+    }
     let current = current_text(&open.doc, block_id).filter(|(ty, _)| ty != "code");
     if let (Some(text), Some((_, old))) = (text, &current) {
         let mut ops = parse_rich_text_checked(text).map_err(Error::Validation)?;
@@ -786,13 +826,19 @@ pub async fn set_text_and_tell(
     if let Some((_, old)) = &current {
         mentions.forget_people_in(old);
     }
-    if ops::row_id_of(path)?.is_none() {
-        mentions.tell_the_people(Some(block_id), notify).await?;
-    }
-    Ok(json!({
+    let mut out = json!({
         "view_id": open.id, "block_id": block_id, "type": change.ty,
         "text_changed": text.is_some(), "checked": change.checked, "update_bytes": bytes,
-    }))
+    });
+    if ops::row_id_of(path)?.is_none() {
+        if let Some(warning) = mentions
+            .tell_the_people_or_warn(Some(block_id), notify)
+            .await
+        {
+            out["warning"] = json!(warning);
+        }
+    }
+    Ok(out)
 }
 
 pub async fn move_to(ctx: &Ctx, path: &str, block_id: &str, place: &Place) -> Result<Value> {
@@ -848,7 +894,7 @@ pub struct SetTextArgs {
     checked: Option<bool>,
     #[arg(
         long,
-        help = "Replace the text also when the new text drops a mention or a formula that the block holds, or when the block holds one that set-text cannot write, such as a link to a database row. They are dropped"
+        help = "Replace the text also when the new text drops a mention or a formula that the block holds, when the block holds one that set-text cannot write, such as a link to a database row, or when the text has comments on it. They are dropped"
     )]
     replace_all: bool,
     #[arg(long, help = crate::NOTIFY_HELP)]

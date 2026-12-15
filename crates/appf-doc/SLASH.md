@@ -120,7 +120,7 @@ new `paragraph` (`data` `{}`): the given TEXT, then that one character.
 | Desktop item | Web item | Attributes on the character | `doc add` kind |
 |---|---|---|---|
 | Link to page | Link to page | `{"mention": {"type": "page", "page_id": "<view id>"}}` | `page-link` (`--page`) |
-| Date or reminder | Date or reminder | `{"mention": {"type": "date", "date": "2026-01-02T00:00:00.000", "include_time": false}}` | `date` (`--date`) |
+| Date or reminder | Date or reminder | `{"mention": {"type": "date", "date": "2026-01-02T00:00:00.000", "include_time": false}}`, with a reminder also `"reminder_id"` and `"reminder_option"` | `date` (`--date`, `--reminder`) |
 | (none) | Inline equation | `{"formula": "a^2"}` | `inline-math` (`--formula`) |
 | Emoji | Emoji | none: the emoji is plain text | not a kind: write the emoji in TEXT |
 
@@ -132,8 +132,12 @@ new `paragraph` (`data` `{}`): the given TEXT, then that one character.
   web app stores UTC with a `Z`. `appf` stores the date as given: `YYYY-MM-DD` gives midnight and
   `include_time: false`; `YYYY-MM-DDTHH:MM` gives `include_time: true`; a final `Z` is kept. With
   no `--date`, it is today's local date.
-- A reminder also stores `reminder_id` and `reminder_option` and belongs to a user's reminder list.
-  `appf` does not make reminders.
+- **Reminder.** `--reminder` adds `reminder_id` (a new UUID) and `reminder_option` to the date
+  mention, and nothing else: the web app's date picker writes only these two keys into the
+  document and sends no other request (AppFlowy-Web 0.22.6, `MentionDate.tsx` and
+  `reminder-options.ts`); the server reads the reminder from the document. The reminders
+  `atTimeOfEvent` to `twoHoursBefore` need a time in `--date`, as the web app offers them only for
+  a date with a time; the same holds for `?reminder=` inside a line.
 
 ## Databases
 
@@ -202,7 +206,6 @@ new `paragraph` (`data` `{}`): the given TEXT, then that one character.
 |---|---|---|
 | Continue writing, AI writer, Ask AI anything | both | AI items: not wanted in the command line. |
 | Emoji | both | Not a block: write the emoji in TEXT. |
-| Date **reminder** | both | A reminder also lives in the user's reminder list, outside the document. `date` makes the date only. |
 | AI meeting notes (`ai_meeting`) | web | AI item. |
 | Google Drive (`google_drive`) | web | Web-only block; it needs a Google account linked in the web app. |
 | Outline `depth`, image height and alignment other than centre, table header column, column widths and colours, callout colour | both | Settings changed after the block exists, not by the menu item. |

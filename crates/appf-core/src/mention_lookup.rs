@@ -1,7 +1,9 @@
-use appf_core::ctx::find_view;
-use appf_core::delta::DeltaOp;
-use appf_core::mention::{date_value, fill_person_place, is_uuid};
-use appf_core::{Ctx, Error, Method, Result};
+use crate::ctx::find_view;
+use crate::delta::DeltaOp;
+use crate::markdown::Block;
+use crate::mention::{date_value, fill_person_place, is_uuid, target_of_mention};
+use crate::output::term_safe_line;
+use crate::{Ctx, Error, Method, Result};
 use serde_json::{json, Value};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -66,8 +68,26 @@ fn mention_mut(op: &mut DeltaOp) -> Option<&mut Value> {
     op.attributes.as_mut()?.get_mut("mention")
 }
 
+fn text_instead_of(mention: &Value) -> String {
+    let shown = match mention_text(mention, "type") {
+        "person" => mention_text(mention, "person_name"),
+        _ => "",
+    };
+    match (shown, target_of_mention(mention)) {
+        ("", Some(target)) => format!("@{}", target.trim_start_matches("person:")),
+        ("", None) => "@".to_string(),
+        (shown, _) => format!("@{shown}"),
+    }
+}
+
 fn mention_text<'v>(mention: &'v Value, key: &str) -> &'v str {
     mention.get(key).and_then(Value::as_str).unwrap_or_default()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptAsText {
+    pub text: String,
+    pub reason: String,
 }
 
 pub struct Mentions<'c> {
@@ -103,35 +123,80 @@ impl<'c> Mentions<'c> {
         Ok(self.people.as_deref().unwrap_or_default())
     }
 
+    async fn resolve_mention(&mut self, mention: &mut Value, block_id: Option<&str>) -> Result<()> {
+        match mention_text(mention, "type") {
+            "page" => {
+                let page = mention_text(mention, "page_id").to_string();
+                if !is_uuid(&page) {
+                    mention["page_id"] = json!(self.ctx.resolve_view_id(&self.ws, &page).await?);
+                }
+            }
+            "person" => {
+                let wanted = mention_text(mention, "person_id").to_string();
+                let person = find_person(self.people().await?, &wanted)?.clone();
+                mention["person_id"] = json!(person.id);
+                mention["person_name"] = json!(person.name);
+                if let Some(page) = &self.page_id {
+                    fill_person_place(mention, page, block_id);
+                }
+                if !self.mentioned.contains(&person) {
+                    self.mentioned.push(person);
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     pub async fn resolve(&mut self, ops: &mut [DeltaOp], block_id: Option<&str>) -> Result<()> {
         for op in ops.iter_mut() {
-            let Some(mention) = mention_mut(op) else {
-                continue;
-            };
-            match mention_text(mention, "type") {
-                "page" => {
-                    let page = mention_text(mention, "page_id").to_string();
-                    if !is_uuid(&page) {
-                        mention["page_id"] =
-                            json!(self.ctx.resolve_view_id(&self.ws, &page).await?);
-                    }
-                }
-                "person" => {
-                    let wanted = mention_text(mention, "person_id").to_string();
-                    let person = find_person(self.people().await?, &wanted)?.clone();
-                    mention["person_id"] = json!(person.id);
-                    mention["person_name"] = json!(person.name);
-                    if let Some(page) = &self.page_id {
-                        fill_person_place(mention, page, block_id);
-                    }
-                    if !self.mentioned.contains(&person) {
-                        self.mentioned.push(person);
-                    }
-                }
-                _ => {}
+            if let Some(mention) = mention_mut(op) {
+                self.resolve_mention(mention, block_id).await?;
             }
         }
         Ok(())
+    }
+
+    pub async fn resolve_or_keep_as_text(&mut self, blocks: &mut [Block]) -> Vec<KeptAsText> {
+        let mut problems = Vec::new();
+        for block in blocks.iter_mut() {
+            let delta = block.data.get_mut("delta");
+            let ops = delta
+                .as_ref()
+                .and_then(|delta| serde_json::from_value::<Vec<DeltaOp>>((*delta).clone()).ok());
+            if let (Some(delta), Some(mut ops)) = (delta, ops) {
+                for op in ops.iter_mut() {
+                    problems.extend(self.resolve_or_unmention(op).await);
+                }
+                if let Ok(value) = serde_json::to_value(ops) {
+                    *delta = value;
+                }
+            }
+            problems.extend(Box::pin(self.resolve_or_keep_as_text(&mut block.children)).await);
+        }
+        problems
+    }
+
+    async fn resolve_or_unmention(&mut self, op: &mut DeltaOp) -> Option<KeptAsText> {
+        let mention = mention_mut(op)?;
+        let mut resolved = mention.clone();
+        let error = self.resolve_mention(&mut resolved, None).await.err();
+        let Some(error) = error else {
+            *mention = resolved;
+            return None;
+        };
+        let text = text_instead_of(mention);
+        if let Some(attributes) = op.attributes.as_mut() {
+            attributes.remove("mention");
+        }
+        if op.attributes.as_ref().is_some_and(|a| a.is_empty()) {
+            op.attributes = None;
+        }
+        op.insert = text.clone();
+        Some(KeptAsText {
+            text,
+            reason: error.to_string(),
+        })
     }
 
     pub async fn resolve_blocks(&mut self, blocks: &mut [Value]) -> Result<()> {
@@ -157,6 +222,19 @@ impl<'c> Mentions<'c> {
             .collect();
         self.mentioned
             .retain(|person| !known.iter().any(|id| id.eq_ignore_ascii_case(&person.id)));
+    }
+
+    pub async fn tell_the_people_or_warn(
+        &self,
+        block_id: Option<&str>,
+        notify: bool,
+    ) -> Option<String> {
+        let error = self.tell_the_people(block_id, notify).await.err()?;
+        let warning = format!(
+            "The text is saved, but the server was not told about the members it mentions, so they may not see the mention ({error}). The text is in the document: do not write it again."
+        );
+        eprintln!("warning: {}", term_safe_line(&warning));
+        Some(warning)
     }
 
     pub async fn tell_the_people(&self, block_id: Option<&str>, notify: bool) -> Result<()> {

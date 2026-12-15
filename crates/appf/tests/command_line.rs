@@ -213,6 +213,15 @@ fn a_text_that_starts_with_a_dash_is_a_value_and_not_an_option() {
         &["doc", "add", "P", "sub-page", "--name", "- Name"],
         &["doc", "set-text", "P", "B", "- new text"],
         &["doc", "rm-block", "P", "-abcdefghi"],
+        &["doc", "comment", "add", "P", "-B", "- a comment"],
+        &["doc", "comment", "add", "P", "B", "-x", "--on", "-y"],
+        &[
+            "doc", "comment", "add", "P", "B", "x", "--on", "- y", "--nth", "2",
+        ],
+        &["doc", "comment", "reply", "P", "C", "- a reply"],
+        &["doc", "comment", "reply", "P", "C", "-x"],
+        &["doc", "text-color", "P", "B", "rose", "--match", "-x"],
+        &["doc", "text-background", "P", "B", "rose", "--match", "- x"],
         &[
             "doc",
             "video",

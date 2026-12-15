@@ -144,6 +144,10 @@ impl Ctx {
         Ok(Some(client))
     }
 
+    pub fn for_client(client: AppFlowyClient, workspace_id: &str) -> Ctx {
+        Ctx::for_test(client, false, Some(workspace_id.to_string()))
+    }
+
     pub fn for_test(client: AppFlowyClient, json: bool, workspace: Option<String>) -> Ctx {
         Ctx {
             client,

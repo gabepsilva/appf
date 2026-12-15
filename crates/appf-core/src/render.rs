@@ -776,17 +776,7 @@ pub fn unwritable_inline_objects(delta: &[DeltaOp]) -> Losses {
 }
 
 fn record_inline_objects(losses: &mut Losses, delta: &[DeltaOp]) {
-    let mention = |op| attribute(op, "mention").filter(|mention| mention.is_object());
-    for mention in runs(delta, mention) {
-        losses.record(mention_kind(mention));
-    }
-    let plain = |op| mention(op).is_none();
-    for _ in runs(delta, |op| attribute(op, "formula").filter(|_| plain(op))) {
-        losses.record("formula in text");
-    }
-    for _ in runs(delta, |op| attribute(op, "reference")) {
-        losses.record("block reference");
-    }
+    losses.add(&unwritable_inline_objects(delta));
 }
 
 fn record_unwritten_styles(losses: &mut Losses, delta: &[DeltaOp]) {

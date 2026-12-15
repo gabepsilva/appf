@@ -3,7 +3,6 @@ pub mod comment;
 mod dashboard_copy;
 mod database;
 pub mod edit;
-pub mod mentions;
 pub mod modify;
 pub mod ops;
 pub mod slash;
@@ -34,6 +33,8 @@ pub enum Cmd {
         title: String,
         #[command(flatten)]
         input: Input,
+        #[arg(long, help = NOTIFY_HELP)]
+        notify: bool,
     },
 }
 
@@ -258,6 +259,7 @@ pub async fn run(ctx: &Ctx, cmd: Cmd) -> Result<()> {
             parent_path,
             title,
             input,
+            notify,
         } => {
             let out = ops::save_with(
                 ctx,
@@ -265,6 +267,7 @@ pub async fn run(ctx: &Ctx, cmd: Cmd) -> Result<()> {
                 &title,
                 &input.read()?,
                 input.smart_symbols,
+                notify,
             )
             .await?;
             if ctx.json {

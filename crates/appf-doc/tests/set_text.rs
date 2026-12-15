@@ -662,6 +662,33 @@ async fn new_text_that_drops_a_mention_or_a_formula_is_written_only_when_asked()
     }
 }
 
+#[tokio::test]
+async fn a_block_with_comments_on_its_text_is_written_only_when_asked() {
+    let marks = Any::Array(vec![Any::from("c-1"), Any::from("c-2")].into());
+    let doc = with_inline_object(Attrs::from([("comment-ids".into(), marks)]));
+    let server = MockServer::start_async().await;
+    mock_collab_get(&server, &doc).await;
+    let pushes = mock_web_update(&server).await;
+    let ctx = ctx_for(&server).await;
+    let message = modify::set_text(&ctx, DOC, "para", Some("New"), None, false)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(message.contains("has 2 comments on it"), "{message}");
+    assert!(message.contains("--replace-all"), "{message}");
+    assert!(message.ends_with("Nothing was changed."), "{message}");
+    assert!(pushes.lock().unwrap().is_empty());
+
+    modify::set_text(&ctx, DOC, "para", Some("New"), None, true)
+        .await
+        .unwrap();
+    let pushed = pushes.lock().unwrap()[0].clone();
+    assert_eq!(
+        decoded(&apply_pushed(&doc, &pushed)).text_map["t-para"],
+        vec![DeltaOp::plain("New")]
+    );
+}
+
 fn mention_of(op: &DeltaOp) -> Value {
     op.attributes
         .as_ref()
@@ -897,4 +924,35 @@ async fn mentioning_someone_else_tells_the_server_and_mentioning_yourself_does_n
     );
     let (_, told) = set_person_text("@[Ada](person:ada@example.com)", true).await;
     assert_eq!(told[0]["require_notification"], true);
+}
+
+#[tokio::test]
+async fn a_failure_to_tell_the_server_after_the_text_is_saved_is_a_warning() {
+    let doc = sample_doc();
+    let server = MockServer::start_async().await;
+    mock_collab_get(&server, &doc).await;
+    mock_people(&server).await;
+    server
+        .mock_async(|when, then| {
+            when.method(PUT)
+                .path(format!("/api/workspace/{WS}/page-view/{DOC}/page-mention"));
+            then.status(400)
+                .json_body(json!({"code": 1, "message": "refused"}));
+        })
+        .await;
+    let pushes = mock_web_update(&server).await;
+    let ctx = ctx_for(&server).await;
+    let change = modify::NewText {
+        text: Some("Ask @[Ada](person:ada@example.com)"),
+        checked: None,
+        replace_all: false,
+        notify: false,
+    };
+    let out = modify::set_text_and_tell(&ctx, DOC, "para", &change)
+        .await
+        .expect("the text is saved, so the command succeeds");
+    assert_eq!(pushes.lock().unwrap().len(), 1);
+    let warning = out["warning"].as_str().expect("a warning");
+    assert!(warning.contains("The text is saved"), "{warning}");
+    assert!(warning.contains("do not write it again"), "{warning}");
 }

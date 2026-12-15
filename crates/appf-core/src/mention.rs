@@ -17,6 +17,16 @@ pub const REMINDER_OPTIONS: [&str; 12] = [
     "oneWeekBefore",
 ];
 
+pub const TIMED_REMINDERS: [&str; 7] = [
+    "atTimeOfEvent",
+    "fiveMinsBefore",
+    "tenMinsBefore",
+    "fifteenMinsBefore",
+    "thirtyMinsBefore",
+    "oneHourBefore",
+    "twoHoursBefore",
+];
+
 const PAGE_LINK_KEYS: [&str; 5] = [
     "database_id",
     "database_view_id",
@@ -112,12 +122,24 @@ pub fn reminder_option(name: &str) -> Result<&'static str, String> {
         })
 }
 
+pub fn timed_reminder_without_time(name: &str, include_time: bool) -> Result<bool, String> {
+    let option = reminder_option(name)?;
+    Ok(TIMED_REMINDERS.contains(&option) && !include_time)
+}
+
 pub fn date_mention(
     start: &str,
     end: Option<&str>,
     reminder: Option<&str>,
 ) -> Result<Value, String> {
     let (date, include_time) = date_value(start)?;
+    if let Some(name) = reminder {
+        if timed_reminder_without_time(name, include_time)? {
+            return Err(format!(
+                "The reminder {name} needs a time: write date:YYYY-MM-DDTHH:MM?reminder={name}."
+            ));
+        }
+    }
     let mut mention = json!({"type": "date", "date": date, "include_time": include_time});
     if let Some(end) = end {
         mention["end"] = json!(date_value(end)?.0);

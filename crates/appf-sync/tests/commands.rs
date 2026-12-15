@@ -425,3 +425,66 @@ async fn import_keeps_the_link_of_an_image_that_is_not_found() {
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(warnings[0].contains("missing.png"), "{warnings:?}");
 }
+
+#[tokio::test]
+async fn import_looks_up_mentions_and_keeps_the_ones_it_cannot_find_as_plain_text() {
+    const PLAN: &str = "a1111111-1111-4111-8111-111111111111";
+    const ADA: &str = "b2222222-2222-4222-8222-222222222222";
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("one.md");
+    write(
+        &file,
+        "See @[Plan](General/Plan), @[Gone](General/Gone), @[Ada](person:ada@example.com) and @[Bob](person:bob@example.com).\n",
+    );
+
+    let server = MockServer::start_async().await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path("/api/workspace/ws/folder");
+            then.status(200).json_body(folder(json!([{
+                "view_id": "c3333333-3333-4333-8333-333333333333", "name": "General",
+                "children": [{"view_id": PLAN, "name": "Plan", "children": []}],
+            }])));
+        })
+        .await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path("/api/workspace/ws/mentionable-person");
+            then.status(200).json_body(ok(json!({"persons": [
+                {"person_id": ADA, "name": "Ada", "email": "ada@example.com"},
+            ]})));
+        })
+        .await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path("/api/user/profile");
+            then.status(200).json_body(ok(json!({"uuid": ADA})));
+        })
+        .await;
+    let page = server
+        .mock_async(|when, then| {
+            when.method(POST)
+                .path("/api/workspace/ws/page-view")
+                .body_includes(format!("\"page_id\":\"{PLAN}\""))
+                .body_includes(format!("\"person_id\":\"{ADA}\""))
+                .body_includes("\"insert\":\"@General/Gone\"")
+                .body_includes("\"insert\":\"@Bob\"");
+            then.status(200).json_body(ok(json!({"view_id": "x"})));
+        })
+        .await;
+    let ctx = ctx(&server).await;
+    let summary = cmd_import(&ctx, "ws", PARENT, file.to_str().unwrap(), true, None)
+        .await
+        .unwrap();
+    page.assert_async().await;
+    assert_eq!(summary.created_page_count, 1, "{:?}", summary.errors);
+    let warnings = warnings_about_the_files(&summary);
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+    assert!(
+        warnings[0].starts_with("Mention kept as plain text in ")
+            && warnings[0].contains("@General/Gone"),
+        "{warnings:?}"
+    );
+    assert!(warnings[1].contains("@Bob"), "{warnings:?}");
+}

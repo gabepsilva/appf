@@ -55,8 +55,9 @@ appf doc set-text "General/Notes/Meeting" 7eecf53097 'See @[Plan](General/Plan) 
 | `$a^2$` | a formula |
 
 `\@` and `\$` write the signs themselves. A text that holds fewer mentions or formulas than the block
-holds is refused; so is a block with one that set-text cannot write (a database row, a sub-page).
-`--replace-all` drops them: use it only when the user agreed to lose that. A reminder notifies the
+holds is refused; so is a block with one that set-text cannot write (a database row, a sub-page), and
+a block whose text has comments on it (the comments would lose their text and leave the Comments
+panel). `--replace-all` drops them: use it only when the user agreed to lose that. A reminder notifies the
 user who set it: set one only when asked, and remove it by writing the date without `?reminder=`.
 Mentioning another member shows it to them; `--notify` also notifies them: pass it only when asked.
 
@@ -85,7 +86,11 @@ appf doc link "General/Notes/Meeting" 7eecf53097
   `camellia`, `rose`, `papaya`, `mango`, `lemon`, `olive`, `grass`, `jade`, `azure`, `iron`. The two
   text commands also take `#RRGGBB`.
 - `--match` is exact, with capitals, and colours every place the text is in the block.
-- `doc get` does not show colours or alignment; read them with `appf doc get <PATH> --format json`.
+- `doc get` does not show colours or alignment. `appf doc get <PATH> --format json` shows the
+  alignment and the block background (`align` and `bgColor` in the `data` of the block), but not
+  the colours of text: it holds the text without its marks. appf cannot read text colours back;
+  `appf --json export <PAGE> -o FILE` only counts them, as `colour` under `losses`. Ask the user to
+  look in the AppFlowy app.
 - `doc duplicate` gives the copy and the blocks inside it new ids: take `block_id` and `ids`.
 - `doc turn-into` keeps the id, except when a block that holds blocks becomes a heading or code:
   then the blocks inside move out after it, and all of them get new ids.

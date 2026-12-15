@@ -24,7 +24,8 @@ Markdown cannot hold everything AppFlowy can. An export followed by an import do
   - the kind of toggles, callouts and columns: their text stays, as plain blocks;
   - the kind of videos, files, link previews, photo galleries, sub-pages and embedded databases:
     they become links or images;
-  - mentions and inline formulas: they become links or text;
+  - mentions of a sub-page or a database row (they become text), and the name shown on a mention
+    of a web address; other mentions, dates, reminders and inline formulas come back;
   - colours, fonts, text sizes, alignment, right-to-left direction, and comments on text;
   - the size, alignment and link of an image, and the captions of other blocks;
   - a table without a header row: its first row becomes the header;

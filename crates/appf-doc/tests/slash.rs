@@ -1552,3 +1552,134 @@ fn a_bad_mention_in_the_text_is_refused_before_anything_is_sent() {
     let err = a.validate().expect_err("a bad date").to_string();
     assert!(err.contains("is not a date"), "{err}");
 }
+
+const ADA: &str = "a2222222-2222-4222-8222-222222222222";
+const PLAN: &str = "a5555555-5555-4555-8555-555555555555";
+
+async fn mock_people_and_pages(server: &MockServer) {
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/mentionable-person"));
+            then.status(200).json_body(ok(json!({"persons": [
+                {"person_id": ADA, "name": "Ada Example", "email": "ada@example.com"}
+            ]})));
+        })
+        .await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path(format!("/api/workspace/{WS}/folder"));
+            then.status(200).json_body(ok(json!({
+                "view_id": WS, "name": "Workspace", "children": [
+                    {"view_id": "a6666666-6666-4666-8666-666666666666", "name": "General", "children": [
+                        {"view_id": PLAN, "name": "Plan", "children": []},
+                        {"view_id": DOC, "name": "Doc", "children": []}
+                    ]}
+                ]
+            })));
+        })
+        .await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path("/api/user/profile");
+            then.status(200).json_body(ok(json!({"uuid": ADA})));
+        })
+        .await;
+}
+
+fn mentions_in(doc: &Document) -> Vec<Value> {
+    let mut found: Vec<Value> = doc
+        .text_map
+        .values()
+        .flatten()
+        .map(mention_in)
+        .filter(|mention| !mention.is_null())
+        .collect();
+    found.sort_by_key(|mention| mention["type"].to_string());
+    found
+}
+
+#[tokio::test]
+async fn the_texts_of_columns_and_of_a_table_get_their_mentions_looked_up() {
+    let server = MockServer::start_async().await;
+    mock_people_and_pages(&server).await;
+    let mut columns = args(Kind::Columns);
+    columns.column_text = vec![
+        "See @[P](General/Plan)".into(),
+        "Ask @[A](person:ada@example.com)".into(),
+    ];
+    let added = add_on(&server, &columns).await;
+    let found = mentions_in(&added.doc);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert_eq!(found[0], json!({"type": "page", "page_id": PLAN}));
+    assert_eq!(found[1]["person_id"], ADA);
+    assert_eq!(found[1]["page_id"], DOC);
+
+    let server = MockServer::start_async().await;
+    mock_people_and_pages(&server).await;
+    let mut table = args(Kind::Table);
+    table.text = Some("| A | B |\n| --- | --- |\n| @[P](General/Plan) | x |".into());
+    let added = add_on(&server, &table).await;
+    assert_eq!(
+        mentions_in(&added.doc),
+        [json!({"type": "page", "page_id": PLAN})]
+    );
+}
+
+#[tokio::test]
+async fn a_missing_page_or_member_in_a_column_or_a_table_is_refused_before_anything_is_written() {
+    let mut cases = Vec::new();
+    let mut columns = args(Kind::Columns);
+    columns.column_text = vec!["a".into(), "See @[P](General/Gone)".into()];
+    cases.push(columns);
+    let mut table = args(Kind::Table);
+    table.text = Some("| A |\n| --- |\n| @[B](person:bob@example.com) |".into());
+    cases.push(table);
+    for case in cases {
+        let server = MockServer::start_async().await;
+        mock_people_and_pages(&server).await;
+        mock_collab_get(&server, &sample_doc(true)).await;
+        let bodies = mock_web_update(&server).await;
+        let ctx = ctx_for(&server).await;
+        slash::add(&ctx, &case).await.expect_err("refused");
+        assert!(bodies.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn a_bad_mention_in_a_column_or_a_table_is_refused_by_validate() {
+    let mut columns = args(Kind::Columns);
+    columns.column_text = vec!["a".into(), "Due @[x](date:2026-02-30x)".into()];
+    let err = columns.validate().expect_err("a bad date").to_string();
+    assert!(err.contains("is not a date"), "{err}");
+    let mut table = args(Kind::Table);
+    table.text = Some("| A |\n| --- |\n| @[x](date:soon) |".into());
+    let err = table.validate().expect_err("a bad date").to_string();
+    assert!(err.contains("is not a date"), "{err}");
+}
+
+#[tokio::test]
+async fn a_failure_to_tell_the_server_after_the_block_is_added_is_a_warning() {
+    let server = MockServer::start_async().await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path("/api/user/profile");
+            then.status(200)
+                .json_body(ok(json!({"uuid": "a1111111-1111-4111-8111-111111111111"})));
+        })
+        .await;
+    mock_people_and_pages(&server).await;
+    server
+        .mock_async(|when, then| {
+            when.method(PUT).path_includes("/page-mention");
+            then.status(400)
+                .json_body(json!({"code": 1, "message": "refused"}));
+        })
+        .await;
+    let mut a = args(Kind::Text);
+    a.text = Some("Ask @[A](person:ada@example.com)".into());
+    let added = add_on(&server, &a).await;
+    assert_eq!(added.pushes, 1);
+    let warning = added.out["warning"].as_str().expect("a warning");
+    assert!(warning.contains("The text is saved"), "{warning}");
+}

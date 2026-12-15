@@ -44,7 +44,11 @@ pub enum CommentCmd {
             help = "The comment to answer, as `appf doc comment list` shows it"
         )]
         comment_id: String,
-        #[arg(value_name = "TEXT", help = "The text of the reply")]
+        #[arg(
+            value_name = "TEXT",
+            allow_hyphen_values = true,
+            help = "The text of the reply"
+        )]
         content: String,
     },
     #[command(about = "Mark a thread resolved, or open it again with --reopen")]
@@ -87,14 +91,20 @@ pub struct AddCommentArgs {
     pub path: String,
     #[arg(
         value_name = "BLOCK_ID",
+        allow_hyphen_values = true,
         help = "The block to comment on, as `appf doc blocks` shows it"
     )]
     pub block_id: String,
-    #[arg(value_name = "TEXT", help = "The text of the comment")]
+    #[arg(
+        value_name = "TEXT",
+        allow_hyphen_values = true,
+        help = "The text of the comment"
+    )]
     pub content: String,
     #[arg(
         long,
         value_name = "WORDS",
+        allow_hyphen_values = true,
         help = "The piece of the block's text to comment on. Default: all its text"
     )]
     pub on: Option<String>,

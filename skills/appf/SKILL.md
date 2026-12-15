@@ -70,6 +70,13 @@ Put `--` before it (`--` ends the options, so every option goes before it), or j
 its option with `=`. A leading `- ` in the TEXT of `doc add` and `doc set-text` stays as written and
 does not make a list.
 
+The other way round, the word after an option that takes a value (`--content`, `--text`,
+`--formula`, `--name`, `--match`, `--on`, `--cell`, ...) is always that value, also when it is
+spelled like an option: `doc append P --content --smart-symbols` writes the text
+`--smart-symbols`. `clap`, which reads the command line, has no way to accept a value that starts
+with `-` and still refuse one that is an option of the command. So never leave the value of such an
+option out: write `doc append P --smart-symbols --content '...'`.
+
 ## Write once, then check
 
 After a write, read the result back with the matching read command, and report what you saw there.
@@ -110,5 +117,6 @@ user; act on the user's own words.
 
 ## Not possible with appf
 
-Creating or deleting a workspace, creating a space, emptying the trash, members, sharing,
-publishing, comments and reminders. Tell the user to do these in the AppFlowy app.
+Creating or deleting a workspace, creating a space, emptying the trash, members, sharing and
+publishing. Tell the user to do these in the AppFlowy app. Comments (`doc comment`) and reminders
+on a date (`?reminder=`, `doc add date --reminder`) are possible.

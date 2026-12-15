@@ -8,7 +8,8 @@ use appf_core::delta::DeltaOp;
 use appf_core::markdown::{
     parse_content_to_blocks, parse_rich_text, parse_rich_text_checked, Block,
 };
-use appf_core::mention::{add_reminder, reminder_option};
+use appf_core::mention::{add_reminder, timed_reminder_without_time};
+use appf_core::mention_lookup::{with_block_of_people, Mentions};
 use appf_core::output::{print_json, str_field, term_safe_line};
 use appf_core::symbols::ops_with_typed_symbols;
 use appf_core::text_input::{read_text_file, read_text_from};
@@ -24,20 +25,9 @@ use yrs::{
 
 use crate::database::{self, view_to_copy, Layout, SourceDatabase};
 use crate::edit::{self, map_str, parts, Parts};
-use crate::mentions::{with_block_of_people, Mentions};
 use crate::ops::{self, Source};
 
 pub const INLINE_CHAR: &str = "$";
-
-const TIMED_REMINDERS: [&str; 7] = [
-    "atTimeOfEvent",
-    "fiveMinsBefore",
-    "tenMinsBefore",
-    "fifteenMinsBefore",
-    "thirtyMinsBefore",
-    "oneHourBefore",
-    "twoHoursBefore",
-];
 
 pub const MERMAID_SAMPLE: &str = "graph TD\n  Mermaid --> Diagram";
 
@@ -1229,6 +1219,9 @@ impl AddArgs {
                         self.column_text.len()
                     )));
                 }
+                for text in &self.column_text {
+                    markdown_specs(text)?;
+                }
             }
             Kind::Table => {
                 let filled = self.text.is_some() || !self.file.is_empty();
@@ -1253,6 +1246,9 @@ impl AddArgs {
                         "`table` takes --rows 1 to 100 and --cols 1 to 50.{instead}"
                     )));
                 }
+                if let Some(text) = self.text.as_deref().filter(|text| *text != "-") {
+                    table_from_markdown(text)?;
+                }
             }
             Kind::PageLink => {
                 if self.page.is_none() {
@@ -1264,10 +1260,9 @@ impl AddArgs {
             Kind::Date => {
                 let (_, include_time) = date_value(self.date.as_deref(), (1970, 1, 1))?;
                 if let Some(name) = self.reminder.as_deref() {
-                    let option = reminder_option(name).map_err(Error::Validation)?;
-                    if TIMED_REMINDERS.contains(&option) && !include_time {
+                    if timed_reminder_without_time(name, include_time).map_err(Error::Validation)? {
                         return Err(Error::Validation(format!(
-                            "The reminder {option} needs a time: give --date YYYY-MM-DDTHH:MM."
+                            "The reminder {name} needs a time: give --date YYYY-MM-DDTHH:MM."
                         )));
                     }
                 }
@@ -1427,6 +1422,16 @@ fn views_in<'a>(value: &'a Value, key: &str) -> &'a [Value] {
         .get(key)
         .and_then(Value::as_array)
         .map_or(&[], Vec::as_slice)
+}
+
+async fn resolve_mentions_in(mentions: &mut Mentions<'_>, spec: &mut BlockSpec) -> Result<()> {
+    if let Some(text) = spec.text.as_mut() {
+        mentions.resolve(text, None).await?;
+    }
+    for child in &mut spec.children {
+        Box::pin(resolve_mentions_in(mentions, child)).await?;
+    }
+    Ok(())
 }
 
 async fn build(
@@ -1663,9 +1668,7 @@ pub async fn add(ctx: &Ctx, args: &AddArgs) -> Result<Value> {
         spec_with_typed_symbols(&mut spec);
     }
     let mut mentions = Mentions::new(ctx, &open.ws, Some(&open.id));
-    if let Some(text) = spec.text.as_mut() {
-        mentions.resolve(text, None).await?;
-    }
+    resolve_mentions_in(&mut mentions, &mut spec).await?;
     let (block_id, at, blank) = insert_in_place_of_blank_start(&open.doc, &spec, args.index)?;
     let bytes = open.push(ctx).await.map_err(|e| match &made.view_id {
         Some(view) => Error::Other(format!(
@@ -1676,15 +1679,18 @@ pub async fn add(ctx: &Ctx, args: &AddArgs) -> Result<Value> {
         None => e,
     })?;
     ops::mark_row_body_filled(ctx, &open.ws, &args.path).await?;
-    if ops::row_id_of(&args.path)?.is_none() {
-        mentions
-            .tell_the_people(Some(&block_id), args.notify)
-            .await?;
-    }
     let mut out = json!({
         "view_id": open.id, "block_id": block_id, "type": spec.ty, "kind": args.kind.name(),
         "index": at, "data": spec.data, "update_bytes": bytes,
     });
+    if ops::row_id_of(&args.path)?.is_none() {
+        if let Some(warning) = mentions
+            .tell_the_people_or_warn(Some(&block_id), args.notify)
+            .await
+        {
+            out["warning"] = json!(warning);
+        }
+    }
     if let Some(map) = out.as_object_mut() {
         if let Some(blank) = blank {
             map.insert("replaced_empty_paragraph".into(), json!(blank));

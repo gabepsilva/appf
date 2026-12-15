@@ -68,7 +68,7 @@ const IRON_TINT: u8 = 10;
 pub enum Colour {
     Default,
     Named(&'static str),
-    Custom(String),
+    Custom { rgb: String, alpha: Option<String> },
 }
 
 impl Colour {
@@ -85,7 +85,7 @@ impl fmt::Display for Colour {
         match self {
             Colour::Default => f.write_str("default"),
             Colour::Named(name) => f.write_str(name),
-            Colour::Custom(argb) => write!(f, "#{}", &argb[4..]),
+            Colour::Custom { rgb, alpha } => write!(f, "#{rgb}{}", alpha.as_deref().unwrap_or("")),
         }
     }
 }
@@ -111,8 +111,12 @@ impl FromStr for Colour {
         if let Some(hex) = wanted.strip_prefix('#') {
             let digits = hex.chars().all(|c| c.is_ascii_hexdigit());
             match hex.len() {
-                6 if digits => return Ok(Colour::Custom(format!("0xff{hex}"))),
-                8 if digits => return Ok(Colour::Custom(format!("0x{}{}", &hex[6..], &hex[..6]))),
+                6 | 8 if digits => {
+                    return Ok(Colour::Custom {
+                        rgb: hex[..6].to_string(),
+                        alpha: (hex.len() == 8).then(|| hex[6..].to_string()),
+                    })
+                }
                 _ => {}
             }
         }
@@ -144,6 +148,13 @@ impl Layer {
         }
     }
 
+    fn custom_alpha(self) -> &'static str {
+        match self {
+            Layer::Text => "ff",
+            Layer::Background => "99",
+        }
+    }
+
     fn hex(self, swatch: &Swatch) -> &'static str {
         match self {
             Layer::Text => swatch.text_hex,
@@ -156,10 +167,13 @@ pub fn text_marks(layer: Layer, colour: &Colour) -> Vec<(&'static str, Any)> {
     let (value_key, token_key) = layer.keys();
     match colour {
         Colour::Default => vec![(value_key, Any::Null), (token_key, Any::Null)],
-        Colour::Custom(argb) => vec![
-            (value_key, Any::from(argb.as_str())),
-            (token_key, Any::Null),
-        ],
+        Colour::Custom { rgb, alpha } => {
+            let alpha = alpha.as_deref().unwrap_or(layer.custom_alpha());
+            vec![
+                (value_key, Any::from(format!("0x{alpha}{rgb}"))),
+                (token_key, Any::Null),
+            ]
+        }
         Colour::Named(_) => {
             let swatch = colour.swatch().expect("a named colour has a swatch");
             vec![
@@ -373,7 +387,7 @@ pub fn colour_block(doc: &Doc, id: &str, colour: &Colour) -> Result<DataChange> 
             let filled = FILLED_BY_DEFAULT.contains(&ty);
             let current = data.get("bgColor").and_then(Value::as_str).unwrap_or("");
             let value = match colour {
-                Colour::Custom(_) => {
+                Colour::Custom { .. } => {
                     return Err(Error::Validation(format!(
                         "A block takes a colour by name, as in the web app: {}. {UNCHANGED}",
                         colour_names()
@@ -877,6 +891,7 @@ pub struct TextColourArgs {
     #[arg(
         long = "match",
         value_name = "TEXT",
+        allow_hyphen_values = true,
         help = "Colour only this text, each place it is in the block (exact, with capitals). Default: the whole text of the block"
     )]
     matching: Option<String>,
