@@ -629,7 +629,7 @@ fn date_mention() -> Attrs {
 }
 
 #[tokio::test]
-async fn text_with_a_mention_or_a_formula_is_replaced_only_when_asked() {
+async fn new_text_that_drops_a_mention_or_a_formula_is_written_only_when_asked() {
     for (attributes, held) in [
         (date_mention(), "1 date mention"),
         (
@@ -646,10 +646,7 @@ async fn text_with_a_mention_or_a_formula_is_replaced_only_when_asked() {
             .await
             .unwrap_err()
             .to_string();
-        assert!(
-            message.contains(&format!("holds {held}, which set-text cannot write")),
-            "{message}"
-        );
+        assert!(message.contains(&format!("drops {held}")), "{message}");
         assert!(message.contains("--replace-all"), "{message}");
         assert!(message.ends_with("Nothing was changed."), "{message}");
         assert!(pushes.lock().unwrap().is_empty());
@@ -663,4 +660,241 @@ async fn text_with_a_mention_or_a_formula_is_replaced_only_when_asked() {
             vec![DeltaOp::plain("New")]
         );
     }
+}
+
+fn mention_of(op: &DeltaOp) -> Value {
+    op.attributes
+        .as_ref()
+        .and_then(|attributes| attributes.get("mention"))
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
+fn reminder_mention() -> Attrs {
+    let mention = std::collections::HashMap::from([
+        ("type".to_string(), Any::from("date")),
+        ("date".to_string(), Any::from("2026-12-24T09:00:00.000")),
+        ("include_time".to_string(), Any::from(true)),
+        ("reminder_id".to_string(), Any::from("r-1")),
+        ("reminder_option".to_string(), Any::from("oneHourBefore")),
+    ]);
+    Attrs::from([("mention".into(), Any::from(mention))])
+}
+
+#[tokio::test]
+async fn new_text_that_writes_the_mention_again_keeps_it() {
+    let doc = with_inline_object(date_mention());
+    let server = MockServer::start_async().await;
+    mock_collab_get(&server, &doc).await;
+    let pushes = mock_web_update(&server).await;
+    let ctx = ctx_for(&server).await;
+    modify::set_text(
+        &ctx,
+        DOC,
+        "para",
+        Some("Due @[2 Jan](date:2026-01-02) or $x^2$ first"),
+        None,
+        false,
+    )
+    .await
+    .unwrap();
+    let pushed = pushes.lock().unwrap()[0].clone();
+    let text = decoded(&apply_pushed(&doc, &pushed)).text_map["t-para"].clone();
+    assert_eq!(text[0], DeltaOp::plain("Due "));
+    assert_eq!(text[1].insert, "@");
+    assert_eq!(
+        mention_of(&text[1]),
+        json!({"type": "date", "date": "2026-01-02T00:00:00.000", "include_time": false})
+    );
+    assert_eq!(text[3].insert, "$");
+    assert_eq!(text[4], DeltaOp::plain(" first"));
+}
+
+#[tokio::test]
+async fn a_mention_set_text_cannot_write_is_kept_unless_asked() {
+    let row_mention = std::collections::HashMap::from([
+        ("type".to_string(), Any::from("page")),
+        ("page_id".to_string(), Any::from("v-1")),
+        ("block_id".to_string(), Any::from("r-1")),
+        ("database_id".to_string(), Any::from("d-1")),
+    ]);
+    let doc = with_inline_object(Attrs::from([("mention".into(), Any::from(row_mention))]));
+    let server = MockServer::start_async().await;
+    mock_collab_get(&server, &doc).await;
+    let pushes = mock_web_update(&server).await;
+    let ctx = ctx_for(&server).await;
+    let message = modify::set_text(&ctx, DOC, "para", Some("@[Row](v-1#r-1)"), None, false)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        message.contains("holds 1 page mention, which set-text cannot write"),
+        "{message}"
+    );
+    assert!(pushes.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_reminder_keeps_its_id_and_a_dropped_one_is_set_to_none() {
+    for (new, option) in [
+        (
+            "@[x](date:2026-12-24T09:00?reminder=atTimeOfEvent)",
+            "atTimeOfEvent",
+        ),
+        ("@[x](date:2026-12-24T09:00)", "none"),
+    ] {
+        let doc = with_inline_object(reminder_mention());
+        let server = MockServer::start_async().await;
+        mock_collab_get(&server, &doc).await;
+        let pushes = mock_web_update(&server).await;
+        let ctx = ctx_for(&server).await;
+        modify::set_text(&ctx, DOC, "para", Some(new), None, false)
+            .await
+            .unwrap();
+        let pushed = pushes.lock().unwrap()[0].clone();
+        let text = decoded(&apply_pushed(&doc, &pushed)).text_map["t-para"].clone();
+        let mention = mention_of(&text[0]);
+        assert_eq!(mention["reminder_id"], "r-1", "{new}");
+        assert_eq!(mention["reminder_option"], option, "{new}");
+    }
+}
+
+#[tokio::test]
+async fn a_bad_date_is_refused_before_anything_is_written() {
+    let doc = sample_doc();
+    let server = MockServer::start_async().await;
+    mock_collab_get(&server, &doc).await;
+    let pushes = mock_web_update(&server).await;
+    let ctx = ctx_for(&server).await;
+    let message = modify::set_text(&ctx, DOC, "para", Some("@[x](date:2026-02-3)"), None, false)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(message.contains("is not a date"), "{message}");
+    assert!(pushes.lock().unwrap().is_empty());
+}
+
+const ME: &str = "a1111111-1111-4111-8111-111111111111";
+const ADA: &str = "a2222222-2222-4222-8222-222222222222";
+
+async fn mock_people(server: &MockServer) {
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/mentionable-person"));
+            then.status(200).json_body(ok(json!({"persons": [
+                {"person_id": ME, "name": "Me Example", "email": "me@example.com"},
+                {"person_id": ADA, "name": "Ada Example", "email": "ada@example.com"},
+                {"person_id": "a3333333-3333-4333-8333-333333333333", "name": "Twin", "email": "twin1@example.com"},
+                {"person_id": "a4444444-4444-4444-8444-444444444444", "name": "Twin", "email": "twin2@example.com"}
+            ]})));
+        })
+        .await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path("/api/user/profile");
+            then.status(200)
+                .json_body(ok(json!({"uuid": ME, "email": "me@example.com"})));
+        })
+        .await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path(format!("/api/workspace/{WS}/folder"));
+            then.status(200).json_body(ok(json!({
+                "view_id": WS, "name": "Workspace", "children": [
+                    {"view_id": DOC, "name": "Notes", "layout": 0, "children": []}
+                ]
+            })));
+        })
+        .await;
+}
+
+async fn mock_page_mention(server: &MockServer) -> Arc<std::sync::Mutex<Vec<Value>>> {
+    let bodies = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let keep = bodies.clone();
+    server
+        .mock_async(move |when, then| {
+            when.method(PUT)
+                .path(format!("/api/workspace/{WS}/page-view/{DOC}/page-mention"))
+                .is_true(move |req| {
+                    if let Ok(v) = serde_json::from_slice::<Value>(req.body().as_ref()) {
+                        keep.lock().unwrap().push(v);
+                    }
+                    true
+                });
+            then.status(200).json_body(ok(Value::Null));
+        })
+        .await;
+    bodies
+}
+
+async fn set_person_text(text: &str, notify: bool) -> (Result<Vec<DeltaOp>, String>, Vec<Value>) {
+    let doc = sample_doc();
+    let server = MockServer::start_async().await;
+    mock_collab_get(&server, &doc).await;
+    mock_people(&server).await;
+    let told = mock_page_mention(&server).await;
+    let pushes = mock_web_update(&server).await;
+    let ctx = ctx_for(&server).await;
+    let change = modify::NewText {
+        text: Some(text),
+        checked: None,
+        replace_all: false,
+        notify,
+    };
+    let done = modify::set_text_and_tell(&ctx, DOC, "para", &change).await;
+    let told = told.lock().unwrap().clone();
+    let written = done.map_err(|e| e.to_string()).map(|_| {
+        let pushed = pushes.lock().unwrap()[0].clone();
+        decoded(&apply_pushed(&doc, &pushed)).text_map["t-para"].clone()
+    });
+    (written, told)
+}
+
+#[tokio::test]
+async fn a_person_is_found_by_email_name_or_id_and_stored_as_the_web_app_stores_it() {
+    for who in ["ada@example.com", "Ada Example", ADA] {
+        let (written, _) =
+            set_person_text(&format!("Ask @[someone](person:{who}) now"), false).await;
+        let written = written.unwrap();
+        assert_eq!(written[1].insert, "@");
+        assert_eq!(
+            mention_of(&written[1]),
+            json!({
+                "type": "person", "person_id": ADA, "person_name": "Ada Example",
+                "page_id": DOC, "block_id": "para"
+            }),
+            "{who}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_unknown_or_ambiguous_person_is_refused() {
+    for (who, want) in [
+        ("nobody@example.com", "No member of this workspace"),
+        ("Twin", "More than one member"),
+    ] {
+        let (written, told) = set_person_text(&format!("@[x](person:{who})"), false).await;
+        let message = written.unwrap_err();
+        assert!(message.contains(want), "{message}");
+        assert!(told.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn mentioning_someone_else_tells_the_server_and_mentioning_yourself_does_not() {
+    let (_, told) = set_person_text("@[me](person:me@example.com)", true).await;
+    assert!(told.is_empty(), "{told:?}");
+    let (_, told) = set_person_text("@[Ada](person:ada@example.com)", false).await;
+    assert_eq!(
+        told,
+        vec![json!({
+            "person_id": ADA, "block_id": "para",
+            "require_notification": false, "view_name": "Notes", "view_layout": 0,
+            "is_row_document": false
+        })]
+    );
+    let (_, told) = set_person_text("@[Ada](person:ada@example.com)", true).await;
+    assert_eq!(told[0]["require_notification"], true);
 }

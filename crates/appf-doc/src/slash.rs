@@ -5,7 +5,10 @@ use std::sync::Arc;
 use appf_core::collab::refuse_nested_value;
 use appf_core::ctx::is_uuid;
 use appf_core::delta::DeltaOp;
-use appf_core::markdown::{parse_content_to_blocks, parse_rich_text, Block};
+use appf_core::markdown::{
+    parse_content_to_blocks, parse_rich_text, parse_rich_text_checked, Block,
+};
+use appf_core::mention::{add_reminder, reminder_option};
 use appf_core::output::{print_json, str_field, term_safe_line};
 use appf_core::symbols::ops_with_typed_symbols;
 use appf_core::text_input::{read_text_file, read_text_from};
@@ -21,9 +24,20 @@ use yrs::{
 
 use crate::database::{self, view_to_copy, Layout, SourceDatabase};
 use crate::edit::{self, map_str, parts, Parts};
+use crate::mentions::{with_block_of_people, Mentions};
 use crate::ops::{self, Source};
 
 pub const INLINE_CHAR: &str = "$";
+
+const TIMED_REMINDERS: [&str; 7] = [
+    "atTimeOfEvent",
+    "fiveMinsBefore",
+    "tenMinsBefore",
+    "fifteenMinsBefore",
+    "thirtyMinsBefore",
+    "oneHourBefore",
+    "twoHoursBefore",
+];
 
 pub const MERMAID_SAMPLE: &str = "graph TD\n  Mermaid --> Diagram";
 
@@ -203,7 +217,7 @@ impl Kind {
             SubPage | Grid | Board | Calendar | Timeline | Dashboard | List | GalleryDatabase
             | Feed | Chart => &["TEXT", "--name"],
             PageLink => &["TEXT", "--page"],
-            Date => &["TEXT", "--date"],
+            Date => &["TEXT", "--date", "--reminder"],
             InlineMath => &["TEXT", "--formula"],
             LinkedGrid | LinkedBoard | LinkedCalendar | LinkedTimeline | LinkedDashboard
             | LinkedList | LinkedGallery | LinkedFeed | LinkedChart => &["TEXT", "--name", "--db"],
@@ -243,7 +257,7 @@ pub struct AddArgs {
     pub kind: Kind,
     #[arg(
         allow_hyphen_values = true,
-        help = "The text of the block; Markdown marks such as **bold** work. For `code` and `table`, `-` reads standard input"
+        help = "The text of the block; Markdown marks such as **bold** work, and mentions, dates and formulas inside the line (see below). For `code` and `table`, `-` reads standard input"
     )]
     pub text: Option<String>,
     #[arg(
@@ -330,6 +344,14 @@ pub struct AddArgs {
     pub date: Option<Box<str>>,
     #[arg(
         long,
+        value_name = "WHEN",
+        help = "date: set a reminder, as the date picker of the web app: atTimeOfEvent, fiveMinsBefore, tenMinsBefore, fifteenMinsBefore, thirtyMinsBefore, oneHourBefore, twoHoursBefore (these need a time in --date), onDayOfEvent, oneDayBefore, twoDaysBefore, oneWeekBefore"
+    )]
+    pub reminder: Option<Box<str>>,
+    #[arg(long, help = crate::NOTIFY_HELP)]
+    pub notify: bool,
+    #[arg(
+        long,
         value_name = "PATH",
         help = "linked-grid and the other linked kinds: path or view id of the database to show"
     )]
@@ -358,6 +380,8 @@ impl AddArgs {
             column_text: Vec::new(),
             page: None,
             date: None,
+            reminder: None,
+            notify: false,
             db: None,
             smart_symbols: false,
         }
@@ -379,6 +403,7 @@ impl AddArgs {
             ("--text", !self.column_text.is_empty()),
             ("--page", self.page.is_some()),
             ("--date", self.date.is_some()),
+            ("--reminder", self.reminder.is_some()),
             ("--db", self.db.is_some()),
         ];
         let allowed = self.kind.options();
@@ -691,10 +716,14 @@ pub fn page_link_spec(before: &str, page_id: &str) -> BlockSpec {
 }
 
 pub fn date_spec(before: &str, date: &str, include_time: bool) -> BlockSpec {
-    inline_spec(
+    date_mention_spec(
         before,
-        inline_op(json!({"mention": {"type": "date", "date": date, "include_time": include_time}})),
+        json!({"type": "date", "date": date, "include_time": include_time}),
     )
+}
+
+pub fn date_mention_spec(before: &str, mention: Value) -> BlockSpec {
+    inline_spec(before, inline_op(json!({ "mention": mention })))
 }
 
 pub fn inline_math_spec(before: &str, formula: &str) -> BlockSpec {
@@ -828,7 +857,11 @@ impl Writer<'_> {
     fn write(&self, txn: &mut TransactionMut, spec: &BlockSpec, parent: &str) -> Result<String> {
         let id = edit::new_block_id();
         let data = serde_json::to_string(&spec.data)?;
-        let delta = spec.text.as_deref().map(delta_of).transpose()?;
+        let delta = spec
+            .text
+            .as_deref()
+            .map(|ops| delta_of(&with_block_of_people(ops, &id)))
+            .transpose()?;
         let mut child_ids = Vec::with_capacity(spec.children.len());
         for child in &spec.children {
             child_ids.push(In::from(self.write(txn, child, &id)?));
@@ -1124,6 +1157,13 @@ impl AddArgs {
 
     pub fn validate(&self) -> Result<()> {
         self.check_options()?;
+        let rich_text = !matches!(
+            self.kind,
+            Kind::Code | Kind::Mermaid | Kind::Math | Kind::Table
+        );
+        if let Some(text) = self.text.as_deref().filter(|_| rich_text) {
+            parse_rich_text_checked(text).map_err(Error::Validation)?;
+        }
         match self.kind {
             Kind::Image | Kind::Video | Kind::File => {
                 match self.one_source()? {
@@ -1222,7 +1262,15 @@ impl AddArgs {
                 }
             }
             Kind::Date => {
-                date_value(self.date.as_deref(), (1970, 1, 1))?;
+                let (_, include_time) = date_value(self.date.as_deref(), (1970, 1, 1))?;
+                if let Some(name) = self.reminder.as_deref() {
+                    let option = reminder_option(name).map_err(Error::Validation)?;
+                    if TIMED_REMINDERS.contains(&option) && !include_time {
+                        return Err(Error::Validation(format!(
+                            "The reminder {option} needs a time: give --date YYYY-MM-DDTHH:MM."
+                        )));
+                    }
+                }
             }
             Kind::Code | Kind::Mermaid => {
                 if self.file.len() > 1 || (self.text.is_some() && !self.file.is_empty()) {
@@ -1463,7 +1511,11 @@ async fn build(
         }
         Kind::Date => {
             let (date, include_time) = date_value(args.date.as_deref(), local_today())?;
-            date_spec(text, &date, include_time)
+            let mut mention = json!({"type": "date", "date": date, "include_time": include_time});
+            if let Some(name) = args.reminder.as_deref() {
+                add_reminder(&mut mention, name).map_err(Error::Validation)?;
+            }
+            date_mention_spec(text, mention)
         }
         Kind::InlineMath => inline_math_spec(text, args.formula.as_deref().unwrap_or_default()),
         Kind::Image | Kind::Video => {
@@ -1610,6 +1662,10 @@ pub async fn add(ctx: &Ctx, args: &AddArgs) -> Result<Value> {
     if args.smart_symbols {
         spec_with_typed_symbols(&mut spec);
     }
+    let mut mentions = Mentions::new(ctx, &open.ws, Some(&open.id));
+    if let Some(text) = spec.text.as_mut() {
+        mentions.resolve(text, None).await?;
+    }
     let (block_id, at, blank) = insert_in_place_of_blank_start(&open.doc, &spec, args.index)?;
     let bytes = open.push(ctx).await.map_err(|e| match &made.view_id {
         Some(view) => Error::Other(format!(
@@ -1620,6 +1676,11 @@ pub async fn add(ctx: &Ctx, args: &AddArgs) -> Result<Value> {
         None => e,
     })?;
     ops::mark_row_body_filled(ctx, &open.ws, &args.path).await?;
+    if ops::row_id_of(&args.path)?.is_none() {
+        mentions
+            .tell_the_people(Some(&block_id), args.notify)
+            .await?;
+    }
     let mut out = json!({
         "view_id": open.id, "block_id": block_id, "type": spec.ty, "kind": args.kind.name(),
         "index": at, "data": spec.data, "update_bytes": bytes,

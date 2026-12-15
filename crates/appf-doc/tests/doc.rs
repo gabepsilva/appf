@@ -382,7 +382,7 @@ async fn appended_texts(content: &str, smart_symbols: bool) -> Vec<Value> {
         })
         .await;
     let ctx = ctx_for(&server).await;
-    ops::append_with(&ctx, DOC, content, smart_symbols)
+    ops::append_with(&ctx, DOC, content, smart_symbols, false)
         .await
         .unwrap();
     let bodies = bodies.lock().unwrap().clone();

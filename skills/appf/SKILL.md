@@ -88,7 +88,7 @@ These have no `--yes` and still lose content, so the same rule holds:
 | Command | What is lost |
 |---|---|
 | `doc rm-block` | The block and everything inside it. There is no undo. |
-| `doc set-text` | The old text of the block. `--replace-all` also drops its mentions and formulas. |
+| `doc set-text` | The old text of the block. `--replace-all` also drops the mentions and formulas the new text leaves out. |
 | `db row set`, `db row upsert` | The old values of the cells you give. `upsert --doc` also replaces the whole body of the row. |
 | `page trash` | Nothing yet: `page restore` brings back the page and the pages under it. |
 | `file download --force` | The local file at that path. |

@@ -19,6 +19,7 @@ use serde_json::{json, Value};
 use yrs::{Any, Doc, In, Map, MapPrelim, MapRef, Out, ReadTxn, StateVector, Transact};
 
 use crate::edit;
+use crate::mentions::Mentions;
 use crate::slash::{check_file, check_link, insert_in_place_of_blank_start, BlankState, BlockSpec};
 
 pub const MULTIPART_THRESHOLD: usize = 5 * 1024 * 1024;
@@ -470,7 +471,7 @@ fn parse_markdown(content: &str, smart_symbols: bool) -> Result<Vec<Block>> {
 }
 
 pub async fn append(ctx: &Ctx, path: &str, content: &str) -> Result<Value> {
-    append_with(ctx, path, content, false).await
+    append_with(ctx, path, content, false, false).await
 }
 
 pub async fn append_with(
@@ -478,14 +479,17 @@ pub async fn append_with(
     path: &str,
     content: &str,
     smart_symbols: bool,
+    notify: bool,
 ) -> Result<Value> {
     let blocks = parse_markdown(content, smart_symbols)?;
     let ws = ctx.workspace_id().await?;
     let (id, _) = resolve_doc_for_write(ctx, &ws, path).await?;
-    let blocks = blocks
+    let mut blocks = blocks
         .into_iter()
         .map(|block| serde_json::to_value(block).map(server_order))
         .collect::<std::result::Result<Vec<Value>, _>>()?;
+    let mut mentions = Mentions::new(ctx, &ws, Some(&id));
+    mentions.resolve_blocks(&mut blocks).await?;
     let first_read = lone_blank_paragraph(ctx, &ws, &id).await;
     let count = match append_blocks(ctx, &ws, &id, blocks).await {
         Ok(count) => count,
@@ -497,6 +501,9 @@ pub async fn append_with(
         }
     };
     mark_row_body_filled(ctx, &ws, path).await?;
+    if row_id_of(path)?.is_none() {
+        mentions.tell_the_people(None, notify).await?;
+    }
     let mut out = json!({"view_id": id, "block_count": count});
     if count == 0 {
         return Ok(out);
@@ -576,6 +583,13 @@ pub async fn save_with(
     }
     let blocks = parse_markdown(content, smart_symbols)?;
     let ws = ctx.workspace_id().await?;
+    let mut blocks = blocks
+        .into_iter()
+        .map(serde_json::to_value)
+        .collect::<std::result::Result<Vec<Value>, _>>()?;
+    Mentions::new(ctx, &ws, None)
+        .resolve_blocks(&mut blocks)
+        .await?;
     let parent_id = ctx.resolve_view_id(&ws, parent).await?;
     if parent_id == ws {
         return Err(Error::Validation(

@@ -16,11 +16,11 @@ const CHILD: &str = "44444444-4444-4444-4444-444444444444";
 const GRID: &str = "55555555-5555-5555-5555-555555555555";
 const UNKNOWN: &str = "66666666-6666-6666-6666-666666666666";
 
-const NAMED: &str = "[Roadmap](33333333-3333-3333-3333-333333333333)\n\n\
+const NAMED: &str = "@[Roadmap](33333333-3333-3333-3333-333333333333)\n\n\
 [Meeting](44444444-4444-4444-4444-444444444444)\n\n\
 [Tasks](55555555-5555-5555-5555-555555555555)\n";
 
-const GENERIC: &str = "[Page](33333333-3333-3333-3333-333333333333)\n\n\
+const GENERIC: &str = "@[Page](33333333-3333-3333-3333-333333333333)\n\n\
 [Sub-page](44444444-4444-4444-4444-444444444444)\n\n\
 [Grid database](55555555-5555-5555-5555-555555555555)\n";
 
@@ -166,7 +166,7 @@ async fn a_mention_alone_is_enough_to_ask_for_the_folder() {
     let folder = mock_folder(&server).await;
     let ctx = ctx_for(&server).await;
     let out = ops::get_markdown(&ctx, DOC).await.expect("markdown");
-    assert_eq!(out["markdown"], format!("[Roadmap]({MENTIONED})\n"));
+    assert_eq!(out["markdown"], format!("@[Roadmap]({MENTIONED})\n"));
     folder.assert_calls_async(1).await;
 }
 
@@ -247,7 +247,7 @@ async fn an_id_that_the_tree_does_not_list_keeps_the_generic_label() {
     let out = ops::get_markdown(&ctx, DOC).await.expect("markdown");
     assert_eq!(
         out["markdown"],
-        format!("[Page]({UNKNOWN})\n\n[Roadmap]({MENTIONED})\n")
+        format!("@[Page]({UNKNOWN})\n\n@[Roadmap]({MENTIONED})\n")
     );
 }
 

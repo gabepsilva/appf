@@ -12,8 +12,10 @@ appf doc add "General/Notes" date "Due " --date 2026-12-24
 appf doc add "General/Notes" page-link "See " --page "General/Plan"
 ```
 
-TEXT is one paragraph and takes Markdown marks: `**bold**`, `[a link](https://example.com)`. `code`
-keeps its text as it is.
+TEXT is one paragraph and takes Markdown marks: `**bold**`, `[a link](https://example.com)`, and
+mentions and formulas anywhere in the line, such as `@[Plan](General/Plan)` and `$a^2$` (see
+[write.md](write.md)). `code` keeps its text as it is. `date` takes `--reminder oneHourBefore` and the
+other reminders of the web app.
 
 ## Table
 

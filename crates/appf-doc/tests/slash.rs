@@ -503,7 +503,7 @@ fn parse(args: &[&str]) -> Result<AddArgs, clap::Error> {
     let mut line = vec!["appf", "doc", "add"];
     line.extend_from_slice(args);
     match Cli::try_parse_from(line)?.cmd {
-        appf_doc::Cmd::Doc(appf_doc::DocCmd::Add(args)) => Ok(args),
+        appf_doc::Cmd::Doc(appf_doc::DocCmd::Add(args)) => Ok(*args),
         other => panic!("not doc add: {other:?}"),
     }
 }
@@ -1477,4 +1477,78 @@ fn the_command_line_takes_smart_symbols() {
             .smart_symbols
     );
     assert!(!parse(&["P", "paragraph", "a -> b"]).unwrap().smart_symbols);
+}
+
+fn mention_in(op: &DeltaOp) -> Value {
+    op.attributes
+        .as_ref()
+        .and_then(|attributes| attributes.get("mention"))
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
+#[tokio::test]
+async fn a_date_can_carry_a_reminder_as_the_web_apps_date_picker_sets_it() {
+    let server = MockServer::start_async().await;
+    let mut a = args(Kind::Date);
+    a.date = Some("2026-02-03T09:05".into());
+    a.reminder = Some("oneHourBefore".into());
+    let added = add_on(&server, &a).await;
+    let mention = mention_in(&added.doc.text_map[&added.id][0]);
+    assert_eq!(mention["date"], "2026-02-03T09:05:00.000");
+    assert_eq!(mention["include_time"], true);
+    assert_eq!(mention["reminder_option"], "oneHourBefore");
+    let id = mention["reminder_id"].as_str().expect("a reminder id");
+    assert_eq!(uuid::Uuid::parse_str(id).unwrap().to_string(), id);
+}
+
+#[test]
+fn a_reminder_is_refused_when_it_is_unknown_or_needs_a_time_the_date_lacks() {
+    for (date, reminder, want) in [
+        ("2026-02-03", "oneHourBefore", "needs a time"),
+        ("2026-02-03T09:00", "soon", "is not a reminder"),
+    ] {
+        let mut a = args(Kind::Date);
+        a.date = Some(date.into());
+        a.reminder = Some(reminder.into());
+        let err = a.validate().expect_err(want).to_string();
+        assert!(err.contains(want), "{err}");
+    }
+    let mut a = args(Kind::Date);
+    a.date = Some("2026-02-03".into());
+    a.reminder = Some("oneDayBefore".into());
+    a.validate().expect("a whole-day reminder needs no time");
+}
+
+#[tokio::test]
+async fn text_holds_mentions_and_formulas_anywhere_in_the_line() {
+    let server = MockServer::start_async().await;
+    let mut a = args(Kind::Text);
+    a.text = Some(format!(
+        "See @[Plan]({OTHER}) and @[x](https://example.com) for $a^2$, due @[x](date:2026-12-24)."
+    ));
+    let added = add_on(&server, &a).await;
+    let text = &added.doc.text_map[&added.id];
+    let inserts: Vec<&str> = text.iter().map(|op| op.insert.as_str()).collect();
+    assert_eq!(
+        inserts,
+        ["See ", "@", " and ", "@", " for ", "$", ", due ", "@", "."]
+    );
+    assert_eq!(
+        mention_in(&text[1]),
+        json!({"type": "page", "page_id": OTHER})
+    );
+    assert_eq!(
+        mention_in(&text[3]),
+        json!({"type": "externalLink", "url": "https://example.com"})
+    );
+    assert_eq!(mention_in(&text[7])["date"], "2026-12-24T00:00:00.000");
+}
+
+#[test]
+fn a_bad_mention_in_the_text_is_refused_before_anything_is_sent() {
+    let mut a = args(Kind::Text);
+    a.text = Some("Due @[x](date:2026-02-30x)".into());
+    let err = a.validate().expect_err("a bad date").to_string();
+    assert!(err.contains("is not a date"), "{err}");
 }

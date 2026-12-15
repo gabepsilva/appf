@@ -10,11 +10,49 @@ Print a document. Markdown by default; `--format json` prints the server's
 JSON form of the document (blocks, children map, text map).
 Every block with content is shown: one with no Markdown form is an HTML comment that names it, for example
 `<!-- outline: table of contents of this page -->`. A line break inside a block is written as `<br>`.
+Mentions and inline formulas are printed in the form that writes them, so the text can go back
+through `doc set-text` or `doc append` unchanged: see [Mentions, dates and formulas inside a
+line](#mentions-dates-and-formulas-inside-a-line).
 In Markdown, a page mention, sub-page or database block shows the name from the folder tree, which is fetched only when the document names other views; an id the tree does not list, or a folder request that fails or takes longer than 5 seconds, leaves the stored or generic label.
 
     appf doc get <PATH> [--format markdown|json]
 
     appf doc get "General/Notes/Meeting"
+
+## Mentions, dates and formulas inside a line
+
+The web app puts a mention (`@`), a date, a reminder or an inline equation anywhere in a line. In
+the text of `doc append`, `save`, `doc add` and `doc set-text` they are written like this, and
+`doc get` prints them the same way:
+
+| Write | What the line holds |
+| --- | --- |
+| `@[Plan](General/Plan)` or `@[Plan](VIEW_ID)` | A mention of a page. `VIEW_ID#BLOCK_ID` points at one block of it. |
+| `@[Example](https://example.com)` | A mention of a web address (the web app: paste it, choose Mention). |
+| `@[Ada](person:ada@example.com)` | A mention of a member of the workspace, by email, name or id. |
+| `@[24 Dec](date:2026-12-24)` | A date. `date:2026-12-24T09:00` shows the time too; `date:START/END` is a range. |
+| `@[Call](date:2026-12-24T09:00?reminder=oneHourBefore)` | A date with a reminder. |
+| `$E=mc^2$` | An inline formula. |
+
+- The text in `[ ]` is only a label for the reader: the app shows the page's current name, the date
+  in the reader's format, and the member's name. `doc get` writes the page name, the date and the
+  member's name there.
+- The reminders are those of the web app's date picker: `atTimeOfEvent`, `fiveMinsBefore`,
+  `tenMinsBefore`, `fifteenMinsBefore`, `thirtyMinsBefore`, `oneHourBefore`, `twoHoursBefore`,
+  `onDayOfEvent`, `oneDayBefore`, `twoDaysBefore`, `oneWeekBefore`, and `none`. A reminder is stored
+  in the mention, with an id and the option, as the web app stores it; the server reads it from the
+  document. To remove one, write the date without `?reminder=` (or with `?reminder=none`) in
+  `doc set-text`: the reminder keeps its id and is set to `none`, as the web app's "None" does.
+- A mention of a member is stored with the member's id and name, the page and the block, as the web
+  app stores it. When the member is someone else, `appf` tells the server, as the web app does, so the
+  member sees the mention; `--notify` also sends a notification, as the web app's switch "Send
+  notification" does. Mentioning yourself tells nobody.
+- A formula starts with `$` that is followed by a character other than a space, and ends at the next
+  `$` that follows a character other than a space and is not followed by a digit. So "It costs $5 and
+  $10" stays text. Write `\$` and `\@` for the signs themselves; `doc get` writes them so where they
+  would otherwise start a formula or a mention.
+- A date that is not a date, an unknown reminder, a member that is not in the workspace and a page
+  that is not there are refused before anything is written.
 
 ## doc blocks
 
@@ -40,9 +78,10 @@ and `doc move-block`.
 Add Markdown at the end of a document. The text comes from `--file`,
 `--content`, or standard input.
 
-    appf doc append <PATH> [--file F | --content TEXT] [--smart-symbols]
+    appf doc append <PATH> [--file F | --content TEXT] [--smart-symbols] [--notify]
 
     echo "- one more point" | appf doc append "General/Notes/Meeting"
+    appf doc append "General/Notes/Meeting" --content 'See @[Plan](General/Plan) by @[24 Dec](date:2026-12-24)'
 
 - When the document holds only an empty paragraph (a new page, a new row body), the text takes its
   place. `--json` then also prints `replaced_empty_paragraph`, the id of the removed block. The
@@ -119,19 +158,22 @@ marks such as `**bold**`, `*italic*`, `` `code` `` and `[a link](https://...)` w
 its id, its kind, its data (the level of a heading, the tick of a to-do) and the blocks inside it.
 Leave TEXT out, or give `-`, to read it from standard input.
 
-    appf doc set-text <PATH> <BLOCK_ID> [TEXT] [--checked true|false] [--replace-all]
+    appf doc set-text <PATH> <BLOCK_ID> [TEXT] [--checked true|false] [--replace-all] [--notify]
 
     appf doc set-text "General/Notes/Meeting" 7eecf53097 "The **new** plan, see [the site](https://example.com)"
     appf doc set-text "General/Notes/Meeting" MjMt60s-4r "Send the minutes" --checked true
     appf doc set-text "General/Notes/Meeting" MjMt60s-4r --checked false
     echo "Text from a script" | appf doc set-text row:a0000008-0000-4000-8000-000000000008 7eecf53097
+    appf doc set-text "General/Notes/Meeting" 7eecf53097 'See @[Plan](General/Plan) for $a^2$'
 
 - `--checked true|false` ticks or clears a to-do block. With `--checked` and no TEXT, only the tick
   changes, and standard input is not read.
 - A code block takes text of several lines and keeps it as it is, without Markdown.
-- A text that holds a mention (a date, a page, a person) or a formula is refused, because set-text
-  cannot write those and the new text would drop them. `--replace-all` drops them. `--checked`
-  alone changes only the tick, so it is never refused for this.
+- Mentions and formulas are written as `doc get` prints them (see above). A new text that holds
+  fewer of them than the block holds is refused, so that none is lost by mistake; so is any text for
+  a block that holds one that set-text cannot write, such as a mention of a database row or a
+  sub-page. `--replace-all` writes the text all the same and drops them. `--checked` alone changes
+  only the tick, so it is never refused for this.
 - A block that has no text (an image, a divider, a table, the page itself) is refused, and so is
   text of several lines for a block that is not a code block. Nothing is changed then.
 
@@ -328,10 +370,15 @@ code block keeps its text as written.
 | `table` | a Markdown table as TEXT, `--file F` or `-` for standard input; or `--rows R`, `--cols C` (default 2 by 2) | A table. From Markdown: the first row is the header row, and the cells keep bold text and links. With `--rows` and `--cols`: empty cells. |
 | `sub-page` | TEXT or `--name NAME` | A new page under this one, and the block that shows it. |
 | `page-link` | `--page PATH`, TEXT before it | A paragraph with a link to a page. |
-| `date` | `--date YYYY-MM-DD[THH:MM]` (default today), TEXT before it | A paragraph with a date. |
+| `date` | `--date YYYY-MM-DD[THH:MM]` (default today), `--reminder WHEN`, TEXT before it | A paragraph with a date, and a reminder if asked; the reminders that need a time need `THH:MM`. |
 | `inline-math` | `--formula F`, TEXT before it | A paragraph with an inline formula. |
 | `grid`, `board`, `calendar`, `timeline`, `dashboard`, `list`, `gallery-database`, `feed`, `chart` | TEXT or `--name NAME` | A new database inside the page. The server puts the view in it and names that view after its kind, for example `Grid`: `created_view_id` is the view, and the name is on the database above it in `appf ls`. |
 | `linked-grid`, `linked-board`, `linked-calendar`, `linked-timeline`, `linked-dashboard`, `linked-list`, `linked-gallery`, `linked-feed`, `linked-chart` | `--db PATH`, `--name NAME` | A new view of an existing database, shown inside the page. |
+
+`page-link`, `date` and `inline-math` put their item at the end of the line. To put one anywhere in a
+line, write it in TEXT of `text` (or any other text kind), as shown in [Mentions, dates and formulas
+inside a line](#mentions-dates-and-formulas-inside-a-line). `--notify` sends a notification to the
+members the text mentions.
 
 An option that does not go with the kind is refused before anything is sent. `--db` takes the path
 or view id of a database, or a database id (`appf db list`). `sub-page` and the database kinds
@@ -370,5 +417,7 @@ create a page first; they do not work on a row body (`row:<ROW_ID>`).
     appf doc add "General/Notes/Meeting" columns --text "Left **side**" --text "Right side"
     appf doc add "General/Notes/Meeting" columns --count 3
     appf doc add "General/Notes/Meeting" page-link "See " --page "General/Notes/Plan"
+    appf doc add "General/Notes/Meeting" text 'See @[Plan](General/Notes/Plan) for the details.'
+    appf doc add "General/Notes/Meeting" date "Call " --date 2026-12-24T09:00 --reminder oneHourBefore
     appf doc add "General/Notes/Meeting" linked-grid --db "QA/Bugs"
     appf --json doc add "General/Notes/Meeting" sub-page "Action items"

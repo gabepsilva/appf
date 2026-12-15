@@ -3,6 +3,7 @@ pub mod comment;
 mod dashboard_copy;
 mod database;
 pub mod edit;
+pub mod mentions;
 pub mod modify;
 pub mod ops;
 pub mod slash;
@@ -22,7 +23,10 @@ use ops::Source;
 pub enum Cmd {
     #[command(subcommand, about = "Read and edit the content of a document page")]
     Doc(DocCmd),
-    #[command(about = "Make a new page from Markdown and print its view id")]
+    #[command(
+        about = "Make a new page from Markdown and print its view id",
+        after_help = INLINE_ITEMS_HELP
+    )]
     Save {
         #[arg(help = "Space/Page path or view id of the parent")]
         parent_path: String,
@@ -32,6 +36,22 @@ pub enum Cmd {
         input: Input,
     },
 }
+
+pub const INLINE_ITEMS_HELP: &str = "Inside a line of text, as `appf doc get` prints them:
+  @[Plan](Space/Plan)                   a mention of a page, by path or id; ID#BLOCK for a block of it
+  @[Example](https://example.com)       a mention of a web address
+  @[Ada](person:ada@example.com)        a mention of a member, by email, name or id
+  @[24 Dec](date:2026-12-24)            a date; date:2026-12-24T09:00 shows the time too
+  @[Call](date:2026-12-24T09:00?reminder=oneHourBefore)
+                                        a date with a reminder: atTimeOfEvent, fiveMinsBefore,
+                                        tenMinsBefore, fifteenMinsBefore, thirtyMinsBefore,
+                                        oneHourBefore, twoHoursBefore, onDayOfEvent, oneDayBefore,
+                                        twoDaysBefore, oneWeekBefore, or none
+  $E=mc^2$                              a formula
+The text in [ ] is only a label: the app shows the page's name, the date or the member's name.
+Write \\@ or \\$ for the sign itself.";
+
+pub const NOTIFY_HELP: &str = "Send a notification to the members the text mentions, as the switch \"Send notification\" of the web app's @ menu. Without it they only see the mention";
 
 #[derive(Debug, Subcommand)]
 pub enum DocCmd {
@@ -52,12 +72,17 @@ pub enum DocCmd {
         )]
         all: bool,
     },
-    #[command(about = "Add Markdown at the end of a document")]
+    #[command(
+        about = "Add Markdown at the end of a document",
+        after_help = INLINE_ITEMS_HELP
+    )]
     Append {
         #[arg(help = "Space/Page path or document id")]
         path: String,
         #[command(flatten)]
         input: Input,
+        #[arg(long, help = NOTIFY_HELP)]
+        notify: bool,
     },
     #[command(about = "Put a video block into a document, from a link or an uploaded file")]
     Video {
@@ -101,10 +126,14 @@ pub enum DocCmd {
         )]
         block_ids: Vec<String>,
     },
-    #[command(about = "Add one block of the kind a \"/\" menu item of the AppFlowy apps makes")]
-    Add(slash::AddArgs),
     #[command(
-        about = "Change the text of one block; it keeps its kind, its data and the blocks inside it"
+        about = "Add one block of the kind a \"/\" menu item of the AppFlowy apps makes",
+        after_help = INLINE_ITEMS_HELP
+    )]
+    Add(Box<slash::AddArgs>),
+    #[command(
+        about = "Change the text of one block; it keeps its kind, its data and the blocks inside it",
+        after_help = INLINE_ITEMS_HELP
     )]
     SetText(modify::SetTextArgs),
     #[command(
@@ -288,8 +317,13 @@ async fn run_doc(ctx: &Ctx, cmd: DocCmd) -> Result<()> {
                 });
             }
         }
-        DocCmd::Append { path, input } => {
-            let out = ops::append_with(ctx, &path, &input.read()?, input.smart_symbols).await?;
+        DocCmd::Append {
+            path,
+            input,
+            notify,
+        } => {
+            let out =
+                ops::append_with(ctx, &path, &input.read()?, input.smart_symbols, notify).await?;
             if ctx.json {
                 print_json(&out);
             } else {
@@ -346,7 +380,7 @@ async fn run_doc(ctx: &Ctx, cmd: DocCmd) -> Result<()> {
                 println!("Removed {n} block(s), counting the ones inside them.");
             }
         }
-        DocCmd::Add(args) => slash::run(ctx, args).await?,
+        DocCmd::Add(args) => slash::run(ctx, *args).await?,
         DocCmd::SetText(args) => modify::run_set_text(ctx, args).await?,
         DocCmd::MoveBlock(args) => modify::run_move(ctx, args).await?,
         DocCmd::Comment(cmd) => comment::run(ctx, cmd).await?,

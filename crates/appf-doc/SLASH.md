@@ -125,6 +125,9 @@ new `paragraph` (`data` `{}`): the given TEXT, then that one character.
 | Emoji | Emoji | none: the emoji is plain text | not a kind: write the emoji in TEXT |
 
 - The character is `$`, as in the desktop app. The web app uses `@` for mentions.
+- Inside a line of text, `@[label](target)` writes a mention with the character `@`, as the web
+  app's `@` menu does, and `$formula$` an inline formula (see COMMANDS.md). `--reminder` on `date`
+  adds `reminder_id` (a new UUID) and `reminder_option`, as the web app's reminders do.
 - **Date.** The desktop app stores the local time without a zone (`2026-01-02T15:30:00.000`); the
   web app stores UTC with a `Z`. `appf` stores the date as given: `YYYY-MM-DD` gives midnight and
   `include_time: false`; `YYYY-MM-DDTHH:MM` gives `include_time: true`; a final `Z` is kept. With

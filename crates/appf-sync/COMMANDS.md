@@ -72,7 +72,7 @@ in how many pages. With `--json` the same is under `losses`: `total` has the cou
 `files` lists each file that lost something, as `path` and `counts`. Both are empty when nothing
 was lost. Pages that did not change are not counted; export into a new folder to count them all.
 
-A mention of a page is a link with the page's name and its view id. When that page gets another
+A mention of a page is written `@[Name](VIEW_ID)`, with the page's name and its view id. When that page gets another
 name, the page with the mention is written again.
 
 Example:

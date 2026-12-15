@@ -36,7 +36,8 @@ The type in `ls` and `tree` says how:
 
 `doc get` prints Markdown. Blocks that Markdown cannot show appear as HTML comments that name them,
 for example `<!-- outline: ... -->`, so treat the Markdown as a view of the page and not as a
-perfect copy. `--format json` gives the structure with plain text only: bold, links and mentions are
+perfect copy. Mentions print as `@[Name](VIEW_ID)`, `@[24 Dec](date:2026-12-24)` and so on, and
+formulas as `$a^2$`, the form that writes them back (see [write.md](write.md)). `--format json` gives the structure with plain text only: bold, links and mentions are
 missing there.
 
 The body of a database row is a document: `appf doc get row:<ROW_ID>`.

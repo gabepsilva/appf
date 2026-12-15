@@ -26,6 +26,16 @@ impl Losses {
     pub fn count(&self, kind: &str) -> usize {
         self.counts.get(kind).copied().unwrap_or_default()
     }
+
+    pub fn beyond(&self, other: &Losses) -> Losses {
+        let counts = self
+            .counts
+            .iter()
+            .filter(|(kind, count)| **count > other.count(kind))
+            .map(|(kind, count)| (*kind, count - other.count(kind)))
+            .collect();
+        Losses { counts }
+    }
 }
 
 fn plural(kind: &str) -> String {

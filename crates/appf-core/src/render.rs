@@ -8,6 +8,7 @@ use crate::collab::{BlockEntry, Document};
 use crate::delta::DeltaOp;
 use crate::losses::Losses;
 use crate::markdown::{has_no_inline_markup, parse_rich_text};
+use crate::mention::target_of_mention;
 
 fn escape_inline(text: &str) -> String {
     let mut out = String::new();
@@ -211,19 +212,27 @@ impl Mark {
 struct InlineWriter {
     out: String,
     at_start: bool,
+    dollars_left: usize,
 }
 
 impl InlineWriter {
     fn raw(&mut self, text: &str) {
-        if !text.is_empty() {
-            self.out.push_str(text);
-            self.at_start = false;
+        if text.is_empty() {
+            return;
         }
+        if text.starts_with('[') && self.out.ends_with('@') && !self.out.ends_with("\\@") {
+            self.out.insert(self.out.len() - 1, '\\');
+        }
+        self.dollars_left = self.dollars_left.saturating_sub(dollars_in(text));
+        self.out.push_str(text);
+        self.at_start = false;
     }
 
     fn text(&mut self, text: &str) {
+        let start = self.out.len();
         if !self.at_start {
             push_escaped(&mut self.out, text);
+            self.escape_dollars(start);
             return;
         }
         let rest = text.trim_start_matches([' ', '\t']);
@@ -235,6 +244,27 @@ impl InlineWriter {
                 self.out.insert(start + marker, '\\');
             }
             self.at_start = false;
+        }
+        self.escape_dollars(start);
+    }
+
+    fn escape_dollars(&mut self, start: usize) {
+        if !self.out[start..].contains('$') {
+            return;
+        }
+        let written = self.out.split_off(start);
+        let mut chars = written.chars().peekable();
+        let mut previous = None;
+        while let Some(ch) = chars.next() {
+            if ch == '$' {
+                self.dollars_left = self.dollars_left.saturating_sub(1);
+                let may_open = chars.peek().is_none_or(|next| !next.is_whitespace());
+                if self.dollars_left > 0 && may_open && previous != Some('\\') {
+                    self.out.push('\\');
+                }
+            }
+            self.out.push(ch);
+            previous = Some(ch);
         }
     }
 
@@ -365,36 +395,84 @@ fn date_text(raw: &str, with_time: bool) -> String {
 }
 
 fn mention_markdown(mention: &Value, names: Option<&Names>) -> String {
+    let shown = shown_mention(mention, names);
+    match target_of_mention(mention) {
+        Some(target) => format!("@{}", link(&mention_label(mention, names), &target)),
+        None => shown,
+    }
+}
+
+fn mention_label(mention: &Value, names: Option<&Names>) -> String {
+    match mention_str(mention, "type") {
+        "page" => page_mention_name(mention, names).0.to_string(),
+        "date" => date_mention_text(mention),
+        "person" => person_name(mention).unwrap_or_default().to_string(),
+        _ => external_link_name(mention).to_string(),
+    }
+}
+
+fn page_mention_name<'m>(mention: &'m Value, names: Option<&'m Names>) -> (&'m str, &'m str) {
     let kind = mention_str(mention, "type");
     let label = mention_str(mention, "label");
-    match kind {
+    let target = [
+        "page_id",
+        "row_document_id",
+        "database_row_id",
+        "row_id",
+        "database_view_id",
+        "database_id",
+    ]
+    .into_iter()
+    .map(|key| mention_str(mention, key))
+    .find(|id| !id.is_empty())
+    .unwrap_or_default();
+    let stored = mention
+        .get("data")
+        .and_then(|data| data.get("title"))
+        .and_then(Value::as_str)
+        .filter(|title| !title.trim().is_empty());
+    let fallback = if kind == "childPage" {
+        "Sub-page"
+    } else {
+        "Page"
+    };
+    let name = known_name(names, target)
+        .or(stored)
+        .or(Some(label).filter(|label| !label.trim().is_empty()))
+        .unwrap_or(fallback);
+    (name, target)
+}
+
+fn date_mention_text(mention: &Value) -> String {
+    let raw = mention_str(mention, "date");
+    let with_time = mention.get("include_time").is_some_and(py_truthy);
+    let start = date_text(raw, with_time);
+    match mention_str(mention, "end") {
+        "" => start,
+        end => format!("{start} to {}", date_text(end, with_time)),
+    }
+}
+
+fn person_name(mention: &Value) -> Option<&str> {
+    ["person_name", "label", "person_id"]
+        .into_iter()
+        .map(|key| mention_str(mention, key))
+        .find(|name| !name.trim().is_empty())
+}
+
+fn external_link_name(mention: &Value) -> &str {
+    let label = mention_str(mention, "label");
+    Some(mention_str(mention, "link_name"))
+        .filter(|name| !name.trim().is_empty())
+        .or(Some(label).filter(|label| !label.trim().is_empty()))
+        .unwrap_or(mention_str(mention, "url"))
+}
+
+fn shown_mention(mention: &Value, names: Option<&Names>) -> String {
+    let label = mention_str(mention, "label");
+    match mention_str(mention, "type") {
         "page" | "childPage" => {
-            let target = [
-                "page_id",
-                "row_document_id",
-                "database_row_id",
-                "row_id",
-                "database_view_id",
-                "database_id",
-            ]
-            .into_iter()
-            .map(|key| mention_str(mention, key))
-            .find(|id| !id.is_empty())
-            .unwrap_or_default();
-            let stored = mention
-                .get("data")
-                .and_then(|data| data.get("title"))
-                .and_then(Value::as_str)
-                .filter(|title| !title.trim().is_empty());
-            let fallback = if kind == "childPage" {
-                "Sub-page"
-            } else {
-                "Page"
-            };
-            let name = known_name(names, target)
-                .or(stored)
-                .or(Some(label).filter(|label| !label.trim().is_empty()))
-                .unwrap_or(fallback);
+            let (name, target) = page_mention_name(mention, names);
             if target.is_empty() {
                 return escape_inline(&one_line(name));
             }
@@ -406,23 +484,14 @@ fn mention_markdown(mention: &Value, names: Option<&Names>) -> String {
             }
         }
         "date" | "reminder" => {
-            let raw = mention_str(mention, "date");
-            if raw.is_empty() {
+            if mention_str(mention, "date").is_empty() {
                 return comment("mention", "date");
             }
-            let with_time = mention.get("include_time").is_some_and(py_truthy);
-            let start = date_text(raw, with_time);
-            match mention_str(mention, "end") {
-                "" => start,
-                end => format!("{start} to {}", date_text(end, with_time)),
-            }
+            date_mention_text(mention)
         }
         "externalLink" => {
             let url = mention_str(mention, "url");
-            let name = Some(mention_str(mention, "link_name"))
-                .filter(|name| !name.trim().is_empty())
-                .or(Some(label).filter(|label| !label.trim().is_empty()))
-                .unwrap_or(url);
+            let name = external_link_name(mention);
             if url.is_empty() && name.is_empty() {
                 comment("mention", "externalLink")
             } else if url.is_empty() {
@@ -431,16 +500,10 @@ fn mention_markdown(mention: &Value, names: Option<&Names>) -> String {
                 link(name, url)
             }
         }
-        "person" => {
-            let name = ["person_name", "label", "person_id"]
-                .into_iter()
-                .map(|key| mention_str(mention, key))
-                .find(|name| !name.trim().is_empty());
-            match name {
-                Some(name) => format!("@{}", escape_inline(&one_line(name))),
-                None => comment("mention", "person"),
-            }
-        }
+        "person" => match person_name(mention) {
+            Some(name) => format!("@{}", escape_inline(&one_line(name))),
+            None => comment("mention", "person"),
+        },
         _ if !label.trim().is_empty() => escape_inline(&one_line(label)),
         "" => comment("mention", "unknown"),
         other => comment("mention", other),
@@ -478,10 +541,18 @@ fn segments_of(delta: &[DeltaOp], names: Option<&Names>) -> Vec<Segment> {
     segments
 }
 
+fn dollars_in(text: &str) -> usize {
+    text.bytes().filter(|byte| *byte == b'$').count()
+}
+
 fn write_segments(segments: &[Segment]) -> String {
     let mut writer = InlineWriter {
         out: String::new(),
         at_start: true,
+        dollars_left: segments
+            .iter()
+            .map(|segment| dollars_in(&segment.text))
+            .sum(),
     };
     writer.run(segments, 0);
     writer.out
@@ -665,6 +736,42 @@ fn record_inline_losses(losses: &mut Losses, delta: &[DeltaOp]) {
 pub fn inline_objects(delta: &[DeltaOp]) -> Losses {
     let mut found = Losses::default();
     record_inline_objects(&mut found, delta);
+    found
+}
+
+fn written_mention_kind(mention: &Value) -> &'static str {
+    match mention_str(mention, "type") {
+        "page" => "page mention",
+        "date" => "date mention",
+        "person" => "person mention",
+        _ => "external link mention",
+    }
+}
+
+pub fn writable_inline_objects(delta: &[DeltaOp]) -> Losses {
+    let mut found = Losses::default();
+    let mention = |op| attribute(op, "mention").filter(|mention| mention.is_object());
+    let writable = |op| mention(op).filter(|mention| target_of_mention(mention).is_some());
+    for mention in runs(delta, writable) {
+        found.record(written_mention_kind(mention));
+    }
+    let plain = |op| mention(op).is_none();
+    for _ in runs(delta, |op| attribute(op, "formula").filter(|_| plain(op))) {
+        found.record("formula in text");
+    }
+    found
+}
+
+pub fn unwritable_inline_objects(delta: &[DeltaOp]) -> Losses {
+    let mut found = Losses::default();
+    let mention = |op| attribute(op, "mention").filter(|mention| mention.is_object());
+    let fixed = |op| mention(op).filter(|mention| target_of_mention(mention).is_none());
+    for mention in runs(delta, fixed) {
+        found.record(mention_kind(mention));
+    }
+    for _ in runs(delta, |op| attribute(op, "reference")) {
+        found.record("block reference");
+    }
     found
 }
 

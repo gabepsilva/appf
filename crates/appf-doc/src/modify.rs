@@ -4,9 +4,9 @@ use std::io::IsTerminal as _;
 use appf_core::collab::refuse_nested_value;
 use appf_core::collab_doc::replace_block_text;
 use appf_core::delta::DeltaOp;
-use appf_core::markdown::parse_rich_text;
+use appf_core::markdown::{parse_rich_text, parse_rich_text_checked};
 use appf_core::output::{print_json, print_table, term_safe_line};
-use appf_core::render::{inline_objects, is_database_block};
+use appf_core::render::{is_database_block, unwritable_inline_objects, writable_inline_objects};
 use appf_core::text_input::read_text_from;
 use appf_core::{Ctx, Error, Result};
 use clap::Args;
@@ -19,6 +19,7 @@ use yrs::{
 };
 
 use crate::edit::{self, block_id as plain_id, map_str, parts, Parts};
+use crate::mentions::{keep_reminder_ids, Mentions};
 use crate::ops;
 
 pub const TEXT_TYPES: [&str; 9] = [
@@ -131,6 +132,16 @@ pub fn set_block_text(
     text: Option<&str>,
     checked: Option<bool>,
 ) -> Result<TextChange> {
+    set_block_text_as(doc, id, text, None, checked)
+}
+
+pub fn set_block_text_as(
+    doc: &Doc,
+    id: &str,
+    text: Option<&str>,
+    written: Option<Vec<DeltaOp>>,
+    checked: Option<bool>,
+) -> Result<TextChange> {
     if text.is_none() && checked.is_none() {
         return Err(Error::Validation(format!(
             "Give the new text, or --checked. {UNCHANGED}"
@@ -215,7 +226,7 @@ pub fn set_block_text(
         let ops = if ty == "code" {
             vec![DeltaOp::plain(text)]
         } else {
-            parse_rich_text(text)
+            written.unwrap_or_else(|| parse_rich_text(text))
         };
         replace_block_text(doc, id, &ops, &TEXT_TYPES)?;
     }
@@ -261,16 +272,26 @@ pub(crate) fn text_of(p: &Parts, txn: &impl ReadTxn, block: &MapRef) -> Vec<Delt
         .unwrap_or_default()
 }
 
-pub fn refuse_to_drop_inline_objects(doc: &Doc, id: &str) -> Result<()> {
-    let p = parts(doc)?;
+pub fn current_text(doc: &Doc, id: &str) -> Option<(String, Vec<DeltaOp>)> {
+    let p = parts(doc).ok()?;
     let txn = doc.transact();
-    let block = block_map(&p, &txn, id)?;
-    let held = inline_objects(&text_of(&p, &txn, &block));
-    if held.is_empty() {
+    let block = block_map(&p, &txn, id).ok()?;
+    Some((type_of(&block, &txn), text_of(&p, &txn, &block)))
+}
+
+pub fn refuse_to_drop_inline_objects(id: &str, old: &[DeltaOp], new: &[DeltaOp]) -> Result<()> {
+    let fixed = unwritable_inline_objects(old);
+    if !fixed.is_empty() {
+        return Err(Error::Validation(format!(
+            "The text of block {id} holds {fixed}, which set-text cannot write, so the new text would drop it. Change the text in the AppFlowy app, or give --replace-all to drop it. {UNCHANGED}"
+        )));
+    }
+    let dropped = writable_inline_objects(old).beyond(&writable_inline_objects(new));
+    if dropped.is_empty() {
         return Ok(());
     }
     Err(Error::Validation(format!(
-        "The text of block {id} holds {held}, which set-text cannot write, so the new text would drop it. Change the text in the AppFlowy app, or give --replace-all to drop it. {UNCHANGED}"
+        "The new text drops {dropped} that block {id} holds. Write each one as `appf doc get` prints it, for example @[Plan](PAGE_ID) or $a^2$, or give --replace-all to drop it. {UNCHANGED}"
     )))
 }
 
@@ -708,6 +729,13 @@ pub fn move_block(doc: &Doc, id: &str, place: &Place) -> Result<Moved> {
     })
 }
 
+pub struct NewText<'t> {
+    pub text: Option<&'t str>,
+    pub checked: Option<bool>,
+    pub replace_all: bool,
+    pub notify: bool,
+}
+
 pub async fn set_text(
     ctx: &Ctx,
     path: &str,
@@ -716,14 +744,50 @@ pub async fn set_text(
     checked: Option<bool>,
     replace_all: bool,
 ) -> Result<Value> {
+    let change = NewText {
+        text,
+        checked,
+        replace_all,
+        notify: false,
+    };
+    set_text_and_tell(ctx, path, block_id, &change).await
+}
+
+pub async fn set_text_and_tell(
+    ctx: &Ctx,
+    path: &str,
+    block_id: &str,
+    new: &NewText<'_>,
+) -> Result<Value> {
+    let NewText {
+        text,
+        checked,
+        replace_all,
+        notify,
+    } = *new;
     let open = ops::OpenDoc::existing(ctx, path).await?;
-    if text.is_some() && !replace_all {
-        refuse_to_drop_inline_objects(&open.doc, block_id)?;
+    let mut mentions = Mentions::new(ctx, &open.ws, Some(&open.id));
+    let mut written = None;
+    let current = current_text(&open.doc, block_id).filter(|(ty, _)| ty != "code");
+    if let (Some(text), Some((_, old))) = (text, &current) {
+        let mut ops = parse_rich_text_checked(text).map_err(Error::Validation)?;
+        keep_reminder_ids(old, &mut ops);
+        if !replace_all {
+            refuse_to_drop_inline_objects(block_id, old, &ops)?;
+        }
+        mentions.resolve(&mut ops, Some(block_id)).await?;
+        written = Some(ops);
     }
-    let change = set_block_text(&open.doc, block_id, text, checked)?;
+    let change = set_block_text_as(&open.doc, block_id, text, written, checked)?;
     let bytes = open.push(ctx).await?;
     if text.is_some_and(|t| !t.is_empty()) {
         ops::mark_row_body_filled(ctx, &open.ws, path).await?;
+    }
+    if let Some((_, old)) = &current {
+        mentions.forget_people_in(old);
+    }
+    if ops::row_id_of(path)?.is_none() {
+        mentions.tell_the_people(Some(block_id), notify).await?;
     }
     Ok(json!({
         "view_id": open.id, "block_id": block_id, "type": change.ty,
@@ -784,9 +848,11 @@ pub struct SetTextArgs {
     checked: Option<bool>,
     #[arg(
         long,
-        help = "Replace the text also when it holds a mention (a date, a page, a person) or a formula, which set-text cannot write. They are dropped"
+        help = "Replace the text also when the new text drops a mention or a formula that the block holds, or when the block holds one that set-text cannot write, such as a link to a database row. They are dropped"
     )]
     replace_all: bool,
+    #[arg(long, help = crate::NOTIFY_HELP)]
+    notify: bool,
 }
 
 impl SetTextArgs {
@@ -810,15 +876,13 @@ impl SetTextArgs {
 
 pub async fn run_set_text(ctx: &Ctx, args: SetTextArgs) -> Result<()> {
     let text = args.new_text()?;
-    let out = set_text(
-        ctx,
-        &args.path,
-        &args.block_id,
-        text.as_deref(),
-        args.checked,
-        args.replace_all,
-    )
-    .await?;
+    let change = NewText {
+        text: text.as_deref(),
+        checked: args.checked,
+        replace_all: args.replace_all,
+        notify: args.notify,
+    };
+    let out = set_text_and_tell(ctx, &args.path, &args.block_id, &change).await?;
     if ctx.json {
         print_json(&out);
         return Ok(());

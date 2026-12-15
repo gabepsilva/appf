@@ -38,9 +38,27 @@ appf doc set-text "General/Notes/Meeting" MjMt60s-4r --checked true      # only 
 The block keeps its id, its kind and the blocks inside it. To change the kind, use `doc turn-into`.
 `set-text` takes one line; a code block takes several, and it drops the colours of the text.
 
-`set-text` cannot write a mention (a date, a page, a person) or a formula, so it refuses a block that
-holds one. Keep such a block and add a new one beside it. `--replace-all` drops what it holds: use it
-only when the user agreed to lose that.
+Write mentions and formulas as `doc get` prints them, anywhere in the line; `doc append` and
+`doc add` read them too:
+
+```bash
+appf doc set-text "General/Notes/Meeting" 7eecf53097 'See @[Plan](General/Plan) by @[24 Dec](date:2026-12-24) for $a^2$'
+```
+
+| Write | For |
+|---|---|
+| `@[Plan](General/Plan)` or `@[Plan](VIEW_ID)` | a page |
+| `@[Example](https://example.com)` | a web address |
+| `@[Ada](person:ada@example.com)` | a member, by email, name or id |
+| `@[24 Dec](date:2026-12-24)`, `date:2026-12-24T09:00`, `date:START/END` | a date |
+| `@[Call](date:2026-12-24T09:00?reminder=oneHourBefore)` | a date with a reminder |
+| `$a^2$` | a formula |
+
+`\@` and `\$` write the signs themselves. A text that holds fewer mentions or formulas than the block
+holds is refused; so is a block with one that set-text cannot write (a database row, a sub-page).
+`--replace-all` drops them: use it only when the user agreed to lose that. A reminder notifies the
+user who set it: set one only when asked, and remove it by writing the date without `?reminder=`.
+Mentioning another member shows it to them; `--notify` also notifies them: pass it only when asked.
 
 ## Move a block
 

@@ -366,7 +366,7 @@ fn add_args(kind: Kind) -> AddArgs {
         .unwrap_or_else(|error| panic!("{error}"))
         .cmd
     {
-        appf_doc::Cmd::Doc(appf_doc::DocCmd::Add(args)) => args,
+        appf_doc::Cmd::Doc(appf_doc::DocCmd::Add(args)) => *args,
         other => panic!("not doc add: {other:?}"),
     }
 }
