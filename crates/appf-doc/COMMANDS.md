@@ -197,6 +197,92 @@ its replies are kept on the server.
 - They work on a row's body too (`row:<ROW_ID>`). The comments of the row itself, the ones under
   the fields when a row is open, are a different kind that appf does not read or write.
 
+## Block actions
+
+These commands do what the menus of the AppFlowy web app do to one block: the text toolbar (Text
+color, Background color, Align) and the block menu of the handle with six dots (Duplicate, Turn into,
+Background color, Copy link to block). Each takes PATH and the BLOCK_ID that `appf doc blocks --all`
+shows.
+
+    appf doc text-color <PATH> <BLOCK_ID> <COLOR> [--match TEXT]
+    appf doc text-background <PATH> <BLOCK_ID> <COLOR> [--match TEXT]
+    appf doc block-background <PATH> <BLOCK_ID> <COLOR>
+    appf doc align <PATH> <BLOCK_ID> left|center|right
+    appf doc duplicate <PATH> <BLOCK_ID>
+    appf doc turn-into <PATH> <BLOCK_ID> <KIND>
+    appf doc link <PATH> <BLOCK_ID>
+
+    appf doc text-color "General/Notes/Meeting" 7eecf53097 rose --match "urgent"
+    appf doc text-background "General/Notes/Meeting" 7eecf53097 mango
+    appf doc block-background "General/Notes/Meeting" 7eecf53097 azure
+    appf doc align "General/Notes/Meeting" 7eecf53097 center
+    appf --json doc duplicate "General/Notes/Meeting" 7eecf53097
+    appf doc turn-into "General/Notes/Meeting" 7eecf53097 heading1
+    appf doc link "General/Notes/Meeting" 7eecf53097
+
+### Colours
+
+The three colour commands take the same names, those of the web app's colour menus: `default`,
+`mauve`, `lavender`, `lilac`, `mallow`, `camellia`, `rose`, `papaya`, `mango`, `lemon`, `olive`,
+`grass`, `jade`, `azure`, `iron`. Case does not matter. `default` takes the colour away.
+`text-color` and `text-background` also take a colour of your own, `#RRGGBB` or `#RRGGBBAA`, as the
+web app's custom colour does; a block background takes a name only.
+
+| Command | What it stores, as the web app does |
+|---|---|
+| `text-color` | On the text: `font_color` (the colour of the light theme, for example `#cc4e4e` for rose) and `af_text_color` (the name of the colour in the web app's palette, for example `text-color-1`). The web app shows the palette colour of the theme in use. A colour of your own is stored as `font_color` `0xAARRGGBB`, with no `af_text_color`. |
+| `text-background` | The same with `bg_color` and `af_background_color` (`#fad9d9` and `bg-color-1` for rose). |
+| `block-background` | `bgColor` in the data of the block, for example `appflowy_them_color_tint13` for rose. |
+
+- Without `--match`, the colour goes on the whole text of the block. With `--match TEXT`, it goes on
+  each place where the block holds TEXT, exactly, with capitals. When TEXT is not there, nothing is
+  changed. The rest of the marks (bold, links) stay.
+- The text colours work on every block with text, a code block too. A block background works on a
+  paragraph, a heading, a quote, a list item, a to-do, a toggle, a callout and the table of contents.
+  A callout and a table of contents are grey by default and have no `iron`; `default` gives them the
+  grey back.
+
+### doc align
+
+Stores `align` (`left`, `center` or `right`) in the data of the block. It works on a paragraph, a
+heading, a quote, a list item, a to-do, a toggle and a callout, as the Align button of the web app;
+not on a code block. When the block is aligned so already, nothing is sent.
+
+### doc duplicate
+
+Puts a copy of the block, with the blocks inside it, right after the block, inside the same parent,
+as Duplicate in the web app. The copies get new ids: the command prints the id of the copy; with
+`--json`, `ids` maps each old id to the id of its copy. The text keeps its marks and colours; marks
+of comments are not copied, as in the web app.
+
+- Refused, with nothing changed: the page itself (use `appf page duplicate`); a row, a cell or a
+  column of a table or of columns, which the web app copies only with the whole table; and a block
+  that is or holds a sub-page or a database, because the web app copies that page or database too.
+
+### doc turn-into
+
+Changes the kind of a block of text and keeps its text, as Turn into in the web app. KIND is one of
+the kinds of the web app's menu: `text`, `heading1`, `heading2`, `heading3`, `bulleted-list`,
+`numbered-list`, `todo`, `toggle-list`, `quote`, `callout`, `code`.
+
+- The block gets the data the web app gives a new block of that kind: `{"level":1}` for a heading 1,
+  `{"checked":false}` for a to-do, `{"collapsed":false}` for a toggle, `{"language":"plaintext"}` for
+  code, and the web app's default icon for a callout. Other data, such as an alignment or a
+  background colour, is dropped, as in the web app.
+- The block keeps its id, unless it holds blocks and becomes a heading or a code block, which cannot
+  hold blocks. Then, as in the web app, the blocks inside it move out to follow it, and the block and
+  those blocks get new ids: the command prints the new id; with `--json`, `ids` maps old to new.
+- Only a block with text turns: a paragraph, a heading, a quote, a list item, a to-do, a toggle, a
+  callout or a code block. When the block is that kind already, nothing is sent.
+
+### doc link
+
+Prints the link to the block, as Copy link to block in the web app:
+`SERVER/app/WORKSPACE_ID/PAGE_ID?blockId=BLOCK_ID`. SERVER is the address of the server, and
+`https://appflowy.com` for AppFlowy's own cloud (`https://beta.appflowy.cloud`). The web app opens the
+page and scrolls to the block. With `--json`, the link is in `link`. A `row:<ROW_ID>` is refused: the
+body of a row has no page address of its own.
+
 ## Rows: `row:<ROW_ID>`
 
 Every `doc` command takes `row:<ROW_ID>` in place of PATH. It names the body of a database row: the

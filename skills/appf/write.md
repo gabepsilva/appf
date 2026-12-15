@@ -9,6 +9,8 @@
 | Change the text of one block, or tick a to-do | `appf doc set-text` |
 | Add a block at a place | `appf doc add ... --index N`, see [blocks.md](blocks.md) |
 | Move a block | `appf doc move-block` |
+| Copy a block below itself; change its kind; get its link | `appf doc duplicate`, `doc turn-into`, `doc link` |
+| Colour text, colour a block, align a line | `appf doc text-color`, `doc text-background`, `doc block-background`, `doc align` |
 | Remove blocks | `appf doc rm-block` |
 | Make an empty page or a new database | `appf page create <PARENT> <NAME> --layout grid` |
 
@@ -33,8 +35,8 @@ appf doc set-text "General/Notes/Meeting" 7eecf53097 "The **new** plan"
 appf doc set-text "General/Notes/Meeting" MjMt60s-4r --checked true      # only the tick
 ```
 
-The block keeps its id, its kind and the blocks inside it. To change the kind, add a new block and
-remove the old one. `set-text` takes one line; a code block takes several.
+The block keeps its id, its kind and the blocks inside it. To change the kind, use `doc turn-into`.
+`set-text` takes one line; a code block takes several, and it drops the colours of the text.
 
 `set-text` cannot write a mention (a date, a page, a person) or a formula, so it refuses a block that
 holds one. Keep such a block and add a new one beside it. `--replace-all` drops what it holds: use it
@@ -48,6 +50,27 @@ appf --json doc move-block "General/Notes/Meeting" 7eecf53097 --after MjMt60s-4r
 
 **The moved block and the blocks inside it get new ids.** Take the next ids from the answer
 (`block_id`, and `ids` from old to new), or run `doc blocks` again.
+
+## Style, copy and link a block
+
+```bash
+appf doc text-color "General/Notes/Meeting" 7eecf53097 rose --match "urgent"   # or the whole text
+appf doc text-background "General/Notes/Meeting" 7eecf53097 mango
+appf doc block-background "General/Notes/Meeting" 7eecf53097 azure
+appf doc align "General/Notes/Meeting" 7eecf53097 center
+appf doc turn-into "General/Notes/Meeting" 7eecf53097 heading1
+appf --json doc duplicate "General/Notes/Meeting" 7eecf53097
+appf doc link "General/Notes/Meeting" 7eecf53097
+```
+
+- Colours are the web app's names: `default` (no colour), `mauve`, `lavender`, `lilac`, `mallow`,
+  `camellia`, `rose`, `papaya`, `mango`, `lemon`, `olive`, `grass`, `jade`, `azure`, `iron`. The two
+  text commands also take `#RRGGBB`.
+- `--match` is exact, with capitals, and colours every place the text is in the block.
+- `doc get` does not show colours or alignment; read them with `appf doc get <PATH> --format json`.
+- `doc duplicate` gives the copy and the blocks inside it new ids: take `block_id` and `ids`.
+- `doc turn-into` keeps the id, except when a block that holds blocks becomes a heading or code:
+  then the blocks inside move out after it, and all of them get new ids.
 
 ## Write in the middle of a page
 

@@ -15,7 +15,7 @@ use yrs::types::text::{TextPrelim, YChange};
 use yrs::types::{Attrs, Delta};
 use yrs::{
     Any, Array, ArrayPrelim, ArrayRef, Doc, In, Map, MapPrelim, MapRef, Out, ReadTxn, Text,
-    Transact,
+    Transact, TransactionMut,
 };
 
 use crate::edit::{self, block_id as plain_id, map_str, parts, Parts};
@@ -54,7 +54,7 @@ pub const FIXED_TYPES: [&str; 5] = [
     "table/cell",
 ];
 
-const UNCHANGED: &str = "Nothing was changed.";
+pub(crate) const UNCHANGED: &str = "Nothing was changed.";
 
 const TABLE_AND_COLUMN_PARTS: [&str; 7] = [
     "simple_table",
@@ -101,20 +101,20 @@ fn instead_of_text(ty: &str, id: &str) -> String {
     }
 }
 
-fn unknown_block(id: &str) -> Error {
+pub(crate) fn unknown_block(id: &str) -> Error {
     Error::Validation(format!(
         "Block {id} is not in this document. Run `appf doc blocks --all` to see the ids. {UNCHANGED}"
     ))
 }
 
-fn block_map(p: &Parts, txn: &impl ReadTxn, id: &str) -> Result<MapRef> {
+pub(crate) fn block_map(p: &Parts, txn: &impl ReadTxn, id: &str) -> Result<MapRef> {
     match p.blocks.get(txn, id) {
         Some(Out::YMap(block)) => Ok(block),
         _ => Err(unknown_block(id)),
     }
 }
 
-fn type_of(block: &MapRef, txn: &impl ReadTxn) -> String {
+pub(crate) fn type_of(block: &MapRef, txn: &impl ReadTxn) -> String {
     map_str(block, txn, "ty").unwrap_or_default()
 }
 
@@ -231,7 +231,7 @@ pub fn set_block_text(
     })
 }
 
-fn text_of(p: &Parts, txn: &impl ReadTxn, block: &MapRef) -> Vec<DeltaOp> {
+pub(crate) fn text_of(p: &Parts, txn: &impl ReadTxn, block: &MapRef) -> Vec<DeltaOp> {
     let text = map_str(block, txn, "external_id")
         .filter(|key| !key.is_empty())
         .and_then(|key| p.text_map.as_ref()?.get(txn, &key));
@@ -275,7 +275,17 @@ pub fn refuse_to_drop_inline_objects(doc: &Doc, id: &str) -> Result<()> {
 }
 
 fn checked_data(block: &MapRef, txn: &impl ReadTxn, id: &str, checked: bool) -> Result<String> {
-    let mut data = match block.get(txn, "data") {
+    let mut data = data_object(block, txn, id)?;
+    data.insert("checked".into(), Value::Bool(checked));
+    Ok(serde_json::to_string(&Value::Object(data))?)
+}
+
+pub(crate) fn data_object(
+    block: &MapRef,
+    txn: &impl ReadTxn,
+    id: &str,
+) -> Result<serde_json::Map<String, Value>> {
+    Ok(match block.get(txn, "data") {
         None | Some(Out::Any(Any::Null)) => serde_json::Map::new(),
         Some(Out::Any(Any::String(raw))) if raw.trim().is_empty() => serde_json::Map::new(),
         Some(Out::Any(Any::String(raw))) => match serde_json::from_str::<Value>(&raw) {
@@ -292,9 +302,7 @@ fn checked_data(block: &MapRef, txn: &impl ReadTxn, id: &str, checked: bool) -> 
                 "The data of block {id} is not text, and appf does not overwrite it. {UNCHANGED}"
             )));
         }
-    };
-    data.insert("checked".into(), Value::Bool(checked));
-    Ok(serde_json::to_string(&Value::Object(data))?)
+    })
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -315,18 +323,18 @@ pub struct Moved {
     pub changed: bool,
 }
 
-type Piece = (Any, Option<Box<Attrs>>);
+pub(crate) type Piece = (Any, Option<Box<Attrs>>);
 
-struct Source {
-    old_id: String,
-    new_id: String,
-    fields: Vec<(String, Any)>,
-    kids: Vec<String>,
-    text: Option<Vec<Piece>>,
-    has_text_id: bool,
+pub(crate) struct Source {
+    pub(crate) old_id: String,
+    pub(crate) new_id: String,
+    pub(crate) fields: Vec<(String, Any)>,
+    pub(crate) kids: Vec<String>,
+    pub(crate) text: Option<Vec<Piece>>,
+    pub(crate) has_text_id: bool,
 }
 
-fn child_list(p: &Parts, txn: &impl ReadTxn, block: &MapRef) -> Option<ArrayRef> {
+pub(crate) fn child_list(p: &Parts, txn: &impl ReadTxn, block: &MapRef) -> Option<ArrayRef> {
     let key = map_str(block, txn, "children")?;
     match p.children_map.get(txn, &key) {
         Some(Out::YArray(list)) => Some(list),
@@ -334,7 +342,11 @@ fn child_list(p: &Parts, txn: &impl ReadTxn, block: &MapRef) -> Option<ArrayRef>
     }
 }
 
-fn holder_of(p: &Parts, txn: &impl ReadTxn, id: &str) -> Option<(String, ArrayRef, u32)> {
+pub(crate) fn holder_of(
+    p: &Parts,
+    txn: &impl ReadTxn,
+    id: &str,
+) -> Option<(String, ArrayRef, u32)> {
     let (key, list, index) = p.children_map.iter(txn).find_map(|(key, out)| match out {
         Out::YArray(list) => list
             .iter(txn)
@@ -365,7 +377,7 @@ fn ancestors(p: &Parts, txn: &impl ReadTxn, id: &str) -> Vec<(String, String, St
     chain
 }
 
-fn move_the_whole(p: &Parts, txn: &impl ReadTxn, id: &str) -> String {
+pub(crate) fn move_the_whole(p: &Parts, txn: &impl ReadTxn, id: &str) -> String {
     ancestors(p, txn, id)
         .into_iter()
         .find_map(|(_, parent, ty)| match ty.as_str() {
@@ -388,7 +400,7 @@ fn beside_instead(p: &Parts, txn: &impl ReadTxn, id: &str) -> String {
         )
 }
 
-fn read_subtree(p: &Parts, txn: &impl ReadTxn, id: &str) -> Result<Vec<Source>> {
+pub(crate) fn read_subtree(p: &Parts, txn: &impl ReadTxn, id: &str) -> Result<Vec<Source>> {
     let mut seen: HashSet<String> = HashSet::from([id.to_string()]);
     let mut stack = vec![id.to_string()];
     let mut out = Vec::new();
@@ -482,12 +494,19 @@ fn remap_reference(raw: &Any, ids: &HashMap<String, String>) -> Option<Any> {
     }
 }
 
-fn copied_text(pieces: &[Piece], ids: &HashMap<String, String>) -> Vec<Delta<In>> {
+fn copied_text(
+    pieces: &[Piece],
+    ids: &HashMap<String, String>,
+    comments: CommentIds,
+) -> Vec<Delta<In>> {
     pieces
         .iter()
         .map(|(insert, attributes)| {
             let mut attributes = attributes.clone();
             if let Some(attrs) = attributes.as_mut() {
+                if comments == CommentIds::Drop {
+                    attrs.remove("comment-ids");
+                }
                 if let Some(remapped) = attrs.get("reference").and_then(|r| remap_reference(r, ids))
                 {
                     attrs.insert("reference".into(), remapped);
@@ -496,6 +515,68 @@ fn copied_text(pieces: &[Piece], ids: &HashMap<String, String>) -> Vec<Delta<In>
             Delta::Inserted(In::Any(insert.clone()), attributes)
         })
         .collect()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CommentIds {
+    Keep,
+    Drop,
+}
+
+pub(crate) fn write_copy(
+    txn: &mut TransactionMut,
+    p: &Parts,
+    sources: &[Source],
+    parent_id: &str,
+    target: &ArrayRef,
+    at: u32,
+    comments: CommentIds,
+) {
+    let ids: HashMap<String, String> = sources
+        .iter()
+        .map(|s| (s.old_id.clone(), s.new_id.clone()))
+        .collect();
+    let parent_of: HashMap<&str, &str> = sources
+        .iter()
+        .flat_map(|s| s.kids.iter().map(|kid| (kid.as_str(), s.new_id.as_str())))
+        .collect();
+    for source in sources {
+        let new_id = source.new_id.as_str();
+        let new_parent = parent_of
+            .get(source.old_id.as_str())
+            .copied()
+            .unwrap_or(parent_id);
+        let mut fields: Vec<(&str, In)> = source
+            .fields
+            .iter()
+            .filter(|(key, _)| !matches!(key.as_str(), "id" | "children" | "parent"))
+            .map(|(key, value)| match key.as_str() {
+                "external_id" if source.has_text_id => (key.as_str(), In::from(new_id)),
+                _ => (key.as_str(), In::Any(value.clone())),
+            })
+            .collect();
+        fields.push(("id", In::from(new_id)));
+        fields.push(("children", In::from(new_id)));
+        fields.push(("parent", In::from(new_parent)));
+        p.blocks.insert(txn, new_id, MapPrelim::from_iter(fields));
+        let kids: Vec<In> = source
+            .kids
+            .iter()
+            .filter_map(|kid| ids.get(kid))
+            .map(|kid| In::from(kid.as_str()))
+            .collect();
+        p.children_map.insert(txn, new_id, ArrayPrelim::from(kids));
+        if let (Some(texts), Some(pieces)) = (&p.text_map, &source.text) {
+            let text = texts.insert(txn, new_id, TextPrelim::new(""));
+            let delta = copied_text(pieces, &ids, comments);
+            if !delta.is_empty() {
+                text.apply_delta(txn, delta);
+            }
+        }
+    }
+    if let Some(root) = sources.first() {
+        target.insert(txn, at, In::from(root.new_id.as_str()));
+    }
 }
 
 pub fn move_block(doc: &Doc, id: &str, place: &Place) -> Result<Moved> {
@@ -603,55 +684,18 @@ pub fn move_block(doc: &Doc, id: &str, place: &Place) -> Result<Moved> {
         (sources, target, parent_id, at, final_index)
     };
 
-    let ids: HashMap<String, String> = sources
-        .iter()
-        .map(|s| (s.old_id.clone(), s.new_id.clone()))
-        .collect();
-    let new_root = ids.get(id).cloned().unwrap_or_default();
-    let parent_of: HashMap<&str, &str> = sources
-        .iter()
-        .flat_map(|s| s.kids.iter().map(|kid| (kid.as_str(), s.new_id.as_str())))
-        .collect();
+    let new_root = sources[0].new_id.clone();
     {
         let mut txn = doc.transact_mut();
-        let texts = p.text_map.clone();
-        for source in &sources {
-            let new_id = source.new_id.as_str();
-            let new_parent = parent_of
-                .get(source.old_id.as_str())
-                .copied()
-                .unwrap_or(parent_id.as_str());
-            let mut fields: Vec<(&str, In)> = source
-                .fields
-                .iter()
-                .filter(|(key, _)| !matches!(key.as_str(), "id" | "children" | "parent"))
-                .map(|(key, value)| match key.as_str() {
-                    "external_id" if source.has_text_id => (key.as_str(), In::from(new_id)),
-                    _ => (key.as_str(), In::Any(value.clone())),
-                })
-                .collect();
-            fields.push(("id", In::from(new_id)));
-            fields.push(("children", In::from(new_id)));
-            fields.push(("parent", In::from(new_parent)));
-            p.blocks
-                .insert(&mut txn, new_id, MapPrelim::from_iter(fields));
-            let kids: Vec<In> = source
-                .kids
-                .iter()
-                .filter_map(|kid| ids.get(kid))
-                .map(|kid| In::from(kid.as_str()))
-                .collect();
-            p.children_map
-                .insert(&mut txn, new_id, ArrayPrelim::from(kids));
-            if let (Some(texts), Some(pieces)) = (&texts, &source.text) {
-                let text = texts.insert(&mut txn, new_id, TextPrelim::new(""));
-                let delta = copied_text(pieces, &ids);
-                if !delta.is_empty() {
-                    text.apply_delta(&mut txn, delta);
-                }
-            }
-        }
-        target.insert(&mut txn, at, In::from(new_root.as_str()));
+        write_copy(
+            &mut txn,
+            &p,
+            &sources,
+            &parent_id,
+            &target,
+            at,
+            CommentIds::Keep,
+        );
         txn.commit();
     }
     edit::remove_blocks(doc, &[id.to_string()])?;

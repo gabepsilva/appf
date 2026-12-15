@@ -1,3 +1,4 @@
+pub mod actions;
 pub mod comment;
 mod dashboard_copy;
 mod database;
@@ -116,6 +117,32 @@ pub enum DocCmd {
         about = "List, add, reply to, resolve and delete the comments on the text of a page"
     )]
     Comment(comment::CommentCmd),
+    #[command(
+        about = "Colour the text of one block, or the parts of it that match --match (web app: Text color)"
+    )]
+    TextColor(actions::TextColourArgs),
+    #[command(
+        about = "Give the text of one block, or the parts that match --match, a background colour (web app: Background color in the text toolbar)"
+    )]
+    TextBackground(actions::TextColourArgs),
+    #[command(
+        about = "Give one block a background colour (web app: block menu, Background color)"
+    )]
+    BlockBackground(actions::BlockColourArgs),
+    #[command(about = "Align the text of one block to the left, the centre or the right")]
+    Align(actions::AlignArgs),
+    #[command(
+        about = "Copy one block, with the blocks inside it, right below it (web app: block menu, Duplicate)"
+    )]
+    Duplicate(actions::BlockArgs),
+    #[command(
+        about = "Turn one block of text into another kind, keeping its text (web app: block menu, Turn into)"
+    )]
+    TurnInto(actions::TurnIntoArgs),
+    #[command(
+        about = "Print the web app's link to one block of a page (web app: block menu, Copy link to block)"
+    )]
+    Link(actions::BlockArgs),
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -323,6 +350,17 @@ async fn run_doc(ctx: &Ctx, cmd: DocCmd) -> Result<()> {
         DocCmd::SetText(args) => modify::run_set_text(ctx, args).await?,
         DocCmd::MoveBlock(args) => modify::run_move(ctx, args).await?,
         DocCmd::Comment(cmd) => comment::run(ctx, cmd).await?,
+        DocCmd::TextColor(args) => {
+            actions::run_text_colour(ctx, args, actions::Layer::Text).await?
+        }
+        DocCmd::TextBackground(args) => {
+            actions::run_text_colour(ctx, args, actions::Layer::Background).await?
+        }
+        DocCmd::BlockBackground(args) => actions::run_block_background(ctx, args).await?,
+        DocCmd::Align(args) => actions::run_align(ctx, args).await?,
+        DocCmd::Duplicate(args) => actions::run_duplicate(ctx, args).await?,
+        DocCmd::TurnInto(args) => actions::run_turn_into(ctx, args).await?,
+        DocCmd::Link(args) => actions::run_link(ctx, args).await?,
     }
     Ok(())
 }
