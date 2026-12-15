@@ -12,7 +12,7 @@
 | Remove blocks | `appf doc rm-block` |
 | Make an empty page or a new database | `appf page create <PARENT> <NAME> --layout grid` |
 
-`save` and `doc append` read Markdown from `--file F`, `--content=TEXT` or standard input. They do
+`save` and `doc append` read Markdown from `--file F`, `--content TEXT` or standard input. They do
 not upload local images: use `appf import` for Markdown with images, or [files.md](files.md).
 
 Make a page that has content with `save`, in one step.

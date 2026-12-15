@@ -234,6 +234,7 @@ pub struct AddArgs {
     #[arg(value_enum, help = "The slash-menu item to add")]
     pub kind: Kind,
     #[arg(
+        allow_hyphen_values = true,
         help = "The text of the block; Markdown marks such as **bold** work. For `code` and `table`, `-` reads standard input"
     )]
     pub text: Option<String>,
@@ -276,10 +277,15 @@ pub struct AddArgs {
         help = "image: its width in the page. Default: the width of the text"
     )]
     pub width: Option<u32>,
-    #[arg(long, help = "math, inline-math: the formula in LaTeX")]
+    #[arg(
+        long,
+        allow_hyphen_values = true,
+        help = "math, inline-math: the formula in LaTeX"
+    )]
     pub formula: Option<Box<str>>,
     #[arg(
         long,
+        allow_hyphen_values = true,
         help = "file, video: the name shown. sub-page and databases: the name of the new page"
     )]
     pub name: Option<String>,
@@ -299,6 +305,7 @@ pub struct AddArgs {
     #[arg(
         long = "text",
         value_name = "MARKDOWN",
+        allow_hyphen_values = true,
         help = "columns: the Markdown of one column. Give it once per column, from left to right"
     )]
     pub column_text: Vec<String>,

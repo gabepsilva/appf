@@ -67,6 +67,7 @@ pub enum Cmd {
         no_assets: bool,
         #[arg(
             long,
+            allow_hyphen_values = true,
             help = "Title of the page when importing a single file (default: the file name)"
         )]
         title: Option<String>,

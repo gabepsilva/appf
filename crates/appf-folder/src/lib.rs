@@ -32,7 +32,7 @@ pub enum Cmd {
     },
     #[command(about = "Search the text of the pages in the workspace")]
     Search {
-        #[arg(help = "What to look for")]
+        #[arg(allow_hyphen_values = true, help = "What to look for")]
         query: String,
         #[arg(long, default_value_t = 10, help = "Most results to show")]
         limit: u32,
@@ -58,7 +58,7 @@ pub enum PageCmd {
     Rename {
         #[arg(help = "Space/Page path or view id")]
         path: String,
-        #[arg(help = "The new name")]
+        #[arg(allow_hyphen_values = true, help = "The new name")]
         new_name: String,
     },
     #[command(about = "Move a page under another space or page")]
@@ -95,7 +95,11 @@ pub enum PageCmd {
     Duplicate {
         #[arg(help = "Space/Page path or view id")]
         path: String,
-        #[arg(long, help = "Text the server adds to the name of the copy")]
+        #[arg(
+            long,
+            allow_hyphen_values = true,
+            help = "Text the server adds to the name of the copy"
+        )]
         suffix: Option<String>,
     },
 }
@@ -104,7 +108,7 @@ pub enum PageCmd {
 pub struct CreateArgs {
     #[arg(help = "Path or view id of the space or page to create under")]
     pub parent_path: String,
-    #[arg(help = "Name of the new page")]
+    #[arg(allow_hyphen_values = true, help = "Name of the new page")]
     pub name: String,
     #[arg(long, value_enum, default_value_t = Layout::Document, help = "Kind of page to create")]
     pub layout: Layout,

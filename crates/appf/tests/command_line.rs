@@ -187,3 +187,74 @@ fn a_refused_image_width_uploads_and_writes_nothing() {
     }
     after_sign_in.assert_calls(0);
 }
+
+#[test]
+fn a_text_that_starts_with_a_dash_is_a_value_and_not_an_option() {
+    let home = tempfile::tempdir().unwrap();
+    let lines: &[&[&str]] = &[
+        &["doc", "append", "P", "--content", "- Item"],
+        &["doc", "append", "P", "--content", "-x"],
+        &["save", "P", "- Title", "--content", "- Item"],
+        &["doc", "add", "P", "paragraph", "- Item"],
+        &[
+            "doc",
+            "add",
+            "P",
+            "paragraph",
+            "-x and more",
+            "--index",
+            "0",
+        ],
+        &["doc", "add", "P", "math", "--formula", "-x^2"],
+        &["doc", "add", "P", "inline-math", "--formula", "-1"],
+        &[
+            "doc", "add", "P", "columns", "--text", "- a", "--text", "-b",
+        ],
+        &["doc", "add", "P", "sub-page", "--name", "- Name"],
+        &["doc", "set-text", "P", "B", "- new text"],
+        &["doc", "rm-block", "P", "-abcdefghi"],
+        &[
+            "doc",
+            "video",
+            "P",
+            "--url",
+            "https://example.com/v.mp4",
+            "--name",
+            "-v",
+        ],
+        &[
+            "db",
+            "row",
+            "add",
+            "D",
+            "--cell",
+            "Notes=- x",
+            "--doc",
+            "- y",
+        ],
+        &[
+            "db",
+            "row",
+            "upsert",
+            "D",
+            "--key",
+            "-k",
+            "--cell",
+            "-Field=-1",
+        ],
+        &["db", "field", "add", "D", "-Field"],
+        &["db", "field", "rename", "D", "F", "- New"],
+        &["db", "field", "option", "add", "D", "F", "-a", "- b"],
+        &["search", "-x"],
+        &["page", "create", "P", "- Name"],
+        &["page", "rename", "P", "-Name"],
+        &["page", "duplicate", "P", "--suffix", "- copy"],
+        &["import", "P", "notes.md", "--title", "- Title"],
+    ];
+    for line in lines {
+        let output = appf(home.path()).args(*line).output().unwrap();
+        let error = error_text(&output);
+        assert_eq!(output.status.code(), Some(1), "{line:?}: {error}");
+        assert!(error.contains("Not signed in"), "{line:?}: {error}");
+    }
+}

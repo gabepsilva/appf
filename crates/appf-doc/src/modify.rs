@@ -730,6 +730,7 @@ pub struct SetTextArgs {
     )]
     block_id: String,
     #[arg(
+        allow_hyphen_values = true,
         help = "The new text, one line. Markdown marks such as **bold** and [a link](https://...) work. Left out or `-`: read standard input"
     )]
     text: Option<String>,

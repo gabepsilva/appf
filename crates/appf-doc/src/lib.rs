@@ -24,7 +24,7 @@ pub enum Cmd {
     Save {
         #[arg(help = "Space/Page path or view id of the parent")]
         parent_path: String,
-        #[arg(help = "Name of the new page")]
+        #[arg(allow_hyphen_values = true, help = "Name of the new page")]
         title: String,
         #[command(flatten)]
         input: Input,
@@ -63,7 +63,11 @@ pub enum DocCmd {
         path: String,
         #[command(flatten)]
         media: Media,
-        #[arg(long, help = "Name shown for the video. Default: the file name")]
+        #[arg(
+            long,
+            allow_hyphen_values = true,
+            help = "Name shown for the video. Default: the file name"
+        )]
         name: Option<String>,
     },
     #[command(
@@ -88,7 +92,11 @@ pub enum DocCmd {
     RmBlock {
         #[arg(help = "Space/Page path or document id")]
         path: String,
-        #[arg(required = true, help = "Block ids, as `appf doc blocks` shows them")]
+        #[arg(
+            required = true,
+            allow_hyphen_values = true,
+            help = "Block ids, as `appf doc blocks` shows them"
+        )]
         block_ids: Vec<String>,
     },
     #[command(about = "Add one block of the kind a \"/\" menu item of the AppFlowy apps makes")]
@@ -118,7 +126,12 @@ pub struct Input {
         help = "Read the Markdown from this file"
     )]
     file: Option<PathBuf>,
-    #[arg(long, value_name = "TEXT", help = "The Markdown itself")]
+    #[arg(
+        long,
+        value_name = "TEXT",
+        allow_hyphen_values = true,
+        help = "The Markdown itself"
+    )]
     content: Option<String>,
 }
 

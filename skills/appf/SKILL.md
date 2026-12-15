@@ -54,18 +54,20 @@ When a command says `No workspace selected`, list them with `appf workspaces` an
 
 ## Text that starts with `-`
 
-Markdown lists start with `-`, and a separate value that starts with `-` is taken for an option
-(exit code 2). Join the value to its option with `=`, or send the text on standard input:
+A text, a name, a formula or Markdown may start with `-`: give it as it is, as an argument or as the
+value of an option. A Markdown list works without `=`, and so does a block id that starts with `-`:
 
 ```bash
-appf doc append "General/Notes" --content='- one more point'
-printf '%s\n' '- one' '- two' | appf doc append "General/Notes"
-appf doc set-text "General/Notes" 7eecf53097 -- '- text with a dash'
-appf doc rm-block "General/Notes" -- -abcdefghi     # a block id can start with - too
+appf doc append "General/Notes" --content '- one more point'
+appf doc add "General/Notes" paragraph '- text with a dash'
+appf doc add "General/Notes" math --formula '-x^2'
+appf doc rm-block "General/Notes" -abcdefghi
 ```
 
-`--` ends the options, so every option goes before it. The TEXT of `doc set-text` and `doc add`
-needs it. There a leading `- ` stays as written and does not make a list.
+The one exception is an argument spelled like an option of `appf`, such as `-w`, `-h` or `--json`.
+Put `--` before it (`--` ends the options, so every option goes before it), or join the value to
+its option with `=`. A leading `- ` in the TEXT of `doc add` and `doc set-text` stays as written and
+does not make a list.
 
 ## Write once, then check
 

@@ -16,9 +16,9 @@ wrong.
 ## Write text
 
 ```powershell
-appf doc append $page --content='- one more point'
-appf doc set-text $page $block -- '- text with a dash'
-appf doc rm-block $page -- -abcdefghi
+appf doc append $page --content '- one more point'
+appf doc set-text $page $block '- text with a dash'
+appf doc rm-block $page -abcdefghi
 
 '- one','- two' | appf doc append $page                            # several lines
 'he said "hi there"' | appf doc set-text $page $block -            # text with double quotes
