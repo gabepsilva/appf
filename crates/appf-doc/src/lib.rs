@@ -1,3 +1,4 @@
+mod dashboard_copy;
 mod database;
 pub mod edit;
 pub mod modify;

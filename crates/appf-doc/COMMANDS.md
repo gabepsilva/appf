@@ -201,8 +201,13 @@ or view id of a database, or a database id (`appf db list`). `sub-page` and the 
 create a page first; they do not work on a row body (`row:<ROW_ID>`).
 
 - **Dashboard.** `dashboard` makes a database with a grid, and next to it an empty dashboard, which the
-  page shows. `linked-dashboard` makes an empty dashboard of the database `--db`. Widgets are added in
-  the app.
+  page shows. `linked-dashboard` makes an empty dashboard of the database `--db`. When `--db` names a
+  dashboard (its view id, or its path), the new one starts as a copy of it, as in the web app: the same
+  rows of widgets and global filters, and its own copies of the views those widgets own (a table or
+  chart made on that dashboard), next to the originals. A widget that shows a view of its own database
+  tab stays shared. Widgets are added in the app.
+
+      appf doc add "General/Report" linked-dashboard --db "General/Sales/Dashboard"
 - **When a database is not confirmed.** If the connection breaks while the server makes a database of
   the newer kinds (`timeline` to `chart`, and their linked forms), `appf` does not ask again, because
   that could make a second one. The message says how to look for it and how to remove it.

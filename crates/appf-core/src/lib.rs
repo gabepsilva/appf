@@ -1,6 +1,7 @@
 pub mod b64;
 pub mod client;
 pub mod collab;
+pub mod collab_dashboard;
 pub mod collab_doc;
 pub mod collab_edit;
 pub mod config;

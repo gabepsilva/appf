@@ -173,8 +173,20 @@ new `paragraph` (`data` `{}`): the given TEXT, then that one character.
   The new view starts with the settings of the view that `--db` names, or of the first view of the
   database that is not a dashboard. For a timeline, the server adds a date field to a database that has
   none.
-- **Linked dashboard.** A new empty dashboard of the database. The web app can also start it as a copy
-  of an existing dashboard; `appf` does not.
+- **Linked dashboard.** The request is the older `page-view/{DOC}/database-view` with layout 11, as in
+  the web app. When `--db` gives the database (its page, a table view, or its id), the dashboard
+  starts empty: `appf` writes `layout_settings["9"]` with empty `rows` and `global_filters`. When
+  `--db` names one of its dashboards (as the web app's list offers them under the database), the new
+  dashboard starts as a copy, as the web app's `duplicateLinkedDatabaseDashboardView` does:
+  - It copies the whole `layout_settings["9"]` of that dashboard.
+  - Each widget view that the dashboard owns (`extra.dashboard_owner` in the folder, or
+    `dashboard_owner` on the view in the database) gets a copy: a new view of the same layout and
+    name, asked for beside the original (`page-view/{VIEW}/database-view`, under the same parent),
+    with the original's `field_orders`, `field_settings`, `form_field_settings`, `filters`, `groups`,
+    `layout_settings`, `sorts`, `calculations`, `open_pages_in` and visible `row_orders`. The copy
+    is owned by the new dashboard, in the database and in the folder `extra`, and the new
+    dashboard's widgets point at the copies. Other widgets keep showing the same views.
+  - A failure after the first view is made names every page to remove.
 - **Repeats.** When the server answers the `v2` requests with "retry later" (code -5), `appf` sends the
   same request again, at most 16 times in 30 seconds, as the web app does. After any other failure it
   does not repeat: the database could be there already.

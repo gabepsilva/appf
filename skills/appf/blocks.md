@@ -51,6 +51,9 @@ database, `created_view_id` is the view inside it, always called after its kind,
 `appf ls <PATH>`. The `db` commands take both. A new dashboard is a page of its own, next to the page
 with your name: to trash it, trash both.
 
+`linked-dashboard --db` with a dashboard (its view id or path) starts as a copy of that dashboard, with
+its own copies of the tables and charts made on it; with the database it starts empty.
+
 The first three rows of the table do not work on a row body (`row:<ROW_ID>`).
 
 When the error says that a page was created but its block was not added, trash that page as the

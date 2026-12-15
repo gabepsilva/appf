@@ -143,7 +143,9 @@ pub enum Kind {
     LinkedTimeline,
     #[value(help = "New database inside the page, shown as an empty dashboard")]
     Dashboard,
-    #[value(help = "Empty dashboard of the database --db, shown inside the page")]
+    #[value(
+        help = "Dashboard of the database --db, shown inside the page: empty, or a copy of the dashboard --db names"
+    )]
     LinkedDashboard,
     #[value(help = "New list database inside the page")]
     List,
@@ -1232,6 +1234,9 @@ async fn find_database(ctx: &Ctx, ws: &str, arg: &str) -> Result<SourceDatabase>
                 view_id: view_to_copy(views, Some(token))
                     .or_else(|| view_to_copy(views, None))
                     .map(str::to_string),
+                dashboard: named
+                    .filter(|view| is_dashboard(view))
+                    .map(|_| token.to_string()),
             });
         }
         None
@@ -1248,6 +1253,7 @@ async fn find_database(ctx: &Ctx, ws: &str, arg: &str) -> Result<SourceDatabase>
             id: id.to_string(),
             name: String::new(),
             view_id: view_to_copy(views_in(&node, "children"), None).map(str::to_string),
+            dashboard: None,
         })
     };
     let source = find(str_field(&node, "view_id", "")).or_else(from_extra);
@@ -1260,6 +1266,10 @@ async fn find_database(ctx: &Ctx, ws: &str, arg: &str) -> Result<SourceDatabase>
             "'{arg}' is not a database. `appf db list` lists the databases."
         ))),
     }
+}
+
+fn is_dashboard(view: &Value) -> bool {
+    view.get("layout").and_then(Value::as_i64) == Some(Layout::Dashboard.number_in_folder())
 }
 
 fn views_in<'a>(value: &'a Value, key: &str) -> &'a [Value] {

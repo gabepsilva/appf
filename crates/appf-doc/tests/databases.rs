@@ -586,3 +586,251 @@ async fn a_new_database_whose_block_is_refused_is_named_with_the_way_to_remove_i
         "{error}"
     );
 }
+
+const TARGET: &str = "77777777-7777-7777-7777-777777777777";
+const OWNED: &str = "88888888-8888-8888-8888-888888888888";
+const COPY: &str = "99999999-9999-9999-9999-999999999999";
+
+fn any(value: Value) -> In {
+    In::Any(serde_json::from_value(value).expect("any"))
+}
+
+fn rows(entries: Value) -> ArrayPrelim {
+    ArrayPrelim::from_iter(entries.as_array().unwrap().iter().cloned().map(any))
+}
+
+fn database_with_a_dashboard() -> Doc {
+    let doc = Doc::new();
+    let data = doc.get_or_insert_map("data");
+    let mut txn = doc.transact_mut();
+    let database = data.insert(&mut txn, "database", empty_map());
+    database.insert(&mut txn, "id", DATABASE);
+    let metas = database.insert(&mut txn, "metas", empty_map());
+    metas.insert(&mut txn, "iid", PRIMARY);
+    let views = database.insert(&mut txn, "views", empty_map());
+    let primary = views.insert(&mut txn, PRIMARY, empty_map());
+    primary.insert(&mut txn, "layout", 0);
+    primary.insert(
+        &mut txn,
+        "row_orders",
+        rows(json!([{"id": "r1", "height": 60}, {"id": "r2", "height": 60, "is_deleted": true}])),
+    );
+    let widget = |view: &str, id: &str| json!({"id": id, "view_id": view, "database_id": DATABASE, "width": 12});
+    let dashboard = views.insert(&mut txn, DASHBOARD, empty_map());
+    dashboard.insert(&mut txn, "layout", 9);
+    let settings = dashboard.insert(&mut txn, "layout_settings", empty_map());
+    let setting = settings.insert(&mut txn, "9", empty_map());
+    setting.insert(
+        &mut txn,
+        "rows",
+        any(json!([
+            {"id": "r:one", "height": 360, "widgets": [widget(OWNED, "w:owned")]},
+            {"id": "r:two", "height": 240, "widgets": [widget(PRIMARY, "w:shared")]},
+        ])),
+    );
+    setting.insert(&mut txn, "global_filters", any(json!([])));
+    setting.insert(&mut txn, "show_widget_titles", true);
+    let owned = views.insert(&mut txn, OWNED, empty_map());
+    owned.insert(&mut txn, "layout", 0);
+    owned.insert(&mut txn, "name", "Table");
+    owned.insert(&mut txn, "dashboard_owner", DASHBOARD);
+    let fields = owned.insert(&mut txn, "field_settings", empty_map());
+    let name_field = fields.insert(&mut txn, "name", empty_map());
+    name_field.insert(&mut txn, "width", 200);
+    owned.insert(
+        &mut txn,
+        "filters",
+        rows(json!([{"id": "f1", "field_id": "name"}])),
+    );
+    owned.insert(
+        &mut txn,
+        "row_orders",
+        rows(json!([
+            {"id": "r1", "height": 60},
+            {"id": "r2", "height": 60},
+            {"id": "r3", "height": 60, "is_deleted": false},
+        ])),
+    );
+    let target = views.insert(&mut txn, TARGET, empty_map());
+    target.insert(&mut txn, "layout", 9);
+    let copy = views.insert(&mut txn, COPY, empty_map());
+    copy.insert(&mut txn, "layout", 0);
+    copy.insert(&mut txn, "sorts", ArrayPrelim::from(Vec::<In>::new()));
+    drop(txn);
+    doc
+}
+
+async fn mock_dashboard_to_copy(server: &MockServer) -> (Doc, Bodies, Bodies, Bodies) {
+    let extra = json!({"database_id": DATABASE, "embedded": true});
+    let owned_extra =
+        json!({"database_id": DATABASE, "embedded": true, "dashboard_owner": DASHBOARD});
+    let container =
+        json!({"database_id": DATABASE, "embedded": true, "is_database_container": true});
+    let folder = json!({"view_id": WS, "name": "Workspace", "children": [
+        {"view_id": CONTAINER, "name": "Tasks", "layout": 1, "extra": container, "children": [
+            {"view_id": PRIMARY, "name": "Grid", "layout": 1, "extra": extra,
+             "parent_view_id": CONTAINER, "children": []},
+            {"view_id": DASHBOARD, "name": "Dashboard", "layout": 11, "extra": extra,
+             "parent_view_id": CONTAINER, "children": []},
+            {"view_id": OWNED, "name": "Table", "layout": 5, "extra": owned_extra,
+             "parent_view_id": CONTAINER, "children": []},
+        ]},
+        {"view_id": COPY, "name": "Table", "layout": 1, "extra": extra, "icon": null, "children": []},
+    ]});
+    mock_json(server, "/workspace/WS/folder", folder).await;
+    let views = json!([
+        {"view_id": PRIMARY, "name": "Grid", "layout": 1},
+        {"view_id": DASHBOARD, "name": "Dashboard", "layout": 11},
+        {"view_id": OWNED, "name": "Table", "layout": 5},
+    ]);
+    mock_json(
+        server,
+        "/workspace/WS/database",
+        json!([{"id": DATABASE, "views": views}]),
+    )
+    .await;
+    let created = Bodies::default();
+    let keep = created.clone();
+    server
+        .mock_async(move |when, then| {
+            when.method(POST)
+                .path_matches("/page-view/[^/]+/database-view$");
+            then.respond_with(move |request| {
+                let mut body: Value = serde_json::from_slice(request.body_ref()).expect("json");
+                let path = request.uri().path().to_string();
+                body["path"] = json!(path);
+                keep.lock().unwrap().push(body);
+                let view = if path.contains(DOC) { TARGET } else { COPY };
+                answer(ok(json!({"view_id": view})))
+            });
+        })
+        .await;
+    let marked = Bodies::default();
+    let keep = marked.clone();
+    server
+        .mock_async(move |when, then| {
+            when.method(PATCH)
+                .path(format!("/api/workspace/{WS}/page-view/{COPY}"));
+            then.respond_with(move |request| {
+                keep.lock()
+                    .unwrap()
+                    .push(serde_json::from_slice(request.body_ref()).expect("json"));
+                answer(ok(Value::Null))
+            });
+        })
+        .await;
+    let original = database_with_a_dashboard();
+    let state = full_state(&original);
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/v1/{WS}/collab/{DATABASE}"))
+                .query_param("collab_type", "1");
+            then.status(200)
+                .json_body(ok(json!({"doc_state": state, "state_vector": []})));
+        })
+        .await;
+    let pushed = Bodies::default();
+    let keep = pushed.clone();
+    server
+        .mock_async(move |when, then| {
+            when.method(POST).path(format!(
+                "/api/workspace/v1/{WS}/collab/{DATABASE}/web-update"
+            ));
+            then.respond_with(move |request| {
+                keep.lock()
+                    .unwrap()
+                    .push(serde_json::from_slice(request.body_ref()).expect("json"));
+                answer(ok(Value::Null))
+            });
+        })
+        .await;
+    (original, created, marked, pushed)
+}
+
+fn views_in(doc: &Doc) -> Value {
+    let data = doc.get_or_insert_map("data");
+    let stored = serde_json::to_value(data.to_json(&doc.transact())).expect("json");
+    stored["database"]["views"].clone()
+}
+
+fn stored_views(before: &Doc, pushed: &Value) -> Value {
+    let mut pushed = pushed.clone();
+    pushed["collab_type"] = json!(0);
+    views_in(&apply_pushed(before, &pushed))
+}
+
+#[tokio::test]
+async fn a_linked_dashboard_of_a_dashboard_starts_as_a_copy_with_its_own_copies_of_the_views_it_owns(
+) {
+    let server = MockServer::start_async().await;
+    let (before, created, marked, pushed) = mock_dashboard_to_copy(&server).await;
+    let page = Page::on(&server).await;
+    let (out, doc) = page.add(&linked(Kind::LinkedDashboard, DASHBOARD)).await;
+    let created = created.lock().unwrap().clone();
+    assert_eq!(
+        created,
+        [
+            json!({
+                "path": format!("/api/workspace/{WS}/page-view/{DOC}/database-view"),
+                "parent_view_id": DOC, "database_id": DATABASE,
+                "layout": 11, "name": "View of Tasks", "embedded": true,
+            }),
+            json!({
+                "path": format!("/api/workspace/{WS}/page-view/{OWNED}/database-view"),
+                "parent_view_id": CONTAINER, "prev_view_id": OWNED, "database_id": DATABASE,
+                "layout": 1, "name": "Table", "embedded": true,
+            }),
+        ]
+    );
+    let views = stored_views(&before, &only(&pushed));
+    let copied_widget =
+        json!({"id": "w:owned", "view_id": COPY, "database_id": DATABASE, "width": 12});
+    let shared_widget =
+        json!({"id": "w:shared", "view_id": PRIMARY, "database_id": DATABASE, "width": 12});
+    assert_eq!(
+        views[TARGET]["layout_settings"]["9"],
+        json!({
+            "rows": [
+                {"id": "r:one", "height": 360, "widgets": [copied_widget]},
+                {"id": "r:two", "height": 240, "widgets": [shared_widget]},
+            ],
+            "global_filters": [],
+            "show_widget_titles": true,
+        })
+    );
+    assert_eq!(views[DASHBOARD], views_in(&before)[DASHBOARD]);
+    let copy = &views[COPY];
+    assert_eq!(copy["dashboard_owner"], TARGET);
+    assert_eq!(copy["layout"], 0);
+    assert_eq!(copy["field_settings"], views[OWNED]["field_settings"]);
+    assert_eq!(copy["filters"], views[OWNED]["filters"]);
+    assert_eq!(
+        copy["row_orders"],
+        json!([{"id": "r1", "height": 60}, {"id": "r3", "height": 60, "is_deleted": false}])
+    );
+    assert!(copy.get("sorts").is_none(), "{copy}");
+    assert_eq!(
+        only(&marked),
+        json!({
+            "name": "Table",
+            "extra": {"database_id": DATABASE, "embedded": true, "dashboard_owner": TARGET},
+        })
+    );
+    assert_block(&out, &doc, "dashboard", &json!(TARGET), &json!(DATABASE));
+}
+
+#[tokio::test]
+async fn a_linked_dashboard_of_the_database_itself_still_starts_empty() {
+    let server = MockServer::start_async().await;
+    let (before, created, marked, pushed) = mock_dashboard_to_copy(&server).await;
+    let page = Page::on(&server).await;
+    page.add(&linked(Kind::LinkedDashboard, "Tasks")).await;
+    assert_eq!(created.lock().unwrap().len(), 1);
+    assert!(marked.lock().unwrap().is_empty());
+    let views = stored_views(&before, &only(&pushed));
+    assert_eq!(
+        views[TARGET]["layout_settings"],
+        json!({"9": {"rows": [], "global_filters": []}})
+    );
+}
