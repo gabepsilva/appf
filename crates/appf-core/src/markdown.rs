@@ -638,10 +638,12 @@ pub fn paragraph_block(text: &str) -> Block {
 }
 
 pub fn image_block(url: impl Into<String>, caption: impl Into<String>) -> Block {
-    Block::new(
-        "image",
-        json!({ "url": url.into(), "caption": caption.into() }),
-    )
+    let caption = caption.into();
+    let mut data = object([("url", Value::String(url.into()))]);
+    if !caption.is_empty() {
+        data["caption"] = Value::String(caption);
+    }
+    Block::new("image", data)
 }
 
 pub fn math_block(formula: impl Into<String>) -> Block {

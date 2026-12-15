@@ -19,7 +19,8 @@ The same commands take `row:<ROW_ID>`.
 no block, or for an image with a caption, which `doc image` cannot set:
 
 1. `appf file upload chart.png --to "General/Notes"` and take the URL.
-2. `appf doc append "General/Notes" --content='![The caption](<URL>)'`
+2. `appf doc append "General/Notes" --content '![The caption](<URL>)'`. With `![](<URL>)` the image
+   has no caption, as a new image of the web app.
 3. To place it, get its id from `doc blocks` and run `doc move-block`.
 
 When `doc image`, `doc video` or `doc add` fails after the upload, the file is stored without a

@@ -566,3 +566,21 @@ fn a_new_numbered_list_starts_again_from_its_own_first_number() {
 fn a_numbered_list_comes_back_with_its_start_number() {
     assert_comes_back("5. five\n6. six\n");
 }
+
+#[test]
+fn an_image_without_alt_text_stores_no_caption_as_a_new_image_of_the_web_app() {
+    let image = json!({"type": "image", "data": {"url": "https://example.com/a.png"}});
+    assert_eq!(parsed("![](https://example.com/a.png)"), json!([image]));
+    assert_eq!(
+        parsed("text ![](https://example.com/a.png)"),
+        json!([
+            {"type": "paragraph", "data": {"delta": [{"insert": "text "}]}},
+            image
+        ])
+    );
+    assert_eq!(
+        parsed("![a picture](https://example.com/a.png)"),
+        json!([{"type": "image", "data": {"url": "https://example.com/a.png", "caption": "a picture"}}])
+    );
+    assert_comes_back("![](https://example.com/a.png)\n");
+}
