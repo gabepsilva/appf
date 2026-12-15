@@ -225,7 +225,8 @@ the first write.
 | `doc get/blocks/append/rm-block` | Read and change a document. `doc blocks --all` lists nested blocks too. | [doc](crates/appf-doc/COMMANDS.md) |
 | `doc set-text`, `doc move-block` | Change the text of one block (and the tick of a to-do); move a block with the blocks inside it. | [doc](crates/appf-doc/COMMANDS.md) |
 | `doc video`, `doc image` | Add a video or image block, from a link or an uploaded file. | [doc](crates/appf-doc/COMMANDS.md) |
-| `doc add <KIND>` | Add a block of the kind a "/" menu item of the apps makes (48 kinds). A table takes a Markdown table or a size; columns take text per column. | [doc](crates/appf-doc/COMMANDS.md), [kinds](crates/appf-doc/SLASH.md) |
+| `doc comment list/add/reply/resolve/delete` | Comments on a piece of text of a page, as the web app's Comments panel. | [doc](crates/appf-doc/COMMANDS.md) |
+| `doc add <KIND>` | Add a block of the kind a "/" menu item of the apps makes (50 kinds). A table takes a Markdown table or a size; columns take text per column. | [doc](crates/appf-doc/COMMANDS.md), [kinds](crates/appf-doc/SLASH.md) |
 | `save` | Make a new page from Markdown. | [doc](crates/appf-doc/COMMANDS.md) |
 | `db list/fields/rows` | Read databases. | [db](crates/appf-db/COMMANDS.md) |
 | `db row get/add/upsert/set/rm` | Change rows. | [db](crates/appf-db/COMMANDS.md) |

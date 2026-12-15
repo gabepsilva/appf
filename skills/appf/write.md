@@ -108,3 +108,21 @@ appf page restore <VIEW_ID>
   prints it, and `appf trash list` shows it later.
 - `page trash` covers "delete this page": the user can still take it back. `page delete <VIEW_ID>
   --yes` is for good, and works only on a page already in the trash.
+
+## Comments
+
+```bash
+appf doc blocks "General/Notes"
+appf doc comment add "General/Notes" <BLOCK_ID> "Which date?" --on "next week"
+appf doc comment list "General/Notes"
+appf doc comment reply "General/Notes" <COMMENT_ID> "The 12th."
+appf doc comment resolve "General/Notes" <COMMENT_ID>
+appf doc comment delete "General/Notes" <COMMENT_ID>
+```
+
+- A comment goes on text in one block: the words of `--on`, or all the block's text without it.
+  `--nth 2` takes the second time the words appear. Take the block id from `doc blocks`.
+- `list` shows the open threads; `--show resolved` or `--show all` shows the others. The ids for
+  `reply`, `resolve` and `delete` come from there.
+- `resolve` takes the first comment of a thread. Deleting it also removes the mark on the text, and
+  cannot be undone: ask the user first.

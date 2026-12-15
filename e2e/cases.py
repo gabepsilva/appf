@@ -169,6 +169,18 @@ def date_in_its_own_paragraph(page):
     need("2030-12-24" in page.markdown(), page.markdown())
 
 
+def comment_on_a_word(page):
+    page.add("text", "A plain word here.")
+    block = page.only_block()
+    page.appf.run("doc", "comment", "add", page.id, block.id, "Check this", "--on", "word")
+    threads = json.loads(page.appf.run("--json", "doc", "comment", "list", page.id))["threads"]
+    need(len(threads) == 1, f"expected one thread, found {threads}")
+    need(threads[0]["quoted_text"] == "word", f"the comment is not on the word: {threads}")
+    page.appf.run("doc", "comment", "delete", page.id, threads[0]["comment_id"])
+    after = json.loads(page.appf.run("--json", "doc", "comment", "list", page.id, "--show", "all"))
+    need(after["threads"] == [], f"the comment is still there: {after}")
+
+
 NO_COMMAND = "appf has no command for this."
 OWN_PARAGRAPH = "It goes into a paragraph of its own, not inside a sentence."
 
@@ -341,7 +353,7 @@ case(82, "appf puts a formula in the middle of a sentence", formula_in_its_own_p
 case(83, "appf colours text", stays_literal('<span style="color:red">red</span>'), FAIL, "The colour tag stays in the text.")
 case(84, "appf gives text a background colour", stays_literal("<mark>hi</mark>"), FAIL, "The tag stays in the text.")
 case(85, "appf aligns a line to the centre or the right", has_no_command("align"), FAIL, NO_COMMAND)
-case(86, "appf adds a comment to a text", has_no_command("comment", "comments"), FAIL, NO_COMMAND)
+case(86, "appf adds a comment to a text", comment_on_a_word)
 case(87, "appf lets the AI improve a text", has_no_command("ai", "improve"), FAIL, NO_COMMAND)
 
 

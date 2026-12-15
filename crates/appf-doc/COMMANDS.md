@@ -162,6 +162,41 @@ exactly one place:
   of a table and a column, which do not move on their own; the only block of a column.
 - When the block is already at that place, the command says so and sends nothing.
 
+## doc comment
+
+Comments on the text of a page, as the web app's "Add a comment" and its Comments panel. A comment
+goes on a piece of text in one block: the text is marked with the comment's id, and the comment and
+its replies are kept on the server.
+
+    appf doc comment list <PATH> [--show open|resolved|all]
+    appf doc comment add <PATH> <BLOCK_ID> <TEXT> [--on WORDS [--nth N]]
+    appf doc comment reply <PATH> <COMMENT_ID> <TEXT>
+    appf doc comment resolve <PATH> <COMMENT_ID> [--reopen]
+    appf doc comment delete <PATH> <COMMENT_ID>
+
+    appf doc comment add "General/Notes/Meeting" MjMt60s-4r "Which date?" --on "next week"
+    appf doc comment add "General/Notes/Meeting" MjMt60s-4r "Check the whole line"
+    appf doc comment list "General/Notes/Meeting"
+    appf doc comment reply "General/Notes/Meeting" 0f9e5c1a-... "The 12th."
+    appf doc comment resolve "General/Notes/Meeting" 0f9e5c1a-...
+    appf doc comment delete "General/Notes/Meeting" 0f9e5c1a-...
+
+- `add` comments on the words `--on` (the first time they appear in the block; `--nth 2` for the
+  second), or on all the text of the block without `--on`. The block needs text: a code block, an
+  image or an empty paragraph is refused, as in the web app, before anything is sent. The server
+  makes the comment, then appf marks the text with its id (the `comment-ids` mark of the web app).
+  When the mark cannot be saved, the comment is deleted again.
+- `list` shows the threads as the panel does: the newest first, each with the text it is on and its
+  replies, oldest first. `--show` is the panel's filter; the default is the open threads. A thread
+  whose text was deleted from the page is not shown, as in the panel.
+- `reply` to a reply goes into the same thread. A resolved thread takes no reply: open it with
+  `resolve --reopen` first.
+- `resolve` takes the first comment of a thread; a reply is refused.
+- `delete` of the first comment of a thread also takes the mark off the text. The server keeps no
+  copy to restore.
+- They work on a row's body too (`row:<ROW_ID>`). The comments of the row itself, the ones under
+  the fields when a row is open, are a different kind that appf does not read or write.
+
 ## Rows: `row:<ROW_ID>`
 
 Every `doc` command takes `row:<ROW_ID>` in place of PATH. It names the body of a database row: the

@@ -1,3 +1,4 @@
+pub mod comment;
 mod dashboard_copy;
 mod database;
 pub mod edit;
@@ -109,6 +110,12 @@ pub enum DocCmd {
         about = "Move one block, with the blocks inside it, to another place in the document"
     )]
     MoveBlock(modify::MoveArgs),
+    #[command(
+        subcommand,
+        visible_alias = "comments",
+        about = "List, add, reply to, resolve and delete the comments on the text of a page"
+    )]
+    Comment(comment::CommentCmd),
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -315,6 +322,7 @@ async fn run_doc(ctx: &Ctx, cmd: DocCmd) -> Result<()> {
         DocCmd::Add(args) => slash::run(ctx, args).await?,
         DocCmd::SetText(args) => modify::run_set_text(ctx, args).await?,
         DocCmd::MoveBlock(args) => modify::run_move(ctx, args).await?,
+        DocCmd::Comment(cmd) => comment::run(ctx, cmd).await?,
     }
     Ok(())
 }
