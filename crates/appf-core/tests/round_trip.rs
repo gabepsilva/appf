@@ -416,7 +416,7 @@ fn a_heading_or_list_item_with_an_image_keeps_the_text_before_it_and_holds_the_r
         (
             "1. *a* ![p](https://example.com/p.png) b",
             "numbered_list",
-            json!({}),
+            json!({"number": 1}),
         ),
         (
             "> *a* ![p](https://example.com/p.png) b",
@@ -467,7 +467,7 @@ fn a_numbered_item_may_start_with_a_digit_of_another_script() {
     for line in ["٣. three", "३٣3. three"] {
         assert_eq!(
             parsed(line),
-            json!([{"type": "numbered_list", "data": {"delta": [{"insert": "three"}]}}]),
+            json!([{"type": "numbered_list", "data": {"number": 1, "delta": [{"insert": "three"}]}}]),
             "{line}"
         );
     }
@@ -524,4 +524,45 @@ fn a_formula_block_keeps_its_lines_and_drops_the_indent_of_its_opening_line() {
         parsed("$$\n\n"),
         json!([{"type": "math_equation", "data": {"formula": ""}}])
     );
+}
+
+fn numbers(markdown: &str) -> Vec<Value> {
+    fn walk(blocks: &Value, out: &mut Vec<Value>) {
+        for block in blocks.as_array().into_iter().flatten() {
+            if block["type"] == "numbered_list" {
+                out.push(block["data"]["number"].clone());
+            }
+            walk(&block["children"], out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(&parsed(markdown), &mut out);
+    out
+}
+
+#[test]
+fn a_numbered_list_keeps_its_start_number_as_the_web_app_stores_a_pasted_one() {
+    assert_eq!(numbers("5. Item"), [json!(5)]);
+    assert_eq!(numbers("1. a\n2. b\n3. c"), [json!(1), json!(2), json!(3)]);
+    assert_eq!(numbers("1. a\n1. b\n1. c"), [json!(1), json!(2), json!(3)]);
+    assert_eq!(numbers("7. a\n\n2. b"), [json!(7), json!(8)]);
+    assert_eq!(numbers("3."), [json!(3)]);
+    assert_eq!(numbers("0. zero"), [json!(0)]);
+}
+
+#[test]
+fn a_new_numbered_list_starts_again_from_its_own_first_number() {
+    assert_eq!(
+        numbers("4. a\n5. b\n\ntext\n\n9. c\n- bullet\n2. d"),
+        [json!(4), json!(5), json!(9), json!(2)]
+    );
+    assert_eq!(
+        numbers("3. a\n   6. inner\n   1. inner\n4. b"),
+        [json!(3), json!(6), json!(7), json!(4)]
+    );
+}
+
+#[test]
+fn a_numbered_list_comes_back_with_its_start_number() {
+    assert_comes_back("5. five\n6. six\n");
 }

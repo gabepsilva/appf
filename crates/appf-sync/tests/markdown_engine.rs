@@ -610,7 +610,7 @@ fn test_indented_image_nests_under_numbered_and_todo_items() {
         json!([
             {
                 "type": "numbered_list",
-                "data": {"delta": [{"insert": "one"}]},
+                "data": {"number": 1, "delta": [{"insert": "one"}]},
                 "children": [{
                     "type": "image",
                     "data": {"url": "n.png", "caption": "n"},

@@ -1529,7 +1529,6 @@ impl<'a> Renderer<'a> {
             let is_list = matches!(ty, "bulleted_list" | "numbered_list" | "todo_list");
             let tight = (in_list_item && i == 0) || (is_list && previous == Some(ty));
             previous = Some(ty);
-            let starts_numbering = ty == "numbered_list" && number == 0;
             number = match ty {
                 "numbered_list" if number == 0 => {
                     data_index(data, "number").filter(|n| *n > 0).unwrap_or(1)
@@ -1553,9 +1552,6 @@ impl<'a> Renderer<'a> {
                 let displaced = place.filter(|place| *place != IN_CELL || ty != "paragraph");
                 let lost = shown.lost.or(displaced);
                 self.record_block(block, lost, shown.coloured_cells);
-                if starts_numbering && number != 1 && lost.is_none() {
-                    self.losses.record("list start number");
-                }
             }
             if !shown.lines.is_empty() {
                 if !tight {

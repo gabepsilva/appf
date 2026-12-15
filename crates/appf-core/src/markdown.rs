@@ -14,7 +14,7 @@ fn heading_pattern() -> &'static Regex {
 
 fn ordered_list_pattern() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^\d+\.\s+(.+)$").expect("ORDERED_LIST_PATTERN must compile"))
+    RE.get_or_init(|| Regex::new(r"^(\d+)\.\s+(.+)$").expect("ORDERED_LIST_PATTERN must compile"))
 }
 
 fn image_pattern() -> &'static Regex {
@@ -1041,16 +1041,20 @@ pub fn parse_markdown_to_blocks(
             None
         };
         let ordered = match ordered_line {
-            Some(ordered) => Some(ordered.get(1).map(|m| m.as_str()).unwrap_or("")),
-            None if empty_ordered_item(stripped) => Some(""),
+            Some(ordered) => Some((
+                ordered.get(1).map_or("", |m| m.as_str()),
+                ordered.get(2).map_or("", |m| m.as_str()),
+            )),
+            None if empty_ordered_item(stripped) => Some((stripped.trim_end_matches('.'), "")),
             None => None,
         };
-        if let Some(text) = ordered {
+        if let Some((digits, text)) = ordered {
+            let data = json!({ "number": list_start_number(digits) });
             push_list_item(
                 &mut blocks,
                 &mut list_stack,
                 list_indent_level(line),
-                rich_block("numbered_list", json!({}), text, resolver.as_deref_mut()),
+                rich_block("numbered_list", data, text, resolver.as_deref_mut()),
             );
             i += 1;
             continue;
@@ -1099,7 +1103,30 @@ pub fn parse_markdown_to_blocks(
         push_non_list_block(&mut blocks, &mut list_stack, code_level, block);
     }
 
+    continue_numbering(&mut blocks);
     blocks
+}
+
+fn list_start_number(digits: &str) -> u64 {
+    match digits.len() {
+        1..=9 if digits.bytes().all(|b| b.is_ascii_digit()) => digits.parse().unwrap_or(1),
+        _ => 1,
+    }
+}
+
+fn continue_numbering(blocks: &mut [Block]) {
+    let mut previous: Option<u64> = None;
+    for block in blocks {
+        previous = if block.ty == "numbered_list" {
+            if let Some(number) = previous {
+                block.data["number"] = json!(number + 1);
+            }
+            block.data["number"].as_u64()
+        } else {
+            None
+        };
+        continue_numbering(&mut block.children);
+    }
 }
 
 pub fn parse_plain_text_to_blocks(content: &str) -> Vec<Block> {

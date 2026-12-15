@@ -290,15 +290,6 @@ fn lossy_samples() -> Vec<(&'static str, Vec<Node>)> {
             vec![holding("paragraph", vec![text("paragraph", "inner")])],
         ),
         (
-            "1 list start number",
-            vec![rich(
-                "numbered_list",
-                json!({ "number": 4 }),
-                json!([{ "insert": "four" }]),
-                vec![],
-            )],
-        ),
-        (
             "1 caption",
             vec![rich(
                 "code",
@@ -714,7 +705,7 @@ fn the_text_of_a_database_block_is_not_shown_and_not_counted() {
 }
 
 #[test]
-fn only_the_first_number_of_a_list_is_a_start_number() {
+fn the_start_number_of_a_list_is_not_lost() {
     let item = |number: u64| {
         rich(
             "numbered_list",
@@ -723,8 +714,9 @@ fn only_the_first_number_of_a_list_is_a_start_number() {
             vec![],
         )
     };
-    assert_losses(vec![item(3), item(4), item(5)], "1 list start number");
+    assert_losses(vec![item(3), item(4), item(5)], "");
     assert_losses(vec![item(1), item(2)], "");
+    assert!(comes_back(&document(vec![item(3), item(4), item(5)])));
 }
 
 #[test]

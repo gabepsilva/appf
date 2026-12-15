@@ -57,6 +57,9 @@ Add Markdown at the end of a document. The text comes from `--file`,
   the document. Do not run the same command again: append only the rest.
 - A byte order mark at the start of a file or of standard input is dropped. This holds for `save`,
   `doc add` and `doc set-text` too.
+- A numbered list keeps its first number: `5. Item` starts the list at 5. Each item stores its
+  number, the first one plus its place in the list, as the web app does with pasted Markdown. This
+  holds for `save` and `import` too.
 
 ## save
 
