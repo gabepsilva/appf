@@ -64,7 +64,9 @@ Where the apps differ from each other, and what `appf` does:
 | Math equation | Math equation | `math_equation` | `{"formula": "E = mc^2"}` | none | `math` (`--formula` or TEXT) |
 | Image | Image | `image` | `{"url": "...", "align": "center", "image_type": 2}`; with `--width 320` also `"width": 320` | none | `image` (`--url` or `--file`, `--width`; same code as `doc image`) |
 | (none) | Video | `video` | `{"url": "...", "name": "...", "url_type": "network", "video_type": 2, ...}` | none | `video` (same code as `doc video`) |
+| (none) | Audio | `audio` | `{"url": "...", "name": "a.mp3", "uploaded_at": 1700000000000, "url_type": "network", "retry_local_url": "", "pending_upload_id": "", "upload_error": false, "upload_error_code": null}`; uploaded: `"url_type": "cloud"` | none | `audio` (`--url` or `--file`, `--name`) |
 | File | File | `file` | `{"url": "...", "name": "a.pdf", "uploaded_at": 1700000000000, "url_type": 1}` | none | `file` (`--url` or `--file`, `--name`) |
+| (none) | PDF Embed | `pdf` | `{"url": "...", "name": "a.pdf", "uploaded_at": 1700000000000, "url_type": "network", "retry_local_url": "", "pending_upload_id": "", "needPassword": false, "upload_error": false}`; uploaded: `"url_type": "cloud"`, without the last two | none | `pdf` (`--url` or `--file`, `--name`) |
 | (none) | Bookmark | `link_preview` | `{"url": "...", "preview_type": "bookmark"}` | none | `bookmark` |
 | (paste a link, "Embed") | Embed | `link_preview` | `{"url": "...", "preview_type": "embed"}` | none | `embed` |
 | Photo gallery | Photo gallery | `multi_image` | `{"images": [{"url": "...", "type": 2}], "layout": 0}` | none | `gallery` (`--url`, `--file`, many) |
@@ -199,5 +201,5 @@ new `paragraph` (`data` `{}`): the given TEXT, then that one character.
 | Emoji | both | Not a block: write the emoji in TEXT. |
 | Date **reminder** | both | A reminder also lives in the user's reminder list, outside the document. `date` makes the date only. |
 | AI meeting notes (`ai_meeting`) | web | AI item. |
-| Audio (`audio`), PDF Embed (`pdf`), Google Drive (`google_drive`) | web | Web-only blocks; no such block was found in a real document on server 0.22.6 to check against. A PDF or audio file can go in as a `file` block. |
+| Google Drive (`google_drive`) | web | Web-only block; it needs a Google account linked in the web app. |
 | Outline `depth`, image height and alignment other than centre, table header column, column widths and colours, callout colour | both | Settings changed after the block exists, not by the menu item. |

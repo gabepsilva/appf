@@ -1,4 +1,4 @@
-# Images, videos and files
+# Images, videos, audio, PDFs and files
 
 ## Put one on a page
 
@@ -6,10 +6,14 @@
 appf doc image "General/Notes" --file chart.png
 appf doc video "General/Notes" --file demo.mp4 --name "Demo"
 appf doc add "General/Notes" file --file report.pdf --name "Report"
+appf doc add "General/Notes" pdf --file report.pdf
+appf doc add "General/Notes" audio --file interview.mp3
 appf doc add "General/Notes" gallery --file a.png --file b.png
 ```
 
-Each uploads the file and adds the block in one step. `--url URL` in place of `--file` links to a
+Each uploads the file and adds the block in one step. `file` makes an attachment, a line with the
+name, for any file. `pdf` shows the PDF in the page, and `audio` a player, as the web app's PDF Embed
+and Audio items do; they take a .pdf and an audio file only. `--url URL` in place of `--file` links to a
 file on the web and uploads nothing. `--index N` sets the place; without it the block goes last.
 An image fills the width of the text; `--width PIXELS` sets another width, with `doc image` and with
 `doc add PATH image`.

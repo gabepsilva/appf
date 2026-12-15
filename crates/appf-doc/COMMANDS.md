@@ -198,7 +198,9 @@ code block keeps its text as written.
 | `divider`, `outline` | none | A divider line; the table of contents of the page. |
 | `math` | `--formula F` or TEXT | A math equation block. |
 | `image`, `video` | `--url URL` or `--file LOCAL`; `--width PIXELS` for an image; `--name` for a video | The same blocks as `doc image` and `doc video`. |
-| `file` | `--url URL` or `--file LOCAL`, `--name NAME` | A file attachment. `--file` uploads into the document's storage. |
+| `file` | `--url URL` or `--file LOCAL`, `--name NAME` | A file attachment, for any file, a PDF too. `--file` uploads into the document's storage. |
+| `audio` | `--url URL` or `--file LOCAL`, `--name NAME` | An audio player, as the web app's Audio item: .mp3, .mpga, .wav, .ogg, .flac, .aac, .wma, .alac, .aiff or .m4a. |
+| `pdf` | `--url URL` or `--file LOCAL`, `--name NAME` | A PDF shown in the page, as the web app's PDF Embed item: a .pdf only. |
 | `bookmark`, `embed` | `--url URL` | A link preview card; an embedded link. |
 | `gallery` | `--url URL` and `--file LOCAL`, each any number of times | A photo gallery. The database shown as a gallery is `gallery-database`. |
 | `columns` | `--count 2..4` (the same as `--cols`), `--text MARKDOWN` once per column | Columns side by side. Each `--text` is the content of one column, from left to right. A column without text holds one empty paragraph. |
@@ -239,6 +241,8 @@ create a page first; they do not work on a row body (`row:<ROW_ID>`).
     appf doc add "General/Notes/Meeting" code --language rust --file src/main.rs
     cargo --version | appf doc add "General/Notes/Meeting" code -
     appf doc add "General/Notes/Meeting" file --file report.pdf --name "Report"
+    appf doc add "General/Notes/Meeting" pdf --file report.pdf
+    appf doc add "General/Notes/Meeting" audio --file interview.mp3
     appf doc add "General/Notes/Meeting" table --rows 3 --cols 4
     appf doc add "General/Notes/Meeting" table --file prices.md
     printf '| Item | Price |\n| --- | --- |\n| **Tea** | 2 |\n' | appf doc add "General/Notes/Meeting" table -

@@ -623,6 +623,19 @@ fn wrong_arguments_are_refused_with_what_to_do() {
     a.text = Some("a".into());
     a.name = Some("b".into());
     cases.push((a, "name once"));
+    let mut a = args(Kind::Audio);
+    a.url = vec!["https://example.com/talk.html".into()];
+    cases.push((a, "not an audio file"));
+    let mut a = args(Kind::Pdf);
+    a.url = vec!["https://example.com/paper.html".into()];
+    cases.push((a, "not a PDF"));
+    let mut a = args(Kind::Pdf);
+    a.file = vec!["notes.txt".into()];
+    cases.push((a, "not a PDF"));
+    cases.push((
+        args(Kind::Audio),
+        "exactly one of --url LINK and --file LOCAL",
+    ));
     cases.push((args(Kind::LinkedGrid), "needs --db PATH"));
     cases.push((args(Kind::LinkedFeed), "needs --db PATH"));
     let mut a = args(Kind::GalleryDatabase);
@@ -912,6 +925,99 @@ async fn image_and_video_kinds_make_what_doc_image_and_doc_video_make() {
     assert_eq!(data["name"], "Clip");
     assert_eq!(data["url_type"], "network");
     assert_eq!(data["video_type"], 2);
+}
+
+#[tokio::test]
+async fn audio_from_a_link_is_an_audio_block_with_the_data_of_the_web_app() {
+    let server = MockServer::start_async().await;
+    let mut a = args(Kind::Audio);
+    a.url = vec!["https://example.com/sounds/talk.mp3?v=2".into()];
+    let added = add_on(&server, &a).await;
+    let block = &added.doc.blocks[&added.id];
+    assert_eq!(block.ty, "audio");
+    assert_eq!(added.out["kind"], "audio");
+    let mut data = block.data.clone();
+    assert!(data["uploaded_at"].as_i64().unwrap() > 0);
+    data.as_object_mut().unwrap().remove("uploaded_at");
+    assert_eq!(
+        data,
+        json!({
+            "url": "https://example.com/sounds/talk.mp3?v=2", "name": "talk.mp3",
+            "url_type": "network", "retry_local_url": "", "pending_upload_id": "",
+            "upload_error": false, "upload_error_code": null,
+        })
+    );
+}
+
+#[tokio::test]
+async fn audio_and_pdf_files_upload_and_point_at_the_cloud_copy() {
+    for (kind, file_name, ty) in [
+        (Kind::Audio, "tone.wav", "audio"),
+        (Kind::Pdf, "paper.pdf", "pdf"),
+    ] {
+        let server = MockServer::start_async().await;
+        let put = server
+            .mock_async(|when, then| {
+                when.method(PUT)
+                    .path(format!("/api/file_storage/{WS}/v1/blob/{DOC}"));
+                then.status(200)
+                    .json_body(ok(json!({"file_id": "stored.bin"})));
+            })
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(file_name);
+        std::fs::write(&file, b"data").unwrap();
+        let mut a = args(kind);
+        a.file = vec![file];
+        let added = add_on(&server, &a).await;
+        put.assert_async().await;
+        let stored = format!(
+            "{}/api/file_storage/{WS}/v1/blob/{DOC}/stored.bin",
+            server.base_url()
+        );
+        let block = &added.doc.blocks[&added.id];
+        assert_eq!(block.ty, ty);
+        let mut data = block.data.clone();
+        assert!(data["uploaded_at"].as_i64().unwrap() > 0);
+        data.as_object_mut().unwrap().remove("uploaded_at");
+        let mut want = json!({
+            "url": stored, "name": file_name, "url_type": "cloud",
+            "retry_local_url": "", "pending_upload_id": "",
+        });
+        if kind == Kind::Audio {
+            let map = want.as_object_mut().unwrap();
+            map.insert("upload_error".into(), json!(false));
+            map.insert("upload_error_code".into(), json!(null));
+        }
+        assert_eq!(data, want, "{ty}");
+    }
+}
+
+#[tokio::test]
+async fn pdf_from_a_link_is_a_pdf_view_and_the_file_kind_stays_an_attachment() {
+    let server = MockServer::start_async().await;
+    let mut a = args(Kind::Pdf);
+    a.url = vec!["https://example.com/docs/paper.pdf".into()];
+    a.name = Some("The paper".into());
+    let added = add_on(&server, &a).await;
+    let block = &added.doc.blocks[&added.id];
+    assert_eq!(block.ty, "pdf");
+    let mut data = block.data.clone();
+    data.as_object_mut().unwrap().remove("uploaded_at");
+    assert_eq!(
+        data,
+        json!({
+            "url": "https://example.com/docs/paper.pdf", "name": "The paper",
+            "url_type": "network", "retry_local_url": "", "pending_upload_id": "",
+            "needPassword": false, "upload_error": false,
+        })
+    );
+
+    let server = MockServer::start_async().await;
+    let mut a = args(Kind::File);
+    a.url = vec!["https://example.com/docs/paper.pdf".into()];
+    let added = add_on(&server, &a).await;
+    assert_eq!(added.doc.blocks[&added.id].ty, "file");
 }
 
 #[tokio::test]

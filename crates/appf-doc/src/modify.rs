@@ -74,10 +74,12 @@ fn rm_block_id(id: &str) -> String {
     }
 }
 
-const BLOCKS_ADD_MAKES: [&str; 8] = [
+const BLOCKS_ADD_MAKES: [&str; 10] = [
     "image",
     "video",
+    "audio",
     "file",
+    "pdf",
     "divider",
     "math_equation",
     "link_preview",

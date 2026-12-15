@@ -82,8 +82,15 @@ pub enum Kind {
     Image,
     #[value(help = "Video, from --url or --file (the same as `doc video`)")]
     Video,
-    #[value(help = "File attachment, from --url or --file")]
+    #[value(help = "Audio player, from --url or --file (the web app's Audio)")]
+    Audio,
+    #[value(help = "File attachment, from --url or --file. Any file, a PDF too")]
     File,
+    #[value(
+        alias = "pdf-embed",
+        help = "PDF shown and readable in the page, from --url or --file (the web app's PDF Embed)"
+    )]
+    Pdf,
     #[value(
         alias = "link-preview",
         help = "Link preview card for --url (the web app calls it Bookmark)"
@@ -189,7 +196,7 @@ impl Kind {
             Math => &["TEXT", "--formula"],
             Image => &["--url", "--file", "--width"],
             Gallery => &["--url", "--file"],
-            Video | File => &["--url", "--file", "--name"],
+            Video | Audio | File | Pdf => &["--url", "--file", "--name"],
             Bookmark | Embed => &["--url"],
             Columns => &["--cols", "--text"],
             Table => &["TEXT", "--file", "--rows", "--cols"],
@@ -262,12 +269,12 @@ pub struct AddArgs {
     #[arg(
         long,
         value_name = "LOCAL",
-        help = "file, image, video, gallery: a local file to upload. code, mermaid: read the text from this file. table: read the Markdown table from this file"
+        help = "file, image, video, audio, pdf, gallery: a local file to upload. code, mermaid: read the text from this file. table: read the Markdown table from this file"
     )]
     pub file: Vec<PathBuf>,
     #[arg(
         long,
-        help = "file, image, video, bookmark, embed, gallery: a link on the web"
+        help = "file, image, video, audio, pdf, bookmark, embed, gallery: a link on the web"
     )]
     pub url: Vec<String>,
     #[arg(
@@ -287,7 +294,7 @@ pub struct AddArgs {
     #[arg(
         long,
         allow_hyphen_values = true,
-        help = "file, video: the name shown. sub-page and databases: the name of the new page"
+        help = "file, video, audio, pdf: the name shown. sub-page and databases: the name of the new page"
     )]
     pub name: Option<String>,
     #[arg(
@@ -502,6 +509,38 @@ pub fn file_spec(url: &str, name: &str, uploaded: bool, uploaded_at_ms: i64) -> 
             "url_type": if uploaded { 2 } else { 1 },
         }),
     )
+}
+
+pub fn audio_spec(url: &str, name: &str, uploaded: bool, uploaded_at_ms: i64) -> BlockSpec {
+    BlockSpec::bare(
+        "audio",
+        json!({
+            "url": url,
+            "name": name,
+            "uploaded_at": uploaded_at_ms,
+            "url_type": if uploaded { "cloud" } else { "network" },
+            "retry_local_url": "",
+            "pending_upload_id": "",
+            "upload_error": false,
+            "upload_error_code": null,
+        }),
+    )
+}
+
+pub fn pdf_spec(url: &str, name: &str, uploaded: bool, uploaded_at_ms: i64) -> BlockSpec {
+    let mut data = json!({
+        "url": url,
+        "name": name,
+        "uploaded_at": uploaded_at_ms,
+        "url_type": if uploaded { "cloud" } else { "network" },
+        "retry_local_url": "",
+        "pending_upload_id": "",
+    });
+    if let (false, Some(map)) = (uploaded, data.as_object_mut()) {
+        map.insert("needPassword".into(), json!(false));
+        map.insert("upload_error".into(), json!(false));
+    }
+    BlockSpec::bare("pdf", data)
 }
 
 pub fn link_preview_spec(url: &str, preview_type: &str) -> BlockSpec {
@@ -990,6 +1029,41 @@ pub(crate) fn check_link(url: &str) -> Result<()> {
     }
 }
 
+pub const AUDIO_EXTENSIONS: [&str; 10] = [
+    "mp3", "mpga", "wav", "ogg", "flac", "aac", "wma", "alac", "aiff", "m4a",
+];
+
+fn extension_of(source: &Source<'_>) -> String {
+    let name = match source {
+        Source::File(file) => file.to_string_lossy().into_owned(),
+        Source::Url(url) => url.split(['?', '#']).next().unwrap_or_default().to_string(),
+    };
+    name.rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase())
+        .filter(|ext| !ext.contains('/'))
+        .unwrap_or_default()
+}
+
+fn check_media_type(kind: Kind, source: &Source<'_>) -> Result<()> {
+    let ext = extension_of(source);
+    let what = match source {
+        Source::File(_) => "file",
+        Source::Url(_) => "link",
+    };
+    match kind {
+        Kind::Audio if !AUDIO_EXTENSIONS.contains(&ext.as_str()) => Err(Error::Validation(format!(
+            "The {what} is not an audio file: `audio` takes .{}, as the web app does. Use `file` for an attachment{}.",
+            AUDIO_EXTENSIONS.join(", ."),
+            if what == "link" { " or `bookmark` for a link card" } else { "" }
+        ))),
+        Kind::Pdf if ext != "pdf" => Err(Error::Validation(format!(
+            "The {what} is not a PDF: `pdf` takes a .pdf, as the web app does. Use `file` for an attachment{}.",
+            if what == "link" { " or `bookmark` for a link card" } else { "" }
+        ))),
+        _ => Ok(()),
+    }
+}
+
 pub(crate) fn check_file(file: &Path) -> Result<()> {
     if file.is_file() {
         Ok(())
@@ -1053,6 +1127,14 @@ impl AddArgs {
         match self.kind {
             Kind::Image | Kind::Video | Kind::File => {
                 match self.one_source()? {
+                    Source::Url(url) => check_link(url)?,
+                    Source::File(file) => check_file(file)?,
+                };
+            }
+            Kind::Audio | Kind::Pdf => {
+                let source = self.one_source()?;
+                check_media_type(self.kind, &source)?;
+                match source {
                     Source::Url(url) => check_link(url)?,
                     Source::File(file) => check_file(file)?,
                 };
@@ -1328,6 +1410,19 @@ async fn build(
             };
             let name = args.name.clone().unwrap_or_else(|| ops::file_name(&source));
             file_spec(&url, &name, uploaded, ops::now_ms())
+        }
+        Kind::Audio | Kind::Pdf => {
+            let source = args.one_source()?;
+            let (url, uploaded) = match source {
+                Source::Url(url) => (url.to_string(), false),
+                Source::File(file) => (ops::upload(ctx, ws, doc_id, file).await?.0, true),
+            };
+            let name = args.name.clone().unwrap_or_else(|| ops::file_name(&source));
+            if args.kind == Kind::Audio {
+                audio_spec(&url, &name, uploaded, ops::now_ms())
+            } else {
+                pdf_spec(&url, &name, uploaded, ops::now_ms())
+            }
         }
         Kind::Bookmark | Kind::Embed => {
             let url = args.url.first().map(String::as_str).unwrap_or_default();

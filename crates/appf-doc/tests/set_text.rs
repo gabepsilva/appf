@@ -365,6 +365,8 @@ fn the_next_step_for_a_block_without_text_depends_on_its_type() {
             "To rename the database it shows, do it in the AppFlowy app.",
         ),
         ("divider", "`appf doc rm-block <PATH> pic`"),
+        ("audio", "`appf doc rm-block <PATH> pic`"),
+        ("pdf", "`appf doc rm-block <PATH> pic`"),
     ] {
         let block = block_ref(&doc, "pic");
         block.insert(&mut doc.transact_mut(), "ty", ty);
@@ -377,7 +379,7 @@ fn the_next_step_for_a_block_without_text_depends_on_its_type() {
 #[test]
 fn a_block_appf_cannot_make_is_not_suggested_for_removal() {
     let doc = sample_doc();
-    for ty in ["pdf", "google_drive", "a_later_kind"] {
+    for ty in ["ai_meeting", "google_drive", "a_later_kind"] {
         let block = block_ref(&doc, "pic");
         block.insert(&mut doc.transact_mut(), "ty", ty);
         let message = refused(&doc, "pic", Some("x"), None);
