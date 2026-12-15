@@ -19,6 +19,7 @@ SOUND = b"ID3 sound"
 PAPER = b"%PDF-1.4 paper"
 ARCHIVE = b"PK\x05\x06" + bytes(18)
 SITE = "https://example.com"
+AZURE = "appflowy_them_color_tint9"
 
 
 class Case:
@@ -45,6 +46,17 @@ def holds(block, text, data):
         need(block.data.get(key) == value, f"expected {key}={value!r}, found {block}")
 
 
+def block_change(command, value, kind, **data):
+    """Runs a command of `appf doc` on the one line of a new page, then checks the block."""
+    def check(page):
+        page.add("text", "one")
+        page.appf.run("doc", command, page.id, "--", page.only_block().id, value)
+        block = page.only_block()
+        need(block.kind == kind, block)
+        holds(block, "one", data)
+    return check
+
+
 def adds(*arguments, block, text=None, **data):
     def check(page):
         page.add(*arguments)
@@ -64,14 +76,6 @@ def keeps_mark(source, plain):
         page.add("text", source)
         holds(page.only_block(), plain, {})
         need(source in page.markdown(), page.markdown())
-    return check
-
-
-def stays_literal(source):
-    def check(page):
-        page.add("text", source)
-        if page.only_block().text != source:
-            raise GapClosed(f"{source} is now {page.only_block()}")
     return check
 
 
@@ -155,18 +159,50 @@ def empty_table(page):
     need(size == (3, 12), f"rows and cells: {size}")
 
 
-def formula_in_its_own_paragraph(page):
-    page.add("inline-math", "--formula", "a^2")
-    need(page.only_block().text == "$", page.blocks())
-    page.add("text", "x $a^2$ y")
-    if page.blocks()[1].text != "x $a^2$ y":
-        raise GapClosed("a formula inside a sentence is now converted")
+def inline_item(text, shown, plain):
+    """Adds a line that holds a mention, a date or a formula. `doc get` prints it back as it was
+    written; the stored text holds one sign in its place."""
+    def check(page):
+        page.add("text", text)
+        need(page.only_block().text == plain, page.blocks())
+        need(shown in page.markdown(), page.markdown())
+    return check
 
 
-def date_in_its_own_paragraph(page):
-    page.add("date", "--date", "2030-12-24")
-    need(page.only_block().text == "$", page.blocks())
-    need("2030-12-24" in page.markdown(), page.markdown())
+formula_inside_a_sentence = inline_item("x $a^2$ y", "x $a^2$ y", "x $ y")
+
+
+def page_mention_inside_a_sentence(page):
+    target = page.sibling("Target")
+    inline_item(f"See @[Target]({target}) now", f"]({target}) now", "See @ now")(page)
+
+
+def person_mention(page):
+    email = page.appf.environment["APPFLOWY_EMAIL"]
+    inline_item(f"Ask @[me](person:{email}) now", "](person:", "Ask @ now")(page)
+
+
+def reminder(page):
+    page.add("date", "Call ", "--date", "2030-12-24T09:00", "--reminder", "oneHourBefore")
+    shown = page.markdown()
+    need("](date:2030-12-24T09:00" in shown and "?reminder=oneHourBefore)" in shown, shown)
+
+
+def colours(page, name):
+    """How many coloured pieces of text an export of the page counts: Markdown cannot hold them."""
+    target = os.path.join(page.appf.folder, f"{name}.md")
+    answer = json.loads(page.appf.run("--json", "export", page.id, "-o", target))
+    return answer["losses"]["total"].get("colour", 0)
+
+
+def colours_text(command):
+    def check(page):
+        page.add("text", "a red word")
+        need(colours(page, "before") == 0, "the text has a colour before the command")
+        page.appf.run("doc", command, page.id, "--match", "red", "--", page.only_block().id, "rose")
+        need(page.only_block().text == "a red word", page.blocks())
+        need(colours(page, "after") == 1, "the export counts no colour")
+    return check
 
 
 def comment_on_a_word(page):
@@ -241,16 +277,18 @@ def mermaid_from_a_file(page):
 
 
 case(50, "appf adds a Mermaid diagram from a file", mermaid_from_a_file)
-case(51, "appf adds a formula inside a sentence", formula_in_its_own_paragraph, PARTIAL, OWN_PARAGRAPH)
+case(51, "appf adds a formula inside a sentence", formula_inside_a_sentence)
 case(52, "appf adds an emoji to a text", adds("text", "Done 🎉", block="paragraph", text="Done 🎉"))
 
 
-def date_without_a_reminder(page):
-    date_in_its_own_paragraph(page)
-    has_no_command("reminder", "remind")(page)
+date_and_reminder_inside_a_sentence = inline_item(
+    "Call @[then](date:2030-12-24T09:00?reminder=oneHourBefore) now",
+    "?reminder=oneHourBefore) now",
+    "Call @ now",
+)
 
 
-case(53, "appf adds a date and a reminder inside a sentence", date_without_a_reminder, PARTIAL, OWN_PARAGRAPH + " There are no reminders.")
+case(53, "appf adds a date and a reminder inside a sentence", date_and_reminder_inside_a_sentence)
 
 
 # 2. Creating lines.
@@ -274,10 +312,8 @@ def six_headings(page):
 
 def list_from_five(page):
     page.append("5. Item")
-    block = page.only_block()
-    need((block.kind, block.text) == ("numbered_list", "Item"), block)
-    if block.data.get("number") not in (None, 1):
-        raise GapClosed(f"the start number is now kept: {block}")
+    holds(page.only_block(), "Item", {"number": 5})
+    need(page.only_block().kind == "numbered_list", page.blocks())
 
 
 def dividers(page):
@@ -313,8 +349,14 @@ def web_address(page):
     page.add("embed", "--url", SITE)
     page.add("bookmark", "--url", SITE)
     page.add("text", f"[site]({SITE})")
-    need(page.markdown().count(SITE) >= 3 and len(page.blocks()) == 3, page.markdown())
-    has_no_command("mention")(page)
+    page.add("text", f"See @[site]({SITE})")
+    need(page.markdown().count(SITE) >= 4 and len(page.blocks()) == 4, page.markdown())
+    need(f"]({SITE})" in page.markdown().split("See @", 1)[-1], page.markdown())
+
+
+def arrows(page):
+    page.add("text", "a -> b => c -- d", "--smart-symbols")
+    need(page.only_block().text == "a \u2192 b \u21d2 c \u2014 d", page.blocks())
 
 
 case(54, "appf adds a new line", adds("text", "Line", block="paragraph", text="Line"))
@@ -323,7 +365,7 @@ case(56, "appf adds an empty line", empty_line)
 case(57, "appf turns Markdown # marks into headings 1 to 6", six_headings)
 case(58, "appf turns a Markdown dash into a bulleted list", markdown("- Item", "bulleted_list", "Item"))
 case(59, "appf turns 1. into a numbered list", markdown("1. Item", "numbered_list", "Item"))
-case(60, "appf starts a numbered list at 5", list_from_five, FAIL, "The start number is lost. The list starts at 1.")
+case(60, "appf starts a numbered list at 5", list_from_five)
 case(61, "appf turns - [ ] into a to-do", markdown("- [ ] Task", "todo_list", "Task", checked=False))
 case(62, "appf turns - [x] into a ticked to-do", markdown("- [x] Task", "todo_list", "Task", checked=True))
 case(63, "appf turns a Markdown > into a quote", markdown("> Text", "quote", "Text"))
@@ -334,11 +376,11 @@ case(67, "appf turns --- into a divider", dividers)
 case(68, "appf turns $$ into a block equation", markdown("$$a^2$$", "math_equation", formula="a^2"))
 case(69, "appf keeps the levels of a nested list", nested_list)
 case(70, "appf puts a paragraph inside another", nested_paragraph)
-case(71, "appf turns -> into an arrow", stays_literal("a -> b => c -- d"), FAIL, "The characters stay as written.")
+case(71, "appf turns -> into an arrow", arrows)
 case(72, "appf converts a whole Markdown text", whole_markdown)
 case(73, "appf makes a table from Markdown", table_from_markdown)
 case(74, "appf makes an image from Markdown", markdown(f"![]({SITE}/a.png)", "image", url=f"{SITE}/a.png"))
-case(75, "appf adds a web address as a link, a bookmark, an embed and a mention", web_address, PARTIAL, "There is no mention form.")
+case(75, "appf adds a web address as a link, a bookmark, an embed and a mention", web_address)
 
 
 # 3. Text formatting.
@@ -349,20 +391,20 @@ case(78, "appf underlines text", keeps_mark("<u>under</u>", "under"))
 case(79, "appf strikes text through", keeps_mark("~~gone~~", "gone"))
 case(80, "appf marks text as code", keeps_mark("`code`", "code"))
 case(81, "appf links text to a web address", keeps_mark(f"[site]({SITE})", "site"))
-case(82, "appf puts a formula in the middle of a sentence", formula_in_its_own_paragraph, PARTIAL, OWN_PARAGRAPH)
-case(83, "appf colours text", stays_literal('<span style="color:red">red</span>'), FAIL, "The colour tag stays in the text.")
-case(84, "appf gives text a background colour", stays_literal("<mark>hi</mark>"), FAIL, "The tag stays in the text.")
-case(85, "appf aligns a line to the centre or the right", has_no_command("align"), FAIL, NO_COMMAND)
+case(82, "appf puts a formula in the middle of a sentence", formula_inside_a_sentence)
+case(83, "appf colours text", colours_text("text-color"))
+case(84, "appf gives text a background colour", colours_text("text-background"))
+case(85, "appf aligns a line to the centre or the right", block_change("align", "center", kind="paragraph", align="center"))
 case(86, "appf adds a comment to a text", comment_on_a_word)
 case(87, "appf lets the AI improve a text", has_no_command("ai", "improve"), FAIL, NO_COMMAND)
 
 
 # 4. Mentions.
 
-case(88, "appf mentions a person", has_no_command("mention", "person"), FAIL, NO_COMMAND)
-case(89, "appf mentions a page inside a sentence", page_link, PARTIAL, OWN_PARAGRAPH)
-case(90, "appf mentions a date inside a sentence", date_in_its_own_paragraph, PARTIAL, OWN_PARAGRAPH)
-case(91, "appf sets a reminder", has_no_command("reminder", "remind"), FAIL, NO_COMMAND)
+case(88, "appf mentions a person", person_mention)
+case(89, "appf mentions a page inside a sentence", page_mention_inside_a_sentence)
+case(90, "appf mentions a date inside a sentence", inline_item("On @[then](date:2030-12-24) we go", "](date:2030-12-24) we go", "On @ we go"))
+case(91, "appf sets a reminder", reminder)
 
 
 # 5. Working with a block.
@@ -394,6 +436,19 @@ def move(page):
     need([block.text for block in page.blocks()] == ["two", "one", "three"], page.blocks())
 
 
+def duplicate(page):
+    page.add("text", "one")
+    page.appf.run("doc", "duplicate", page.id, "--", page.only_block().id)
+    need([block.text for block in page.blocks()] == ["one", "one"], page.blocks())
+
+
+def block_link(page):
+    page.add("text", "one")
+    block = page.only_block()
+    link = page.appf.run("doc", "link", page.id, "--", block.id)
+    need(link.startswith("http") and block.id in link and page.id in link, link)
+
+
 def delete(page):
     page.append("one\n\ntwo")
     page.appf.run("doc", "rm-block", page.id, "--", page.blocks()[0].id)
@@ -407,10 +462,10 @@ case(93, "appf ticks a to-do", tick)
 case(94, "appf adds a block at a chosen place", insert_at_the_top)
 case(95, "appf moves a block", move)
 case(96, "appf deletes a block", delete)
-case(97, "appf duplicates one block", has_no_command("duplicate", "copy", scope=DOC), FAIL, "appf copies a whole page, not one block.")
-case(98, "appf turns a block into another kind", has_no_command("turn", "convert", scope=DOC), FAIL, NO_COMMAND)
-case(99, "appf gives a block a background colour", has_no_command("color", "colour", "background", scope=DOC), FAIL, NO_COMMAND)
-case(100, "appf gives the link to one block", has_no_command("share", "permalink", scope=DOC), FAIL, NO_COMMAND)
+case(97, "appf duplicates one block", duplicate)
+case(98, "appf turns a block into another kind", block_change("turn-into", "heading1", kind="heading", level=1))
+case(99, "appf gives a block a background colour", block_change("block-background", "azure", kind="paragraph", bgColor=AZURE))
+case(100, "appf gives the link to one block", block_link)
 case(101, "appf undoes the last change", has_no_command("undo", "redo"), FAIL, NO_COMMAND)
 
 
@@ -463,9 +518,9 @@ def json_output(page):
 
 
 def text_with_a_dash(page):
-    page.appf.refuses("doc", "append", page.id, "--content", "- Item", because="unexpected argument")
-    page.append("- Item")
+    page.appf.run("doc", "append", page.id, "--content", "- Item")
     holds(page.only_block(), "Item", {})
+    need(page.only_block().kind == "bulleted_list", page.blocks())
 
 
 case(102, "appf puts text in columns side by side", columns)
@@ -475,4 +530,4 @@ case(105, "appf imports a folder of Markdown files", import_a_folder)
 case(106, "appf exports a page to a Markdown file", export_a_page)
 case(107, "appf reads the text from another program", append_from_a_pipe)
 case(108, "appf prints JSON for scripts", json_output)
-case(109, "appf accepts a text that starts with a dash", text_with_a_dash, FAIL, "`--content '- Item'` is refused. `--content='- Item'` works.")
+case(109, "appf accepts a text that starts with a dash", text_with_a_dash)
