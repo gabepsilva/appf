@@ -5,8 +5,8 @@ use appf_core::{Ctx, Result};
 use clap::{Args, Subcommand};
 
 pub use pages::{
-    page_create, page_delete, page_duplicate, page_info, page_move, page_rename, page_restore,
-    page_trash, trash_list,
+    info_lines, page_create, page_delete, page_duplicate, page_info, page_info_value, page_move,
+    page_rename, page_restore, page_trash, trash_list,
 };
 pub use tree::{layout_word, ls, search, space_list, tree};
 

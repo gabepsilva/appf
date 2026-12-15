@@ -1,7 +1,7 @@
 use appf_core::{AppFlowyClient, Ctx};
 use appf_folder::{
-    layout_word, ls, page_create, page_delete, page_duplicate, page_move, page_rename,
-    page_restore, page_trash, search, space_list, trash_list, tree, Layout,
+    info_lines, layout_word, ls, page_create, page_delete, page_duplicate, page_info_value,
+    page_move, page_rename, page_restore, page_trash, search, space_list, trash_list, tree, Layout,
 };
 use httpmock::prelude::*;
 use serde_json::json;
@@ -232,4 +232,24 @@ async fn delete_needs_yes_and_a_trashed_page() {
     del.assert();
     trash_list(&c).await.unwrap();
     assert!(list.calls() >= 2);
+}
+
+#[tokio::test]
+async fn page_info_counts_the_children_in_the_folder_when_the_server_sends_none() {
+    let server = MockServer::start_async().await;
+    folder(&server);
+    server.mock(|when, then| {
+        when.method(GET)
+            .path(format!("/api/workspace/{WS}/page-view/{PAGE}"));
+        then.status(200).json_body(ok(json!({"view": {
+            "view_id": PAGE, "name": "Notes", "layout": 0, "parent_view_id": SPACE,
+            "has_children": true, "children": [],
+        }})));
+    });
+    let view = page_info_value(&ctx(&server).await, "General/Notes")
+        .await
+        .unwrap();
+    assert_eq!(view["children"][0]["view_id"], OTHER);
+    assert_eq!(view["children"][0]["name"], "Deep");
+    assert!(info_lines(&view).contains(&"children:    1".to_string()));
 }

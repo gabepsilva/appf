@@ -1,3 +1,4 @@
+use appf_core::ctx::find_view;
 use appf_core::output::{print_json, print_table, str_field, term_safe_line};
 use appf_core::{Ctx, Error, Method, Result};
 use serde_json::{json, Value};
@@ -52,17 +53,23 @@ pub async fn page_create(ctx: &Ctx, parent: &str, name: &str, layout: Layout) ->
     Ok(())
 }
 
-pub async fn page_info(ctx: &Ctx, path: &str) -> Result<()> {
+pub async fn page_info_value(ctx: &Ctx, path: &str) -> Result<Value> {
     let ws = ctx.workspace_id().await?;
     let id = ctx.resolve_view_id(&ws, path).await?;
-    let data = ctx
-        .get(&format!("/api/workspace/{ws}/page-view/{id}"), &[])
-        .await?;
-    let view = data.get("view").cloned().unwrap_or(data);
-    if ctx.json {
-        print_json(&view);
-        return Ok(());
+    let page_path = format!("/api/workspace/{ws}/page-view/{id}");
+    let (data, tree) = tokio::join!(ctx.get(&page_path, &[]), ctx.folder_tree(&ws));
+    let data = data?;
+    let mut view = data.get("view").cloned().unwrap_or(data);
+    let in_folder = tree
+        .ok()
+        .and_then(|tree| find_view(&tree, &id).and_then(|node| node.get("children").cloned()));
+    if let (Some(children), Some(map)) = (in_folder, view.as_object_mut()) {
+        map.insert("children".into(), children);
     }
+    Ok(view)
+}
+
+pub fn info_lines(view: &Value) -> Vec<String> {
     let flag = |key: &str| match view.get(key).and_then(Value::as_bool) {
         Some(true) => "yes",
         _ => "no",
@@ -71,18 +78,38 @@ pub async fn page_info(ctx: &Ctx, path: &str) -> Result<()> {
         .get("children")
         .and_then(Value::as_array)
         .map_or(0, Vec::len);
-    let field = |key: &str, default: &str| term_safe_line(str_field(&view, key, default));
-    println!("name:        {}", field("name", ""));
-    println!("view id:     {}", field("view_id", "?"));
-    println!("type:        {}", layout_word(&view));
-    println!("parent:      {}", field("parent_view_id", "-"));
-    println!("created:     {}", field("created_at", "-"));
-    println!("last edited: {}", field("last_edited_time", "-"));
-    println!("children:    {kids}");
-    println!("private:     {}", flag("is_private"));
-    println!("favorite:    {}", flag("is_favorite"));
-    println!("locked:      {}", flag("is_locked"));
-    println!("published:   {}", flag("is_published"));
+    let has_uncounted_children =
+        kids == 0 && view.get("has_children").and_then(Value::as_bool) == Some(true);
+    let children = if has_uncounted_children {
+        "some, too deep in the folder to count".to_string()
+    } else {
+        kids.to_string()
+    };
+    let field = |key: &str, default: &str| term_safe_line(str_field(view, key, default));
+    vec![
+        format!("name:        {}", field("name", "")),
+        format!("view id:     {}", field("view_id", "?")),
+        format!("type:        {}", layout_word(view)),
+        format!("parent:      {}", field("parent_view_id", "-")),
+        format!("created:     {}", field("created_at", "-")),
+        format!("last edited: {}", field("last_edited_time", "-")),
+        format!("children:    {children}"),
+        format!("private:     {}", flag("is_private")),
+        format!("favorite:    {}", flag("is_favorite")),
+        format!("locked:      {}", flag("is_locked")),
+        format!("published:   {}", flag("is_published")),
+    ]
+}
+
+pub async fn page_info(ctx: &Ctx, path: &str) -> Result<()> {
+    let view = page_info_value(ctx, path).await?;
+    if ctx.json {
+        print_json(&view);
+        return Ok(());
+    }
+    for line in info_lines(&view) {
+        println!("{line}");
+    }
     Ok(())
 }
 
