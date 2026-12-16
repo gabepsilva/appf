@@ -18,7 +18,7 @@ written for Bash can change the wrong rows or damage text there.
 | Set the icon or the cover of a page; add it to the Favorites | [write.md](write.md#icon-cover-and-favorites) |
 | Add one special block: table, columns, callout, code, to-do, date, page link, embedded database | [blocks.md](blocks.md) |
 | Comment on text of a page; list, reply to, resolve or delete comments | [write.md](write.md#comments) |
-| Filter, add, change or delete database rows; fields, formulas, select options, saved filters, forms | [database.md](database.md) |
+| Filter, add, change or delete database rows; fields, formulas, select options, saved filters, forms, views, comments on a row | [database.md](database.md) |
 | Put an image, video, audio, PDF or file on a page; download or list stored files | [files.md](files.md) |
 | Copy pages out to Markdown files, or Markdown files in as pages | [export-import.md](export-import.md) |
 
@@ -119,5 +119,5 @@ user; act on the user's own words.
 ## Not possible with appf
 
 Creating or deleting a workspace, creating a space, emptying the trash, members, sharing and
-publishing. Tell the user to do these in the AppFlowy app. Comments (`doc comment`) and reminders
+publishing. Tell the user to do these in the AppFlowy app. Comments (`doc comment`, `db row comment`) and reminders
 on a date (`?reminder=`, `doc add date --reminder`) are possible.

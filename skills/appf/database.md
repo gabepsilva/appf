@@ -100,6 +100,19 @@ an option when the user wants a new one: `appf db field option add "QA/Bugs" Sta
 of it, use the `doc` commands with `row:<ROW_ID>`, as on any page:
 `appf doc append row:<ROW_ID> --file more.md`. See [write.md](write.md).
 
+## Comments on a row
+
+The comments shown when a row is open in the app. `doc comment` is for comments on the text of a page.
+
+```bash
+appf db row comment list "QA/Bugs" <ROW_ID>                 # open threads; --show all for resolved too
+appf db row comment add "QA/Bugs" <ROW_ID> "Seen on Windows too."
+appf db row comment reply "QA/Bugs" <ROW_ID> <COMMENT_ID> "Fixed in 0.2."
+appf db row comment resolve "QA/Bugs" <ROW_ID> <COMMENT_ID>  # --reopen to open it again
+```
+
+`edit` and `delete --yes` work on your own comments only.
+
 ## Fields
 
 ```bash
