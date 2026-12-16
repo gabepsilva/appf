@@ -2,6 +2,7 @@ mod about;
 mod book;
 mod cells;
 mod cmds;
+mod comments;
 mod fields;
 mod filter;
 mod held;
@@ -11,6 +12,7 @@ mod open;
 mod order;
 mod retype;
 mod rollup;
+mod row_comments;
 mod rows;
 mod setup;
 mod tabs;
@@ -201,6 +203,11 @@ pub enum RowCmd {
         #[command(flatten)]
         cells: CellArgs,
     },
+    #[command(
+        subcommand,
+        about = "The comments of a row, as the web app shows them when the row is open"
+    )]
+    Comment(row_comments::CommentCmd),
     #[command(about = "Delete rows (hidden in every view, like the web app does)")]
     Rm {
         #[arg(
