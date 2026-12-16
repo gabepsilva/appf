@@ -155,6 +155,7 @@ dependencies = [
  "appf-core",
  "clap",
  "httpmock",
+ "mime_guess",
  "serde",
  "serde_json",
  "tempfile",

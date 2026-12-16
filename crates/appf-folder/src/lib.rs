@@ -1,8 +1,17 @@
+mod look;
 mod pages;
 mod tree;
 
+use std::path::PathBuf;
+
 use appf_core::{Ctx, Result};
-use clap::{Args, Subcommand};
+use clap::{ArgGroup, Args, Subcommand};
+
+pub use look::{
+    check_emoji, check_web_address, cover_text, cover_value, extra_with_cover,
+    favorites_in_sidebar_order, favorites_list, icon_text, icon_value, image_cover, look_lines,
+    page_cover, page_favorite, page_icon, CoverChoice, IconChoice, IconColor,
+};
 
 pub use pages::{
     info_lines, page_create, page_delete, page_duplicate, page_info, page_info_value, page_move,
@@ -37,7 +46,10 @@ pub enum Cmd {
         #[arg(long, default_value_t = 10, help = "Most results to show")]
         limit: u32,
     },
-    #[command(subcommand, about = "Create, rename, move, trash or restore a page")]
+    #[command(
+        subcommand,
+        about = "Create, rename, move, trash or restore a page; set its icon and cover; add it to the favorites"
+    )]
     Page(PageCmd),
     #[command(subcommand, about = "Look at the spaces of the workspace")]
     Space(SpaceCmd),
@@ -102,6 +114,122 @@ pub enum PageCmd {
         )]
         suffix: Option<String>,
     },
+    #[command(
+        about = "Set or remove the icon of a page: an emoji, an icon of the web app's Icon tab, or an image"
+    )]
+    Icon(IconArgs),
+    #[command(about = "Set or remove the cover of a page: a colour, a gradient or an image")]
+    Cover(CoverArgs),
+    #[command(about = "Add a page to the Favorites of the sidebar")]
+    Favorite {
+        #[arg(help = "Space/Page path or view id")]
+        path: String,
+        #[arg(
+            long,
+            help = "Do not pin it: the web app then shows it under More in the Favorites"
+        )]
+        unpinned: bool,
+    },
+    #[command(about = "Take a page out of the Favorites")]
+    Unfavorite {
+        #[arg(help = "Space/Page path or view id")]
+        path: String,
+    },
+    #[command(about = "List the Favorites in the order the web app shows them")]
+    Favorites,
+}
+
+#[derive(Debug, Args)]
+#[command(group(ArgGroup::new("look").required(true).args(["emoji", "icon", "file", "url", "remove"])))]
+pub struct IconArgs {
+    #[arg(help = "Space/Page path or view id")]
+    pub path: String,
+    #[arg(help = "One emoji, such as 😀")]
+    pub emoji: Option<String>,
+    #[arg(
+        long,
+        value_name = "GROUP/NAME",
+        help = "An icon of the web app's Icon tab, such as artificial_intelligence/ai-chip-spark"
+    )]
+    pub icon: Option<String>,
+    #[arg(
+        long,
+        value_enum,
+        default_value_t = IconColor::Purple,
+        requires = "icon",
+        help = "Colour of the --icon, one of the web app's twelve"
+    )]
+    pub color: IconColor,
+    #[arg(
+        long,
+        value_name = "FILE",
+        help = "Upload this image and show it as the icon"
+    )]
+    pub file: Option<PathBuf>,
+    #[arg(
+        long,
+        value_name = "URL",
+        help = "Show the image at this web address as the icon"
+    )]
+    pub url: Option<String>,
+    #[arg(long, help = "Remove the icon")]
+    pub remove: bool,
+}
+
+#[derive(Debug, Args)]
+#[command(group(ArgGroup::new("look").required(true).args(["color", "file", "url", "remove"])))]
+pub struct CoverArgs {
+    #[arg(help = "Space/Page path or view id")]
+    pub path: String,
+    #[arg(
+        value_name = "COLOUR",
+        help = "purple, pink, light-pink, orange, yellow, lime, green, aqua, blue, gray, or gradient1 to gradient10"
+    )]
+    pub color: Option<String>,
+    #[arg(
+        long,
+        value_name = "FILE",
+        help = "Upload this image and show it as the cover"
+    )]
+    pub file: Option<PathBuf>,
+    #[arg(
+        long,
+        value_name = "URL",
+        help = "Show the image at this web address as the cover"
+    )]
+    pub url: Option<String>,
+    #[arg(long, help = "Remove the cover")]
+    pub remove: bool,
+}
+
+impl IconArgs {
+    fn choice(&self) -> IconChoice<'_> {
+        if let Some(emoji) = &self.emoji {
+            IconChoice::Emoji(emoji)
+        } else if let Some(icon) = &self.icon {
+            IconChoice::Icon(icon, self.color)
+        } else if let Some(file) = &self.file {
+            IconChoice::File(file)
+        } else if let Some(url) = &self.url {
+            IconChoice::Url(url)
+        } else {
+            IconChoice::Remove
+        }
+    }
+}
+
+impl CoverArgs {
+    fn choice(&self) -> CoverChoice<'_> {
+        if let Some(color) = &self.color {
+            CoverChoice::Color(color)
+        } else if let Some(file) = &self.file {
+            CoverChoice::File(file)
+        } else if let Some(url) = &self.url {
+            CoverChoice::Url(url)
+        } else {
+            CoverChoice::Remove
+        }
+    }
 }
 
 #[derive(Debug, Args)]
@@ -165,6 +293,13 @@ pub async fn run(ctx: &Ctx, cmd: Cmd) -> Result<()> {
             PageCmd::Duplicate { path, suffix } => {
                 page_duplicate(ctx, &path, suffix.as_deref()).await
             }
+            PageCmd::Icon(a) => page_icon(ctx, &a.path, a.choice()).await,
+            PageCmd::Cover(a) => page_cover(ctx, &a.path, a.choice()).await,
+            PageCmd::Favorite { path, unpinned } => {
+                page_favorite(ctx, &path, true, !unpinned).await
+            }
+            PageCmd::Unfavorite { path } => page_favorite(ctx, &path, false, false).await,
+            PageCmd::Favorites => favorites_list(ctx).await,
         },
         Cmd::Space(SpaceCmd::List) => space_list(ctx).await,
         Cmd::Trash(TrashCmd::List) => trash_list(ctx).await,
