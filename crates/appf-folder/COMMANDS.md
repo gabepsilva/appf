@@ -24,8 +24,9 @@ Example: `appf page create General/Notes "Weekly" --layout grid`
 
 ## page info
 `appf page info <PATH>`
-Shows name, id, type, parent, dates, child count and flags. The children are the pages right under it,
-as `appf tree` and the sidebar show them; with `--json`, `children` lists them.
+Shows name, id, type, parent, dates, child count, icon, cover and flags, `favorite` among them. The
+children are the pages right under it, as `appf tree` and the sidebar show them; with `--json`,
+`children` lists them, `icon` holds the icon and `extra.cover` the cover.
 Example: `appf page info General/Notes`
 
 ## page rename
@@ -56,6 +57,47 @@ Example: `appf page delete a0000005-0000-4000-8000-000000000005 --yes`
 `appf page duplicate <PATH> [--suffix TEXT]`
 Copies a page next to the original. The server names the copy "(Copy)" by default; the new id shows in `appf ls`.
 Example: `appf page duplicate General/Notes`
+
+## page icon
+`appf page icon <PATH> <EMOJI | --icon GROUP/NAME [--color COLOUR] | --file FILE | --url URL | --remove>`
+Sets the icon of a page, as the web app's "Add icon" does. The sidebar, the breadcrumb, the page header
+and every mention of the page show it. Give one of:
+- an emoji, such as `🚀` (the Emoji tab);
+- `--icon GROUP/NAME`, an icon of the Icon tab, such as `artificial_intelligence/ai-chip-spark`, with
+  `--color`: purple (the default), rose, cyan, yellow, pink, green, lime, indigo, gray, red, blue or
+  orange, the twelve colours of the web app in its order. The web app serves its list of icons at
+  `/af_icons/icons.json`; `appf` checks only the form of the name;
+- `--file`, an image that is uploaded to the files of the page (the Upload tab);
+- `--url`, an image on the web, shown the same way;
+- `--remove`, which leaves the page without an icon.
+
+Examples: `appf page icon General/Notes 🚀`,
+`appf page icon General/Notes --icon artificial_intelligence/ai-chip-spark --color green`,
+`appf page icon General/Notes --file logo.png`
+
+## page cover
+`appf page cover <PATH> <COLOUR | --file FILE | --url URL | --remove>`
+Sets the cover, the wide picture above the title. The colours are those of the web app's Colors tab, in
+its order: purple, pink, light-pink, orange, yellow, lime, green, aqua, blue, gray (also `tint1` to
+`tint10`), and its second row, `gradient1` to `gradient10`. `--file` uploads an image to the files of the
+page, `--url` shows an image on the web (the Upload and Embed link tabs). The web app's Unsplash tab
+needs an Unsplash key; `appf` has no such choice. The cover is kept with the other settings of the page,
+and `appf` changes only the cover.
+Examples: `appf page cover General/Notes blue`, `appf page cover General/Notes gradient3`,
+`appf page cover General/Notes --remove`
+
+## page favorite / unfavorite
+`appf page favorite <PATH> [--unpinned]`, `appf page unfavorite <PATH>`
+Adds a page to the Favorites of the sidebar, or takes it out, as the star at the top right of a page
+does. The web app always pins a favorite, which shows it in the Favorites list. With `--unpinned` the
+page is a favorite that the web app lists only under More.
+Example: `appf page favorite General/Notes`
+
+## page favorites
+`appf page favorites`
+Lists the favorites in the order the web app shows them: the pinned ones first, then the others, each
+newest first. `SHOWN IN` says `sidebar` or `more`. Read only.
+Example: `appf page favorites`
 
 ## trash list
 `appf trash list`

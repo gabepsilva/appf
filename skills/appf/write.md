@@ -155,6 +155,20 @@ appf page restore <VIEW_ID>
 - `page trash` covers "delete this page": the user can still take it back. `page delete <VIEW_ID>
   --yes` is for good, and works only on a page already in the trash.
 
+## Icon, cover and Favorites
+
+```bash
+appf page icon "General/Notes" 🚀
+appf page icon "General/Notes" --icon artificial_intelligence/ai-chip-spark --color green
+appf page icon "General/Notes" --file logo.png      # or --url https://..., or --remove
+appf page cover "General/Notes" blue                # a colour, gradient1..gradient10, --file, --url, --remove
+appf page favorite "General/Notes"                  # unfavorite takes it out
+appf page favorites
+```
+
+- `page info` shows the icon, the cover and `favorite: yes`.
+- `page rename` drops the icon of the page: set it again with `page icon` after a rename.
+
 ## Comments
 
 ```bash
