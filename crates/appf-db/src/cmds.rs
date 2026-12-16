@@ -68,6 +68,7 @@ pub async fn run(ctx: &Ctx, cmd: DbCmd) -> Result<()> {
                 let db = resolve_database(ctx, &ws, &db).await?;
                 row_rm(ctx, &ws, &db, &row_ids, yes).await
             }
+            RowCmd::Comment(comment) => crate::row_comments::run(ctx, comment).await,
         },
         DbCmd::Field(field) => match field {
             FieldCmd::Add {
