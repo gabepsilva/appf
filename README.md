@@ -43,7 +43,7 @@ $ echo "- ship it 🚀" | appf doc append "General/Meeting notes"
 |---|---|
 | 🔎 **Discover** | Walk the page tree and search the full text of a workspace. |
 | 📝 **Write** | Read and edit documents as Markdown, block by block, with tables, columns, callouts and video. |
-| 🗃️ **Databases** | List fields and rows; add, upsert and change rows. |
+| 🗃️ **Databases** | Filter, sort and search rows, with formulas and rollups worked out; add, upsert and change rows; set up fields, views and form questions. |
 | 📎 **Files** | Upload, download and list stored files. |
 | 🔄 **Move in and out** | Export whole trees to Markdown, and import them again. |
 | 🔐 **Sign in your way** | Password, single sign-on in the browser, or a token. |
@@ -230,9 +230,11 @@ the first write.
 | `doc comment list/add/reply/resolve/delete` | Comments on a piece of text of a page, as the web app's Comments panel. | [doc](crates/appf-doc/COMMANDS.md) |
 | `doc add <KIND>` | Add a block of the kind a "/" menu item of the apps makes (50 kinds). A table takes a Markdown table or a size; columns take text per column. | [doc](crates/appf-doc/COMMANDS.md), [kinds](crates/appf-doc/SLASH.md) |
 | `save` | Make a new page from Markdown. | [doc](crates/appf-doc/COMMANDS.md) |
-| `db list/fields/rows` | Read databases. | [db](crates/appf-db/COMMANDS.md) |
+| `db list/fields/rows` | Read databases. `db rows` filters, sorts and searches, and shows formulas, rollups and linked titles. | [db](crates/appf-db/COMMANDS.md) |
 | `db row get/add/upsert/set/rm` | Change rows. | [db](crates/appf-db/COMMANDS.md) |
-| `db field add/rename/rm`, `db field option add` | Change fields and the options of a select field. | [db](crates/appf-db/COMMANDS.md) |
+| `db field add/set/type/rename/duplicate/hide/show/rm`, `db field option add` | Make and change fields of every type, their formulas and formats, and the options of a select field. | [db](crates/appf-db/COMMANDS.md) |
+| `db filter add/list/rm`, `db sort add/list/rm` | The saved filters and sorts of a view. | [db](crates/appf-db/COMMANDS.md) |
+| `db form list/require/optional` | Which questions of a form need an answer. | [db](crates/appf-db/COMMANDS.md) |
 | `file upload/ls/url/download/info/rm/usage` | File storage. `file ls <PAGE>` lists the stored files of a page with their ids. | [file](crates/appf-file/COMMANDS.md) |
 | `export`, `import` | Markdown out and in, whole trees. | [sync](crates/appf-sync/COMMANDS.md) |
 
@@ -260,6 +262,7 @@ appf doc get General/Notes/Meeting
 appf db list
 appf db fields QA/Bugs
 appf db rows QA/Bugs --limit 20
+appf db rows QA/Bugs --filter 'Status is Open' --sort 'Found desc'
 appf db rows QA/Bugs --json | jq -r '.[] | [.cells.Title, .cells.Status] | @tsv'
 ```
 
@@ -278,6 +281,7 @@ appf doc add General/Notes/Meeting columns --text 'Left' --text 'Right'
 appf db row add QA/Bugs --cell 'Title=Crash on start' --cell 'Done=false'
 appf db row upsert QA/Bugs --key crash-on-start --cell 'Title=Crash on start'
 appf db field rename QA/Bugs note Remarks
+appf db field add QA/Orders Total --type formula --formula 'prop("Price") * prop("Amount")'
 appf doc video row:a0000008-0000-4000-8000-000000000008 --file run.mp4   # into the row's body
 appf export General -o ./general-backup
 ```
@@ -299,7 +303,7 @@ The agent reads `SKILL.md` first, then only the file for the work in hand:
 | [read.md](skills/appf/read.md) | Find pages, search, read a page. |
 | [write.md](skills/appf/write.md) | Make pages, edit and move blocks, replace content, rename and trash pages. |
 | [blocks.md](skills/appf/blocks.md) | Add tables, columns, callouts, code, dates, links and embedded databases. |
-| [database.md](skills/appf/database.md) | Rows, cells, fields and select options. |
+| [database.md](skills/appf/database.md) | Rows, cells, filters, sorts, fields, formulas and select options. |
 | [files.md](skills/appf/files.md) | Images, videos and files. |
 | [export-import.md](skills/appf/export-import.md) | Markdown out and in. |
 | [windows.md](skills/appf/windows.md) | The forms that work in PowerShell. Only an agent on Windows reads it. |
@@ -388,7 +392,8 @@ install commands above keep taking the newest final release, never a candidate.
 | `appf-core` | HTTP client, session, configuration, path lookup, Yjs and Markdown code. |
 | `appf-folder` | Pages, tree, search, trash list. |
 | `appf-doc` | Document reading and editing, video and image blocks. |
-| `appf-db` | Databases: rows, cells, fields. |
+| `appf-db` | Databases: rows, cells, fields, filters, sorts, form questions. |
+| `appf-formula` | The formula language of databases: reads, checks and works out an expression. |
 | `appf-file` | File storage. |
 | `appf-sync` | Markdown export and import. |
 

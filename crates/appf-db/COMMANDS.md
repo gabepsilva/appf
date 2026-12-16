@@ -10,19 +10,46 @@ Lists the databases of the workspace with the names of their views.
     appf db list
 
 ## appf db fields
-Shows the id, name and type of each field. The primary field is marked.
+Shows the id, name, type and settings of each field. The primary field is marked.
+The settings are the expression of a formula, the options of a select field, the database a relation links
+to, what a rollup works out, and the formats. With `--json` the expression is also in `formula`, with field names.
 
     appf db fields QA/Bugs
 
 ## appf db rows
 Lists rows as a table, one column per field. Long values are cut at 40 characters.
 A checklist shows as `[x] done task, [ ] open task`.
+Formula and rollup fields show their value, worked out by `appf` as the web app does, with the clock and the
+time zone of this computer. A relation shows the titles of its rows and a person field shows names. A formula that
+does not work shows as `error: ...`; with `--json` the reason is in `cell_errors` of the row.
 `--limit N` shows the first N rows. `--updated-after` keeps rows changed after an ISO time.
 
     appf db rows QA/Bugs --limit 20 --updated-after 2026-12-01T00:00:00Z
 
+`--filter 'FIELD CONDITION VALUE'` keeps the rows that fit. Repeat it for more filters: a row must fit all of
+them, or one of them with `--any`. `--sort FIELD` or `--sort 'FIELD desc'` sorts; repeat it for more fields.
+`--search TEXT` keeps the rows that hold the text in a cell. `--limit` counts after the filters and the sorts.
+`--as-view` shows the rows as the view in `<DB>` shows them: its filters, its sorts and its fields.
+
+    appf db rows QA/Bugs --filter 'Status is Open' --filter 'Found before 2026-12-01' --sort 'Found desc'
+    appf db rows QA/Bugs --filter 'Severity is Major' --filter 'Owner is empty' --any
+
+| Field | Conditions |
+|---|---|
+| text, url, select, formula with text | `is`, `is not`, `contains`, `does not contain`, `is empty`, `is not empty` |
+| text, url, formula with text | `starts with`, `ends with` too |
+| number, time, formula with a number | `=`, `!=`, `>`, `>=`, `<`, `<=`, `is empty`, `is not empty` |
+| checkbox | `is checked`, `is unchecked` |
+| checklist | `is complete`, `is incomplete` |
+| date, created-time, edited-time | `on`, `before`, `after`, `on or before`, `on or after` with a date or `today`, `yesterday`, `tomorrow`; `between A and B`; `is this week`, `is last week`, `is next week`; `is in the past 7 days`, `is in the next 2 weeks`; `is empty`, `is not empty` |
+| person, created-by, edited-by, relation | `contains`, `does not contain`, `is empty`, `is not empty` |
+
+Write `end` before the condition of a date to look at the end of a range: `Due end before 2026-12-24`.
+Put a value in quotes when it looks like a condition: `Title is "empty"`.
+Field names and select options do not need the same upper and lower case. A field name can have spaces.
+
 ## appf db row get
-Shows one row with all cells and its document text.
+Shows one row with all cells and its document text. Formulas, rollups and names show as in `db rows`.
 
     appf db row get QA/Bugs a0000007-0000-4000-8000-000000000007
 
@@ -40,6 +67,12 @@ Every value is checked before the row is made. What `db row set` refuses is refu
 appf makes the row first and then writes its checklist and date cells through the collab, as `db row set` does.
 When that second step fails, the row exists: the error gives its id, the cells that are not set and the
 `appf db row set` command that sets them. Run that command, not `db row add`, which would make a second row.
+A relation takes titles or ids of rows of the related database, `Apple,Pear`. A person field takes the names,
+emails or ids of members. Write a name that holds a comma in a JSON list: `["Salt, fine"]`.
+A media field takes web addresses; upload a local file first with `appf file upload`.
+A time field takes a length of time: `1h30m`, `45m` or `08:30`.
+Formula, rollup, created and edited fields have no value to set.
+When a relation is two-way, appf changes the rows on the other side too.
 A select value must be an option the field has. If not, nothing is written; add it with `db field option add`.
 
     appf db row add QA/Bugs --cell 'Title=Crash on start' --cell 'Done=false' --doc-file notes.md
@@ -86,9 +119,54 @@ empty checklist do not count as filled.
     appf db row rm QA/Bugs a0000007-0000-4000-8000-000000000007 --yes
 
 ## appf db field add
-Adds a field. Types: text, number, date, select, multiselect, checkbox, url, checklist (or 0 to 7).
+Adds a field. Types: text, number, date, select, multiselect, checkbox, url, checklist, formula, relation,
+rollup, person, media, time, created-time, edited-time, created-by, edited-by, summary, translate.
+A summary or translate field shows what the server wrote in it; appf does not ask the AI for a text.
+A relation made by appf is one-way. Make a two-way relation in the web app.
 
     appf db field add QA/Bugs Count --type number
+    appf db field add QA/Orders Total --type formula --formula 'prop("Price") * prop("Amount")'
+    appf db field add QA/Orders Items --type relation --relation QA/Products
+    appf db field add QA/Orders Weight --type rollup --through Items --target Grams --calculate sum
+
+| Setting | For | Value |
+|---|---|---|
+| `--formula` | formula | See [Formulas](#formulas). Checked before anything is written. |
+| `--number-format` | number, formula | `number`, `percent` or a currency such as `usd`, `eur`, `gbp` |
+| `--date-format` | date, created-time, edited-time | `month-day-year`, `year-month-day`, `iso`, `friendly`, `day-month-year` |
+| `--time-format` | date, created-time, edited-time | `12` or `24` |
+| `--relation` | relation | The database it links to |
+| `--through`, `--target` | rollup | A relation field here, and a field of the related database |
+| `--calculate` | rollup | `count`, `count-empty`, `count-filled`, `count-unique`, `count-value`, `count-checked`, `count-unchecked`, `percent-empty`, `percent-filled`, `percent-value`, `percent-checked`, `percent-unchecked`, `sum`, `average`, `median`, `min`, `max`, `range`, `mode`, `earliest`, `latest`, `date-range` |
+| `--option` | rollup | The option that `count-value` and `percent-value` count |
+| `--show-as` | rollup | `value`, `list` or `unique` |
+| `--language` | translate | `english`, `german`, `french`, `spanish`, `portuguese`, `hindi`, `arabic`, `simplified-chinese`, `traditional-chinese` |
+
+## appf db field set
+Usage: `appf db field set <DB> <FIELD> <SETTINGS>`.
+Changes the settings in the table above. A setting you leave out stays. `appf db fields` shows them.
+
+    appf db field set QA/Orders Total --formula 'round(prop("Price") * 1.19, 2)' --number-format eur
+
+## appf db field type
+Usage: `appf db field type <DB> <FIELD> <NEW_TYPE> [SETTINGS]`.
+Changes the type of a field and converts its cells. A cell that does not fit the new type becomes empty.
+A change from text, a checkbox, a checklist or a formula to a select type makes an option for each text. Change a
+number or a date to text first, then to a select type. The primary field stays text.
+
+    appf db field type QA/Bugs Severity select
+
+## appf db field hide, show
+Usage: `appf db field hide <DB> <FIELD> [--all-views]`.
+Hides a field in the view that `<DB>` names, or shows it again. The cells stay.
+
+    appf db field hide QA/Bugs Remarks
+
+## appf db field duplicate
+Usage: `appf db field duplicate <DB> <FIELD> [--name NAME]`.
+Makes a copy of a field next to it, with its settings and cells.
+
+    appf db field duplicate QA/Bugs Severity --name 'Old severity'
 
 ## appf db field rename
 Usage: `appf db field rename <DB> <FIELD> <NEW_NAME>`.
@@ -115,3 +193,50 @@ Adds options to a select or multi select field. An option the field has already 
 A board grouped by the field gets a column for each new option.
 
     appf db field option add QA/Bugs Status Blocked 'Needs review'
+
+## appf db filter add, list, rm
+Saves a filter in one view, for everyone who opens it. `<VIEW>` is the PATH or id of a view.
+A filter is written as for `db rows --filter`. A saved view shows the rows that fit all its filters.
+A filter that counts from today, such as `Due is in the past 7 days`, and a filter on a rollup field are refused:
+use them with `db rows --filter`. `Due is today` and `Due is this week` can be saved.
+`list` shows the ids. `rm` takes ids, `--field FIELD` or `--all`.
+
+    appf db filter add QA/Bugs 'Status is Open'
+    appf db filter list QA/Bugs
+    appf db filter rm QA/Bugs --field Status
+
+## appf db sort add, list, rm
+Saves sorts in one view. A field that is sorted already gets the new direction. `rm` takes fields or `--all`.
+
+    appf db sort add QA/Bugs 'Found desc' Title
+    appf db sort rm QA/Bugs Title
+
+## appf db form list, require, optional
+Shows the questions of a form view, makes questions required, or makes them optional again.
+The web app then does not send a form with an empty required question. `db row add` does not look at this.
+
+    appf db form require QA/Signup Name Email
+
+## Formulas
+
+A formula reads the fields of its row with `prop("Field name")`. appf stores the field ids, so a field can get a
+new name later. Texts are in `"..."` or `'...'`; `/* ... */` is a comment.
+
+| Kind | Words |
+|---|---|
+| Signs | `+ - * / % ^`, `== != < <= > >=`, `and or not` (also `&& \|\| !`), `test ? a : b` |
+| Choice | `if(test, a, b)`, `ifs(test, a, test, b, else)`, `empty(x)`, `equal`, `unequal`, `not` |
+| Names | `let(name, value, result)`, `lets(name, value, name, value, result)` |
+| Text | `length substring contains test match replace replaceAll lower upper trim repeat split join format toNumber` |
+| Numbers | `add subtract multiply divide mod pow abs ceil floor round sqrt cbrt exp ln log10 log2 sign min max sum mean median pi e` |
+| Written numbers | `formatNumber(number, "commas")`, also `"percent"`, `"humanize"` or a currency, and the number of decimals |
+| Dates | `now today date day week month year hour minute dateAdd dateSubtract dateBetween dateRange dateStart dateEnd timestamp fromTimestamp parseDate formatDate` |
+| Lists | `at first last slice concat sort reverse unique includes flat`, and with `current` and `index`: `map filter find findIndex some every` |
+| Row | `id()` |
+
+`dateAdd`, `dateSubtract` and `dateBetween` take a unit: `"years"`, `"quarters"`, `"months"`, `"weeks"`, `"days"`,
+`"hours"`, `"minutes"` or `"seconds"`. `formatDate(date, "YYYY-MM-DD HH:mm")` takes the letters that the web app
+takes. `test`, `match`, `replace` and `replaceAll` take regular expressions, without look-around and back-references.
+
+    appf db field add QA/Bugs Age --type formula --formula \
+      'let(d, dateBetween(today(), prop("Found"), "days"), if(d == 0, "today", d + " days ago"))'
