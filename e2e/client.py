@@ -24,6 +24,7 @@ class Appf:
 
     def __init__(self, binary, server, folder):
         self.binary = binary
+        self.server = server
         self.folder = folder
         home = os.path.join(folder, "home")
         os.mkdir(home)
