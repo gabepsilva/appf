@@ -248,7 +248,7 @@ its replies are kept on the server.
 - `delete` of the first comment of a thread also takes the mark off the text. The server keeps no
   copy to restore.
 - They work on a row's body too (`row:<ROW_ID>`). The comments of the row itself, the ones under
-  the fields when a row is open, are a different kind that appf does not read or write.
+  the fields when a row is open, are a different kind: see `appf db row comment`.
 
 ## Block actions
 

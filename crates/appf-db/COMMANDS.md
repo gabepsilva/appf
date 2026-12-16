@@ -118,6 +118,47 @@ empty checklist do not count as filled.
 
     appf db row rm QA/Bugs a0000007-0000-4000-8000-000000000007 --yes
 
+## appf db row comment
+The comments of a row: the ones under the fields when a row is open in the web app (the
+"Comments" part with "Add a comment..."). They are kept in the row itself, so the web app shows a
+change at once, also in a row that is open. The comments on a piece of text of the row's body are
+another kind: see `appf doc comment` with `row:<ROW_ID>`.
+
+    appf db row comment list <DB> <ROW_ID> [--show open|resolved|all]
+    appf db row comment add <DB> <ROW_ID> <TEXT>
+    appf db row comment reply <DB> <ROW_ID> <COMMENT_ID> <TEXT>
+    appf db row comment resolve <DB> <ROW_ID> <COMMENT_ID> [--reopen]
+    appf db row comment edit <DB> <ROW_ID> <COMMENT_ID> <TEXT>
+    appf db row comment react <DB> <ROW_ID> <COMMENT_ID> <EMOJI> [--remove]
+    appf db row comment delete <DB> <ROW_ID> <COMMENT_ID> --yes
+
+    appf db row comment add QA/Bugs a0000007-0000-4000-8000-000000000007 "Seen on Windows too."
+    appf db row comment list QA/Bugs a0000007-0000-4000-8000-000000000007
+    appf db row comment reply QA/Bugs a0000007-0000-4000-8000-000000000007 0f9e5c1a-... "Fixed in 0.2."
+    appf db row comment react QA/Bugs a0000007-0000-4000-8000-000000000007 0f9e5c1a-... 👍
+    appf db row comment resolve QA/Bugs a0000007-0000-4000-8000-000000000007 0f9e5c1a-...
+
+- `list` shows the threads as the row page does: the oldest first, each with its replies under it,
+  oldest first. It shows the id, the state (`open`, `resolved`, or `reply`), the author, the time
+  (`YYYY-MM-DD HH:mm` in the time zone of this computer), the text and the reactions with their
+  counts. `(edited)` follows the time when the comment changed after it was written; as in the web
+  app, a resolve or a reaction counts as a change. A mention shows as `@Name`, a file as `[file: NAME]`.
+  `--show` picks the threads: the row page shows the open ones (the default), the Feed view all.
+  With `--json` it prints the comments as they are stored, in the same order.
+- `add` and `reply` write as you. A mention is written as the web app writes it: `@[Name](PERSON_ID)`,
+  with an id of a member. As in the web app, the people mentioned, and the others in a thread you
+  reply to, are told through the server's notification call.
+- `reply` to a reply goes into the same thread. A resolved thread takes no reply: open it with
+  `resolve --reopen` first.
+- `resolve` takes the first comment of a thread; a reply is refused. A resolved thread no longer shows
+  on the row page; the Feed view and `list --show resolved` show it.
+- `edit` and `delete` take only your own comments, as in the web app.
+- `react` adds your reaction; `--remove` takes it off. The web app's emoji picker gives any emoji.
+- `delete` needs `--yes`. Without it, appf lists the comment and its replies and ends with an error.
+  Deleting the first comment of a thread deletes its replies too. Nothing keeps a copy to restore.
+- appf cannot attach a file to a comment. `list` shows the names of the files that the web app
+  attached.
+
 ## appf db field add
 Adds a field. Types: text, number, date, select, multiselect, checkbox, url, checklist, formula, relation,
 rollup, person, media, time, created-time, edited-time, created-by, edited-by, summary, translate.
