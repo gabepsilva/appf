@@ -857,3 +857,132 @@ case(158, "appf refuses an icon that is not an emoji, a colour it does not know 
      "not an image", wrong_looks_are_refused)
 case(159, "appf renames a page and the page keeps its icon", a_new_name_drops_the_icon, FAIL,
      gap="page rename sends only the name, and the server then drops the icon")
+
+
+def tabs(shop):
+    """The views of the shop as (layout, name), in the order of the tabs."""
+    answer = json.loads(shop.appf.run("--json", "db", "view", "list", shop.id))
+    return [(view["layout"], view["name"]) for view in answer["views"]]
+
+
+def tab_ids(shop):
+    answer = json.loads(shop.appf.run("--json", "db", "view", "list", shop.id))
+    return {view["name"]: view["view_id"] for view in answer["views"]}
+
+
+def add_view(shop, layout, *name):
+    return shop.run("view", "add", shop.id, "--layout", layout, *(("--name", *name) if name else ()))
+
+
+def a_new_database_has_one_tab(page):
+    same(tabs(Shop(page)), [("grid", "Grid")])
+
+
+def views_of_every_layout_are_added(page):
+    shop = Shop(page)
+    for layout in ("board", "calendar", "timeline", "chart", "list", "gallery", "feed"):
+        add_view(shop, layout)
+    add_view(shop, "grid", "Second grid")
+    same(tabs(shop), [("grid", "Grid"), ("board", "Board"), ("calendar", "Calendar"), ("timeline", "Timeline"),
+                      ("chart", "Chart"), ("list", "List"), ("gallery", "Gallery"), ("feed", "Feed"),
+                      ("grid", "Second grid")])
+    same(shop.names("--as-view"), ["Apple", "Pear", "Plum"])
+
+
+def a_form_comes_with_its_responses(page):
+    shop = Shop(page)
+    form = add_view(shop, "form", "Signup")
+    same(tabs(shop), [("grid", "Grid"), ("form", "Signup"), ("grid", "Responses")])
+    need("Name" in shop.run("form", "list", form), shop.run("form", "list", form))
+
+
+def a_dashboard_is_added(page):
+    shop = Shop(page)
+    add_view(shop, "dashboard")
+    same(tabs(shop), [("grid", "Grid"), ("dashboard", "Dashboard")])
+
+
+def a_view_is_renamed(page):
+    shop = Shop(page)
+    board = add_view(shop, "board")
+    shop.run("view", "rename", board, "By paid")
+    same(tabs(shop)[1], ("board", "By paid"))
+    need("By paid" in shop.run("filter", "list", board), shop.run("filter", "list", board))
+
+
+def a_view_is_copied_with_its_filters(page):
+    shop = Shop(page)
+    grid = tab_ids(shop)["Grid"]
+    add_view(shop, "list")
+    shop.run("filter", "add", grid, "Price > 1")
+    shop.run("view", "duplicate", grid)
+    same(tabs(shop), [("grid", "Grid (Copy)"), ("grid", "Grid"), ("list", "List")])
+    copy = tab_ids(shop)["Grid (Copy)"]
+    rows = json.loads(shop.appf.run("--json", "db", "rows", copy, "--as-view"))
+    same(sorted(row["cells"]["Name"] for row in rows), ["Apple", "Pear"])
+
+
+def views_change_places(page):
+    shop = Shop(page)
+    add_view(shop, "board")
+    calendar = add_view(shop, "calendar")
+    shop.run("view", "move", calendar, "--first")
+    same([name for _, name in tabs(shop)], ["Calendar", "Grid", "Board"])
+    shop.run("view", "move", calendar, "--after", tab_ids(shop)["Board"])
+    same([name for _, name in tabs(shop)], ["Grid", "Board", "Calendar"])
+
+
+def a_view_is_deleted_after_a_yes(page):
+    shop = Shop(page)
+    grid = tab_ids(shop)["Grid"]
+    board = add_view(shop, "board")
+    shop.appf.refuses("db", "view", "rm", board, because="Run it again with --yes")
+    shop.run("view", "rm", board, "--yes")
+    same(tabs(shop), [("grid", "Grid")])
+    need(board in shop.appf.run("trash", "list"), "the view is not in the trash")
+    shop.appf.refuses("db", "view", "rm", grid, "--yes", because="only view")
+    same(shop.names(), ["Apple", "Pear", "Plum"])
+
+
+def a_board_is_grouped_and_hides_groups(page):
+    shop = Shop(page)
+    board = add_view(shop, "board")
+    shop.add_field("Kind", "select")
+    shop.run("field", "option", "add", shop.id, "Kind", "Fruit", "Nut")
+    shop.run("view", "group", board, "--by", "Paid")
+    groups = json.loads(shop.appf.run("--json", "db", "view", "group", board))
+    same([(g["name"], g["visible"]) for g in groups["groups"]], [("Checked", True), ("Unchecked", True)])
+    shop.run("view", "group", board, "--by", "Kind", "--hide", "No Kind", "--hide", "nut", "--hide-empty")
+    groups = json.loads(shop.appf.run("--json", "db", "view", "group", board))
+    same(groups["field"], "Kind")
+    same(groups["hide_empty_groups"], True)
+    same([(g["name"], g["visible"]) for g in groups["groups"]],
+         [("No Kind", False), ("Fruit", True), ("Nut", False)])
+    shop.appf.refuses("db", "view", "group", board, "--by", "Price", because="select, multi select or checkbox")
+
+
+def a_calendar_and_a_timeline_use_a_date_field(page):
+    shop = Shop(page)
+    shop.add_field("Ends", "date")
+    calendar, timeline = add_view(shop, "calendar"), add_view(shop, "timeline")
+    shop.run("view", "dates", calendar, "--field", "Ends")
+    same(json.loads(shop.appf.run("--json", "db", "view", "dates", calendar))["field"], "Ends")
+    shop.run("view", "dates", timeline, "--field", "Due", "--end", "Ends")
+    dates = json.loads(shop.appf.run("--json", "db", "view", "dates", timeline))
+    same((dates["field"], dates["end_field"]), ("Due", "Ends"))
+    shop.run("view", "dates", timeline, "--no-end")
+    same(json.loads(shop.appf.run("--json", "db", "view", "dates", timeline))["end_field"], None)
+    shop.appf.refuses("db", "view", "dates", calendar, "--field", "Price", because="is not a date")
+
+
+case(160, "appf lists the views of a database as its tabs", a_new_database_has_one_tab)
+case(161, "appf adds views of every layout to a database, as the \"+\" of the tabs does",
+     views_of_every_layout_are_added)
+case(162, "appf adds a form view, with its Responses grid", a_form_comes_with_its_responses)
+case(163, "appf adds a dashboard view", a_dashboard_is_added)
+case(164, "appf renames a view", a_view_is_renamed)
+case(165, "appf copies a view with its filters, before it as the web app does", a_view_is_copied_with_its_filters)
+case(166, "appf moves the tab of a view", views_change_places)
+case(167, "appf deletes a view only with --yes, and never the last one", a_view_is_deleted_after_a_yes)
+case(168, "appf groups a board by a field and hides groups", a_board_is_grouped_and_hides_groups)
+case(169, "appf picks the date fields of a calendar and a timeline", a_calendar_and_a_timeline_use_a_date_field)

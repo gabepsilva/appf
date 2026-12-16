@@ -33,6 +33,7 @@ pub async fn run(ctx: &Ctx, cmd: DbCmd) -> Result<()> {
         DbCmd::Filter(filter) => views::run_filter(ctx, &ws, filter).await,
         DbCmd::Sort(sort) => views::run_sort(ctx, &ws, sort).await,
         DbCmd::Form(form) => views::run_form(ctx, &ws, form).await,
+        DbCmd::View(view) => crate::tabs::run(ctx, &ws, view).await,
         DbCmd::Row(row) => match row {
             RowCmd::Get { db, row_id } => {
                 let db = resolve_database(ctx, &ws, &db).await?;

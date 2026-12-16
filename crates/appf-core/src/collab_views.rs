@@ -6,17 +6,27 @@ use yrs::{
 
 use crate::collab_edit::{
     database_map, expect_map, field_of_database, new_short_id, not_as_expected, stored_number,
-    value_to_in,
+    value_to_in, Stamp, FIELD_TYPE_CHECKBOX, FIELD_TYPE_CREATED_TIME, FIELD_TYPE_DATE_TIME,
+    FIELD_TYPE_LAST_EDITED_TIME, FIELD_TYPE_MULTI_SELECT, FIELD_TYPE_SINGLE_SELECT,
 };
 use crate::error::{Error, Result};
 
+pub const LAYOUT_BOARD: i64 = 1;
+pub const LAYOUT_CALENDAR: i64 = 2;
 pub const LAYOUT_FORM: i64 = 7;
+pub const LAYOUT_TIMELINE: i64 = 8;
 pub const FILTERS_JOINED_BY_AND: i64 = 0;
 pub const FILTERS_JOINED_BY_OR: i64 = 1;
 pub const FILTER_OF_ONE_FIELD: i64 = 2;
 
 const FORM_DECIDED: &str = "__form_decided__";
 const FORM_ORDER_UNSET: f64 = 0xffff_ffff_u32 as f64;
+const CHECKED_GROUP: &str = "Yes";
+const UNCHECKED_GROUP: &str = "No";
+const HIDE_NO_STATUS: &str = "hide_ungrouped_column";
+pub const HIDE_EMPTY_GROUPS: &str = "hide_empty_groups";
+pub const START_FIELD: &str = "field_id";
+pub const END_FIELD: &str = "end_field_id";
 
 fn view_of_database(
     database: &MapRef,
@@ -443,6 +453,294 @@ pub fn set_question_required(
         let mark = settings.insert(&mut txn, FORM_DECIDED, MapPrelim::default());
         mark.insert(&mut txn, "included", false);
     }
+    txn.commit();
+    Ok(())
+}
+
+fn views_of(database: &MapRef, txn: &impl ReadTxn) -> Result<MapRef> {
+    expect_map(
+        database
+            .get(txn, "views")
+            .ok_or_else(|| not_as_expected("The list of views"))?,
+        "database/views",
+    )
+}
+
+fn stamp_view(txn: &mut yrs::TransactionMut, view: &MapRef) {
+    let stamp = Stamp::like(view.get(txn, "modified_at").as_ref());
+    view.insert(txn, "modified_at", stamp.any());
+}
+
+pub fn rename_view(doc: &Doc, database_id: &str, view_id: &str, name: &str) -> Result<()> {
+    let root = doc.get_or_insert_map("data");
+    let view = {
+        let txn = doc.transact();
+        let database = database_map(&root, &txn, database_id)?;
+        view_of_database(&database, &txn, database_id, view_id)?
+    };
+    let mut txn = doc.transact_mut();
+    view.insert(&mut txn, "name", name);
+    stamp_view(&mut txn, &view);
+    txn.commit();
+    Ok(())
+}
+
+pub fn remove_view(doc: &Doc, database_id: &str, view_id: &str) -> Result<bool> {
+    let root = doc.get_or_insert_map("data");
+    let views = {
+        let txn = doc.transact();
+        let database = database_map(&root, &txn, database_id)?;
+        let views = views_of(&database, &txn)?;
+        if views.get(&txn, view_id).is_none() {
+            return Ok(false);
+        }
+        views
+    };
+    let mut txn = doc.transact_mut();
+    views.remove(&mut txn, view_id);
+    txn.commit();
+    Ok(true)
+}
+
+fn view_with_layout(
+    doc: &Doc,
+    database_id: &str,
+    view_id: &str,
+    layouts: &[i64],
+    what: &str,
+) -> Result<(MapRef, MapRef)> {
+    let root = doc.get_or_insert_map("data");
+    let txn = doc.transact();
+    let database = database_map(&root, &txn, database_id)?;
+    let view = view_of_database(&database, &txn, database_id, view_id)?;
+    let layout = stored_number(view.get(&txn, "layout")).unwrap_or(0);
+    if !layouts.contains(&layout) {
+        return Err(Error::Validation(format!("View {view_id} is not {what}.")));
+    }
+    Ok((database, view))
+}
+
+fn layout_settings(txn: &mut yrs::TransactionMut, view: &MapRef, layout: i64) -> Result<MapRef> {
+    let all = match view.get(txn, "layout_settings") {
+        Some(Out::YMap(all)) => all,
+        None => view.insert(txn, "layout_settings", MapPrelim::default()),
+        Some(_) => return Err(not_as_expected("The layout settings of this view")),
+    };
+    let key = layout.to_string();
+    match all.get(txn, &key) {
+        Some(Out::YMap(settings)) => Ok(settings),
+        None => Ok(all.insert(txn, key, MapPrelim::default())),
+        Some(_) => Err(not_as_expected("The layout settings of this view")),
+    }
+}
+
+pub fn can_group_a_board(field_type: i64) -> bool {
+    matches!(
+        field_type,
+        FIELD_TYPE_SINGLE_SELECT | FIELD_TYPE_MULTI_SELECT | FIELD_TYPE_CHECKBOX
+    )
+}
+
+pub fn can_place_on_dates(field_type: i64) -> bool {
+    matches!(
+        field_type,
+        FIELD_TYPE_DATE_TIME | FIELD_TYPE_CREATED_TIME | FIELD_TYPE_LAST_EDITED_TIME
+    )
+}
+
+pub fn board_group_ids(field_id: &str, field_type: i64, option_ids: &[String]) -> Vec<String> {
+    if field_type == FIELD_TYPE_CHECKBOX {
+        return vec![CHECKED_GROUP.to_string(), UNCHECKED_GROUP.to_string()];
+    }
+    std::iter::once(field_id.to_string())
+        .chain(option_ids.iter().cloned())
+        .collect()
+}
+
+pub fn group_board_by(
+    doc: &Doc,
+    database_id: &str,
+    view_id: &str,
+    field_id: &str,
+    option_ids: &[String],
+) -> Result<String> {
+    let (database, view) = view_with_layout(doc, database_id, view_id, &[LAYOUT_BOARD], "a board")?;
+    let (field_type, groups) = {
+        let txn = doc.transact();
+        let (_, field) = field_of_database(&database, &txn, database_id, field_id)?;
+        let field_type = stored_number(field.get(&txn, "ty")).unwrap_or(-1);
+        (field_type, list_of(&view, &txn, "groups")?)
+    };
+    if !can_group_a_board(field_type) {
+        return Err(Error::Validation(format!(
+            "A board is grouped by a select, multi select or checkbox field; field {field_id} is none of them."
+        )));
+    }
+    let id = format!("g:{}", new_short_id());
+    let mut txn = doc.transact_mut();
+    let groups = match groups {
+        Some(groups) => {
+            let count = groups.len(&txn);
+            groups.remove_range(&mut txn, 0, count);
+            groups
+        }
+        None => view.insert(&mut txn, "groups", ArrayPrelim::default()),
+    };
+    let setting = groups.push_back(&mut txn, MapPrelim::default());
+    setting.insert(&mut txn, "id", id.as_str());
+    setting.insert(&mut txn, "field_id", field_id);
+    setting.insert(&mut txn, "ty", In::from(Any::from(field_type)));
+    setting.insert(&mut txn, "content", "");
+    setting.insert(&mut txn, "collapsed_group_ids", ArrayPrelim::default());
+    let columns = setting.insert(&mut txn, "groups", ArrayPrelim::default());
+    for group in board_group_ids(field_id, field_type, option_ids) {
+        let column = columns.push_back(&mut txn, MapPrelim::default());
+        column.insert(&mut txn, "id", group);
+        column.insert(&mut txn, "visible", true);
+    }
+    stamp_view(&mut txn, &view);
+    txn.commit();
+    Ok(id)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoardGroup {
+    pub id: String,
+    pub visible: bool,
+    pub no_status: bool,
+}
+
+pub fn board_groups(view_groups: &[Value]) -> Option<(String, Vec<BoardGroup>)> {
+    let setting = view_groups.first()?;
+    let field_id = setting.get("field_id")?.as_str()?.to_string();
+    let groups = setting
+        .get("groups")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|group| {
+            let id = group.get("id")?.as_str()?.to_string();
+            Some(BoardGroup {
+                no_status: id == field_id,
+                visible: group
+                    .get("visible")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true),
+                id,
+            })
+        })
+        .collect();
+    Some((field_id, groups))
+}
+
+pub fn set_group_visible(
+    doc: &Doc,
+    database_id: &str,
+    view_id: &str,
+    group_id: &str,
+    visible: bool,
+) -> Result<()> {
+    let (_, view) = view_with_layout(doc, database_id, view_id, &[LAYOUT_BOARD], "a board")?;
+    let (setting, found) = {
+        let txn = doc.transact();
+        let setting = match list_of(&view, &txn, "groups")?.and_then(|list| list.get(&txn, 0)) {
+            Some(Out::YMap(setting)) => setting,
+            _ => {
+                return Err(Error::Validation(format!(
+                    "Board {view_id} is not grouped by a field yet."
+                )))
+            }
+        };
+        let columns = list_of(&setting, &txn, "groups")?;
+        let found = columns.and_then(|columns| {
+            index_in(&columns, &txn, |group| {
+                group.get("id") == Some(&json!(group_id))
+            })
+            .map(|(index, out, value)| (columns, index, out, value))
+        });
+        (setting, found)
+    };
+    let Some((columns, index, out, mut value)) = found else {
+        return Err(Error::Validation(format!(
+            "Board {view_id} has no group {group_id}."
+        )));
+    };
+    let is_no_status = {
+        let txn = doc.transact();
+        json_of(&Out::YMap(setting.clone()), &txn).get("field_id") == Some(&json!(group_id))
+    };
+    let mut txn = doc.transact_mut();
+    if let Out::YMap(group) = out {
+        group.insert(&mut txn, "visible", visible);
+    } else {
+        if let Some(entries) = value.as_object_mut() {
+            entries.insert("visible".into(), json!(visible));
+        }
+        columns.remove(&mut txn, index);
+        columns.insert(&mut txn, index, value_to_in(&value)?);
+    }
+    if is_no_status {
+        let settings = layout_settings(&mut txn, &view, LAYOUT_BOARD)?;
+        settings.insert(&mut txn, HIDE_NO_STATUS, !visible);
+    }
+    stamp_view(&mut txn, &view);
+    txn.commit();
+    Ok(())
+}
+
+pub fn set_board_flag(
+    doc: &Doc,
+    database_id: &str,
+    view_id: &str,
+    key: &str,
+    value: bool,
+) -> Result<()> {
+    let (_, view) = view_with_layout(doc, database_id, view_id, &[LAYOUT_BOARD], "a board")?;
+    let mut txn = doc.transact_mut();
+    let settings = layout_settings(&mut txn, &view, LAYOUT_BOARD)?;
+    settings.insert(&mut txn, key, value);
+    stamp_view(&mut txn, &view);
+    txn.commit();
+    Ok(())
+}
+
+pub fn set_date_field(
+    doc: &Doc,
+    database_id: &str,
+    view_id: &str,
+    key: &str,
+    field_id: Option<&str>,
+) -> Result<()> {
+    let layouts: &[i64] = if key == END_FIELD {
+        &[LAYOUT_TIMELINE]
+    } else {
+        &[LAYOUT_CALENDAR, LAYOUT_TIMELINE]
+    };
+    let what = if key == END_FIELD {
+        "a timeline"
+    } else {
+        "a calendar or a timeline"
+    };
+    let (database, view) = view_with_layout(doc, database_id, view_id, layouts, what)?;
+    let layout = {
+        let txn = doc.transact();
+        if let Some(field_id) = field_id {
+            let (_, field) = field_of_database(&database, &txn, database_id, field_id)?;
+            if !can_place_on_dates(stored_number(field.get(&txn, "ty")).unwrap_or(-1)) {
+                return Err(Error::Validation(format!(
+                    "Field {field_id} is not a date, created time or last edited time field."
+                )));
+            }
+        }
+        stored_number(view.get(&txn, "layout")).unwrap_or(0)
+    };
+    let mut txn = doc.transact_mut();
+    let settings = layout_settings(&mut txn, &view, layout)?;
+    match field_id {
+        Some(id) => settings.insert(&mut txn, key, id),
+        None => settings.insert(&mut txn, key, Any::Null),
+    };
+    stamp_view(&mut txn, &view);
     txn.commit();
     Ok(())
 }
