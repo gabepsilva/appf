@@ -175,7 +175,7 @@ impl Decoder for GuardedDecoder<'_> {
     }
 }
 
-pub(crate) fn on_decode_thread<T: Send>(work: impl FnOnce() -> Result<T> + Send) -> Result<T> {
+pub fn on_decode_thread<T: Send>(work: impl FnOnce() -> Result<T> + Send) -> Result<T> {
     on_thread_with_stack(DECODE_STACK_BYTES, work)
 }
 
@@ -284,7 +284,7 @@ fn megabytes_rounded_up(bytes: usize) -> f64 {
     (bytes as f64 * 10.0 / MEGABYTE as f64).ceil() / 10.0
 }
 
-pub(crate) fn doc_from_state(doc_state: &[u8], whose: &str) -> Result<Doc> {
+pub fn doc_from_state(doc_state: &[u8], whose: &str) -> Result<Doc> {
     if doc_state.len() > MAX_DOC_STATE_BYTES {
         return Err(Error::Other(format!(
             "the collab{whose} is {:.1} MB, more than the {} MB appf reads. Open it {IN_THE_APP}; a page that is too large can be split into smaller pages there.",

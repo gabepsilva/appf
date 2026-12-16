@@ -34,10 +34,10 @@ pub fn find_person<'p>(people: &'p [Person], wanted: &str) -> Result<&'p Person>
     match named.as_slice() {
         [person] => Ok(person),
         [] => Err(Error::Validation(format!(
-            "No member of this workspace is '{wanted}'. Write the id, the email or the name of a member after `person:`."
+            "No member of this workspace is '{wanted}'. Give the id, the email or the name of a member."
         ))),
         _ => Err(Error::Validation(format!(
-            "More than one member is named '{wanted}'. Write the email or the id after `person:`."
+            "More than one member is named '{wanted}'. Give the email or the id instead."
         ))),
     }
 }

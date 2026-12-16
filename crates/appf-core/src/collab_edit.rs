@@ -1,7 +1,8 @@
 use reqwest::Method;
 use serde_json::{json, Map as JsonMap, Value};
 use yrs::{
-    Any, Array, ArrayRef, Doc, In, Map, MapPrelim, MapRef, Out, ReadTxn, StateVector, Transact,
+    Any, Array, ArrayPrelim, ArrayRef, Doc, In, Map, MapPrelim, MapRef, Out, ReadTxn, StateVector,
+    Transact,
 };
 
 use crate::b64::base64_decode;
@@ -20,7 +21,26 @@ pub const FIELD_TYPE_MULTI_SELECT: i64 = 4;
 pub const FIELD_TYPE_CHECKBOX: i64 = 5;
 pub const FIELD_TYPE_URL: i64 = 6;
 pub const FIELD_TYPE_CHECKLIST: i64 = 7;
-pub const READ_ONLY_FIELD_TYPES: [i64; 2] = [8, 9];
+pub const FIELD_TYPE_LAST_EDITED_TIME: i64 = 8;
+pub const FIELD_TYPE_CREATED_TIME: i64 = 9;
+pub const FIELD_TYPE_RELATION: i64 = 10;
+pub const FIELD_TYPE_SUMMARY: i64 = 11;
+pub const FIELD_TYPE_TRANSLATE: i64 = 12;
+pub const FIELD_TYPE_TIME: i64 = 13;
+pub const FIELD_TYPE_MEDIA: i64 = 14;
+pub const FIELD_TYPE_PERSON: i64 = 15;
+pub const FIELD_TYPE_ROLLUP: i64 = 16;
+pub const FIELD_TYPE_CREATED_BY: i64 = 17;
+pub const FIELD_TYPE_LAST_EDITED_BY: i64 = 18;
+pub const FIELD_TYPE_FORMULA: i64 = 19;
+pub const READ_ONLY_FIELD_TYPES: [i64; 6] = [
+    FIELD_TYPE_LAST_EDITED_TIME,
+    FIELD_TYPE_CREATED_TIME,
+    FIELD_TYPE_ROLLUP,
+    FIELD_TYPE_CREATED_BY,
+    FIELD_TYPE_LAST_EDITED_BY,
+    FIELD_TYPE_FORMULA,
+];
 
 pub fn decode_doc_state(data: &Value) -> Result<Vec<u8>> {
     fn bytes_from(value: &Value) -> Option<Option<Vec<u8>>> {
@@ -133,7 +153,7 @@ impl CellField {
             .unwrap_or_default()
     }
 
-    fn option_id(&self, value: &str) -> std::result::Result<String, String> {
+    pub fn option_id(&self, value: &str) -> std::result::Result<String, String> {
         let options = self.options();
         for opt in &options {
             let id = opt.get("id").and_then(Value::as_str);
@@ -337,7 +357,7 @@ fn cleared_date() -> JsonMap<String, Value> {
     ])
 }
 
-fn new_option_id() -> String {
+pub(crate) fn new_short_id() -> String {
     const CHARS: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-";
     uuid::Uuid::new_v4()
         .simple()
@@ -381,7 +401,7 @@ fn encode_checklist(value: &Value, current: Option<&str>) -> std::result::Result
         if let Some(idx) = options.iter().position(|opt| name_of(opt) == name) {
             idx
         } else {
-            options.push(json!({"id": new_option_id(), "name": name, "color": "Purple"}));
+            options.push(json!({"id": new_short_id(), "name": name, "color": "Purple"}));
             options.len() - 1
         }
     };
@@ -530,6 +550,21 @@ pub fn encode_cell(
             data_cell(Ok(if truthy { "Yes" } else { "No" }.to_string()))
         }
         FIELD_TYPE_CHECKLIST => data_cell(encode_checklist(value, current)),
+        FIELD_TYPE_TIME => data_cell(scalar_to_string(value)),
+        FIELD_TYPE_PERSON => data_cell(value_as_names(value).map(|ids| json!(ids).to_string())),
+        FIELD_TYPE_RELATION => {
+            let ids = value_as_names(value).map_err(field_err)?;
+            Ok(JsonMap::from_iter([("data".to_string(), json!(ids))]))
+        }
+        FIELD_TYPE_MEDIA => {
+            let files: Vec<String> = value
+                .as_array()
+                .ok_or_else(|| field_err(format!("expected a list of files, got {value}")))?
+                .iter()
+                .map(Value::to_string)
+                .collect();
+            Ok(JsonMap::from_iter([("data".to_string(), json!(files))]))
+        }
         FIELD_TYPE_DATE_TIME if is_blank(value) => Ok(cleared_date()),
         FIELD_TYPE_DATE_TIME => {
             let (start, end, include_time) = match value {
@@ -568,6 +603,9 @@ pub fn encode_cell(
             }
             Ok(entries)
         }
+        FIELD_TYPE_SUMMARY | FIELD_TYPE_TRANSLATE => Err(field_err(
+            "the AI fills this cell, and appf cannot set it".to_string(),
+        )),
         other => Err(field_err(format!(
             "field type {other} is not supported yet"
         ))),
@@ -582,13 +620,20 @@ pub fn now_unix() -> i64 {
 }
 
 #[derive(Clone, Copy)]
-enum Stamp {
+pub(crate) enum Stamp {
     Text(i64),
     Number(i64),
 }
 
 impl Stamp {
-    fn any(self) -> Any {
+    pub(crate) fn like(current: Option<&Out>) -> Stamp {
+        match current {
+            Some(Out::Any(Any::String(_))) => Stamp::Text(now_unix()),
+            _ => Stamp::Number(now_unix()),
+        }
+    }
+
+    pub(crate) fn any(self) -> Any {
         match self {
             Stamp::Text(secs) => Any::String(secs.to_string().into()),
             Stamp::Number(secs) => Any::from(secs),
@@ -596,7 +641,7 @@ impl Stamp {
     }
 }
 
-fn expect_map(out: Out, what: &str) -> Result<MapRef> {
+pub(crate) fn expect_map(out: Out, what: &str) -> Result<MapRef> {
     match out {
         Out::YMap(map) => Ok(map),
         other => Err(Error::Other(format!(
@@ -605,10 +650,24 @@ fn expect_map(out: Out, what: &str) -> Result<MapRef> {
     }
 }
 
-fn value_to_in(value: &Value) -> Result<In> {
+pub(crate) fn value_to_in(value: &Value) -> Result<In> {
     let any: Any = serde_json::from_value(value.clone())
         .map_err(|e| Error::Other(format!("cell value not representable in the collab: {e}")))?;
     Ok(In::from(any))
+}
+
+fn holds_a_list(field_type: i64) -> bool {
+    matches!(field_type, FIELD_TYPE_RELATION | FIELD_TYPE_MEDIA)
+}
+
+fn cell_entry_to_in(value: &Value) -> Result<In> {
+    match value {
+        Value::Array(items) => {
+            let items = items.iter().map(value_to_in).collect::<Result<Vec<In>>>()?;
+            Ok(In::from(ArrayPrelim::from(items)))
+        }
+        other => value_to_in(other),
+    }
 }
 
 fn refuse_nested_cell(
@@ -636,6 +695,9 @@ fn refuse_nested_cell(
         .chain(["field_type", "source_field_type", "last_modified"]);
     for key in written {
         if let Some(value) = cell.get(txn, key) {
+            if key == "data" && holds_a_list(field.field_type) && matches!(value, Out::YArray(_)) {
+                continue;
+            }
             let what = format!("The {key} entry of the {} cell of row {row_id}", field.name);
             refuse_nested_value(&value, txn, &what)?;
         }
@@ -670,10 +732,7 @@ pub fn mutate_row_cells(
                 )));
             }
         }
-        stamp = match row.get(&txn, "last_modified") {
-            Some(Out::Any(Any::String(_))) => Stamp::Text(now_unix()),
-            _ => Stamp::Number(now_unix()),
-        };
+        stamp = Stamp::like(row.get(&txn, "last_modified").as_ref());
         if let Some(value) = row.get(&txn, "last_modified") {
             let what = format!("The last_modified entry of row {row_id}");
             refuse_nested_value(&value, &txn, &what)?;
@@ -715,7 +774,7 @@ pub fn mutate_row_cells(
                 let mut entries: Vec<(&str, In)> = staged
                     .entries
                     .iter()
-                    .map(|(key, value)| value_to_in(value).map(|input| (key.as_str(), input)))
+                    .map(|(key, value)| cell_entry_to_in(value).map(|input| (key.as_str(), input)))
                     .collect::<Result<_>>()?;
                 entries.push(("field_type", In::from(Any::from(field.field_type))));
                 entries.push(("created_at", In::from(stamp.any())));
@@ -724,7 +783,7 @@ pub fn mutate_row_cells(
             }
             Some(cell) => {
                 for (key, value) in &staged.entries {
-                    cell.insert(&mut txn, key.as_str(), value_to_in(value)?);
+                    cell.insert(&mut txn, key.as_str(), cell_entry_to_in(value)?);
                 }
                 if field.field_type == FIELD_TYPE_DATE_TIME
                     && !staged.entries.contains_key("end_timestamp")
@@ -834,7 +893,7 @@ pub fn set_collab_row_deleted(
     Ok(touched)
 }
 
-fn database_map(root: &MapRef, txn: &impl ReadTxn, database_id: &str) -> Result<MapRef> {
+pub(crate) fn database_map(root: &MapRef, txn: &impl ReadTxn, database_id: &str) -> Result<MapRef> {
     expect_map(
         root.get(txn, "database").ok_or_else(|| {
             Error::Other(format!(
@@ -845,7 +904,11 @@ fn database_map(root: &MapRef, txn: &impl ReadTxn, database_id: &str) -> Result<
     )
 }
 
-fn view_maps(database: &MapRef, txn: &impl ReadTxn, database_id: &str) -> Result<Vec<MapRef>> {
+pub(crate) fn view_maps(
+    database: &MapRef,
+    txn: &impl ReadTxn,
+    database_id: &str,
+) -> Result<Vec<MapRef>> {
     let views = expect_map(
         database.get(txn, "views").ok_or_else(|| {
             Error::Other(format!(
@@ -904,7 +967,7 @@ pub fn row_in_views(doc: &Doc, row_id: &str, database_id: &str) -> Result<RowInV
     Ok(state)
 }
 
-fn field_of_database(
+pub(crate) fn field_of_database(
     database: &MapRef,
     txn: &impl ReadTxn,
     database_id: &str,
@@ -929,7 +992,7 @@ fn field_of_database(
     }
 }
 
-fn refuse_deep_field(field: &MapRef, txn: &impl ReadTxn, field_id: &str) -> Result<()> {
+pub(crate) fn refuse_deep_field(field: &MapRef, txn: &impl ReadTxn, field_id: &str) -> Result<()> {
     for (key, value) in field.iter(txn) {
         match (key, &value) {
             ("type_option", Out::YMap(options)) => {
@@ -947,7 +1010,7 @@ fn refuse_deep_field(field: &MapRef, txn: &impl ReadTxn, field_id: &str) -> Resu
     Ok(())
 }
 
-fn names_field(out: &Out, txn: &impl ReadTxn, key: &str, field_id: &str) -> bool {
+pub(crate) fn names_field(out: &Out, txn: &impl ReadTxn, key: &str, field_id: &str) -> bool {
     match out {
         Out::Any(Any::Map(entry)) => {
             matches!(entry.get(key), Some(Any::String(id)) if id.as_ref() == field_id)
@@ -959,7 +1022,7 @@ fn names_field(out: &Out, txn: &impl ReadTxn, key: &str, field_id: &str) -> bool
     }
 }
 
-fn entries_of_field(
+pub(crate) fn entries_of_field(
     array: &ArrayRef,
     txn: &impl ReadTxn,
     key: &str,
@@ -1081,10 +1144,7 @@ pub fn rename_database_field(
                 refuse_nested_value(&value, &txn, &what)?;
             }
         }
-        stamp = match field.get(&txn, "last_modified") {
-            Some(Out::Any(Any::String(_))) => Stamp::Text(now_unix()),
-            _ => Stamp::Number(now_unix()),
-        };
+        stamp = Stamp::like(field.get(&txn, "last_modified").as_ref());
     }
     let mut txn = doc.transact_mut();
     field.insert(&mut txn, "last_modified", In::from(stamp.any()));
@@ -1162,7 +1222,20 @@ fn least_used_color(options: &[Value]) -> &'static str {
         .unwrap_or("Purple")
 }
 
-fn stored_number(out: Option<Out>) -> Option<i64> {
+pub fn with_select_options(mut options: Vec<Value>, names: &[String]) -> Vec<Value> {
+    for name in names {
+        let is_known = options
+            .iter()
+            .any(|option| option.get("name").and_then(Value::as_str) == Some(name));
+        if !is_known {
+            let color = least_used_color(&options);
+            options.push(json!({"id": new_short_id(), "name": name, "color": color}));
+        }
+    }
+    options
+}
+
+pub(crate) fn stored_number(out: Option<Out>) -> Option<i64> {
     match out {
         Some(Out::Any(any @ Any::Number(_))) => serde_json::to_value(&any).ok()?.as_i64(),
         Some(Out::Any(Any::String(text))) => text.parse().ok(),
@@ -1170,7 +1243,7 @@ fn stored_number(out: Option<Out>) -> Option<i64> {
     }
 }
 
-fn not_as_expected(what: &str) -> Error {
+pub(crate) fn not_as_expected(what: &str) -> Error {
     Error::Validation(format!(
         "{what} is not stored the way appf expects (no changes were written)."
     ))
@@ -1281,12 +1354,12 @@ pub fn add_select_options(
             }
             continue;
         }
-        let mut id = new_option_id();
+        let mut id = new_short_id();
         while options
             .iter()
             .any(|opt| opt.get("id").and_then(Value::as_str) == Some(id.as_str()))
         {
-            id = new_option_id();
+            id = new_short_id();
         }
         let color = least_used_color(&options);
         options.push(json!({"id": id, "name": name, "color": color}));
