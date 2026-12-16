@@ -128,6 +128,18 @@ They change the view for everyone who opens it. To look something up, use `db ro
 
 Fields belong to the database: a change shows in every view of it.
 
+## Views (the tabs of a database)
+
+```bash
+appf db view list "QA/Bugs"                                   # id, layout and name of each tab
+appf db view add "QA/Bugs" --layout board --name "By status"  # prints the new view id
+appf db view group "QA/Bugs/By status" --by Status --hide "No Status"
+appf db view dates "QA/Bugs/Calendar" --field Found
+appf db view rm "QA/Bugs/By status" --yes
+```
+
+A view is named by its PATH (`QA/Bugs/By status`) or its id, as for `db filter`.
+
 ## Delete rows or a field
 
 Run `db row rm` or `db field rm` without `--yes` first. It prints what would go and exits with code

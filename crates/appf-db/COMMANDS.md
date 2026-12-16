@@ -217,6 +217,55 @@ The web app then does not send a form with an empty required question. `db row a
 
     appf db form require QA/Signup Name Email
 
+## appf db view list
+Shows the views of a database in the order of the tabs above it in the web app: their number, id, layout and name.
+`<DB>` is the database page, one of its views, or the database id.
+A database that is only inside a document has no tabs here: appf lists its views without an order.
+
+    appf db view list QA/Bugs
+
+## appf db view add
+Usage: `appf db view add <DB> --layout <LAYOUT> [--name NAME]`.
+Adds a view as the last tab, as the "+" next to the tabs does. The layouts are those of that menu: `grid`, `board`,
+`calendar`, `timeline`, `dashboard`, `chart`, `form`, `list`, `gallery` and `feed`. Without `--name` the tab is
+called by its layout, and a form "Form builder". appf prints the id of the new view.
+The server sets the view up as for the web app: a board is grouped by a select field, a calendar and a timeline
+use a date field. When the database has none, the server adds a select field "Status" or a date field "Date".
+A form gets a "Responses" grid next to it and a "Respondent" person field.
+Views are added only to a database page with tabs; for a database inside a document, use `appf doc add`.
+
+    appf db view add QA/Bugs --layout board --name 'By status'
+
+## appf db view rename, duplicate, move, rm
+`rename <VIEW> <NAME>` gives a tab a new name. `duplicate <VIEW> [--name NAME]` copies a view with its settings,
+filters and sorts; as in the web app, the copy goes just before it and is called `<name> (Copy)`. A dashboard is not
+copied. `move <VIEW> --after <OTHER>` or `move <VIEW> --first` puts a tab in another place.
+`rm <VIEW> --yes` deletes a view: it goes to the trash and leaves the database. The rows and the other views stay.
+Without `--yes`, appf says what it would delete. The only view of a database is not deleted: trash the page.
+`<VIEW>` is named as for `db filter`.
+
+    appf db view rename 'QA/Bugs/By status' Status
+    appf db view move QA/Bugs/Status --first
+    appf db view rm QA/Bugs/Status --yes
+
+## appf db view group
+Usage: `appf db view group <VIEW> [--by FIELD] [--hide GROUP]... [--show GROUP]... [--hide-empty | --show-empty]`.
+Shows how a board groups its cards: the field, each group and whether it shows. The options change it, as
+"Group" in the settings of a board does. `--by` takes a select, multi select or checkbox field, the fields the web
+app offers; every group of the new field shows. A group is an option of the field, `No <field>` for the cards
+without a value, or `Checked` and `Unchecked` for a checkbox. Hiding `No <field>` also hides that column of the
+board. `--hide-empty` hides the groups without cards.
+
+    appf db view group QA/Bugs/Status --by Status --hide 'No Status' --hide Closed
+
+## appf db view dates
+Usage: `appf db view dates <VIEW> [--field FIELD] [--end FIELD | --no-end]`.
+Shows or changes the field a calendar or a timeline lays its rows on: a date, created time or last edited time
+field. A timeline also has an end field, where its bars end; `--no-end` takes it away.
+
+    appf db view dates QA/Bugs/Calendar --field Found
+    appf db view dates QA/Bugs/Timeline --field Start --end Due
+
 ## Formulas
 
 A formula reads the fields of its row with `prop("Field name")`. appf stores the field ids, so a field can get a
