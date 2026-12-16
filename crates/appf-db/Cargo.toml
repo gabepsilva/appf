@@ -7,7 +7,10 @@ description = "appf commands for databases: db"
 
 [dependencies]
 appf-core.workspace = true
+appf-formula.workspace = true
 clap.workspace = true
+futures.workspace = true
+mime_guess.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
