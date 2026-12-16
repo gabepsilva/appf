@@ -291,6 +291,13 @@ async fn tabs_of(open: &OpenDatabase<'_>, named: &[&str]) -> Result<Tabs> {
     })
 }
 
+fn tabs_are_embedded(open: &OpenDatabase<'_>, tabs: &[Tab]) -> bool {
+    open.views
+        .iter()
+        .filter(|view| tabs.iter().any(|tab| tab.id == view.id))
+        .any(|view| view.embedded)
+}
+
 fn no_tabs(database_id: &str) -> Error {
     Error::Validation(format!(
         "Database {database_id} has no page with tabs in the folder; it is only inside a document. \
@@ -366,7 +373,16 @@ async fn add(
             .tabs
             .last()
             .map_or(container.as_str(), |tab| tab.id.as_str());
-        add_dashboard_tab(ctx, ws, &container, after, &open.id, name).await?
+        add_dashboard_tab(
+            ctx,
+            ws,
+            &container,
+            after,
+            &open.id,
+            name,
+            tabs_are_embedded(&open, &tabs.tabs),
+        )
+        .await?
     } else {
         let tab = NewTab {
             database_id: &open.id,
@@ -375,7 +391,7 @@ async fn add(
             name,
             copy_of: None,
             place: Place::End,
-            embedded: false,
+            embedded: tabs_are_embedded(&open, &tabs.tabs),
         };
         create_database_view(ctx, ws, &tab).await?
     };
@@ -461,7 +477,7 @@ async fn duplicate(ctx: &Ctx, ws: &str, arg: &ViewArg, name: Option<&str>) -> Re
         name: &name,
         copy_of: Some(&view.id),
         place: Place::Index(index),
-        embedded: false,
+        embedded: tabs_are_embedded(&open, &tabs.tabs),
     };
     let copy = create_database_view(ctx, ws, &tab).await?;
     let before = index.checked_sub(1).map(|at| tabs.tabs[at].id.as_str());
@@ -929,6 +945,7 @@ mod tests {
             groups: vec![],
             layout_settings: Value::Null,
             is_inline: inline,
+            embedded: false,
         }
     }
 

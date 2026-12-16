@@ -196,6 +196,7 @@ pub async fn add_dashboard_tab(
     after: &str,
     database_id: &str,
     name: &str,
+    embedded: bool,
 ) -> Result<String> {
     let body = json!({
         "parent_view_id": parent,
@@ -203,7 +204,7 @@ pub async fn add_dashboard_tab(
         "database_id": database_id,
         "layout": Layout::Dashboard.number_in_folder(),
         "name": name,
-        "embedded": false,
+        "embedded": embedded,
     });
     let view = add_database_view(ctx, ws, after, body).await?;
     fill_dashboard(ctx, ws, database_id, &view).await?;
