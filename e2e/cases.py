@@ -7,6 +7,7 @@ does today: it passes while that stays true. PARTIAL and FAIL cases say in `gap`
 import functools
 import json
 import os
+import time
 
 from client import Broken, GapClosed, need
 
@@ -704,3 +705,140 @@ case(132, "appf links rows of two databases and adds up a linked field", rows_ar
 case(133, "appf changes the type of a field and converts its cells", a_field_gets_another_type)
 case(134, "appf copies a field, hides it and shows it again", a_field_is_copied_and_hidden)
 case(135, "appf makes a question of a form required", a_question_is_required)
+
+
+class Talk:
+    """The row Pear of a Shop, and its comments. A comment keeps its time in whole seconds, and the
+    web app puts the comments of one second in no fixed order, so each new one waits a second."""
+
+    def __init__(self, page):
+        self.shop = Shop(page)
+        self.row = self.shop.ids["Pear"]
+
+    def run(self, command, *arguments):
+        return self.shop.run("row", "comment", command, self.shop.id, self.row, *arguments)
+
+    def add(self, text):
+        time.sleep(1)
+        return json.loads(self.shop.appf.run("--json", "db", "row", "comment", "add", self.shop.id,
+                                             self.row, text))["comment_id"]
+
+    def reply(self, to, text):
+        time.sleep(1)
+        return json.loads(self.shop.appf.run("--json", "db", "row", "comment", "reply", self.shop.id,
+                                             self.row, to, text))["comment_id"]
+
+    def stored(self, show="all"):
+        answer = self.shop.appf.run("--json", "db", "row", "comment", "list", self.shop.id, self.row,
+                                    "--show", show)
+        return json.loads(answer)["comments"]
+
+    def ids(self, show="open"):
+        return [comment["id"] for comment in self.stored(show)]
+
+    def one(self, comment_id):
+        return next(comment for comment in self.stored() if comment["id"] == comment_id)
+
+    def refuses(self, command, *arguments, because):
+        self.shop.appf.refuses("db", "row", "comment", command, self.shop.id, self.row, *arguments,
+                               because=because)
+
+
+def a_row_takes_a_comment(page):
+    talk = Talk(page)
+    first = talk.add("Seen on Windows too.")
+    me = json.loads(talk.shop.appf.run("--json", "whoami"))
+    comment = talk.one(first)
+    same(comment["content"], "Seen on Windows too.")
+    same(comment["author_id"], me["uuid"])
+    same(comment["is_resolved"], False)
+    shown = talk.run("list")
+    need("Seen on Windows too." in shown and "open" in shown, shown)
+
+
+def a_reply_goes_into_its_thread(page):
+    talk = Talk(page)
+    first, other = talk.add("first"), talk.add("second")
+    answer = talk.reply(first, "an answer")
+    again = talk.reply(answer, "to the answer")
+    same(talk.ids(), [first, answer, again, other])
+    same(talk.one(again)["parent_comment_id"], first)
+
+
+def a_thread_is_resolved_and_reopened(page):
+    talk = Talk(page)
+    first = talk.add("done?")
+    talk.reply(first, "yes")
+    talk.run("resolve", first)
+    same(talk.ids(), [])
+    same(len(talk.ids("resolved")), 2)
+    talk.refuses("reply", first, "more", because="is resolved")
+    talk.run("resolve", first, "--reopen")
+    same(len(talk.ids()), 2)
+
+
+def a_reply_is_not_resolved_alone(page):
+    talk = Talk(page)
+    answer = talk.reply(talk.add("first"), "reply")
+    talk.refuses("resolve", answer, because="is a reply")
+
+
+def a_comment_is_edited(page):
+    talk = Talk(page)
+    first = talk.add("old text")
+    time.sleep(1)
+    talk.run("edit", first, "new text")
+    same(talk.one(first)["content"], "new text")
+    need("(edited)" in talk.run("list"), talk.run("list"))
+
+
+def a_comment_gets_a_reaction(page):
+    talk = Talk(page)
+    first = talk.add("nice")
+    talk.run("react", first, "👍")
+    talk.run("react", first, "👍")
+    me = json.loads(talk.shop.appf.run("--json", "whoami"))["uuid"]
+    same(json.loads(talk.one(first)["reactions"]), {"👍": [me]})
+    need("👍 1" in talk.run("list"), talk.run("list"))
+    talk.run("react", first, "👍", "--remove")
+    same(json.loads(talk.one(first)["reactions"]), {})
+
+
+def a_thread_is_deleted_with_its_replies(page):
+    talk = Talk(page)
+    first, other = talk.add("goes"), talk.add("stays")
+    talk.reply(first, "goes too")
+    talk.refuses("delete", first, because="--yes")
+    same(len(talk.ids()), 3)
+    talk.run("delete", first, "--yes")
+    same(talk.ids(), [other])
+
+
+def a_comment_names_its_row(page):
+    talk = Talk(page)
+    other = Shop(page, "Other")
+    talk.shop.appf.refuses("db", "row", "comment", "add", other.id, talk.row, "x",
+                           because="belongs to database")
+    talk.refuses("reply", "0f0e0d0c-0000-4000-8000-000000000009", "x", because="no comment")
+    talk.refuses("add", " ", because="empty")
+
+
+def a_mention_shows_the_name(page):
+    talk = Talk(page)
+    me = json.loads(talk.shop.appf.run("--json", "whoami"))
+    talk.add(f"Ask @[{me['name']}]({me['uuid']}) please")
+    shown = talk.run("list")
+    need(f"Ask @{me['name']} please" in shown, shown)
+
+
+case(140, "appf adds a comment to a row", a_row_takes_a_comment)
+case(141, "appf replies to a comment of a row, in its thread", a_reply_goes_into_its_thread)
+case(142, "appf resolves a thread of a row and opens it again", a_thread_is_resolved_and_reopened)
+case(143, "appf resolves a whole thread, not a reply", a_reply_is_not_resolved_alone)
+case(144, "appf edits a comment of a row", a_comment_is_edited)
+case(145, "appf adds a reaction to a comment of a row and takes it off", a_comment_gets_a_reaction)
+case(146, "appf deletes a thread of a row with its replies, after --yes",
+     a_thread_is_deleted_with_its_replies)
+case(147, "appf refuses a comment on a row of another database, an unknown id and an empty text",
+     a_comment_names_its_row)
+case(148, "appf shows a mention in a comment of a row as the name", a_mention_shows_the_name)
