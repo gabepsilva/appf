@@ -13,6 +13,7 @@ mod retype;
 mod rollup;
 mod rows;
 mod setup;
+mod tabs;
 mod upsert_key;
 mod values;
 mod views;
@@ -23,6 +24,7 @@ use clap::{Args, Subcommand};
 pub use cells::{cell_value, display_cell, normalize_fields, parse_cell_arg, short};
 pub use cmds::resolve_database;
 pub use setup::SetupArgs;
+pub use tabs::{NewLayout, ViewCmd};
 pub use views::{FilterCmd, FormCmd, SortCmd, ViewArg};
 
 #[derive(Debug, clap::Subcommand)]
@@ -49,6 +51,8 @@ pub enum DbCmd {
     Sort(SortCmd),
     #[command(subcommand, about = "Work on the questions of a form")]
     Form(FormCmd),
+    #[command(subcommand, about = "Work on the views of a database: its tabs")]
+    View(ViewCmd),
 }
 
 #[derive(Debug, Args)]
