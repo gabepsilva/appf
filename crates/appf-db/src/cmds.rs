@@ -1,19 +1,25 @@
 use appf_core::client::path_segment;
 use appf_core::collab_edit::{self, CellField};
+use appf_core::collab_fields::row_json;
 use appf_core::ctx::is_uuid;
-use appf_core::output::{
-    layout_name, print_json, print_table, str_field, term_safe, term_safe_line,
-};
+use appf_core::output::{layout_name, print_json, print_table, str_field, term_safe_line};
 use appf_core::{Ctx, Error, Method, Result};
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
 use yrs::{Doc, ReadTxn, Transact};
 
+use crate::about;
 use crate::cells::{cell_value, display_cell, normalize_fields, parse_cell_arg, short};
+use crate::fields;
+use crate::kinds::field_type_id;
+use crate::links::{self, TwoWay};
+use crate::rows::{self, CELL_WIDTH};
+use crate::setup::SetupArgs;
 use crate::upsert_key::{self, UpsertKey};
-use crate::{CellArgs, DbCmd, FieldCmd, OptionCmd, RowCmd, RowsArgs};
+use crate::views;
+use crate::{CellArgs, DbCmd, FieldCmd, OptionCmd, RowCmd};
 
-const CELL_WIDTH: usize = 40;
+const SETTINGS_WIDTH: usize = 80;
 
 pub async fn run(ctx: &Ctx, cmd: DbCmd) -> Result<()> {
     let ws = ctx.workspace_id().await?;
@@ -21,16 +27,16 @@ pub async fn run(ctx: &Ctx, cmd: DbCmd) -> Result<()> {
         DbCmd::List => list(ctx, &ws).await,
         DbCmd::Fields(a) => {
             let db = resolve_database(ctx, &ws, &a.db).await?;
-            fields(ctx, &ws, &db).await
+            show_fields(ctx, &ws, &db).await
         }
-        DbCmd::Rows(a) => {
-            let db = resolve_database(ctx, &ws, &a.db).await?;
-            rows(ctx, &ws, &db, &a).await
-        }
+        DbCmd::Rows(a) => rows::list(ctx, &ws, &a).await,
+        DbCmd::Filter(filter) => views::run_filter(ctx, &ws, filter).await,
+        DbCmd::Sort(sort) => views::run_sort(ctx, &ws, sort).await,
+        DbCmd::Form(form) => views::run_form(ctx, &ws, form).await,
         DbCmd::Row(row) => match row {
             RowCmd::Get { db, row_id } => {
                 let db = resolve_database(ctx, &ws, &db).await?;
-                row_get(ctx, &ws, &db, &row_id).await
+                rows::get(ctx, &ws, &db, &row_id).await
             }
             RowCmd::Add {
                 db,
@@ -68,9 +74,30 @@ pub async fn run(ctx: &Ctx, cmd: DbCmd) -> Result<()> {
                 db,
                 name,
                 field_type,
+                setup,
             } => {
                 let db = resolve_database(ctx, &ws, &db).await?;
-                field_add(ctx, &ws, &db, &name, &field_type).await
+                field_add(ctx, &ws, &db, &name, &field_type, &setup).await
+            }
+            FieldCmd::Set { db, field, setup } => fields::set(ctx, &ws, &db, &field, &setup).await,
+            FieldCmd::Type {
+                db,
+                field,
+                new_type,
+                setup,
+            } => fields::change_type(ctx, &ws, &db, &field, &new_type, &setup).await,
+            FieldCmd::Hide {
+                db,
+                field,
+                all_views,
+            } => fields::set_visible(ctx, &ws, &db, &field, all_views, false).await,
+            FieldCmd::Show {
+                db,
+                field,
+                all_views,
+            } => fields::set_visible(ctx, &ws, &db, &field, all_views, true).await,
+            FieldCmd::Duplicate { db, field, name } => {
+                fields::duplicate(ctx, &ws, &db, &field, name.as_deref()).await
             }
             FieldCmd::Rm { db, field, yes } => {
                 let db = resolve_database(ctx, &ws, &db).await?;
@@ -92,7 +119,7 @@ pub async fn run(ctx: &Ctx, cmd: DbCmd) -> Result<()> {
     }
 }
 
-fn items(value: &Value) -> &[Value] {
+pub(crate) fn items(value: &Value) -> &[Value] {
     value.as_array().map(Vec::as_slice).unwrap_or(&[])
 }
 
@@ -196,7 +223,7 @@ async fn list(ctx: &Ctx, ws: &str) -> Result<()> {
     Ok(())
 }
 
-async fn fetch_fields(ctx: &Ctx, ws: &str, db: &str) -> Result<(Value, Vec<CellField>)> {
+pub(crate) async fn fetch_fields(ctx: &Ctx, ws: &str, db: &str) -> Result<(Value, Vec<CellField>)> {
     let raw = ctx.client.get_database_fields(ws, db).await?;
     let parsed = collab_edit::parse_fields(&normalize_fields(&raw));
     Ok((raw, parsed))
@@ -212,15 +239,17 @@ fn type_name(field: &Value) -> String {
     }
 }
 
-async fn fields(ctx: &Ctx, ws: &str, db: &str) -> Result<()> {
+async fn show_fields(ctx: &Ctx, ws: &str, db: &str) -> Result<()> {
     let (raw, _) = fetch_fields(ctx, ws, db).await?;
     if ctx.json {
-        print_json(&raw);
+        print_json(&about::with_readable_formulas(raw));
         return Ok(());
     }
+    let settings = about::settings(ctx, ws, &raw).await?;
     let rows: Vec<Vec<String>> = items(&raw)
         .iter()
-        .map(|f| {
+        .zip(settings)
+        .map(|(f, settings)| {
             let primary = f
                 .get("is_primary")
                 .and_then(Value::as_bool)
@@ -232,7 +261,7 @@ async fn fields(ctx: &Ctx, ws: &str, db: &str) -> Result<()> {
                 if primary {
                     "primary".into()
                 } else {
-                    String::new()
+                    short(&settings, SETTINGS_WIDTH)
                 },
             ]
         })
@@ -241,7 +270,7 @@ async fn fields(ctx: &Ctx, ws: &str, db: &str) -> Result<()> {
     Ok(())
 }
 
-async fn details(
+pub(crate) async fn details(
     ctx: &Ctx,
     ws: &str,
     db: &str,
@@ -261,102 +290,13 @@ async fn details(
     }
 }
 
-async fn rows(ctx: &Ctx, ws: &str, db: &str, a: &RowsArgs) -> Result<()> {
-    let row_ids = async {
-        let ids: Vec<String> = match &a.updated_after {
-            Some(after) => {
-                let data = ctx
-                    .client
-                    .get_database_row_ids_updated(ws, db, Some(after))
-                    .await?;
-                items(&data)
-                    .iter()
-                    .map(|r| str_field(r, "row_id", "").to_string())
-                    .collect()
-            }
-            None => {
-                let data = ctx.client.get_database_row_ids(ws, db).await?;
-                items(&data)
-                    .iter()
-                    .map(|r| str_field(r, "id", "").to_string())
-                    .collect()
-            }
-        };
-        Ok::<_, Error>(ids)
-    };
-    let (fields, ids) = tokio::join!(fetch_fields(ctx, ws, db), row_ids);
-    let (raw_fields, _) = fields?;
-    let mut ids = ids?;
-    ids.retain(|id| !id.is_empty());
-    if let Some(limit) = a.limit {
-        ids.truncate(limit);
-    }
-    let rows = details(ctx, ws, db, &ids, false).await?;
-    if ctx.json {
-        print_json(&Value::Array(rows));
-        return Ok(());
-    }
-    if rows.is_empty() {
-        println!("No rows.");
-        return Ok(());
-    }
-    let mut sorted: Vec<&Value> = items(&raw_fields).iter().collect();
-    sorted.sort_by_key(|f| {
-        let primary = f
-            .get("is_primary")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        (!primary, str_field(f, "name", "").to_lowercase())
-    });
-    let names: Vec<&str> = sorted.iter().map(|f| str_field(f, "name", "?")).collect();
-    let mut headers = vec!["ROW"];
-    headers.extend(names.iter().copied());
-    let table: Vec<Vec<String>> = rows
+pub(crate) async fn all_row_ids(ctx: &Ctx, ws: &str, db: &str) -> Result<Vec<String>> {
+    let data = ctx.client.get_database_row_ids(ws, db).await?;
+    Ok(items(&data)
         .iter()
-        .map(|row| {
-            let mut line = vec![str_field(row, "id", "?").to_string()];
-            for name in &names {
-                let cell = row
-                    .get("cells")
-                    .and_then(|c| c.get(*name))
-                    .unwrap_or(&Value::Null);
-                line.push(short(&display_cell(cell), CELL_WIDTH));
-            }
-            line
-        })
-        .collect();
-    print_table(&headers, &table);
-    println!("{} row(s)", table.len());
-    Ok(())
-}
-
-async fn row_get(ctx: &Ctx, ws: &str, db: &str, row_id: &str) -> Result<()> {
-    let found = details(ctx, ws, db, &[row_id.to_string()], true).await?;
-    let Some(row) = found.first() else {
-        return Err(Error::Other(format!(
-            "Row {row_id} was not found in database {db}."
-        )));
-    };
-    if ctx.json {
-        print_json(row);
-        return Ok(());
-    }
-    println!("row {}", term_safe_line(str_field(row, "id", row_id)));
-    if let Some(cells) = row.get("cells").and_then(Value::as_object) {
-        let table: Vec<Vec<String>> = cells
-            .iter()
-            .map(|(k, v)| vec![k.clone(), display_cell(v)])
-            .collect();
-        print_table(&["FIELD", "VALUE"], &table);
-    }
-    if let Some(doc) = row
-        .get("doc")
-        .and_then(Value::as_str)
-        .filter(|d| !d.is_empty())
-    {
-        println!("\ndocument:\n{}", term_safe(doc));
-    }
-    Ok(())
+        .map(|r| str_field(r, "id", "").to_string())
+        .filter(|id| !id.is_empty())
+        .collect())
 }
 
 #[derive(Clone)]
@@ -364,6 +304,7 @@ struct GivenCell {
     arg: String,
     field: CellField,
     value: Value,
+    two_way: Option<TwoWay>,
 }
 
 fn given_cells(fields: &[CellField], args: &CellArgs) -> Result<Vec<GivenCell>> {
@@ -377,9 +318,18 @@ fn given_cells(fields: &[CellField], args: &CellArgs) -> Result<Vec<GivenCell>> 
                 arg: arg.clone(),
                 field: field.clone(),
                 value,
+                two_way: None,
             })
         })
         .collect()
+}
+
+fn know_the_other_side(raw_fields: &Value, cells: &mut [GivenCell]) {
+    for cell in cells {
+        if cell.field.field_type == collab_edit::FIELD_TYPE_RELATION {
+            cell.two_way = links::two_way_of(raw_fields, &cell.field.id);
+        }
+    }
 }
 
 fn is_select(field: &CellField) -> bool {
@@ -444,7 +394,12 @@ fn row_cells(fields: &[CellField], args: &CellArgs, row: Option<&Doc>) -> Result
             continue;
         }
         let server_stores_it_like_row_set = match cell.field.field_type {
-            collab_edit::FIELD_TYPE_CHECKLIST | collab_edit::FIELD_TYPE_DATE_TIME => false,
+            collab_edit::FIELD_TYPE_CHECKLIST
+            | collab_edit::FIELD_TYPE_DATE_TIME
+            | collab_edit::FIELD_TYPE_RELATION
+            | collab_edit::FIELD_TYPE_PERSON
+            | collab_edit::FIELD_TYPE_MEDIA
+            | collab_edit::FIELD_TYPE_TIME => false,
             _ if is_select(&cell.field) => gives_option_names(&cell.value, &encoded),
             _ => true,
         };
@@ -468,6 +423,15 @@ async fn write_cells(
 ) -> Result<(Vec<String>, usize)> {
     let row = collab_edit::COLLAB_TYPE_DATABASE_ROW;
     let doc = collab_edit::fetch_collab_doc(&ctx.client, ws, row_id, row).await?;
+    let before = row_json(&doc, row_id)?;
+    let other_sides: Vec<_> = cells
+        .iter()
+        .filter_map(|cell| Some((cell.field.id.clone(), cell.two_way.clone()?)))
+        .map(|side| {
+            let old = links::linked_rows(&before, &side.0);
+            (side, old)
+        })
+        .collect();
     let mut staged = Vec::new();
     for cell in cells {
         let current = collab_edit::current_cell_data(&doc, &cell.field.id);
@@ -481,6 +445,11 @@ async fn write_cells(
     let since = doc.transact().state_vector();
     let updated = collab_edit::mutate_row_cells(&doc, db, &staged, row_id)?;
     let bytes = collab_edit::push_web_update(&ctx.client, ws, row_id, row, &doc, &since).await?;
+    let after = row_json(&doc, row_id)?;
+    for (two_way, old) in other_sides {
+        let new = links::linked_rows(&after, &two_way.0);
+        links::change_other_side(ctx, ws, &two_way.1, row_id, &old, &new).await?;
+    }
     Ok((updated, bytes))
 }
 
@@ -535,8 +504,10 @@ async fn row_add(
     args: &CellArgs,
     doc: Option<String>,
 ) -> Result<()> {
-    let (_, fields) = fetch_fields(ctx, ws, db).await?;
+    let (raw_fields, fields) = fetch_fields(ctx, ws, db).await?;
+    let args = &links::with_ids(ctx, ws, &raw_fields, &fields, args).await?;
     let mut cells = new_row_cells(&fields, args)?;
+    know_the_other_side(&raw_fields, &mut cells.through_collab);
     cells.through_collab.retain(|cell| !is_empty_date(cell));
     let doc = doc.filter(|d| !d.is_empty());
     let initialized = doc.is_some();
@@ -678,12 +649,14 @@ async fn row_upsert(
         Some(upsert_key::web_safe_key(ws, db, key)?)
     };
     let pre_hash = target.as_ref().map_or(key, |t| t.pre_hash.as_str());
-    let (_, fields) = fetch_fields(ctx, ws, db).await?;
+    let (raw_fields, fields) = fetch_fields(ctx, ws, db).await?;
     let row_id = match &target {
         Some(target) => target.row_id,
         None => upsert_key::raw_key_row_id(ws, db, key)?,
     };
-    let cells = upsert_cells(ctx, ws, db, &row_id.to_string(), &fields, args).await?;
+    let args = &links::with_ids(ctx, ws, &raw_fields, &fields, args).await?;
+    let mut cells = upsert_cells(ctx, ws, db, &row_id.to_string(), &fields, args).await?;
+    know_the_other_side(&raw_fields, &mut cells.through_collab);
     let doc = doc.filter(|d| !d.is_empty());
     let initialized = doc.is_some();
     let by_name = Value::Object(cells.by_name);
@@ -767,11 +740,13 @@ async fn row_set(ctx: &Ctx, ws: &str, db: &str, row_id: &str, args: &CellArgs) -
             "Row {row_id} was not found in database {db}."
         )));
     }
-    let (_, fields) = fields?;
+    let (raw_fields, fields) = fields?;
     if fields.is_empty() {
         return Err(Error::Other(format!("Database {db} has no fields.")));
     }
-    let cells = given_cells(&fields, args)?;
+    let args = &links::with_ids(ctx, ws, &raw_fields, &fields, args).await?;
+    let mut cells = given_cells(&fields, args)?;
+    know_the_other_side(&raw_fields, &mut cells);
     let (updated, bytes) = write_cells(ctx, ws, db, row_id, &cells).await?;
     if ctx.json {
         print_json(&json!({"row_id": row_id, "updated": updated, "update_bytes": bytes}));
@@ -781,7 +756,7 @@ async fn row_set(ctx: &Ctx, ws: &str, db: &str, row_id: &str, args: &CellArgs) -
     Ok(())
 }
 
-fn primary_name(raw_fields: &Value) -> Option<&str> {
+pub(crate) fn primary_name(raw_fields: &Value) -> Option<&str> {
     items(raw_fields)
         .iter()
         .find(|f| f.get("is_primary").and_then(Value::as_bool) == Some(true))
@@ -891,32 +866,23 @@ async fn row_rm(ctx: &Ctx, ws: &str, db: &str, row_ids: &[String], yes: bool) ->
     Ok(())
 }
 
-fn field_type_id(text: &str) -> Result<i64> {
-    let id = match text.trim().to_lowercase().as_str() {
-        "text" | "richtext" | "rich_text" => 0,
-        "number" => 1,
-        "date" | "datetime" => 2,
-        "select" | "singleselect" | "single_select" => 3,
-        "multiselect" | "multi_select" | "multi" => 4,
-        "checkbox" => 5,
-        "url" => 6,
-        "checklist" => 7,
-        other => other.parse::<i64>().ok().filter(|n| (0..=7).contains(n)).ok_or_else(|| {
-            Error::Validation(format!(
-                "Unknown field type {text:?}. Use text, number, date, select, multiselect, checkbox, url, checklist (or 0 to 7)."
-            ))
-        })?,
-    };
-    Ok(id)
-}
-
-async fn field_add(ctx: &Ctx, ws: &str, db: &str, name: &str, field_type: &str) -> Result<()> {
+async fn field_add(
+    ctx: &Ctx,
+    ws: &str,
+    db: &str,
+    name: &str,
+    field_type: &str,
+    setup: &SetupArgs,
+) -> Result<()> {
     if name.trim().is_empty() {
         return Err(Error::Validation(
             "The field name must not be empty.".into(),
         ));
     }
     let type_id = field_type_id(field_type)?;
+    if !fields::is_made_by_the_server(type_id, setup) {
+        return fields::add(ctx, ws, db, name, type_id, setup).await;
+    }
     let data = ctx
         .send(
             Method::POST,
@@ -1209,7 +1175,8 @@ mod tests {
     fn field_types_by_word_and_number() {
         assert_eq!(field_type_id("Multiselect").unwrap(), 4);
         assert_eq!(field_type_id("7").unwrap(), 7);
-        assert!(field_type_id("8").is_err());
+        assert_eq!(field_type_id("created-time").unwrap(), 9);
+        assert!(field_type_id("20").is_err());
         assert!(field_type_id("blob").is_err());
     }
 }

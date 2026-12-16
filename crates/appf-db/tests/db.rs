@@ -3,6 +3,7 @@ use appf_db::{cell_value, display_cell, normalize_fields, parse_cell_arg, run, C
 use clap::Parser;
 use httpmock::prelude::*;
 use serde_json::{json, Value};
+use yrs::{Doc, Map, MapPrelim, ReadTxn, StateVector, Transact};
 
 const WS: &str = "a0000001-0000-4000-8000-000000000001";
 const DB: &str = "a0000002-0000-4000-8000-000000000002";
@@ -61,6 +62,38 @@ async fn mock_fields(server: &MockServer) {
             then.status(200).json_body(fields_body());
         })
         .await;
+}
+
+async fn mock_raw_rows(server: &MockServer) {
+    let doc = Doc::new();
+    let root = doc.get_or_insert_map("data");
+    root.insert(
+        &mut doc.transact_mut(),
+        "database",
+        MapPrelim::from([("id", DB)]),
+    );
+    let bytes = doc
+        .transact()
+        .encode_state_as_update_v1(&StateVector::default());
+    server
+        .mock_async(move |when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/v1/{WS}/collab/{DB}"));
+            then.status(200)
+                .json_body(ok(json!({"doc_state": bytes, "state_vector": []})));
+        })
+        .await;
+    for path in [
+        format!("/api/workspace/{WS}/collab_list"),
+        "/api/user/profile".to_string(),
+    ] {
+        server
+            .mock_async(move |when, then| {
+                when.path(path);
+                then.status(200).json_body(ok(json!({})));
+            })
+            .await;
+    }
 }
 
 #[test]
@@ -135,6 +168,7 @@ async fn rows_asks_for_details_of_the_limited_ids() {
     let server = MockServer::start_async().await;
     mock_db_list(&server).await;
     mock_fields(&server).await;
+    mock_raw_rows(&server).await;
     let ids = server
         .mock_async(|when, then| {
             when.method(GET)
@@ -165,6 +199,7 @@ async fn rows_updated_after_uses_the_updated_endpoint() {
     let server = MockServer::start_async().await;
     mock_db_list(&server).await;
     mock_fields(&server).await;
+    mock_raw_rows(&server).await;
     let updated = server
         .mock_async(|when, then| {
             when.method(GET)

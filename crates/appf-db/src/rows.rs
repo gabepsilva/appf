@@ -1,0 +1,455 @@
+use std::collections::HashSet;
+
+use appf_core::collab_edit::*;
+use appf_core::collab_fields::DatabaseField;
+use appf_core::output::{print_json, print_table, str_field, term_safe, term_safe_line};
+use appf_core::{Ctx, Error, Result};
+use appf_formula::{Clock, Moment};
+use serde_json::{json, Value};
+
+use crate::book::{Answer, Book, Meaning};
+use crate::cells::{display_cell, short};
+use crate::cmds::{all_row_ids, details, fetch_fields, items, resolve_database};
+use crate::filter::{condition_in, stored_rules, Rule};
+use crate::open::OpenDatabase;
+use crate::order::{in_order, key_of, sort_in, stored_sorts, Sort};
+use crate::RowsArgs;
+
+pub const CELL_WIDTH: usize = 40;
+
+fn is_worked_out(field_type: i64) -> bool {
+    matches!(field_type, FIELD_TYPE_FORMULA | FIELD_TYPE_ROLLUP)
+}
+
+fn shows_names(field_type: i64) -> bool {
+    matches!(
+        field_type,
+        FIELD_TYPE_RELATION
+            | FIELD_TYPE_PERSON
+            | FIELD_TYPE_MEDIA
+            | FIELD_TYPE_TIME
+            | FIELD_TYPE_CREATED_BY
+            | FIELD_TYPE_LAST_EDITED_BY
+    )
+}
+
+fn is_searched(field_type: i64) -> bool {
+    !matches!(
+        field_type,
+        FIELD_TYPE_FORMULA
+            | FIELD_TYPE_MEDIA
+            | FIELD_TYPE_CREATED_TIME
+            | FIELD_TYPE_LAST_EDITED_TIME
+    )
+}
+
+fn type_of(raw_field: &Value) -> i64 {
+    raw_field
+        .get("field_type_id")
+        .and_then(Value::as_i64)
+        .unwrap_or(-1)
+}
+
+fn fields_to_work_out(raw_fields: &Value, as_json: bool) -> Vec<String> {
+    items(raw_fields)
+        .iter()
+        .filter(|field| is_worked_out(type_of(field)) || (!as_json && shows_names(type_of(field))))
+        .map(|field| str_field(field, "id", "").to_string())
+        .collect()
+}
+
+struct Shown<'a> {
+    book: &'a Book,
+    db: &'a str,
+    fields: &'a [String],
+    as_json: bool,
+}
+
+impl Shown<'_> {
+    fn put_into(&self, row: &mut Value) {
+        let row_id = str_field(row, "id", "").to_string();
+        let Some(sheet) = self.book.sheet(self.db) else {
+            return;
+        };
+        let mut faults = serde_json::Map::new();
+        for field in self.fields.iter().filter_map(|id| sheet.field(id)) {
+            let answer = self.book.answer(self.db, &row_id, &field.id);
+            let text = match answer.fault {
+                Some(fault) if self.as_json => {
+                    faults.insert(field.name.clone(), json!(fault));
+                    continue;
+                }
+                Some(fault) => format!("error: {fault}"),
+                None => answer.text,
+            };
+            if let Some(cells) = row.get_mut("cells").and_then(Value::as_object_mut) {
+                cells.insert(field.name.clone(), json!(text));
+            }
+        }
+        for field in &sheet.fields {
+            if self.book.is_converted(self.db, &row_id, field) {
+                let answer = self.book.answer(self.db, &row_id, &field.id);
+                let cell = json_of(field, &answer);
+                if let Some(cells) = row.get_mut("cells").and_then(Value::as_object_mut) {
+                    cells.insert(field.name.clone(), cell);
+                }
+            }
+        }
+        if !faults.is_empty() {
+            if let Some(row) = row.as_object_mut() {
+                row.insert("cell_errors".into(), Value::Object(faults));
+            }
+        }
+    }
+}
+
+fn json_of(field: &DatabaseField, answer: &Answer) -> Value {
+    match &answer.meaning {
+        Meaning::Nothing if field.field_type != FIELD_TYPE_MULTI_SELECT => Value::Null,
+        Meaning::Check(flag) => json!(flag),
+        Meaning::Number(number) if field.field_type == FIELD_TYPE_TIME => json!(*number as i64),
+        Meaning::Date(date) => {
+            let clock = Clock::here();
+            let day = |at: Moment| clock.write(at, "YYYY-MM-DD");
+            let time = |at: Moment| clock.write(at, "YYYY-MM-DD HH:mm:ss");
+            json!({
+                "start": at_utc(date.start),
+                "end": date.end.map(at_utc),
+                "include_time": date.with_time,
+                "is_range": date.end.is_some(),
+                "pretty_start_date": day(date.start),
+                "pretty_start_datetime": time(date.start),
+                "pretty_end_date": date.end.map(day),
+                "pretty_end_datetime": date.end.map(time),
+            })
+        }
+        _ if field.field_type == FIELD_TYPE_MULTI_SELECT => {
+            let names = answer.text.split(", ").filter(|name| !name.is_empty());
+            Value::Array(names.map(|name| json!(name)).collect())
+        }
+        _ => json!(answer.text),
+    }
+}
+
+fn at_utc(moment: Moment) -> String {
+    Clock::at(moment, "UTC").map_or_else(String::new, |clock| {
+        clock.write(moment, "YYYY-MM-DD[T]HH:mm:ss[+00:00]")
+    })
+}
+
+#[derive(Default)]
+struct Query {
+    rules: Vec<Rule>,
+    sorts: Vec<Sort>,
+    search: Option<(String, Vec<String>)>,
+    columns: Option<Vec<String>>,
+    row_ids: Option<Vec<String>>,
+}
+
+fn columns_of(fields: &[DatabaseField], order: &[String], hidden: &[String]) -> Vec<String> {
+    let mut ids: Vec<String> = fields
+        .iter()
+        .filter(|field| field.primary)
+        .map(|field| field.id.clone())
+        .collect();
+    for id in order {
+        let is_known = fields.iter().any(|field| &field.id == id);
+        if is_known && !hidden.contains(id) && !ids.contains(id) {
+            ids.push(id.clone());
+        }
+    }
+    ids
+}
+
+async fn query_in(open: &OpenDatabase<'_>, clock: &Clock, args: &RowsArgs) -> Result<Query> {
+    let fields = &open.fields;
+    let mut query = Query::default();
+    if args.as_view {
+        let view = open.view_named(&args.db).await?;
+        query.rules = stored_rules(fields, &view.filters)?;
+        query.sorts = stored_sorts(fields, &view.sorts);
+        query.columns = Some(columns_of(fields, &view.field_ids, &view.hidden_fields));
+        query.row_ids = Some(view.row_ids.clone());
+    }
+    let mut given = Vec::new();
+    for text in &args.filter {
+        let condition = condition_in(open.ctx, open.ws, fields, clock, text).await?;
+        given.push(Rule::One(condition));
+    }
+    query.rules.push(if args.any {
+        Rule::Any(given)
+    } else {
+        Rule::All(given)
+    });
+    if !args.sort.is_empty() {
+        query.sorts = args
+            .sort
+            .iter()
+            .map(|text| sort_in(fields, text))
+            .collect::<Result<_>>()?;
+    }
+    let wanted = args.search.as_deref().unwrap_or_default().trim();
+    if !wanted.is_empty() {
+        let searched = fields
+            .iter()
+            .filter(|field| is_searched(field.field_type))
+            .filter(|field| {
+                let columns = query.columns.as_ref();
+                columns.is_none_or(|columns| columns.contains(&field.id))
+            })
+            .map(|field| field.id.clone())
+            .collect();
+        query.search = Some((wanted.to_lowercase(), searched));
+    }
+    Ok(query)
+}
+
+async fn wanted_ids(ctx: &Ctx, ws: &str, db: &str, args: &RowsArgs) -> Result<Vec<String>> {
+    let mut ids: Vec<String> = match &args.updated_after {
+        Some(after) => {
+            let data = ctx
+                .client
+                .get_database_row_ids_updated(ws, db, Some(after))
+                .await?;
+            items(&data)
+                .iter()
+                .map(|r| str_field(r, "row_id", "").to_string())
+                .collect()
+        }
+        None => all_row_ids(ctx, ws, db).await?,
+    };
+    ids.retain(|id| !id.is_empty());
+    Ok(ids)
+}
+
+struct Found {
+    ids: Vec<String>,
+    book: Option<Book>,
+    columns: Option<Vec<String>>,
+}
+
+async fn find(
+    ctx: &Ctx,
+    ws: &str,
+    db: &str,
+    args: &RowsArgs,
+    shown: &[String],
+    ids: Vec<String>,
+) -> Result<Found> {
+    let limit = args.limit.unwrap_or(usize::MAX);
+    let asks =
+        args.as_view || !args.filter.is_empty() || !args.sort.is_empty() || args.search.is_some();
+    let mut ids = ids;
+    if !asks {
+        ids.truncate(limit);
+        if ids.is_empty() {
+            return Ok(Found {
+                ids,
+                book: None,
+                columns: None,
+            });
+        }
+        let open = OpenDatabase::open(ctx, ws, db).await?;
+        let book = Book::load(ctx, ws, open, &ids, shown).await?;
+        return Ok(Found {
+            ids,
+            book: Some(book),
+            columns: None,
+        });
+    }
+    let open = OpenDatabase::open(ctx, ws, db).await?;
+    let clock = Clock::here();
+    let query = query_in(&open, &clock, args).await?;
+    if let Some(in_view) = query.row_ids {
+        let known: HashSet<String> = ids.into_iter().collect();
+        ids = in_view;
+        ids.retain(|id| known.contains(id));
+    }
+    let test = Rule::All(query.rules).test(&clock);
+    let mut needed = shown.to_vec();
+    needed.extend(test.iter().flat_map(|test| test.field_ids()));
+    needed.extend(query.sorts.iter().map(|sort| sort.field_id.clone()));
+    if let Some((_, searched)) = &query.search {
+        needed.extend(searched.iter().cloned());
+    }
+    let book = Book::load(ctx, ws, open, &ids, &needed).await?;
+    ids.retain(|row| {
+        let answer = |field: &str| book.answer(db, row, field);
+        book.has_row(db, row)
+            && test.as_ref().is_none_or(|test| test.fits(&clock, &answer))
+            && query.search.as_ref().is_none_or(|(wanted, searched)| {
+                searched.iter().any(|field| {
+                    searched_text(&answer(field))
+                        .to_lowercase()
+                        .contains(wanted)
+                })
+            })
+    });
+    if !query.sorts.is_empty() {
+        ids = in_order(ids, &query.sorts, &|row| {
+            let sheet = book.sheet(db);
+            query
+                .sorts
+                .iter()
+                .filter_map(|sort| {
+                    let field = sheet?.field(&sort.field_id)?;
+                    Some(key_of(field, &book.answer(db, row, &field.id)))
+                })
+                .collect()
+        });
+    }
+    ids.truncate(limit);
+    Ok(Found {
+        ids,
+        book: Some(book),
+        columns: query.columns,
+    })
+}
+
+fn searched_text(answer: &Answer) -> &str {
+    if matches!(answer.meaning, Meaning::Check(_)) {
+        ""
+    } else {
+        &answer.text
+    }
+}
+
+fn in_the_order_of(ids: &[String], mut rows: Vec<Value>) -> Vec<Value> {
+    rows.sort_by_key(|row| {
+        let id = str_field(row, "id", "");
+        ids.iter().position(|known| known == id)
+    });
+    rows
+}
+
+pub async fn list(ctx: &Ctx, ws: &str, args: &RowsArgs) -> Result<()> {
+    let db = resolve_database(ctx, ws, &args.db).await?;
+    let (fields, ids) = tokio::join!(fetch_fields(ctx, ws, &db), wanted_ids(ctx, ws, &db, args));
+    let (raw_fields, _) = fields?;
+    let shown = fields_to_work_out(&raw_fields, ctx.json);
+    let found = find(ctx, ws, &db, args, &shown, ids?).await?;
+    let mut rows = details(ctx, ws, &db, &found.ids, false).await?;
+    if found.columns.is_some() || !args.sort.is_empty() {
+        rows = in_the_order_of(&found.ids, rows);
+    }
+    if let Some(book) = &found.book {
+        let shown = Shown {
+            book,
+            db: &db,
+            fields: &shown,
+            as_json: ctx.json,
+        };
+        rows.iter_mut().for_each(|row| shown.put_into(row));
+    }
+    if ctx.json {
+        if let Some(columns) = &found.columns {
+            let names = names_of(&raw_fields, columns);
+            rows.iter_mut().for_each(|row| keep_cells(row, &names));
+        }
+        print_json(&Value::Array(rows));
+        return Ok(());
+    }
+    if rows.is_empty() {
+        println!("No rows.");
+        return Ok(());
+    }
+    print_rows(&raw_fields, found.columns.as_deref(), &rows);
+    Ok(())
+}
+
+fn names_of<'f>(raw_fields: &'f Value, columns: &[String]) -> Vec<&'f str> {
+    let fields = items(raw_fields);
+    columns
+        .iter()
+        .filter_map(|id| fields.iter().find(|f| str_field(f, "id", "") == id))
+        .map(|field| str_field(field, "name", "?"))
+        .collect()
+}
+
+fn keep_cells(row: &mut Value, names: &[&str]) {
+    for part in ["cells", "cell_errors"] {
+        if let Some(cells) = row.get_mut(part).and_then(Value::as_object_mut) {
+            cells.retain(|name, _| names.contains(&name.as_str()));
+        }
+    }
+    if row.get("cell_errors") == Some(&json!({})) {
+        row.as_object_mut().map(|row| row.remove("cell_errors"));
+    }
+}
+
+fn print_rows(raw_fields: &Value, columns: Option<&[String]>, rows: &[Value]) {
+    let fields = items(raw_fields);
+    let names: Vec<&str> = match columns {
+        Some(columns) => names_of(raw_fields, columns),
+        None => {
+            let mut sorted: Vec<&Value> = fields.iter().collect();
+            sorted.sort_by_key(|f| {
+                let primary = f
+                    .get("is_primary")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                (!primary, str_field(f, "name", "").to_lowercase())
+            });
+            sorted.iter().map(|f| str_field(f, "name", "?")).collect()
+        }
+    };
+    let mut headers = vec!["ROW"];
+    headers.extend(names.iter().copied());
+    let table: Vec<Vec<String>> = rows
+        .iter()
+        .map(|row| {
+            let mut line = vec![str_field(row, "id", "?").to_string()];
+            for name in &names {
+                let cell = row
+                    .get("cells")
+                    .and_then(|c| c.get(*name))
+                    .unwrap_or(&Value::Null);
+                line.push(short(&display_cell(cell), CELL_WIDTH));
+            }
+            line
+        })
+        .collect();
+    print_table(&headers, &table);
+    println!("{} row(s)", table.len());
+}
+
+pub async fn get(ctx: &Ctx, ws: &str, db: &str, row_id: &str) -> Result<()> {
+    let ids = [row_id.to_string()];
+    let (fields, found) = tokio::join!(fetch_fields(ctx, ws, db), details(ctx, ws, db, &ids, true));
+    let Some(mut row) = found?.into_iter().next() else {
+        return Err(Error::Other(format!(
+            "Row {row_id} was not found in database {db}."
+        )));
+    };
+    let shown = fields_to_work_out(&fields?.0, ctx.json);
+    let ids = [str_field(&row, "id", row_id).to_string()];
+    let open = OpenDatabase::open(ctx, ws, db).await?;
+    let book = Book::load(ctx, ws, open, &ids, &shown).await?;
+    Shown {
+        book: &book,
+        db,
+        fields: &shown,
+        as_json: ctx.json,
+    }
+    .put_into(&mut row);
+    if ctx.json {
+        print_json(&row);
+        return Ok(());
+    }
+    println!("row {}", term_safe_line(str_field(&row, "id", row_id)));
+    if let Some(cells) = row.get("cells").and_then(Value::as_object) {
+        let table: Vec<Vec<String>> = cells
+            .iter()
+            .map(|(k, v)| vec![k.clone(), display_cell(v)])
+            .collect();
+        print_table(&["FIELD", "VALUE"], &table);
+    }
+    if let Some(doc) = row
+        .get("doc")
+        .and_then(Value::as_str)
+        .filter(|d| !d.is_empty())
+    {
+        println!("\ndocument:\n{}", term_safe(doc));
+    }
+    Ok(())
+}

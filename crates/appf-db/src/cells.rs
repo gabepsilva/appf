@@ -1,6 +1,7 @@
 use appf_core::collab_edit::{
-    CellField, FIELD_TYPE_CHECKBOX, FIELD_TYPE_CHECKLIST, FIELD_TYPE_MULTI_SELECT,
-    FIELD_TYPE_NUMBER,
+    CellField, FIELD_TYPE_CHECKBOX, FIELD_TYPE_CHECKLIST, FIELD_TYPE_MEDIA,
+    FIELD_TYPE_MULTI_SELECT, FIELD_TYPE_NUMBER, FIELD_TYPE_PERSON, FIELD_TYPE_RELATION,
+    FIELD_TYPE_TIME,
 };
 use appf_core::{Error, Result};
 use serde_json::{json, Value};
@@ -95,6 +96,50 @@ fn number_value(field: &CellField, text: &str) -> Result<Value> {
     })
 }
 
+pub fn milliseconds(text: &str) -> Option<i64> {
+    const SECOND: i64 = 1000;
+    const MINUTE: i64 = 60 * SECOND;
+    const HOUR: i64 = 60 * MINUTE;
+    let text = text.trim();
+    if let Ok(plain) = text.parse::<i64>() {
+        return Some(plain);
+    }
+    if text.contains(':') {
+        let parts: Vec<i64> = text
+            .split(':')
+            .map(|part| {
+                part.parse()
+                    .ok()
+                    .filter(|_| all_digits(part) && part.len() <= 2)
+            })
+            .collect::<Option<_>>()?;
+        let (hours, minutes, seconds) = match parts.as_slice() {
+            [hours, minutes] => (*hours, *minutes, 0),
+            [hours, minutes, seconds] => (*hours, *minutes, *seconds),
+            _ => return None,
+        };
+        let fits = hours < 24 && minutes < 60 && seconds < 60;
+        return fits.then_some(hours * HOUR + minutes * MINUTE + seconds * SECOND);
+    }
+    let mut left = text;
+    let (mut hours, mut minutes) = (None, None);
+    while !left.trim_start().is_empty() {
+        let part = left.trim_start();
+        let (number, rest) = part.split_at(part.find(['h', 'm'])?);
+        let value: i64 = number.parse().ok().filter(|_| all_digits(number))?;
+        let (slot, size) = if rest.starts_with('h') {
+            (&mut hours, HOUR)
+        } else {
+            (&mut minutes, MINUTE)
+        };
+        if slot.replace(value.checked_mul(size)?).is_some() {
+            return None;
+        }
+        left = &rest[1..];
+    }
+    hours.unwrap_or(0i64).checked_add(minutes.unwrap_or(0))
+}
+
 pub fn cell_value(field: &CellField, raw: &str) -> Result<Value> {
     let trimmed = raw.trim();
     let is_json = trimmed.starts_with('[') || trimmed.starts_with('{');
@@ -120,6 +165,15 @@ pub fn cell_value(field: &CellField, raw: &str) -> Result<Value> {
                 .collect(),
         ),
         FIELD_TYPE_NUMBER => number_value(field, trimmed)?,
+        FIELD_TYPE_RELATION | FIELD_TYPE_PERSON | FIELD_TYPE_MEDIA => serde_json::from_str(trimmed)
+            .map_err(|e| Error::Validation(format!("Field {:?}: bad JSON ({e}).", field.name)))?,
+        FIELD_TYPE_TIME if trimmed.is_empty() => json!(""),
+        FIELD_TYPE_TIME => json!(milliseconds(trimmed).ok_or_else(|| {
+            Error::Validation(format!(
+                "Field {:?} holds a length of time: use 1h30m, 45m or 08:30, not {raw:?}.",
+                field.name
+            ))
+        })?),
         2 if trimmed.starts_with('{') => serde_json::from_str(trimmed)
             .map_err(|e| Error::Validation(format!("Field {:?}: bad JSON ({e}).", field.name)))?,
         _ => Value::String(raw.to_string()),
@@ -228,6 +282,25 @@ mod tests {
             name: "N".into(),
             field_type: FIELD_TYPE_NUMBER,
             content: json!({}),
+        }
+    }
+
+    #[test]
+    fn a_length_of_time_is_read_as_milliseconds() {
+        for (given, read) in [
+            ("1h30m", Some(5_400_000)),
+            ("1h 30m", Some(5_400_000)),
+            ("45m", Some(2_700_000)),
+            ("2h", Some(7_200_000)),
+            ("08:30", Some(30_600_000)),
+            ("00:00:05", Some(5000)),
+            ("5000", Some(5000)),
+            ("1h2h", None),
+            ("25:00", None),
+            ("1.5h", None),
+            ("soon", None),
+        ] {
+            assert_eq!(milliseconds(given), read, "{given:?}");
         }
     }
 
