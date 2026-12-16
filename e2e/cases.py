@@ -7,6 +7,7 @@ does today: it passes while that stays true. PARTIAL and FAIL cases say in `gap`
 import functools
 import json
 import os
+import time
 
 from client import Broken, GapClosed, need
 
@@ -704,3 +705,155 @@ case(132, "appf links rows of two databases and adds up a linked field", rows_ar
 case(133, "appf changes the type of a field and converts its cells", a_field_gets_another_type)
 case(134, "appf copies a field, hides it and shows it again", a_field_is_copied_and_hidden)
 case(135, "appf makes a question of a form required", a_question_is_required)
+
+
+# How a page looks: its icon and cover, and the Favorites of the sidebar.
+
+CHIP = "artificial_intelligence/ai-chip-spark"
+GREEN = "0xFF2AC985"
+
+
+def look(page, view=None):
+    return json.loads(page.appf.run("--json", "page", "info", view or page.id))
+
+
+def icon(page, view=None):
+    found = look(page, view).get("icon") or {}
+    return found.get("ty"), found.get("value", "")
+
+
+def cover(page, view=None):
+    extra = look(page, view).get("extra") or {}
+    found = extra.get("cover") or {}
+    return found.get("type"), found.get("value")
+
+
+def comes_back(page, link, content):
+    copy = page.appf.file("back.png", b"")
+    page.appf.run("file", "download", link, "--output", copy, "--force")
+    with open(copy, "rb") as file:
+        need(file.read() == content, "the image came back with another content")
+
+
+def an_emoji_icon(page):
+    page.appf.run("page", "icon", page.id, "🚀")
+    same(icon(page), (0, "🚀"))
+    need("icon:        emoji 🚀" in page.appf.run("page", "info", page.id), "page info hides the icon")
+    page.appf.run("page", "icon", page.id, "--remove")
+    same(icon(page)[1], "")
+    need("icon:        -" in page.appf.run("page", "info", page.id), "page info still shows an icon")
+
+
+def an_icon_of_the_icon_tab(page):
+    page.appf.run("page", "icon", page.id, "--icon", CHIP, "--color", "green")
+    kind, value = icon(page)
+    same(kind, 2)
+    same(json.loads(value), {"color": GREEN, "groupName": "artificial_intelligence",
+                             "iconName": "ai-chip-spark"})
+    need(f"icon {CHIP} green" in page.appf.run("page", "info", page.id), "page info hides the icon")
+
+
+def an_image_icon(page):
+    page.appf.run("page", "icon", page.id, "--file", page.appf.file("icon.png", PHOTO))
+    kind, link = icon(page)
+    same(kind, 1)
+    comes_back(page, link, PHOTO)
+    page.appf.run("page", "icon", page.id, "--url", f"{SITE}/icon.png")
+    same(icon(page), (1, f"{SITE}/icon.png"))
+
+
+def colour_covers(page):
+    page.appf.run("page", "cover", page.id, "blue")
+    same(cover(page), ("color", "appflowy_them_color_tint9"))
+    need("cover:       colour blue" in page.appf.run("page", "info", page.id), "page info hides the cover")
+    page.appf.run("page", "cover", page.id, "gradient3")
+    same(cover(page), ("gradient", "appflowy_them_color_gradient3"))
+    page.appf.run("page", "cover", page.id, "--remove")
+    same(cover(page), (None, None))
+
+
+def image_covers(page):
+    page.appf.run("page", "cover", page.id, "--file", page.appf.file("cover.png", PHOTO))
+    kind, link = cover(page)
+    same(kind, "custom")
+    comes_back(page, link, PHOTO)
+    page.appf.run("page", "cover", page.id, "--url", f"{SITE}/cover.png")
+    same(cover(page), ("custom", f"{SITE}/cover.png"))
+
+
+def favorites(page):
+    return json.loads(page.appf.run("--json", "page", "favorites"))
+
+
+def favorite_ids(page):
+    return [view["view_id"] for view in favorites(page)]
+
+
+def favorites_newest_first(page):
+    older = page.sibling("Older")
+    page.appf.run("page", "favorite", older)
+    time.sleep(1.1)
+    page.appf.run("page", "favorite", page.id)
+    need(look(page)["is_favorite"], "the page is not a favorite")
+    found = favorite_ids(page)
+    need(found.index(page.id) < found.index(older), f"not newest first: {found}")
+    page.appf.run("page", "unfavorite", page.id)
+    page.appf.run("page", "unfavorite", older)
+    need(page.id not in favorite_ids(page), "the page is still a favorite")
+    need("favorite:    no" in page.appf.run("page", "info", page.id), "page info still says favorite")
+
+
+def a_favorite_under_more(page):
+    pinned = page.sibling("Pinned")
+    page.appf.run("page", "favorite", pinned)
+    page.appf.run("page", "favorite", page.id, "--unpinned")
+    found = {view["view_id"]: view["is_pinned"] for view in favorites(page)}
+    same((found[pinned], found[page.id]), (True, False))
+    ids = favorite_ids(page)
+    need(ids.index(pinned) < ids.index(page.id), f"the pinned one is not first: {ids}")
+    need("more" in page.appf.run("page", "favorites"), page.appf.run("page", "favorites"))
+    for view in (pinned, page.id):
+        page.appf.run("page", "unfavorite", view)
+
+
+def a_cover_keeps_the_pin(page):
+    page.appf.run("page", "favorite", page.id)
+    page.appf.run("page", "cover", page.id, "green")
+    page.appf.run("page", "cover", page.id, "--remove")
+    found = {view["view_id"]: view["is_pinned"] for view in favorites(page)}
+    same(found.get(page.id), True)
+    page.appf.run("page", "unfavorite", page.id)
+
+
+def wrong_looks_are_refused(page):
+    page.appf.refuses("page", "icon", page.id, "hello", because="is not an emoji")
+    page.appf.refuses("page", "icon", page.id, "--icon", "chip", because="is not an icon name")
+    page.appf.refuses("page", "cover", page.id, "teal", because="is not a cover colour")
+    page.appf.refuses("page", "cover", page.id, "--file", page.appf.file("paper.pdf", PAPER),
+                      because="is not an image")
+    same(icon(page), (None, ""))
+    same(cover(page), (None, None))
+
+
+def a_new_name_drops_the_icon(page):
+    page.appf.run("page", "icon", page.id, "🚀")
+    page.appf.run("page", "rename", page.id, "Renamed")
+    if icon(page) == (0, "🚀"):
+        raise GapClosed("the page keeps its icon when appf renames it")
+    same(icon(page), (None, ""))
+
+
+case(150, "appf sets an emoji as the icon of a page and removes it", an_emoji_icon)
+case(151, "appf sets an icon of the web app's Icon tab, in a colour", an_icon_of_the_icon_tab)
+case(152, "appf sets an uploaded image and a linked image as the icon", an_image_icon)
+case(153, "appf sets a colour cover and a gradient cover and removes the cover", colour_covers)
+case(154, "appf sets an uploaded image and a linked image as the cover", image_covers)
+case(155, "appf adds pages to the Favorites, lists them newest first and takes them out",
+     favorites_newest_first)
+case(156, "appf adds a favorite that is not pinned: the web app shows it under More",
+     a_favorite_under_more)
+case(157, "appf changes the cover of a favorite and the page stays pinned", a_cover_keeps_the_pin)
+case(158, "appf refuses an icon that is not an emoji, a colour it does not know and a file that is "
+     "not an image", wrong_looks_are_refused)
+case(159, "appf renames a page and the page keeps its icon", a_new_name_drops_the_icon, FAIL,
+     gap="page rename sends only the name, and the server then drops the icon")

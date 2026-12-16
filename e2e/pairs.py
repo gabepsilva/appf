@@ -106,6 +106,49 @@ def linked(item):
     return steps
 
 
+def page_icon(tab_name):
+    def steps(page, things):
+        page.title.hover()
+        page.tab.get_by_test_id("add-icon-button").click()
+        page.tab.get_by_test_id(f"icon-popover-tab-{tab_name.lower()}").click()
+        if tab_name == "Emoji":
+            page.pick_emoji("rocket", "🚀")
+        elif tab_name == "Icon":
+            page.tab.get_by_role("tabpanel").get_by_placeholder("Search").fill("ai-chip-spark")
+            page.tab.get_by_role("tabpanel").locator(".List button").first.click()
+            page.tab.locator("[style*='background-color: rgb(42, 201, 133)']").click()
+        else:
+            page.upload(things.photo)
+        expect_saved(page)
+    return steps
+
+
+def page_cover(change=None):
+    """Adds the first colour, as the web app does, then picks the tile `change` or uploads the photo."""
+    def steps(page, things):
+        page.title.hover()
+        page.tab.get_by_text("Add cover", exact=True).click()
+        if change:
+            page.tab.get_by_text("Change cover").click()
+        if change == "upload":
+            page.tab.get_by_role("tab", name="Upload").click()
+            page.upload(things.photo)
+        elif change:
+            page.tab.get_by_label(change, exact=True).click()
+        expect_saved(page)
+    return steps
+
+
+def favorite(page, _):
+    page.tab.get_by_test_id("favorite-button").click()
+    expect_saved(page)
+
+
+def expect_saved(page):
+    page.tab.wait_for_load_state("networkidle")
+    page.tab.wait_for_timeout(1_000)
+
+
 # Steps for `appf`: the arguments of `appf doc add PAGE`.
 
 
@@ -120,6 +163,14 @@ def add_table(page, _):
 
 def add_file(kind, file="photo"):
     return lambda page, things: page.add(kind, "--file", getattr(things, file))
+
+
+def look(command, *arguments):
+    """The arguments of `appf page COMMAND PAGE`; PHOTO stands for the photo of both sides."""
+    def steps(page, things):
+        given = [things.photo if part == "PHOTO" else part for part in arguments]
+        page.appf.run("page", command, page.id, *given)
+    return steps
 
 
 def add_linked(kind):
@@ -184,3 +235,11 @@ pair(52, "Emoji in a text", text_with_emoji, add("text", "Done 🎉"))
 pair(53, "Date of today", today, add("date"), Known(
     ALLOWED, "the character that holds the place of the date is another one", data=["text"]))
 pair(111, "Linked grid, the database by its id", linked("linkedGrid"), add_linked_by_id)
+pair(150, "Emoji as the icon of the page", page_icon("Emoji"), look("icon", "🚀"))
+pair(151, "Icon of the Icon tab, in green", page_icon("Icon"),
+     look("icon", "--icon", "artificial_intelligence/ai-chip-spark", "--color", "green"))
+pair(152, "Uploaded image as the icon of the page", page_icon("Upload"), look("icon", "--file", "PHOTO"))
+pair(153, "Colour cover", page_cover(), look("cover", "purple"))
+pair(154, "Gradient cover", page_cover("var(--new-gradient3)"), look("cover", "gradient3"))
+pair(155, "Uploaded image as the cover", page_cover("upload"), look("cover", "--file", "PHOTO"))
+pair(156, "Page in the Favorites", favorite, look("favorite"))

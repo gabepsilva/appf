@@ -131,11 +131,13 @@ def settled_difference(by_hand, by_appf):
 
 
 def plain(page):
-    """The blocks and the Markdown of a page, without its ids and without an empty last line."""
+    """The blocks and the Markdown of a page, without its ids and without an empty last line, and how
+    the page looks: its icon, its cover and whether it is a favorite."""
     blocks = [(block.depth, block.kind, block.text, lasting(block.data)) for block in page.blocks()]
     if len(blocks) > 1 and blocks[-1] == (0, "paragraph", "", {}):
         blocks.pop()
-    return blocks, without_ids(page.markdown()).rstrip()
+    look = {key: without_ids(value) for key, value in page.look().items()}
+    return blocks, without_ids(page.markdown()).rstrip(), look
 
 
 def lasting(data):
@@ -151,11 +153,12 @@ def without_ids(value):
 
 
 def data_difference(web, appf):
-    (web_blocks, web_markdown), (appf_blocks, appf_markdown) = web, appf
+    (web_blocks, web_markdown, web_look), (appf_blocks, appf_markdown, appf_look) = web, appf
+    difference = {f"page {key}": (web_look[key], appf_look[key])
+                  for key in web_look if web_look[key] != appf_look[key]}
     shape = [block[:2] for block in web_blocks], [block[:2] for block in appf_blocks]
     if shape[0] != shape[1]:
-        return {"blocks": shape}
-    difference = {}
+        return {**difference, "blocks": shape}
     for (*_, web_text, web_data), (*_, appf_text, appf_data) in zip(web_blocks, appf_blocks):
         if web_text != appf_text:
             difference["text"] = web_text, appf_text
