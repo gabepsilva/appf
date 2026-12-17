@@ -258,6 +258,7 @@ the first write.
 | `page lock/unlock/width` | Lock a page so that its text cannot change; set its Document width. | [folder](crates/appf-folder/COMMANDS.md) |
 | `page history/restore-version` | List the saved versions of a page, show one, bring the page back to one. | [folder](crates/appf-folder/COMMANDS.md) |
 | `page publish/unpublish/published` | Publish a page to the web and print its public address; its name, comments and "duplicate as template"; list the published pages. | [share](crates/appf-share/COMMANDS.md) |
+| `site`, `site namespace/homepage` | The namespace of the published pages and the homepage of the site. | [share](crates/appf-share/COMMANDS.md) |
 | `page share list/add/rm/link` | Who can open a page: share it with people at an access level, change or take it away, copy its link. | [share](crates/appf-share/COMMANDS.md) |
 | `members list/invite/role/rm/link` | The members of the workspace and their role; invite by email or by link. | [share](crates/appf-share/COMMANDS.md) |
 | `inbox`, `inbox read/archive` | The notifications of the bell: list them, mark them as read, archive them. | [share](crates/appf-share/COMMANDS.md) |

@@ -2,6 +2,7 @@ mod inbox;
 mod members;
 mod publish;
 mod share;
+mod site;
 
 use appf_core::output::{print_json, term_safe_line};
 use appf_core::{Ctx, Error, Result};
@@ -18,6 +19,9 @@ pub use publish::{
 pub use share::{
     access_label, general_access, share_add, share_link, share_list, share_remove, space_of, Access,
 };
+pub use site::{
+    check_namespace, site_address, site_homepage, site_lines, site_namespace, site_show,
+};
 
 #[derive(Debug, Subcommand)]
 pub enum Cmd {
@@ -30,6 +34,41 @@ pub enum Cmd {
         about = "The notifications of the bell: list the Inbox, Unread or Archived tab, mark them as read, archive them"
     )]
     Inbox(InboxArgs),
+    #[command(
+        about = "The site of the workspace, as Sites in the web app shows it: the namespace of the published pages and the homepage"
+    )]
+    Site(SiteArgs),
+}
+
+#[derive(Debug, Args)]
+#[command(args_conflicts_with_subcommands = true)]
+pub struct SiteArgs {
+    #[command(subcommand)]
+    pub action: Option<SiteCmd>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SiteCmd {
+    #[command(
+        about = "Change the namespace: the part of the address of every published page after the server's address"
+    )]
+    Namespace {
+        #[arg(help = "The new namespace, such as my-team")]
+        namespace: String,
+    },
+    #[command(
+        about = "Set the homepage: the published page that the address of the namespace opens"
+    )]
+    Homepage {
+        #[arg(
+            required_unless_present = "remove",
+            conflicts_with = "remove",
+            help = "Space/Page path or view id of a published page"
+        )]
+        path: Option<String>,
+        #[arg(long, help = "Take the homepage away")]
+        remove: bool,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -224,6 +263,11 @@ pub async fn run(ctx: &Ctx, cmd: Cmd) -> Result<()> {
                 };
                 inbox_list(ctx, tab, args.limit).await
             }
+        },
+        Cmd::Site(args) => match args.action {
+            None => site_show(ctx).await,
+            Some(SiteCmd::Namespace { namespace }) => site_namespace(ctx, &namespace).await,
+            Some(SiteCmd::Homepage { path, .. }) => site_homepage(ctx, path.as_deref()).await,
         },
     }
 }
