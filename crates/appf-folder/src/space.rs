@@ -36,6 +36,8 @@ pub fn space_change(look: &SpaceLook<'_>) -> Result<Value> {
 pub enum SpaceAccess {
     #[value(help = "Everyone in the workspace can open it")]
     Public,
+    #[value(help = "The members and groups of the space get their access, everyone else another")]
+    Custom,
     #[value(help = "Only you can open it")]
     Private,
 }
@@ -44,17 +46,67 @@ impl SpaceAccess {
     fn word(self) -> &'static str {
         match self {
             SpaceAccess::Public => "public",
+            SpaceAccess::Custom => "custom",
             SpaceAccess::Private => "private",
         }
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum SpaceLevel {
+    #[value(help = "Full access: can manage the space and its members")]
+    Full,
+    #[value(help = "Can edit")]
+    Edit,
+    #[value(help = "Can view and comment")]
+    Comment,
+    #[value(help = "Can view")]
+    View,
+    #[value(help = "No access")]
+    None,
+}
+
+impl SpaceLevel {
+    fn value(self) -> Value {
+        match self {
+            SpaceLevel::Full => json!(50),
+            SpaceLevel::Edit => json!(30),
+            SpaceLevel::Comment => json!(20),
+            SpaceLevel::View => json!(10),
+            SpaceLevel::None => Value::Null,
+        }
+    }
+}
+
+pub fn level_text(level: &Value) -> &'static str {
+    match level.as_i64() {
+        Some(50) => "full access",
+        Some(30) => "can edit",
+        Some(20) => "can view and comment",
+        Some(10) => "can view",
+        Some(_) => "other",
+        None => "no access",
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SpaceLevels {
+    pub members: Option<SpaceLevel>,
+    pub others: Option<SpaceLevel>,
+}
+
+const EVERYONE_ELSE_IN_A_NEW_CUSTOM_SPACE: i64 = 10;
+
 pub fn new_space_permission(access: SpaceAccess) -> Value {
+    let everyone_else = match access {
+        SpaceAccess::Custom => json!(EVERYONE_ELSE_IN_A_NEW_CUSTOM_SPACE),
+        _ => Value::Null,
+    };
     json!({
         "visibility": access.word(),
         "owner_access_level": 50,
         "member_default_access_level": 30,
-        "everyone_else_access_level": null,
+        "everyone_else_access_level": everyone_else,
         "invite_policy": "owners_only",
         "sidebar_edit_policy": "owners_only",
         "invite_link_enabled": false,
@@ -67,6 +119,7 @@ pub fn new_space_body(
     icon: Option<&str>,
     color: Option<IconColor>,
     access: SpaceAccess,
+    levels: SpaceLevels,
 ) -> Result<Value> {
     if name.trim().is_empty() {
         return Err(Error::Validation(
@@ -84,19 +137,89 @@ pub fn new_space_body(
         "name": name,
         "space_icon": icon.unwrap_or(""),
         "space_icon_color": color,
-        "permission": new_space_permission(access),
+        "permission": permission_with_access(&new_space_permission(access), access, levels)?,
     }))
 }
 
-pub fn permission_with_access(permission: &Value, access: SpaceAccess) -> Result<Value> {
+pub fn check_levels(access: SpaceAccess, levels: SpaceLevels, yes: bool) -> Result<()> {
+    if access == SpaceAccess::Private && levels != SpaceLevels::default() {
+        return Err(Error::Validation(
+            "A private space has no levels to set: only you can open it.".into(),
+        ));
+    }
+    if access == SpaceAccess::Public && levels.others.is_some() {
+        return Err(Error::Validation(
+            "--others is for a custom space: in a public space everyone in the workspace is a member.".into(),
+        ));
+    }
+    if access == SpaceAccess::Public
+        && matches!(levels.members, Some(SpaceLevel::Comment | SpaceLevel::None))
+    {
+        return Err(Error::Validation(
+            "The members of a public space get full, edit or view, as Manage Space offers.".into(),
+        ));
+    }
+    if levels.members == Some(SpaceLevel::None) {
+        return Err(Error::Validation(
+            "The members of a space get at least view. To keep people out, make the space custom and use --others none.".into(),
+        ));
+    }
+    let full = [levels.members, levels.others].contains(&Some(SpaceLevel::Full));
+    if full && !yes {
+        return Err(Error::Validation(
+            "Full access lets them manage the space, its members and its access. Add --yes to give it.".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub fn permission_with_access(
+    permission: &Value,
+    access: SpaceAccess,
+    levels: SpaceLevels,
+) -> Result<Value> {
     let mut permission = permission.clone();
     let Some(fields) = permission.as_object_mut() else {
         return Err(Error::Other(
             "The server sent no access settings for this space.".into(),
         ));
     };
+    let was_custom = fields.get("visibility").and_then(Value::as_str) == Some("custom");
+    if access == SpaceAccess::Custom && !was_custom {
+        fields.insert(
+            "everyone_else_access_level".into(),
+            json!(EVERYONE_ELSE_IN_A_NEW_CUSTOM_SPACE),
+        );
+    }
     fields.insert("visibility".into(), json!(access.word()));
+    if let Some(level) = levels.members {
+        fields.insert("member_default_access_level".into(), level.value());
+    }
+    if let Some(level) = levels.others {
+        fields.insert("everyone_else_access_level".into(), level.value());
+    }
     Ok(permission)
+}
+
+pub fn access_text(permission: &Value) -> String {
+    let visibility = str_field(permission, "visibility", "?");
+    let members = level_text(
+        permission
+            .get("member_default_access_level")
+            .unwrap_or(&Value::Null),
+    );
+    match visibility {
+        "custom" => format!(
+            "custom, members {members}, everyone else {}",
+            level_text(
+                permission
+                    .get("everyone_else_access_level")
+                    .unwrap_or(&Value::Null)
+            )
+        ),
+        "public" => format!("public, members {members}"),
+        other => other.to_string(),
+    }
 }
 
 pub fn space_look_text(extra: &Value) -> String {
@@ -171,14 +294,17 @@ pub async fn space_create(
     icon: Option<&str>,
     color: Option<IconColor>,
     access: SpaceAccess,
+    levels: SpaceLevels,
+    yes: bool,
 ) -> Result<()> {
-    let body = new_space_body(name, icon, color, access)?;
+    check_levels(access, levels, yes)?;
+    let body = new_space_body(name, icon, color, access, levels)?;
     let ws = ctx.workspace_id().await?;
     let data = ctx
         .send(
             Method::POST,
             &format!("/api/workspace/{ws}/spaces"),
-            Some(body),
+            Some(body.clone()),
         )
         .await?;
     let id = str_field(&data, "view_id", "");
@@ -189,7 +315,7 @@ pub async fn space_create(
     }
     print_space(
         ctx,
-        &json!({"view_id": id, "name": name, "access": access.word()}),
+        &json!({"view_id": id, "name": name, "access": access.word(), "permission": body["permission"]}),
         id,
     );
     Ok(())
@@ -248,7 +374,14 @@ pub async fn space_delete(ctx: &Ctx, path: &str, yes: bool) -> Result<()> {
     Ok(())
 }
 
-pub async fn space_access(ctx: &Ctx, path: &str, access: SpaceAccess, yes: bool) -> Result<()> {
+pub async fn space_access(
+    ctx: &Ctx,
+    path: &str,
+    access: SpaceAccess,
+    levels: SpaceLevels,
+    yes: bool,
+) -> Result<()> {
+    check_levels(access, levels, yes)?;
     let (ws, node) = find_space(ctx, path).await?;
     let id = str_field(&node, "view_id", "").to_string();
     let name = str_field(&node, "name", "");
@@ -261,8 +394,11 @@ pub async fn space_access(ctx: &Ctx, path: &str, access: SpaceAccess, yes: bool)
     let current = ctx
         .get(&format!("/api/workspace/{ws}/spaces/{id}/permission"), &[])
         .await?;
-    let permission =
-        permission_with_access(current.get("permission").unwrap_or(&Value::Null), access)?;
+    let permission = permission_with_access(
+        current.get("permission").unwrap_or(&Value::Null),
+        access,
+        levels,
+    )?;
     ctx.send(
         Method::PATCH,
         &format!("/api/workspace/{ws}/spaces/{id}"),
@@ -271,8 +407,8 @@ pub async fn space_access(ctx: &Ctx, path: &str, access: SpaceAccess, yes: bool)
     .await?;
     print_space(
         ctx,
-        &json!({"view_id": id, "access": access.word()}),
-        &format!("space {name} ({id}): {}", access.word()),
+        &json!({"view_id": id, "access": access.word(), "permission": permission}),
+        &format!("space {name} ({id}): {}", access_text(&permission)),
     );
     Ok(())
 }
@@ -348,6 +484,7 @@ mod tests {
             Some("map_travel/airplane"),
             Some(IconColor::Green),
             SpaceAccess::Private,
+            SpaceLevels::default(),
         )
         .unwrap();
         assert_eq!(body["name"], "Team");
@@ -361,7 +498,14 @@ mod tests {
 
     #[test]
     fn a_new_space_without_an_icon_has_no_colour_and_an_icon_alone_is_purple() {
-        let plain = new_space_body("Team", None, None, SpaceAccess::Public).unwrap();
+        let plain = new_space_body(
+            "Team",
+            None,
+            None,
+            SpaceAccess::Public,
+            SpaceLevels::default(),
+        )
+        .unwrap();
         assert_eq!(plain["space_icon"], "");
         assert_eq!(plain["space_icon_color"], "");
         assert_eq!(plain["permission"]["visibility"], "public");
@@ -370,6 +514,7 @@ mod tests {
             Some("map_travel/airplane"),
             None,
             SpaceAccess::Public,
+            SpaceLevels::default(),
         )
         .unwrap();
         assert_eq!(icon["space_icon_color"], "0xFFA34AFD");
@@ -377,21 +522,34 @@ mod tests {
 
     #[test]
     fn a_space_needs_a_name_and_a_well_formed_icon() {
-        assert!(new_space_body(" ", None, None, SpaceAccess::Public).is_err());
-        assert!(new_space_body("Team", Some("airplane"), None, SpaceAccess::Public).is_err());
+        assert!(
+            new_space_body(" ", None, None, SpaceAccess::Public, SpaceLevels::default()).is_err()
+        );
+        assert!(new_space_body(
+            "Team",
+            Some("airplane"),
+            None,
+            SpaceAccess::Public,
+            SpaceLevels::default()
+        )
+        .is_err());
     }
 
     #[test]
     fn a_change_of_access_keeps_the_other_settings_of_the_space() {
         let current = json!({"visibility": "public", "invite_policy": "members_and_owners",
             "security": {"disable_export": true}});
-        let changed = permission_with_access(&current, SpaceAccess::Private).unwrap();
+        let changed =
+            permission_with_access(&current, SpaceAccess::Private, SpaceLevels::default()).unwrap();
         assert_eq!(
             changed,
             json!({"visibility": "private", "invite_policy": "members_and_owners",
                 "security": {"disable_export": true}})
         );
-        assert!(permission_with_access(&Value::Null, SpaceAccess::Public).is_err());
+        assert!(
+            permission_with_access(&Value::Null, SpaceAccess::Public, SpaceLevels::default())
+                .is_err()
+        );
     }
 
     #[test]
@@ -406,5 +564,85 @@ mod tests {
             ),
             "space_icon_2 0xFF123456"
         );
+    }
+
+    fn web_permission(visibility: &str, members: i64, others: Value) -> Value {
+        json!({"visibility": visibility, "owner_access_level": 50,
+            "member_default_access_level": members, "everyone_else_access_level": others,
+            "invite_policy": "owners_only", "sidebar_edit_policy": "owners_only",
+            "invite_link_enabled": false,
+            "security": {"disable_guests": false, "disable_public_links": false, "disable_export": false}})
+    }
+
+    #[test]
+    fn a_new_custom_space_is_sent_as_the_create_space_window_sends_it() {
+        let body = new_space_body(
+            "Team",
+            None,
+            None,
+            SpaceAccess::Custom,
+            SpaceLevels::default(),
+        )
+        .unwrap();
+        assert_eq!(body["permission"], web_permission("custom", 30, json!(10)));
+    }
+
+    #[test]
+    fn a_public_space_made_custom_lets_everyone_else_view_as_the_web_app_does() {
+        let public = web_permission("public", 30, Value::Null);
+        let custom =
+            permission_with_access(&public, SpaceAccess::Custom, SpaceLevels::default()).unwrap();
+        assert_eq!(custom, web_permission("custom", 30, json!(10)));
+        let closed = web_permission("custom", 30, Value::Null);
+        let kept =
+            permission_with_access(&closed, SpaceAccess::Custom, SpaceLevels::default()).unwrap();
+        assert_eq!(kept, closed);
+    }
+
+    #[test]
+    fn the_levels_are_the_values_of_the_web_app_menus() {
+        let public = web_permission("public", 30, Value::Null);
+        let levels = SpaceLevels {
+            members: Some(SpaceLevel::Comment),
+            others: Some(SpaceLevel::None),
+        };
+        let custom = permission_with_access(&public, SpaceAccess::Custom, levels).unwrap();
+        assert_eq!(custom, web_permission("custom", 20, Value::Null));
+        let members_view = SpaceLevels {
+            members: Some(SpaceLevel::View),
+            others: None,
+        };
+        let back = permission_with_access(&custom, SpaceAccess::Public, members_view).unwrap();
+        assert_eq!(back, web_permission("public", 10, Value::Null));
+        assert_eq!(
+            access_text(&custom),
+            "custom, members can view and comment, everyone else no access"
+        );
+        assert_eq!(access_text(&back), "public, members can view");
+    }
+
+    #[test]
+    fn levels_that_the_web_app_does_not_offer_are_refused_and_full_access_needs_a_yes() {
+        let levels = |members, others| SpaceLevels { members, others };
+        let custom = SpaceAccess::Custom;
+        assert!(check_levels(
+            custom,
+            levels(Some(SpaceLevel::Edit), Some(SpaceLevel::None)),
+            false
+        )
+        .is_ok());
+        assert!(check_levels(custom, levels(None, Some(SpaceLevel::Full)), false).is_err());
+        assert!(check_levels(custom, levels(None, Some(SpaceLevel::Full)), true).is_ok());
+        assert!(check_levels(custom, levels(Some(SpaceLevel::None), None), true).is_err());
+        let public = SpaceAccess::Public;
+        assert!(check_levels(public, levels(None, Some(SpaceLevel::View)), false).is_err());
+        assert!(check_levels(public, levels(Some(SpaceLevel::Comment), None), false).is_err());
+        assert!(check_levels(public, levels(Some(SpaceLevel::View), None), false).is_ok());
+        assert!(check_levels(
+            SpaceAccess::Private,
+            levels(Some(SpaceLevel::View), None),
+            false
+        )
+        .is_err());
     }
 }

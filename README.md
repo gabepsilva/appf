@@ -265,7 +265,7 @@ the first write.
 | `access request/list/approve` | Ask for access to a page; list and approve the requests sent to you. | [share](crates/appf-share/COMMANDS.md) |
 | `inbox`, `inbox read/archive` | The notifications of the bell: list them, mark them as read, archive them. | [share](crates/appf-share/COMMANDS.md) |
 | `trash list`, `space list` | Read only. | [folder](crates/appf-folder/COMMANDS.md) |
-| `space create/duplicate/delete/access` | Create a public or private space, copy one, move one to the trash, make one public or private. | [folder](crates/appf-folder/COMMANDS.md) |
+| `space create/duplicate/delete/access` | Create a public, custom or private space, copy one, move one to the trash, change its access. | [folder](crates/appf-folder/COMMANDS.md) |
 | `space icon/color` | Set the icon of a space and the colour behind it. | [folder](crates/appf-folder/COMMANDS.md) |
 | `space group list/add/rm` | The groups of a space with custom access, and their role. | [share](crates/appf-share/COMMANDS.md) |
 | `doc get/blocks/append/rm-block` | Read and change a document. `doc blocks --all` lists nested blocks too. | [doc](crates/appf-doc/COMMANDS.md) |

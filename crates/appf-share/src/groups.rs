@@ -435,7 +435,7 @@ pub fn check_custom_space(permission: &Value, space_name: &str) -> Result<()> {
         visibility
     };
     Err(Error::Validation(format!(
-        "Space {} has {shown} access. Only a space with custom access has its own people and groups; set it in Manage Space of the web app.",
+        "Space {} has {shown} access. Only a space with custom access has its own people and groups; make it custom with `appf space access SPACE custom`.",
         term_safe_line(space_name)
     )))
 }

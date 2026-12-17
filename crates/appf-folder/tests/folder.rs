@@ -58,7 +58,14 @@ async fn read_commands_resolve_paths() {
     ls(&c, None).await.unwrap();
     ls(&c, Some("general/notes")).await.unwrap();
     tree(&c, Some("General"), Some(1)).await.unwrap();
+    let permissions = server.mock(|when, then| {
+        when.method(GET).path(format!("/api/workspace/{WS}/spaces"));
+        then.status(200).json_body(ok(json!({"spaces": [
+            {"space_id": SPACE, "permission": {"visibility": "custom"}}
+        ]})));
+    });
     space_list(&c).await.unwrap();
+    permissions.assert();
     assert!(ls(&c, Some("General/Nope")).await.is_err());
 }
 

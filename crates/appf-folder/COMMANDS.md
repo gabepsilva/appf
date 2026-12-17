@@ -154,11 +154,11 @@ Shows the spaces of the workspace: view id, access, icon with its colour, and na
 Example: `appf space list`
 
 ## space create
-`appf space create <NAME> [--icon GROUP/NAME [--color COLOUR]] [--private]`
+`appf space create <NAME> [--icon GROUP/NAME [--color COLOUR]] [--private | --custom] [--members LEVEL] [--others LEVEL] [--yes]`
 Creates a space, as Create new space in the New page window does, and prints its view id. It is Public
-(everyone in the workspace can open it) unless `--private` (only you can). The icon and colours are those
-of `space icon`; without an icon the web app shows the first letter of the name. The web app also puts an
-empty page in a new space; `appf` leaves it empty. Custom access, with chosen members, is not supported.
+(everyone in the workspace can open it) unless `--private` (only you can) or `--custom`, with the levels
+of `space access`. The icon and colours are those of `space icon`; without an icon the web app shows the
+first letter of the name. The web app also puts an empty page in a new space; `appf` leaves it empty.
 Example: `appf space create Marketing --icon map_travel/airplane --color orange`
 
 ## space duplicate
@@ -175,12 +175,16 @@ for good: `appf page restore <VIEW_ID>` brings the space back with its pages, an
 Example: `appf space delete Marketing --yes`
 
 ## space access
-`appf space access <SPACE> <public|private> [--yes]`
-Sets the Space access of Manage Space: `public` (everyone in the workspace can open it) or `private` (only
-you can). The other settings of the space stay. Making a space private takes it away from the other
-members, so it needs `--yes`, as the web app asks "Make this Space Private?". `space list` shows the
-access.
-Example: `appf space access Marketing private --yes`
+`appf space access <SPACE> <public|custom|private> [--members LEVEL] [--others LEVEL] [--yes]`
+Sets the Space access of Manage Space: `public` (everyone in the workspace can open it), `custom` (the
+members and groups of the space get one level, everyone else in the workspace another) or `private` (only
+you can). The levels are those of its menus: `full`, `edit`, `comment` (Can view and comment), `view`, and
+`none` (No access) for `--others`. A public space offers `full`, `edit` or `view` to its members. A space
+made custom keeps its members' level and lets everyone else view, as the web app does; `space group add`
+then gives it groups. The other settings of the space stay. Making a space private takes it away from the
+other members, and full access lets people manage the space, so both need `--yes`, as the web app asks.
+`space list` shows the access.
+Examples: `appf space access Marketing custom --others none`, `appf space access Marketing private --yes`
 
 ## space icon, space color
 `appf space icon <SPACE> <GROUP/NAME [--color COLOUR] | --remove>`, `appf space color <SPACE> <COLOUR>`

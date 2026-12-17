@@ -44,7 +44,7 @@ access), their role, and `pending` until they accept the invitation; then the gr
 shared with, with their access and number of members. The first line is the general
 access, which comes from the space of the page: in a public space, anyone in the workspace has the
 access the space gives its members; in a private space access is restricted to the people listed.
-Change it in the settings of the space.
+Change it with `appf space access`.
 Example: `appf page share list General/Notes`
 
 ## page share add
@@ -108,8 +108,8 @@ Example: `appf groups create Team`, then `appf groups add Team user@example.com`
 ## space group
 `appf space group list <SPACE>`, `space group add <SPACE> <GROUP> [--role member|owner] [--yes]`,
 `space group rm <SPACE> <GROUP> --yes`
-The groups in the Members tab of Manage Space. Only a space with Custom access has one: make it Custom in
-Manage Space of the web app first; `appf` refuses on a public or private space. A `member` group gets the
+The groups in the Members tab of Manage Space. Only a space with Custom access has one: make it Custom with
+`appf space access SPACE custom` first; `appf` refuses on a public or private space. A `member` group gets the
 access the space gives its members; an `owner` group gets full access and can manage the space, so it
 needs `--yes`, as the web app asks "Make this group Space owners?". `add` on a group already there
 changes its role. `rm` takes the group off the space; without `--yes` it refuses.

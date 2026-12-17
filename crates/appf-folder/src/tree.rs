@@ -155,15 +155,43 @@ pub async fn search(ctx: &Ctx, query: &str, limit: u32) -> Result<()> {
     Ok(())
 }
 
+pub fn space_access_word(space: &Value) -> &str {
+    match space
+        .pointer("/permission/visibility")
+        .and_then(Value::as_str)
+    {
+        Some(visibility) => visibility,
+        None if space.get("is_private").and_then(Value::as_bool) == Some(true) => "private",
+        None => "public",
+    }
+}
+
 pub async fn space_list(ctx: &Ctx) -> Result<()> {
     let ws = ctx.workspace_id().await?;
     let mut root = ctx.resolve_path(&ws, None).await?;
+    let permissions = ctx.get(&format!("/api/workspace/{ws}/spaces"), &[]).await?;
+    let permission_of = |id: &str| {
+        permissions
+            .get("spaces")
+            .and_then(Value::as_array)
+            .and_then(|spaces| {
+                spaces
+                    .iter()
+                    .find(|space| str_field(space, "space_id", "") == id)
+            })
+            .and_then(|space| space.get("permission"))
+            .cloned()
+    };
     let spaces: Vec<Value> = take_children(&mut root)
         .into_iter()
         .filter(|c| layout_word(c) == "space")
         .map(|mut c| {
+            let permission = permission_of(str_field(&c, "view_id", ""));
             if let Some(m) = c.as_object_mut() {
                 m.remove("children");
+                if let Some(permission) = permission {
+                    m.insert("permission".into(), permission);
+                }
             }
             c
         })
@@ -179,14 +207,9 @@ pub async fn space_list(ctx: &Ctx) -> Result<()> {
     let rows: Vec<Vec<String>> = spaces
         .iter()
         .map(|s| {
-            let private = if s.get("is_private").and_then(Value::as_bool) == Some(true) {
-                "private"
-            } else {
-                "shared"
-            };
             vec![
                 str_field(s, "view_id", "?").to_string(),
-                private.to_string(),
+                space_access_word(s).to_string(),
                 term_safe_line(&space_look_text(s.get("extra").unwrap_or(&Value::Null))),
                 term_safe_line(str_field(s, "name", "")),
             ]

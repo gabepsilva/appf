@@ -3162,7 +3162,7 @@ def a_custom_space_gets_a_group(page):
     space = page.appf.run("space", "create", "TC-313 space")
     try:
         page.appf.refuses("space", "group", "add", space, "TC-313 Team", because="public access")
-        page.appf.server.make_space_custom(space)
+        page.appf.run("space", "access", space, "custom")
         page.appf.run("space", "group", "add", space, "TC-313 Team")
         same(space_groups(page, space), {"TC-313 Team": ("member", 30)})
         page.appf.refuses("space", "group", "add", space, "TC-313 Team", "--role", "owner",
@@ -3234,3 +3234,61 @@ case(314, "appf asks for access to a page, lists the request for the owner and a
      an_access_request_is_sent_listed_and_approved)
 case(315, "appf refuses a request that is not a page, a second request, and an approval by someone who "
      "is not the owner", an_access_request_that_does_not_fit_is_refused)
+
+
+# Custom access of a space.
+
+
+def space_permission(page, space):
+    path = f"/api/workspace/{workspace_id(page)}/spaces/{space}/permission"
+    permission = web_request(page, "GET", path)["data"]["permission"]
+    return (permission["visibility"], permission["member_default_access_level"],
+            permission["everyone_else_access_level"])
+
+
+def a_space_is_made_custom_with_its_levels_and_gets_a_group(page):
+    space = page.appf.run("space", "create", "TC-320 room")
+    page.appf.run("groups", "create", "TC-320 Team")
+    try:
+        page.appf.run("space", "access", space, "custom")
+        same(space_permission(page, space), ("custom", 30, 10))
+        page.appf.run("space", "group", "add", space, "TC-320 Team")
+        same(space_groups(page, space), {"TC-320 Team": ("member", 30)})
+        page.appf.run("space", "access", space, "custom", "--members", "comment", "--others", "none")
+        same(space_permission(page, space), ("custom", 20, None))
+        page.appf.refuses("space", "access", space, "custom", "--others", "full", because="--yes")
+        page.appf.refuses("space", "access", space, "public", "--others", "view", because="custom space")
+        page.appf.run("space", "access", space, "public", "--members", "view")
+        same(space_permission(page, space), ("public", 10, None))
+        line = next(line for line in page.appf.run("space", "list").splitlines() if space in line)
+        need(" public " in line, line)
+    finally:
+        page.appf.run("space", "delete", space, "--yes")
+        page.appf.run("groups", "delete", "TC-320 Team", "--yes")
+
+
+def a_custom_space_is_created_and_one_of_the_web_app_is_read(page):
+    space = page.appf.run("space", "create", "TC-321 mine", "--custom", "--others", "comment")
+    same(space_permission(page, space), ("custom", 30, 20))
+    permission = {"visibility": "custom", "owner_access_level": 50, "member_default_access_level": 10,
+                  "everyone_else_access_level": None, "invite_policy": "owners_only",
+                  "sidebar_edit_policy": "owners_only", "invite_link_enabled": False,
+                  "security": {"disable_guests": False, "disable_public_links": False, "disable_export": False}}
+    body = {"name": "TC-321 web", "space_icon": "", "space_icon_color": "", "permission": permission}
+    web = as_the_web_app(page, f"/api/workspace/{workspace_id(page)}/spaces", body)["view_id"]
+    try:
+        listed = {item["view_id"]: item["permission"] for item in json.loads(page.appf.run("--json", "space", "list"))}
+        same((listed[space]["visibility"], listed[web]["everyone_else_access_level"]), ("custom", None))
+        lines = [line for line in page.appf.run("space", "list").splitlines() if web in line or space in line]
+        need(len(lines) == 2 and all(" custom " in line for line in lines), lines)
+        shown = page.appf.run("space", "access", web, "custom")
+        need("members can view, everyone else no access" in shown, shown)
+    finally:
+        for gone in space, web:
+            page.appf.run("space", "delete", gone, "--yes")
+
+
+case(320, "appf makes a space custom, as Manage Space does, gives it a group, changes the levels of its "
+     "members and everyone else, and makes it public again", a_space_is_made_custom_with_its_levels_and_gets_a_group)
+case(321, "appf creates a custom space as Create space does, and reads a custom space of the web app",
+     a_custom_space_is_created_and_one_of_the_web_app_is_read)
