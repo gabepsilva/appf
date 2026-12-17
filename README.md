@@ -43,7 +43,8 @@ $ echo "- ship it 🚀" | appf doc append "General/Meeting notes"
 |---|---|
 | 🔎 **Discover** | Walk the page tree and search the full text of a workspace. |
 | 📝 **Write** | Read and edit documents as Markdown, block by block, with tables, columns, callouts and video. |
-| 🗃️ **Databases** | Filter, sort and search rows, with formulas and rollups worked out; add, upsert and change rows; set up fields, views and form questions. |
+| 🗃️ **Databases** | Filter, sort and search rows, with formulas and rollups worked out; add, upsert and change rows; set up fields, form questions and views: tabs, layouts, board groups, calendars and timelines. Comment on rows. |
+| 🎨 **Pages** | Give a page an icon and a cover, keep it in Favorites, and give a space an icon and a colour. |
 | 📎 **Files** | Upload, download and list stored files. |
 | 🔄 **Move in and out** | Export whole trees to Markdown, and import them again. |
 | 🔐 **Sign in your way** | Password, single sign-on in the browser, or a token. |
