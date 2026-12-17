@@ -46,7 +46,8 @@ $ echo "- ship it 🚀" | appf doc append "General/Meeting notes"
 | 🗃️ **Databases** | Filter, sort and search rows, with formulas and rollups worked out; add, upsert and change rows; set up fields, form questions and views: tabs, layouts, board groups, calendars and timelines. Comment on rows. |
 | 🎨 **Pages** | Give a page an icon, a cover and a width, lock it, go back to a saved version, keep it in Favorites; create, copy and delete spaces, and give one an icon, a colour and its access. |
 | 📎 **Files** | Upload, download and list stored files. |
-| 🔄 **Move in and out** | Export whole trees to Markdown, and import them again. |
+| 🔄 **Move in and out** | Export whole trees to Markdown or a page to PDF; import Markdown, CSV, HTML, Word and PDF files and Notion or Confluence exports. |
+| 🌐 **Share** | Publish a page to the web, share it with people, manage the members; read the notification inbox and keep quick notes. |
 | 🔐 **Sign in your way** | Password, single sign-on in the browser, or a token. |
 | 🤖 **AI ready** | `--json` on every command, and a skill that teaches an agent to use it. |
 | 🛡️ **Careful** | [It refuses](SAFETY.md) to do what could lose your data. |
