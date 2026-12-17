@@ -141,11 +141,17 @@ edited by are those of the copy.
 ## appf db row icon, cover
 Set or remove the icon and the cover of a row, as "Add icon" and "Add cover" do when the row is open.
 An icon is one emoji. A cover is a colour, a gradient or an image, with the names of `page cover`.
+`--media FIELD` takes an image of the row's media field, as "Set as cover" in the menu of a file of the cell does;
+`--name` picks the file when the cell holds more than one image. `--position` sets which part of an image cover
+shows, from 0 (its top) to 100 (its bottom), as dragging the cover of a gallery card after "Reposition" does; given
+alone, it moves the cover the row has. The middle, 50, is where a new cover starts.
 
     appf db row icon QA/Bugs a0000007-0000-4000-8000-000000000007 🐞
     appf db row icon QA/Bugs a0000007-0000-4000-8000-000000000007 --remove
     appf db row cover QA/Bugs a0000007-0000-4000-8000-000000000007 aqua
     appf db row cover QA/Bugs a0000007-0000-4000-8000-000000000007 --file shot.png
+    appf db row cover QA/Bugs a0000007-0000-4000-8000-000000000007 --media Screenshots --name crash.png
+    appf db row cover QA/Bugs a0000007-0000-4000-8000-000000000007 --position 20
     appf db row cover QA/Bugs a0000007-0000-4000-8000-000000000007 --remove
 
 ## appf db row favorite
