@@ -196,6 +196,45 @@ pub async fn space_list(ctx: &Ctx) -> Result<()> {
     Ok(())
 }
 
+pub fn recent_in_viewed_order(views: &[Value]) -> Vec<Value> {
+    let mut sorted = views.to_vec();
+    sorted
+        .sort_by(|a, b| str_field(b, "last_viewed_at", "").cmp(str_field(a, "last_viewed_at", "")));
+    sorted
+}
+
+pub async fn recent_list(ctx: &Ctx) -> Result<()> {
+    let ws = ctx.workspace_id().await?;
+    let data = ctx.get(&format!("/api/workspace/{ws}/recent"), &[]).await?;
+    let views = data
+        .get("views")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let sorted = recent_in_viewed_order(views);
+    if ctx.json {
+        print_json(&Value::Array(sorted));
+        return Ok(());
+    }
+    if sorted.is_empty() {
+        println!("(no recent pages)");
+        return Ok(());
+    }
+    let rows: Vec<Vec<String>> = sorted
+        .iter()
+        .map(|view| {
+            vec![
+                str_field(view, "view_id", "?").to_string(),
+                layout_word(view),
+                str_field(view, "last_viewed_at", "-").to_string(),
+                term_safe_line(str_field(view, "name", "")),
+            ]
+        })
+        .collect();
+    print_table(&["VIEW ID", "TYPE", "VIEWED", "NAME"], &rows);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;

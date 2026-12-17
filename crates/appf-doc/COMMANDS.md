@@ -432,3 +432,17 @@ create a page first; they do not work on a row body (`row:<ROW_ID>`).
     appf doc add "General/Notes/Meeting" date "Call " --date 2026-12-24T09:00 --reminder oneHourBefore
     appf doc add "General/Notes/Meeting" linked-grid --db "QA/Bugs"
     appf --json doc add "General/Notes/Meeting" sub-page "Action items"
+
+## note
+`appf note list`, `appf note get <ID>`, `appf note add [--content TEXT | --file F]`,
+`appf note set <ID> [--content TEXT | --file F]`, `appf note rm <ID> --yes`
+
+The quick notes of the pen button at the bottom of the web app's sidebar. They belong to you and
+the workspace, and are not pages. `list` shows the newest first, with the first line as the title, as
+the web app does. `get` prints a note as Markdown; with `--json` it prints the stored blocks. `add`
+and `set` take Markdown as `doc append` does, from `--content`, `--file` or standard input; `set`
+replaces the whole note. `rm` needs `--yes`: a deleted note does not go to the trash.
+
+    appf note add --content $'Shopping list\n\n- milk\n- [ ] call **Sam**'
+    appf note list
+    appf note rm a0000009-0000-4000-8000-000000000009 --yes

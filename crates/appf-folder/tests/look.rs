@@ -2,7 +2,8 @@ use appf_core::{AppFlowyClient, Ctx};
 use appf_folder::{
     check_emoji, check_web_address, cover_text, cover_value, extra_with_cover,
     favorites_in_sidebar_order, favorites_list, icon_text, icon_value, info_lines, page_cover,
-    page_favorite, page_icon, CoverChoice, IconChoice, IconColor,
+    page_favorite, page_icon, recent_in_viewed_order, recent_list, CoverChoice, IconChoice,
+    IconColor,
 };
 use httpmock::prelude::*;
 use serde_json::{json, Value};
@@ -374,4 +375,34 @@ async fn favorites_are_read_from_the_server() {
     });
     favorites_list(&ctx(&server).await).await.unwrap();
     list.assert();
+}
+
+#[test]
+fn recent_pages_come_last_viewed_first() {
+    let views = vec![
+        json!({"view_id": PAGE, "name": "Older", "last_viewed_at": "2026-01-01T08:00:00Z"}),
+        json!({"view_id": OTHER, "name": "Newer", "last_viewed_at": "2026-01-02T08:00:00Z"}),
+    ];
+    let sorted = recent_in_viewed_order(&views);
+    assert_eq!(sorted[0]["name"], "Newer");
+    assert_eq!(sorted[1]["name"], "Older");
+}
+
+#[tokio::test]
+async fn recent_pages_are_read_from_the_server_and_nothing_is_added() {
+    let server = MockServer::start_async().await;
+    let list = server.mock(|when, then| {
+        when.method(GET).path(format!("/api/workspace/{WS}/recent"));
+        then.status(200).json_body(ok(json!({"views": [
+            {"view_id": PAGE, "name": "Notes", "layout": 0, "last_viewed_at": "2026-01-02T00:00:00Z"},
+        ]})));
+    });
+    let added = server.mock(|when, then| {
+        when.method(POST)
+            .path(format!("/api/workspace/{WS}/add-recent-pages"));
+        then.status(200).json_body(ok(json!(null)));
+    });
+    recent_list(&ctx(&server).await).await.unwrap();
+    list.assert();
+    added.assert_calls(0);
 }
