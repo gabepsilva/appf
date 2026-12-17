@@ -423,9 +423,10 @@ sign in. A pull request from a fork gets no comment: open its checks, then "Pull
 
 Every merge into `main` makes a release candidate with `.github/workflows/release-candidate.yml`. It
 tags the code with the date, such as `v2026.12.14-rc.1` (`rc.2` is the second one of that day), builds
-the five files below without a cache, starts each one, and publishes them with their checksums as a
+the two Linux files below without a cache, starts each one, and publishes them with their checksums as a
 pre-release. The notes of the pre-release list the pull requests merged since the one before. The
-install commands above keep taking the newest final release, never a candidate.
+install commands above keep taking the newest final release, never a candidate. Candidates have no
+files for macOS and Windows for now; the final release 0.1.0 has them.
 
 `appf --version` shows which build it is: `appf 0.1.1 (pr-12 4a436f66a)` for a pull request,
 `appf 0.1.1 (2026.12.14-rc.1 4a436f66a)` for a candidate, and only the commit for a binary that
