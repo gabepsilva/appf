@@ -11,9 +11,10 @@ use appf_core::{Ctx, Result};
 use clap::{ArgGroup, Args, Subcommand};
 
 pub use look::{
-    check_emoji, check_web_address, cover_text, cover_value, extra_with_cover,
-    favorites_in_sidebar_order, favorites_list, icon_text, icon_value, image_cover, look_lines,
-    page_cover, page_favorite, page_icon, upload_image, CoverChoice, IconChoice, IconColor,
+    check_emoji, check_web_address, cover_text, cover_value, emoji_at, extra_with_cover,
+    favorites_in_sidebar_order, favorites_list, icon_at, icon_text, icon_value, image_cover,
+    look_lines, page_cover, page_favorite, page_icon, upload_image, CoverChoice, IconChoice,
+    IconColor, RandomKind,
 };
 
 pub use history::{page_history, page_restore_version, shown_versions, version_rows};
@@ -233,7 +234,7 @@ pub enum PageCmd {
 }
 
 #[derive(Debug, Args)]
-#[command(group(ArgGroup::new("look").required(true).args(["emoji", "icon", "file", "url", "remove"])))]
+#[command(group(ArgGroup::new("look").required(true).args(["emoji", "icon", "random", "file", "url", "remove"])))]
 pub struct IconArgs {
     #[arg(help = "Space/Page path or view id")]
     pub path: String,
@@ -253,6 +254,15 @@ pub struct IconArgs {
         help = "Colour of the --icon, one of the web app's twelve"
     )]
     pub color: IconColor,
+    #[arg(
+        long,
+        value_enum,
+        num_args = 0..=1,
+        default_missing_value = "emoji",
+        value_name = "emoji|icon",
+        help = "A random emoji, or with `icon` a random icon in a random colour, as the Shuffle button of the icon window does"
+    )]
+    pub random: Option<RandomKind>,
     #[arg(
         long,
         value_name = "FILE",
@@ -301,6 +311,8 @@ impl IconArgs {
             IconChoice::Emoji(emoji)
         } else if let Some(icon) = &self.icon {
             IconChoice::Icon(icon, self.color)
+        } else if let Some(kind) = self.random {
+            IconChoice::Random(kind)
         } else if let Some(file) = &self.file {
             IconChoice::File(file)
         } else if let Some(url) = &self.url {
