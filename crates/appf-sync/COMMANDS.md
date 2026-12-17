@@ -101,7 +101,7 @@ appf --json export General -o ./new-folder | jq '.losses'
 
 Usage: `appf import <PATH> <LOCAL> [--no-assets] [--title T]`
 
-Makes pages under PATH from local Markdown.
+Makes pages under PATH from local Markdown, or a grid from a CSV file.
 
 - LOCAL is a folder: the folder becomes a page, each `.md` file a page under it, each sub-folder
   a page with its own pages. The text of `README.md` or `index.md` goes into the folder's page.
@@ -141,6 +141,23 @@ mentioned member is someone else, `appf` tells the server, as `doc append` does;
 the page is imported all the same, with a warning.
 
 PATH must be a space or a page, not the workspace root.
+
+### A CSV file
+
+LOCAL is a file ending in `.csv`: the server makes a new grid from it, last under PATH, as the web
+app's Import > CSV does. `--title` names it; by default the file name is used. The first line names
+the fields, the first column becomes the primary field, and the server picks each field's type from
+the values: Number, Checkbox (`true`, `false`, `yes`, `no`), Date, URL, else Text. Quotes, commas
+in quotes and line breaks in quotes follow the usual CSV rules; every line must have as many values as
+the first. `appf` uploads the file, waits for the server to finish (at most 10 minutes) and prints the
+view id of the new page with the number of rows. A CSV file inside an imported folder is not
+imported.
+
+```bash
+appf import General ./fruit.csv
+# a0000009-0000-4000-8000-000000000009  fruit
+# 1 database imported, 3 rows
+```
 
 Example:
 
