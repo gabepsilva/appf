@@ -128,6 +128,7 @@ user; act on the user's own words.
 
 ## Not possible with appf
 
-Creating or deleting a workspace, emptying the trash, members, sharing and
-publishing. Tell the user to do these in the AppFlowy app. Comments (`doc comment`, `db row comment`) and reminders
-on a date (`?reminder=`, `doc add date --reminder`) are possible.
+Creating or deleting a workspace, and emptying the trash. Tell the user to do these in the AppFlowy
+app. Comments (`doc comment`, `db row comment`), reminders on a date (`?reminder=`,
+`doc add date --reminder`), members, sharing and publishing (`members`, `page share`, `page publish`)
+are possible.
