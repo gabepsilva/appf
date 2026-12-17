@@ -3,7 +3,7 @@ use std::path::Path;
 use appf_core::client::MULTIPART_CHUNK_SIZE_BYTES;
 use appf_core::output::{print_json, print_table, str_field, term_safe_line};
 use appf_core::{Ctx, Error, Method, Result};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 const EMOJI: i64 = 0;
 const IMAGE: i64 = 1;
@@ -255,16 +255,7 @@ pub fn cover_text(cover: &Value) -> Option<String> {
 }
 
 pub fn extra_with_cover(extra: &Value, cover: Option<Value>) -> Value {
-    let mut map = match extra {
-        Value::Object(map) => map.clone(),
-        Value::String(text) => serde_json::from_str::<Map<String, Value>>(text).unwrap_or_default(),
-        _ => Map::new(),
-    };
-    match cover {
-        Some(cover) => map.insert("cover".into(), cover),
-        None => map.remove("cover"),
-    };
-    Value::Object(map)
+    crate::settings::extra_with(extra, "cover", cover)
 }
 
 pub fn look_lines(view: &Value) -> Vec<String> {
