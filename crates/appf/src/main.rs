@@ -619,6 +619,31 @@ mod tests {
             "https://example.com/a.png"
         ])
         .is_err());
+        let one_of = |first: &str, second: &str| {
+            Cli::try_parse_from(["appf", "profile", "set", first, "x", second, "y"]).is_err()
+        };
+        assert!(one_of("--avatar", "--avatar-file"));
+        assert!(one_of("--banner-file", "--banner-url"));
+        assert!(Cli::try_parse_from([
+            "appf",
+            "profile",
+            "set",
+            "--banner",
+            "blue",
+            "--banner-file",
+            "y"
+        ])
+        .is_err());
+        assert!(Cli::try_parse_from([
+            "appf",
+            "profile",
+            "set",
+            "--avatar",
+            "🦊",
+            "--banner-file",
+            "y"
+        ])
+        .is_ok());
     }
 
     #[tokio::test]

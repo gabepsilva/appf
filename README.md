@@ -223,11 +223,14 @@ Profile > Display name is the name in one workspace; `--name` is the name of the
 appf profile                                           # Settings > Profile of this workspace
 appf profile set --name "Ada" --about "Tester" --banner light-green
 appf profile set --banner-url https://example.com/wide.png --about ""   # an empty About me removes it
+appf profile set --avatar 🦊                            # or --avatar-file me.png to upload one
+appf profile set --banner-file wide.png                # a Custom Image, uploaded
 ```
 
 `profile` is per workspace (`-w` picks another). What is left out stays as it is. `--banner` takes the
-eight Wallpapers: purple, blue, yellow, pink, light-purple, light-green, light-yellow, light-pink. The
-avatar is kept, and cannot be set.
+eight Wallpapers: purple, blue, yellow, pink, light-purple, light-green, light-yellow, light-pink.
+`--avatar-file` and `--banner-file` upload the image to the file storage of the workspace, as Edit
+Avatar > Upload and Custom Image > Upload do.
 
 A page is named by a PATH: `Space/Page/Sub`. Each part is a name (case does not matter) or a view
 id. A view id alone also works. When a name matches twice, the error lists the ids to pick from.
@@ -244,7 +247,7 @@ the first write.
 |---|---|---|
 | `login`, `logout`, `whoami` | The session. | [Authentication](#sign-in) |
 | `use`, `workspaces`, `workspace rename` | The default workspace; rename a workspace. | [Workspaces](#workspaces) |
-| `profile`, `profile set` | Your profile in the workspace: display name, About me, banner. | [Account](#account) |
+| `profile`, `profile set` | Your profile in the workspace: display name, About me, avatar, banner. | [Account](#account) |
 | `account`, `account set` | The name of the account and the settings of Account & App: date and time format, first day of the week, language, time zone. | [Account](#account) |
 | `health` | Checks that the server answers and shows its version. | |
 | `ls`, `tree`, `search` | Look at the page tree; full-text search. | [folder](crates/appf-folder/COMMANDS.md) |
