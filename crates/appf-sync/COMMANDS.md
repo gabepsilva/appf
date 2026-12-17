@@ -118,9 +118,10 @@ appf export General/To-dos --format pdf -o . --page-size letter --landscape
 
 ## import
 
-Usage: `appf import <PATH> <LOCAL> [--no-assets] [--title T]`
+Usage: `appf import <PATH> <LOCAL> [--no-assets] [--title T] [--from notion|confluence]`
 
-Makes pages under PATH from local Markdown, or a grid from a CSV file.
+Makes pages under PATH from local Markdown, a grid from a CSV file, a page from an HTML, Word or
+PDF file, or pages from a Notion or Confluence export.
 
 - LOCAL is a folder: the folder becomes a page, each `.md` file a page under it, each sub-folder
   a page with its own pages. The text of `README.md` or `index.md` goes into the folder's page.
@@ -176,6 +177,38 @@ imported.
 appf import General ./fruit.csv
 # a0000009-0000-4000-8000-000000000009  fruit
 # 1 database imported, 3 rows
+```
+
+### An HTML, Word or PDF file
+
+LOCAL is a file ending in `.html`, `.htm`, `.doc`, `.docx` or `.pdf`: the server makes one page from
+it, last under PATH, as the web app's Import > HTML, Word and PDF do. `--title` names it; by default
+the file name is used. The server's AppFlowy worker does the work; `appf` uploads the file, waits for
+it (at most 10 minutes) and prints the view id of the new page. What the server could not take
+(images inside a PDF, comments and footnotes of a Word file, pages of a PDF that are only pictures) is
+printed as a warning. The web app reads an HTML file in the browser instead; the page comes out the
+same for headings, text styles and lists.
+
+```bash
+appf import General ./plan.docx --title "Garden plan"
+# 6d1b0f0e-0000-5000-8000-000000000001  Garden plan
+# 1 page imported, 0 warnings
+```
+
+### A Notion or Confluence export
+
+LOCAL is a `.zip` file and `--from` says what made it: `notion` for a Notion export (Markdown & CSV),
+`confluence` for a Confluence space export (HTML or CSV). The server makes its pages under PATH,
+keeping their names and the pages inside them, as the web app's Import > Notion and Confluence do.
+`--title` and `--no-assets` are refused. `appf` uploads the file (in parts when it is large; at most
+1 GB), waits for the server (at most 10 minutes), then prints the new pages under PATH and the
+server's count of items imported, failed and skipped. When the import fails the server does not say
+why to `appf`; its import report goes by email to the account, when the server can send mail.
+
+```bash
+appf import General ./notion-export.zip --from notion
+# 9f86f1a2-0000-4000-8000-000000000002  Trip plan
+# Notion export imported: 3 of 3 items, 0 failed, 0 skipped
 ```
 
 Example:

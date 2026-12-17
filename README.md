@@ -267,7 +267,7 @@ the first write.
 | `db view group`, `db view dates` | The field a board is grouped by and the groups it hides; the date fields of a calendar or a timeline. | [db](crates/appf-db/COMMANDS.md) |
 | `db view layout`, `db view calendar`, `db view timeline` | The layout of a view; the first day of the week and the range of a calendar; the zoom, table, progress and dependencies of a timeline. | [db](crates/appf-db/COMMANDS.md) |
 | `file upload/ls/url/download/info/rm/usage` | File storage. `file ls <PAGE>` lists the stored files of a page with their ids. | [file](crates/appf-file/COMMANDS.md) |
-| `export`, `import` | Markdown out and in, whole trees; a CSV file in as a new grid; `export --format pdf` makes the PDF of a page or a database view. | [sync](crates/appf-sync/COMMANDS.md) |
+| `export`, `import` | Markdown out and in, whole trees; a CSV file in as a new grid; an HTML, Word or PDF file in as a page; a Notion or Confluence export in as pages; `export --format pdf` makes the PDF of a page or a database view. | [sync](crates/appf-sync/COMMANDS.md) |
 
 `appf <command> --help` shows the arguments of each command.
 
