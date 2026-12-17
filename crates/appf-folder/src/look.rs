@@ -74,7 +74,7 @@ impl IconColor {
         IconColor::Orange,
     ];
 
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             IconColor::Purple => "purple",
             IconColor::Rose => "rose",
@@ -91,7 +91,7 @@ impl IconColor {
         }
     }
 
-    fn named_by_code(code: &str) -> Option<IconColor> {
+    pub fn named_by_code(code: &str) -> Option<IconColor> {
         IconColor::ALL
             .into_iter()
             .find(|color| color.code().eq_ignore_ascii_case(code))
@@ -129,7 +129,7 @@ pub fn check_emoji(emoji: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn icon_value(name: &str, color: IconColor) -> Result<Value> {
+pub fn icon_parts(name: &str) -> Result<(&str, &str)> {
     let is_part = |part: &str| {
         !part.is_empty()
             && part
@@ -137,16 +137,19 @@ pub fn icon_value(name: &str, color: IconColor) -> Result<Value> {
                 .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-'))
     };
     match name.split_once('/') {
-        Some((group, icon)) if is_part(group) && is_part(icon) => {
-            let inner = json!({"color": color.code(), "groupName": group, "iconName": icon});
-            Ok(json!({"ty": ICON, "value": inner.to_string()}))
-        }
+        Some((group, icon)) if is_part(group) && is_part(icon) => Ok((group, icon)),
         _ => Err(Error::Validation(format!(
             "'{}' is not an icon name. Give GROUP/NAME as the web app's Icon tab has it, \
              such as artificial_intelligence/ai-chip-spark.",
             term_safe_line(name)
         ))),
     }
+}
+
+pub fn icon_value(name: &str, color: IconColor) -> Result<Value> {
+    let (group, icon) = icon_parts(name)?;
+    let inner = json!({"color": color.code(), "groupName": group, "iconName": icon});
+    Ok(json!({"ty": ICON, "value": inner.to_string()}))
 }
 
 pub fn check_web_address(url: &str) -> Result<()> {
@@ -312,6 +315,10 @@ pub fn favorites_in_sidebar_order(views: &[Value]) -> Vec<Value> {
     sorted
 }
 
+fn is_a_space(node: &Value) -> bool {
+    crate::tree::layout_word(node) == "space"
+}
+
 fn page_path(ws: &str, id: &str) -> String {
     format!("/api/workspace/{ws}/page-view/{id}")
 }
@@ -382,6 +389,11 @@ pub async fn page_icon(ctx: &Ctx, path: &str, choice: IconChoice<'_>) -> Result<
         IconChoice::File(_) | IconChoice::Remove => None,
     };
     let (ws, id) = page_id(ctx, path).await?;
+    if is_a_space(&ctx.resolve_path(&ws, Some(&id)).await?) {
+        return Err(Error::Validation(format!(
+            "{id} is a space. Set its icon with `appf space icon`."
+        )));
+    }
     let icon = match (&choice, icon) {
         (IconChoice::File(file), _) => {
             Some(json!({"ty": IMAGE, "value": upload_image(ctx, &ws, &id, file).await?}))

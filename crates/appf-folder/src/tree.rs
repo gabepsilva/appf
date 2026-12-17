@@ -2,6 +2,8 @@ use appf_core::output::{database_layout, print_json, print_table, str_field, ter
 use appf_core::{Ctx, Result};
 use serde_json::Value;
 
+use crate::space::space_look_text;
+
 pub fn layout_word(view: &Value) -> String {
     let is_space = view.get("is_space").and_then(Value::as_bool) == Some(true)
         || view
@@ -185,11 +187,12 @@ pub async fn space_list(ctx: &Ctx) -> Result<()> {
             vec![
                 str_field(s, "view_id", "?").to_string(),
                 private.to_string(),
-                str_field(s, "name", "").to_string(),
+                term_safe_line(&space_look_text(s.get("extra").unwrap_or(&Value::Null))),
+                term_safe_line(str_field(s, "name", "")),
             ]
         })
         .collect();
-    print_table(&["VIEW ID", "ACCESS", "NAME"], &rows);
+    print_table(&["VIEW ID", "ACCESS", "ICON", "NAME"], &rows);
     Ok(())
 }
 
