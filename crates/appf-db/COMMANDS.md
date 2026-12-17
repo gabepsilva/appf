@@ -470,11 +470,13 @@ Shows or changes the "Timeline settings" of a timeline and its zoom.
 | `--table-field FIELD`..., `--no-table-fields` | The fields the table shows after the name, in the order of the view |
 | `--progress FIELD`, `--no-progress` | A number field that fills each bar, as a percent |
 | `--dependencies FIELD`, `--no-dependencies` | A relation field to rows of the same database that links the bars |
+| `--set-up-dependencies` | What Set up dependencies does: makes the two-way relation fields "Blocked by" and "Blocking", draws the dependencies with "Blocked by" and adds both to the table |
 | `--field-lists` | `blocked-by`: the field lists the rows a row waits for; `blocking`: the rows that wait for it |
 | `--shift` | When a bar moves, the bars that depend on it move `overlap-only`, `keep-gap` or `never` |
 | `--avoid-weekends`, `--count-weekends` | Whether a shifted bar skips Saturdays and Sundays |
 
-"Set up dependencies", which makes the relation field, is only in the web app. `db view group` groups a timeline.
+A row is linked with `db row set ... --cell "Blocked by=Other row"`; the other row then lists it under "Blocking".
+`db view group` groups a timeline.
 
     appf db view timeline QA/Bugs/Timeline --zoom week --progress Progress --dependencies 'Blocked by'
 

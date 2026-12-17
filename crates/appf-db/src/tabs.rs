@@ -356,6 +356,12 @@ pub enum ViewCmd {
         dependencies: Option<String>,
         #[arg(long, help = "No dependencies")]
         no_dependencies: bool,
+        #[arg(
+            long,
+            conflicts_with_all = ["dependencies", "no_dependencies"],
+            help = "Make the two-way relation fields \"Blocked by\" and \"Blocking\" and draw the dependencies with them, as Set up dependencies does"
+        )]
+        set_up_dependencies: bool,
         #[arg(long, value_enum, help = "What the dependency field lists")]
         field_lists: Option<FieldLists>,
         #[arg(
@@ -1651,6 +1657,7 @@ pub async fn run(ctx: &Ctx, ws: &str, cmd: ViewCmd) -> Result<()> {
             no_progress,
             dependencies,
             no_dependencies,
+            set_up_dependencies,
             field_lists,
             shift,
             avoid_weekends,
@@ -1664,6 +1671,7 @@ pub async fn run(ctx: &Ctx, ws: &str, cmd: ViewCmd) -> Result<()> {
                     .then_some(table_field.as_slice()),
                 progress: optional_field(progress.as_deref(), no_progress),
                 dependencies: optional_field(dependencies.as_deref(), no_dependencies),
+                set_up_dependencies,
                 field_lists,
                 shift,
                 avoid_weekends: either(avoid_weekends, count_weekends),

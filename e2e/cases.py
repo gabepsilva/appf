@@ -3368,3 +3368,29 @@ def the_avatar_is_removed_and_the_banner_goes_back_to_default(page):
 
 case(324, "appf removes the avatar as Edit Avatar > Remove does, reads an avatar the web app removed, and "
      "puts the banner back to its Default wallpaper", the_avatar_is_removed_and_the_banner_goes_back_to_default)
+
+
+# Set up dependencies of a timeline.
+
+
+def a_timeline_sets_up_its_dependencies(page):
+    shop = Shop(page)
+    timeline = add_view(shop, "timeline").split()[0]
+    shop.run("view", "dates", timeline, "--field", "Due")
+    shop.run("view", "timeline", timeline, "--set-up-dependencies")
+    found = view_json(shop, "timeline", timeline)
+    same((found["dependency_field"], found["table_fields"], found["field_lists"]),
+         ("Blocked by", ["Blocked by", "Blocking"], "blocked-by"))
+    fields = {field["name"]: field for field in json.loads(shop.appf.run("--json", "db", "fields", shop.id))}
+    blocked_by, blocking = fields["Blocked by"], fields["Blocking"]
+    same((blocked_by["type_option"]["reciprocal_field_id"], blocking["type_option"]["reciprocal_field_id"]),
+         (blocking["id"], blocked_by["id"]))
+    same(blocked_by["type_option"]["is_two_way"], True)
+    shop.run("row", "set", shop.id, shop.ids["Pear"], "--cell", "Blocked by=Apple")
+    same(shop.values("Blocking")["Apple"]["row_ids"], [shop.ids["Pear"]])
+    shop.appf.refuses("db", "view", "timeline", timeline, "--set-up-dependencies", "--no-dependencies",
+                      because="cannot be used with")
+
+
+case(325, "appf sets up the dependencies of a timeline as Set up dependencies does: two linked relation "
+     "fields that draw the dependencies and show in the table", a_timeline_sets_up_its_dependencies)
