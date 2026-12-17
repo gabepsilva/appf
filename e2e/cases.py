@@ -1125,6 +1125,130 @@ case(168, "appf groups a board by a field and hides groups", a_board_is_grouped_
 case(169, "appf picks the date fields of a calendar and a timeline", a_calendar_and_a_timeline_use_a_date_field)
 
 
+# The tabs of a database inside a document are listed in its block, as the web app keeps them there.
+
+
+def block_tabs(page, kind="grid"):
+    return page.block(kind).data["view_ids"]
+
+
+def listed_tabs(page, view):
+    answer = json.loads(page.appf.run("--json", "db", "view", "list", view))
+    return [view["view_id"] for view in answer["views"]]
+
+
+def inline_grid(page):
+    page.add("grid")
+    return block_tabs(page)[0]
+
+
+def a_tab_is_added_to_a_database_inside_a_page(page):
+    grid = inline_grid(page)
+    board = page.appf.run("db", "view", "add", grid, "--layout", "board")
+    same(block_tabs(page), [grid, board])
+    same(listed_tabs(page, grid), [grid, board])
+    same(page.block("grid").data["view_id"], grid)
+
+
+def a_tab_inside_a_page_is_copied_before_it(page):
+    grid = inline_grid(page)
+    board = page.appf.run("db", "view", "add", grid, "--layout", "board")
+    copy = page.appf.run("db", "view", "duplicate", board)
+    same(block_tabs(page), [grid, copy, board])
+
+
+def a_tab_inside_a_page_changes_places(page):
+    grid = inline_grid(page)
+    board = page.appf.run("db", "view", "add", grid, "--layout", "board")
+    calendar = page.appf.run("db", "view", "add", grid, "--layout", "calendar")
+    page.appf.run("db", "view", "move", calendar, "--first")
+    same(block_tabs(page), [calendar, grid, board])
+    same(page.block("grid").data["view_id"], calendar)
+    page.appf.run("db", "view", "move", calendar, "--after", board)
+    same(block_tabs(page), [grid, board, calendar])
+
+
+def a_tab_inside_a_page_is_deleted(page):
+    grid = inline_grid(page)
+    board = page.appf.run("db", "view", "add", grid, "--layout", "board")
+    page.appf.run("db", "view", "rm", board, "--yes")
+    same(block_tabs(page), [grid])
+    need(board in page.appf.run("trash", "list"), "the view is not in the trash")
+    page.appf.refuses("db", "view", "rm", grid, "--yes", because="only view")
+
+
+def a_linked_view_inside_a_page_has_its_own_tabs(page):
+    grid = inline_grid(page)
+    page.add("linked-board", "--db", grid)
+    linked = block_tabs(page, "board")[0]
+    calendar = page.appf.run("db", "view", "add", linked, "--layout", "calendar")
+    same(block_tabs(page, "board"), [linked, calendar])
+    same(block_tabs(page), [grid])
+    parent = json.loads(page.appf.run("--json", "page", "info", calendar))["parent_view_id"]
+    same(parent, page.id)
+
+
+SPACE = "Shared"
+
+
+def space_look(page):
+    spaces = json.loads(page.appf.run("--json", "space", "list"))
+    extra = next(space["extra"] for space in spaces if space["name"] == SPACE)
+    return extra.get("space_icon"), extra.get("space_icon_color")
+
+
+def with_the_space_put_back(check):
+    @functools.wraps(check)
+    def checked(page):
+        try:
+            check(page)
+        finally:
+            page.appf.run("space", "icon", SPACE, "interface_essential/home-3", "--color", "purple")
+    return checked
+
+
+@with_the_space_put_back
+def a_space_gets_an_icon_and_a_colour(page):
+    page.appf.run("space", "icon", SPACE, "map_travel/airplane", "--color", "orange")
+    same(space_look(page), ("map_travel/airplane", "0xFFFF8933"))
+    need("map_travel/airplane orange" in page.appf.run("space", "list"), page.appf.run("space", "list"))
+
+
+@with_the_space_put_back
+def a_space_changes_colour_and_loses_its_icon(page):
+    page.appf.run("space", "icon", SPACE, "map_travel/airplane", "--color", "orange")
+    page.appf.run("space", "color", SPACE, "blue")
+    same(space_look(page), ("map_travel/airplane", "0xFF409BF8"))
+    page.appf.run("space", "icon", SPACE, "--remove")
+    same(space_look(page), ("", ""))
+
+
+def icons_of_spaces_and_pages_do_not_mix(page):
+    page.appf.refuses("page", "icon", SPACE, "🚀", because="is a space")
+    page.appf.refuses("space", "icon", page.id, "map_travel/airplane", because="not a space")
+    page.appf.refuses("space", "icon", SPACE, "airplane", because="not an icon name")
+
+
+def a_space_is_renamed(page):
+    try:
+        page.appf.run("page", "rename", SPACE, "Team")
+        spaces = json.loads(page.appf.run("--json", "space", "list"))
+        need("Team" in [space["name"] for space in spaces], spaces)
+    finally:
+        page.appf.run("page", "rename", "Team", SPACE)
+
+
+case(180, "appf adds a tab to a database inside a page, and its block lists it", a_tab_is_added_to_a_database_inside_a_page)
+case(181, "appf copies a tab of a database inside a page, before it", a_tab_inside_a_page_is_copied_before_it)
+case(182, "appf moves a tab of a database inside a page", a_tab_inside_a_page_changes_places)
+case(183, "appf deletes a tab of a database inside a page, never the last one", a_tab_inside_a_page_is_deleted)
+case(184, "appf adds a tab to a linked view inside a page, under that page", a_linked_view_inside_a_page_has_its_own_tabs)
+case(185, "appf sets the icon of a space and its colour", a_space_gets_an_icon_and_a_colour)
+case(186, "appf changes the colour of a space and removes its icon", a_space_changes_colour_and_loses_its_icon)
+case(187, "appf keeps the icons of spaces and pages apart", icons_of_spaces_and_pages_do_not_mix)
+case(188, "appf renames a space", a_space_is_renamed)
+
+
 # Mentions and files in the comments of a row.
 
 

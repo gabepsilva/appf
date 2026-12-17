@@ -31,6 +31,7 @@ Example: `appf page info General/Notes`
 
 ## page rename
 `appf page rename <PATH> <NEW_NAME>`
+Renames a page, or a space.
 Example: `appf page rename General/Notes Journal`
 
 ## page move
@@ -106,5 +107,13 @@ Example: `appf trash list`
 
 ## space list
 `appf space list`
-Shows the spaces of the workspace. Read only.
+Shows the spaces of the workspace: view id, access, icon with its colour, and name. Read only.
 Example: `appf space list`
+
+## space icon, space color
+`appf space icon <SPACE> <GROUP/NAME [--color COLOUR] | --remove>`, `appf space color <SPACE> <COLOUR>`
+Set the icon of a space and the colour behind it, as the icon in its Manage Space window does. The icon is
+one of the Icon tab, named as for `page icon --icon`, such as `map_travel/airplane`; the colours are the same
+twelve. Without `--color` the space keeps its colour. `--remove` takes away both: the web app then shows the
+first letter of the name. To rename a space, use `appf page rename`.
+Examples: `appf space icon General map_travel/airplane --color orange`, `appf space color General blue`
