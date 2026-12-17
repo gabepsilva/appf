@@ -30,7 +30,8 @@ Example: `appf page published`
 `appf site`, `appf site namespace <NAMESPACE>`, `appf site homepage <PATH> | --remove`
 The Sites window of the web app, which the Publish tab opens: the namespace of the workspace and its homepage.
 The namespace is the part of every public address after the server's address; the server makes one for each
-workspace and may refuse a namespace that is taken or holds signs it does not accept. The homepage is the
+workspace and may refuse a namespace that is taken or holds signs it does not accept. The first namespace, the workspace
+id, cannot be had back once it changed: the server says it is taken. The homepage is the
 published page that the address of the namespace opens. Only a published page can be the homepage.
 Only the owner of the workspace can change them.
 Example: `appf site namespace team-docs`, then `appf site homepage General/Notes`
