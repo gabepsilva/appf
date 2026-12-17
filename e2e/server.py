@@ -81,12 +81,35 @@ class ThrowawayServer:
         token = self.request("/gotrue/token?grant_type=password", account)["access_token"]
         self.request("/api/user/update", {"name": name}, token)
 
-    def request(self, path, body=None, token=None):
+    def save_version(self, page_id, name):
+        """Saves a page as it is now as a named version in its Version history. Returns the id.
+
+        The 0.22.6 server makes a version of a document only when a client asks, and the web app
+        never asks. Its admin can, so the test user is made an admin for this one request.
+        """
+        admin = {"email": "admin@example.com", "password": self.environment["E2E_SECRET"]}
+        admin_token = self.request("/gotrue/token?grant_type=password", admin)["access_token"]
+        account = {"email": self.email, "password": self.password}
+        user = self.request("/gotrue/token?grant_type=password", account)["user"]["id"]
+        self.request(f"/gotrue/admin/users/{user}", {"role": "supabase_admin"}, admin_token, "PUT")
+        try:
+            token = self.request("/gotrue/token?grant_type=password", account)["access_token"]
+            workspace = self.request("/api/workspace", token=token)["data"][0]["workspace_id"]
+            body = {"workspace_id": workspace, "object_id": page_id, "name": name}
+            answer = self.request("/api/admin/collab-document/history", body, token)
+        finally:
+            self.request(f"/gotrue/admin/users/{user}", {"role": "authenticated"}, admin_token, "PUT")
+        if answer.get("code") != 0:
+            raise RuntimeError(f"no version was saved: {answer}")
+        return answer["data"]
+
+    def request(self, path, body=None, token=None, method=None):
         request = urllib.request.Request(
             self.url + path,
             data=json.dumps(body).encode() if body else None,
             headers={"Content-Type": "application/json",
                      **({"Authorization": f"Bearer {token}"} if token else {})},
+            method=method,
         )
         with urllib.request.urlopen(request, timeout=30) as response:
             return json.load(response)
