@@ -223,6 +223,9 @@ the first write.
 | `page create/info/rename/move/trash/restore/delete/duplicate` | Work on pages. | [folder](crates/appf-folder/COMMANDS.md) |
 | `page icon/cover` | Set or remove the icon of a page (an emoji, an icon, an image) and its cover (a colour, a gradient, an image). | [folder](crates/appf-folder/COMMANDS.md) |
 | `page favorite/unfavorite/favorites` | Add a page to the Favorites of the sidebar, take it out, list them. | [folder](crates/appf-folder/COMMANDS.md) |
+| `page publish/unpublish/published` | Publish a page to the web and print its public address; its name, comments and "duplicate as template"; list the published pages. | [share](crates/appf-share/COMMANDS.md) |
+| `page share list/add/rm/link` | Who can open a page: share it with people at an access level, change or take it away, copy its link. | [share](crates/appf-share/COMMANDS.md) |
+| `members list/invite/role/rm/link` | The members of the workspace and their role; invite by email or by link. | [share](crates/appf-share/COMMANDS.md) |
 | `trash list`, `space list` | Read only. | [folder](crates/appf-folder/COMMANDS.md) |
 | `doc get/blocks/append/rm-block` | Read and change a document. `doc blocks --all` lists nested blocks too. | [doc](crates/appf-doc/COMMANDS.md) |
 | `doc set-text`, `doc move-block` | Change the text of one block (and the tick of a to-do); move a block with the blocks inside it. | [doc](crates/appf-doc/COMMANDS.md) |
@@ -401,6 +404,7 @@ install commands above keep taking the newest final release, never a candidate.
 | `appf-formula` | The formula language of databases: reads, checks and works out an expression. |
 | `appf-file` | File storage. |
 | `appf-sync` | Markdown export and import. |
+| `appf-share` | Publishing to the web, sharing a page with people, workspace members. |
 
 Each command crate exposes `Cmd` (a `clap` sub-command set) and `run(ctx, cmd)`.
 
