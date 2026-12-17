@@ -148,6 +148,15 @@ An icon is one emoji. A cover is a colour, a gradient or an image, with the name
     appf db row cover QA/Bugs a0000007-0000-4000-8000-000000000007 --file shot.png
     appf db row cover QA/Bugs a0000007-0000-4000-8000-000000000007 --remove
 
+## appf db row favorite
+Adds a row to the Favorites of the sidebar, as the star at the top right of an open row does, or takes it
+out with `--remove`. The favorite is the page of the row, named after its primary cell when it is added; a
+later change of that cell does not rename it. `appf page favorites` lists it by that name, with the id of
+the row's page, which `appf doc get` reads.
+
+    appf db row favorite QA/Bugs a0000007-0000-4000-8000-000000000007
+    appf db row favorite QA/Bugs a0000007-0000-4000-8000-000000000007 --remove
+
 ## appf db row comment
 The comments of a row: the ones under the fields when a row is open in the web app (the
 "Comments" part with "Add a comment..."). They are kept in the row itself, so the web app shows a

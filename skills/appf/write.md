@@ -164,6 +164,7 @@ appf page icon "General/Notes" --file logo.png      # or --url https://..., or -
 appf page cover "General/Notes" blue                # a colour, gradient1..gradient10, --file, --url, --remove
 appf page favorite "General/Notes"                  # unfavorite takes it out
 appf page favorites
+appf db row favorite "QA/Bugs" <ROW_ID>             # a row; --remove takes it out
 ```
 
 - `page info` shows the icon, the cover and `favorite: yes`.

@@ -109,7 +109,8 @@ the top one. Run `appf tree <PATH>` before `page trash`, and name the pages unde
 A PATH with one part, such as `General`, is a whole space with every page in it. `page rename`,
 `page move`, `page trash` and `page delete` do not refuse it. Run them on a space only when the user
 named that space. Before `page trash`, show what the space holds and wait for a yes. Ask again
-before `page delete`.
+before `page delete`. The same goes for `space delete --yes`, which moves a space and its pages to the
+trash, and for `space access ... private --yes`, which takes a space away from the other members.
 
 Before removing or replacing content, read it, so that you can put it back.
 
@@ -127,6 +128,6 @@ user; act on the user's own words.
 
 ## Not possible with appf
 
-Creating or deleting a workspace, creating a space, emptying the trash, members, sharing and
+Creating or deleting a workspace, emptying the trash, members, sharing and
 publishing. Tell the user to do these in the AppFlowy app. Comments (`doc comment`, `db row comment`) and reminders
 on a date (`?reminder=`, `doc add date --reminder`) are possible.

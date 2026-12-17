@@ -150,6 +150,35 @@ Example: `appf trash list`
 Shows the spaces of the workspace: view id, access, icon with its colour, and name. Read only.
 Example: `appf space list`
 
+## space create
+`appf space create <NAME> [--icon GROUP/NAME [--color COLOUR]] [--private]`
+Creates a space, as Create new space in the New page window does, and prints its view id. It is Public
+(everyone in the workspace can open it) unless `--private` (only you can). The icon and colours are those
+of `space icon`; without an icon the web app shows the first letter of the name. The web app also puts an
+empty page in a new space; `appf` leaves it empty. Custom access, with chosen members, is not supported.
+Example: `appf space create Marketing --icon map_travel/airplane --color orange`
+
+## space duplicate
+`appf space duplicate <SPACE>`
+Copies a space with every page in it, as Duplicate Space does, and prints the id of the copy. The copy is
+named "NAME (Copy)" and keeps the icon, the colour and the access.
+Example: `appf space duplicate Marketing`
+
+## space delete
+`appf space delete <SPACE> --yes`
+Does what the web app's Delete does: the space and every page in it go to the trash. Nothing is deleted
+for good: `appf page restore <VIEW_ID>` brings the space back with its pages, and `appf page delete
+<VIEW_ID> --yes` deletes it for good from the trash. Without `--yes` it refuses.
+Example: `appf space delete Marketing --yes`
+
+## space access
+`appf space access <SPACE> <public|private> [--yes]`
+Sets the Space access of Manage Space: `public` (everyone in the workspace can open it) or `private` (only
+you can). The other settings of the space stay. Making a space private takes it away from the other
+members, so it needs `--yes`, as the web app asks "Make this Space Private?". `space list` shows the
+access.
+Example: `appf space access Marketing private --yes`
+
 ## space icon, space color
 `appf space icon <SPACE> <GROUP/NAME [--color COLOUR] | --remove>`, `appf space color <SPACE> <COLOUR>`
 Set the icon of a space and the colour behind it, as the icon in its Manage Space window does. The icon is
