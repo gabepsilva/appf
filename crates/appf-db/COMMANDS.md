@@ -118,6 +118,47 @@ empty checklist do not count as filled.
 
     appf db row rm QA/Bugs a0000007-0000-4000-8000-000000000007 --yes
 
+## appf db row comment
+The comments of a row: the ones under the fields when a row is open in the web app (the
+"Comments" part with "Add a comment..."). They are kept in the row itself, so the web app shows a
+change at once, also in a row that is open. The comments on a piece of text of the row's body are
+another kind: see `appf doc comment` with `row:<ROW_ID>`.
+
+    appf db row comment list <DB> <ROW_ID> [--show open|resolved|all]
+    appf db row comment add <DB> <ROW_ID> <TEXT>
+    appf db row comment reply <DB> <ROW_ID> <COMMENT_ID> <TEXT>
+    appf db row comment resolve <DB> <ROW_ID> <COMMENT_ID> [--reopen]
+    appf db row comment edit <DB> <ROW_ID> <COMMENT_ID> <TEXT>
+    appf db row comment react <DB> <ROW_ID> <COMMENT_ID> <EMOJI> [--remove]
+    appf db row comment delete <DB> <ROW_ID> <COMMENT_ID> --yes
+
+    appf db row comment add QA/Bugs a0000007-0000-4000-8000-000000000007 "Seen on Windows too."
+    appf db row comment list QA/Bugs a0000007-0000-4000-8000-000000000007
+    appf db row comment reply QA/Bugs a0000007-0000-4000-8000-000000000007 0f9e5c1a-... "Fixed in 0.2."
+    appf db row comment react QA/Bugs a0000007-0000-4000-8000-000000000007 0f9e5c1a-... 👍
+    appf db row comment resolve QA/Bugs a0000007-0000-4000-8000-000000000007 0f9e5c1a-...
+
+- `list` shows the threads as the row page does: the oldest first, each with its replies under it,
+  oldest first. It shows the id, the state (`open`, `resolved`, or `reply`), the author, the time
+  (`YYYY-MM-DD HH:mm` in the time zone of this computer), the text and the reactions with their
+  counts. `(edited)` follows the time when the comment changed after it was written; as in the web
+  app, a resolve or a reaction counts as a change. A mention shows as `@Name`, a file as `[file: NAME]`.
+  `--show` picks the threads: the row page shows the open ones (the default), the Feed view all.
+  With `--json` it prints the comments as they are stored, in the same order.
+- `add` and `reply` write as you. A mention is written as the web app writes it: `@[Name](PERSON_ID)`,
+  with an id of a member. As in the web app, the people mentioned, and the others in a thread you
+  reply to, are told through the server's notification call.
+- `reply` to a reply goes into the same thread. A resolved thread takes no reply: open it with
+  `resolve --reopen` first.
+- `resolve` takes the first comment of a thread; a reply is refused. A resolved thread no longer shows
+  on the row page; the Feed view and `list --show resolved` show it.
+- `edit` and `delete` take only your own comments, as in the web app.
+- `react` adds your reaction; `--remove` takes it off. The web app's emoji picker gives any emoji.
+- `delete` needs `--yes`. Without it, appf lists the comment and its replies and ends with an error.
+  Deleting the first comment of a thread deletes its replies too. Nothing keeps a copy to restore.
+- appf cannot attach a file to a comment. `list` shows the names of the files that the web app
+  attached.
+
 ## appf db field add
 Adds a field. Types: text, number, date, select, multiselect, checkbox, url, checklist, formula, relation,
 rollup, person, media, time, created-time, edited-time, created-by, edited-by, summary, translate.
@@ -216,6 +257,55 @@ Shows the questions of a form view, makes questions required, or makes them opti
 The web app then does not send a form with an empty required question. `db row add` does not look at this.
 
     appf db form require QA/Signup Name Email
+
+## appf db view list
+Shows the views of a database in the order of the tabs above it in the web app: their number, id, layout and name.
+`<DB>` is the database page, one of its views, or the database id.
+A database that is only inside a document has no tabs here: appf lists its views without an order.
+
+    appf db view list QA/Bugs
+
+## appf db view add
+Usage: `appf db view add <DB> --layout <LAYOUT> [--name NAME]`.
+Adds a view as the last tab, as the "+" next to the tabs does. The layouts are those of that menu: `grid`, `board`,
+`calendar`, `timeline`, `dashboard`, `chart`, `form`, `list`, `gallery` and `feed`. Without `--name` the tab is
+called by its layout, and a form "Form builder". appf prints the id of the new view.
+The server sets the view up as for the web app: a board is grouped by a select field, a calendar and a timeline
+use a date field. When the database has none, the server adds a select field "Status" or a date field "Date".
+A form gets a "Responses" grid next to it and a "Respondent" person field.
+Views are added only to a database page with tabs; for a database inside a document, use `appf doc add`.
+
+    appf db view add QA/Bugs --layout board --name 'By status'
+
+## appf db view rename, duplicate, move, rm
+`rename <VIEW> <NAME>` gives a tab a new name. `duplicate <VIEW> [--name NAME]` copies a view with its settings,
+filters and sorts; as in the web app, the copy goes just before it and is called `<name> (Copy)`. A dashboard is not
+copied. `move <VIEW> --after <OTHER>` or `move <VIEW> --first` puts a tab in another place.
+`rm <VIEW> --yes` deletes a view: it goes to the trash and leaves the database. The rows and the other views stay.
+Without `--yes`, appf says what it would delete. The only view of a database is not deleted: trash the page.
+`<VIEW>` is named as for `db filter`.
+
+    appf db view rename 'QA/Bugs/By status' Status
+    appf db view move QA/Bugs/Status --first
+    appf db view rm QA/Bugs/Status --yes
+
+## appf db view group
+Usage: `appf db view group <VIEW> [--by FIELD] [--hide GROUP]... [--show GROUP]... [--hide-empty | --show-empty]`.
+Shows how a board groups its cards: the field, each group and whether it shows. The options change it, as
+"Group" in the settings of a board does. `--by` takes a select, multi select or checkbox field, the fields the web
+app offers; every group of the new field shows. A group is an option of the field, `No <field>` for the cards
+without a value, or `Checked` and `Unchecked` for a checkbox. Hiding `No <field>` also hides that column of the
+board. `--hide-empty` hides the groups without cards.
+
+    appf db view group QA/Bugs/Status --by Status --hide 'No Status' --hide Closed
+
+## appf db view dates
+Usage: `appf db view dates <VIEW> [--field FIELD] [--end FIELD | --no-end]`.
+Shows or changes the field a calendar or a timeline lays its rows on: a date, created time or last edited time
+field. A timeline also has an end field, where its bars end; `--no-end` takes it away.
+
+    appf db view dates QA/Bugs/Calendar --field Found
+    appf db view dates QA/Bugs/Timeline --field Start --end Due
 
 ## Formulas
 

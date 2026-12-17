@@ -38,6 +38,10 @@ pub struct DatabaseView {
     pub filters: Vec<Value>,
     pub sorts: Vec<Value>,
     pub form_fields: Value,
+    pub groups: Vec<Value>,
+    pub layout_settings: Value,
+    pub is_inline: bool,
+    pub embedded: bool,
 }
 
 pub fn default_type_option(field_type: i64) -> Value {
@@ -174,6 +178,12 @@ pub fn database_views(doc: &Doc, database_id: &str) -> Result<Vec<DatabaseView>>
                 form_fields: view
                     .get(&txn, "form_field_settings")
                     .map_or(Value::Null, |out| json_of(&out, &txn)),
+                groups: items_in(&view, &txn, "groups"),
+                layout_settings: view
+                    .get(&txn, "layout_settings")
+                    .map_or(Value::Null, |out| json_of(&out, &txn)),
+                is_inline: matches!(view.get(&txn, "is_inline"), Some(Out::Any(Any::Bool(true)))),
+                embedded: matches!(view.get(&txn, "embedded"), Some(Out::Any(Any::Bool(true)))),
             })
         })
         .collect();

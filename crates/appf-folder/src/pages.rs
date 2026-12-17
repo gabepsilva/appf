@@ -3,6 +3,7 @@ use appf_core::output::{print_json, print_table, str_field, term_safe_line};
 use appf_core::{Ctx, Error, Method, Result};
 use serde_json::{json, Value};
 
+use crate::look::look_lines;
 use crate::tree::layout_word;
 use crate::Layout;
 
@@ -86,7 +87,7 @@ pub fn info_lines(view: &Value) -> Vec<String> {
         kids.to_string()
     };
     let field = |key: &str, default: &str| term_safe_line(str_field(view, key, default));
-    vec![
+    let mut lines = vec![
         format!("name:        {}", field("name", "")),
         format!("view id:     {}", field("view_id", "?")),
         format!("type:        {}", layout_word(view)),
@@ -94,11 +95,15 @@ pub fn info_lines(view: &Value) -> Vec<String> {
         format!("created:     {}", field("created_at", "-")),
         format!("last edited: {}", field("last_edited_time", "-")),
         format!("children:    {children}"),
+    ];
+    lines.extend(look_lines(view));
+    lines.extend([
         format!("private:     {}", flag("is_private")),
         format!("favorite:    {}", flag("is_favorite")),
         format!("locked:      {}", flag("is_locked")),
         format!("published:   {}", flag("is_published")),
-    ]
+    ]);
+    lines
 }
 
 pub async fn page_info(ctx: &Ctx, path: &str) -> Result<()> {

@@ -103,6 +103,15 @@ class Page:
     def markdown(self):
         return self.appf.run("doc", "get", self.id)
 
+    def look(self):
+        """The icon and the cover of the page, when it has them, and whether it is a favorite."""
+        view = json.loads(self.appf.run("--json", "page", "info", self.id))
+        icon = view.get("icon") or {}
+        cover = (view.get("extra") or {}).get("cover") or {}
+        return {"icon": icon if icon.get("value") else None,
+                "cover": cover if cover.get("value") else None,
+                "favorite": bool(view.get("is_favorite"))}
+
     def blocks(self):
         """Every block of the page in reading order, with its depth."""
         answer = json.loads(self.appf.run("--json", "doc", "get", "--format", "json", self.id))

@@ -221,6 +221,8 @@ the first write.
 | `health` | Checks that the server answers and shows its version. | |
 | `ls`, `tree`, `search` | Look at the page tree; full-text search. | [folder](crates/appf-folder/COMMANDS.md) |
 | `page create/info/rename/move/trash/restore/delete/duplicate` | Work on pages. | [folder](crates/appf-folder/COMMANDS.md) |
+| `page icon/cover` | Set or remove the icon of a page (an emoji, an icon, an image) and its cover (a colour, a gradient, an image). | [folder](crates/appf-folder/COMMANDS.md) |
+| `page favorite/unfavorite/favorites` | Add a page to the Favorites of the sidebar, take it out, list them. | [folder](crates/appf-folder/COMMANDS.md) |
 | `trash list`, `space list` | Read only. | [folder](crates/appf-folder/COMMANDS.md) |
 | `doc get/blocks/append/rm-block` | Read and change a document. `doc blocks --all` lists nested blocks too. | [doc](crates/appf-doc/COMMANDS.md) |
 | `doc set-text`, `doc move-block` | Change the text of one block (and the tick of a to-do); move a block with the blocks inside it. | [doc](crates/appf-doc/COMMANDS.md) |
@@ -232,9 +234,12 @@ the first write.
 | `save` | Make a new page from Markdown. | [doc](crates/appf-doc/COMMANDS.md) |
 | `db list/fields/rows` | Read databases. `db rows` filters, sorts and searches, and shows formulas, rollups and linked titles. | [db](crates/appf-db/COMMANDS.md) |
 | `db row get/add/upsert/set/rm` | Change rows. | [db](crates/appf-db/COMMANDS.md) |
+| `db row comment list/add/reply/resolve/edit/react/delete` | The comments of a row, as the web app shows them when the row is open. | [db](crates/appf-db/COMMANDS.md) |
 | `db field add/set/type/rename/duplicate/hide/show/rm`, `db field option add` | Make and change fields of every type, their formulas and formats, and the options of a select field. | [db](crates/appf-db/COMMANDS.md) |
 | `db filter add/list/rm`, `db sort add/list/rm` | The saved filters and sorts of a view. | [db](crates/appf-db/COMMANDS.md) |
 | `db form list/require/optional` | Which questions of a form need an answer. | [db](crates/appf-db/COMMANDS.md) |
+| `db view list/add/rename/duplicate/move/rm` | The views of a database, as the tabs above it: add a grid, board, calendar, timeline, dashboard, chart, form, list, gallery or feed. | [db](crates/appf-db/COMMANDS.md) |
+| `db view group`, `db view dates` | The field a board is grouped by and the groups it hides; the date fields of a calendar or a timeline. | [db](crates/appf-db/COMMANDS.md) |
 | `file upload/ls/url/download/info/rm/usage` | File storage. `file ls <PAGE>` lists the stored files of a page with their ids. | [file](crates/appf-file/COMMANDS.md) |
 | `export`, `import` | Markdown out and in, whole trees. | [sync](crates/appf-sync/COMMANDS.md) |
 

@@ -26,6 +26,7 @@ use yrs::{
 use crate::database::{self, view_to_copy, Layout, SourceDatabase};
 use crate::edit::{self, map_str, parts, Parts};
 use crate::ops::{self, Source};
+use appf_core::view_create::{add_database_view, view_id_of};
 
 pub const INLINE_CHAR: &str = "$";
 
@@ -1316,15 +1317,6 @@ async fn create_view(
     .await
 }
 
-fn view_id_of(answer: &Value, what: &str) -> Result<String> {
-    match answer.get("view_id").and_then(Value::as_str) {
-        Some(id) if !id.is_empty() => Ok(id.to_string()),
-        _ => Err(Error::Other(format!(
-            "The server's answer for the new {what} has no view_id. Nothing was added to the document."
-        ))),
-    }
-}
-
 async fn resolve_database(ctx: &Ctx, ws: &str, arg: &str) -> Result<SourceDatabase> {
     let source = find_database(ctx, ws, arg).await?;
     let page_name = match ctx.folder_tree(ws).await {
@@ -1585,27 +1577,11 @@ async fn build_database(
         database::create_database(ctx, ws, doc_id, layout, name, made).await?;
     }
     Ok(database_spec(
-        layout.block_type(),
+        layout.word(),
         doc_id,
         made.view_id.as_deref().unwrap_or_default(),
         made.database_id.as_deref(),
     ))
-}
-
-pub(crate) async fn add_database_view(
-    ctx: &Ctx,
-    ws: &str,
-    beside: &str,
-    body: Value,
-) -> Result<String> {
-    let answer = ctx
-        .send(
-            Method::POST,
-            &format!("/api/workspace/{ws}/page-view/{beside}/database-view"),
-            Some(body),
-        )
-        .await?;
-    view_id_of(&answer, "database view")
 }
 
 fn how_to_remove(made: &Made) -> String {

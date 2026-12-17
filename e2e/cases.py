@@ -7,6 +7,7 @@ does today: it passes while that stays true. PARTIAL and FAIL cases say in `gap`
 import functools
 import json
 import os
+import time
 
 from client import Broken, GapClosed, need
 
@@ -704,3 +705,421 @@ case(132, "appf links rows of two databases and adds up a linked field", rows_ar
 case(133, "appf changes the type of a field and converts its cells", a_field_gets_another_type)
 case(134, "appf copies a field, hides it and shows it again", a_field_is_copied_and_hidden)
 case(135, "appf makes a question of a form required", a_question_is_required)
+
+
+class Talk:
+    """The row Pear of a Shop, and its comments. A comment keeps its time in whole seconds, and the
+    web app puts the comments of one second in no fixed order, so each new one waits a second."""
+
+    def __init__(self, page):
+        self.shop = Shop(page)
+        self.row = self.shop.ids["Pear"]
+
+    def run(self, command, *arguments):
+        return self.shop.run("row", "comment", command, self.shop.id, self.row, *arguments)
+
+    def add(self, text):
+        time.sleep(1)
+        return json.loads(self.shop.appf.run("--json", "db", "row", "comment", "add", self.shop.id,
+                                             self.row, text))["comment_id"]
+
+    def reply(self, to, text):
+        time.sleep(1)
+        return json.loads(self.shop.appf.run("--json", "db", "row", "comment", "reply", self.shop.id,
+                                             self.row, to, text))["comment_id"]
+
+    def stored(self, show="all"):
+        answer = self.shop.appf.run("--json", "db", "row", "comment", "list", self.shop.id, self.row,
+                                    "--show", show)
+        return json.loads(answer)["comments"]
+
+    def ids(self, show="open"):
+        return [comment["id"] for comment in self.stored(show)]
+
+    def one(self, comment_id):
+        return next(comment for comment in self.stored() if comment["id"] == comment_id)
+
+    def refuses(self, command, *arguments, because):
+        self.shop.appf.refuses("db", "row", "comment", command, self.shop.id, self.row, *arguments,
+                               because=because)
+
+
+def a_row_takes_a_comment(page):
+    talk = Talk(page)
+    first = talk.add("Seen on Windows too.")
+    me = json.loads(talk.shop.appf.run("--json", "whoami"))
+    comment = talk.one(first)
+    same(comment["content"], "Seen on Windows too.")
+    same(comment["author_id"], me["uuid"])
+    same(comment["is_resolved"], False)
+    shown = talk.run("list")
+    need("Seen on Windows too." in shown and "open" in shown, shown)
+
+
+def a_reply_goes_into_its_thread(page):
+    talk = Talk(page)
+    first, other = talk.add("first"), talk.add("second")
+    answer = talk.reply(first, "an answer")
+    again = talk.reply(answer, "to the answer")
+    same(talk.ids(), [first, answer, again, other])
+    same(talk.one(again)["parent_comment_id"], first)
+
+
+def a_thread_is_resolved_and_reopened(page):
+    talk = Talk(page)
+    first = talk.add("done?")
+    talk.reply(first, "yes")
+    talk.run("resolve", first)
+    same(talk.ids(), [])
+    same(len(talk.ids("resolved")), 2)
+    talk.refuses("reply", first, "more", because="is resolved")
+    talk.run("resolve", first, "--reopen")
+    same(len(talk.ids()), 2)
+
+
+def a_reply_is_not_resolved_alone(page):
+    talk = Talk(page)
+    answer = talk.reply(talk.add("first"), "reply")
+    talk.refuses("resolve", answer, because="is a reply")
+
+
+def a_comment_is_edited(page):
+    talk = Talk(page)
+    first = talk.add("old text")
+    time.sleep(1)
+    talk.run("edit", first, "new text")
+    same(talk.one(first)["content"], "new text")
+    need("(edited)" in talk.run("list"), talk.run("list"))
+
+
+def a_comment_gets_a_reaction(page):
+    talk = Talk(page)
+    first = talk.add("nice")
+    talk.run("react", first, "👍")
+    talk.run("react", first, "👍")
+    me = json.loads(talk.shop.appf.run("--json", "whoami"))["uuid"]
+    same(json.loads(talk.one(first)["reactions"]), {"👍": [me]})
+    need("👍 1" in talk.run("list"), talk.run("list"))
+    talk.run("react", first, "👍", "--remove")
+    same(json.loads(talk.one(first)["reactions"]), {})
+
+
+def a_thread_is_deleted_with_its_replies(page):
+    talk = Talk(page)
+    first, other = talk.add("goes"), talk.add("stays")
+    talk.reply(first, "goes too")
+    talk.refuses("delete", first, because="--yes")
+    same(len(talk.ids()), 3)
+    talk.run("delete", first, "--yes")
+    same(talk.ids(), [other])
+
+
+def a_comment_names_its_row(page):
+    talk = Talk(page)
+    other = Shop(page, "Other")
+    talk.shop.appf.refuses("db", "row", "comment", "add", other.id, talk.row, "x",
+                           because="belongs to database")
+    talk.refuses("reply", "0f0e0d0c-0000-4000-8000-000000000009", "x", because="no comment")
+    talk.refuses("add", " ", because="empty")
+
+
+def a_mention_shows_the_name(page):
+    talk = Talk(page)
+    me = json.loads(talk.shop.appf.run("--json", "whoami"))
+    talk.add(f"Ask @[{me['name']}]({me['uuid']}) please")
+    shown = talk.run("list")
+    need(f"Ask @{me['name']} please" in shown, shown)
+
+
+case(140, "appf adds a comment to a row", a_row_takes_a_comment)
+case(141, "appf replies to a comment of a row, in its thread", a_reply_goes_into_its_thread)
+case(142, "appf resolves a thread of a row and opens it again", a_thread_is_resolved_and_reopened)
+case(143, "appf resolves a whole thread, not a reply", a_reply_is_not_resolved_alone)
+case(144, "appf edits a comment of a row", a_comment_is_edited)
+case(145, "appf adds a reaction to a comment of a row and takes it off", a_comment_gets_a_reaction)
+case(146, "appf deletes a thread of a row with its replies, after --yes",
+     a_thread_is_deleted_with_its_replies)
+case(147, "appf refuses a comment on a row of another database, an unknown id and an empty text",
+     a_comment_names_its_row)
+case(148, "appf shows a mention in a comment of a row as the name", a_mention_shows_the_name)
+
+
+# How a page looks: its icon and cover, and the Favorites of the sidebar.
+
+CHIP = "artificial_intelligence/ai-chip-spark"
+GREEN = "0xFF2AC985"
+
+
+def look(page, view=None):
+    return json.loads(page.appf.run("--json", "page", "info", view or page.id))
+
+
+def icon(page, view=None):
+    found = look(page, view).get("icon") or {}
+    return found.get("ty"), found.get("value", "")
+
+
+def cover(page, view=None):
+    extra = look(page, view).get("extra") or {}
+    found = extra.get("cover") or {}
+    return found.get("type"), found.get("value")
+
+
+def comes_back(page, link, content):
+    copy = page.appf.file("back.png", b"")
+    page.appf.run("file", "download", link, "--output", copy, "--force")
+    with open(copy, "rb") as file:
+        need(file.read() == content, "the image came back with another content")
+
+
+def an_emoji_icon(page):
+    page.appf.run("page", "icon", page.id, "🚀")
+    same(icon(page), (0, "🚀"))
+    need("icon:        emoji 🚀" in page.appf.run("page", "info", page.id), "page info hides the icon")
+    page.appf.run("page", "icon", page.id, "--remove")
+    same(icon(page)[1], "")
+    need("icon:        -" in page.appf.run("page", "info", page.id), "page info still shows an icon")
+
+
+def an_icon_of_the_icon_tab(page):
+    page.appf.run("page", "icon", page.id, "--icon", CHIP, "--color", "green")
+    kind, value = icon(page)
+    same(kind, 2)
+    same(json.loads(value), {"color": GREEN, "groupName": "artificial_intelligence",
+                             "iconName": "ai-chip-spark"})
+    need(f"icon {CHIP} green" in page.appf.run("page", "info", page.id), "page info hides the icon")
+
+
+def an_image_icon(page):
+    page.appf.run("page", "icon", page.id, "--file", page.appf.file("icon.png", PHOTO))
+    kind, link = icon(page)
+    same(kind, 1)
+    comes_back(page, link, PHOTO)
+    page.appf.run("page", "icon", page.id, "--url", f"{SITE}/icon.png")
+    same(icon(page), (1, f"{SITE}/icon.png"))
+
+
+def colour_covers(page):
+    page.appf.run("page", "cover", page.id, "blue")
+    same(cover(page), ("color", "appflowy_them_color_tint9"))
+    need("cover:       colour blue" in page.appf.run("page", "info", page.id), "page info hides the cover")
+    page.appf.run("page", "cover", page.id, "gradient3")
+    same(cover(page), ("gradient", "appflowy_them_color_gradient3"))
+    page.appf.run("page", "cover", page.id, "--remove")
+    same(cover(page), (None, None))
+
+
+def image_covers(page):
+    page.appf.run("page", "cover", page.id, "--file", page.appf.file("cover.png", PHOTO))
+    kind, link = cover(page)
+    same(kind, "custom")
+    comes_back(page, link, PHOTO)
+    page.appf.run("page", "cover", page.id, "--url", f"{SITE}/cover.png")
+    same(cover(page), ("custom", f"{SITE}/cover.png"))
+
+
+def favorites(page):
+    return json.loads(page.appf.run("--json", "page", "favorites"))
+
+
+def favorite_ids(page):
+    return [view["view_id"] for view in favorites(page)]
+
+
+def favorites_newest_first(page):
+    older = page.sibling("Older")
+    page.appf.run("page", "favorite", older)
+    time.sleep(1.1)
+    page.appf.run("page", "favorite", page.id)
+    need(look(page)["is_favorite"], "the page is not a favorite")
+    found = favorite_ids(page)
+    need(found.index(page.id) < found.index(older), f"not newest first: {found}")
+    page.appf.run("page", "unfavorite", page.id)
+    page.appf.run("page", "unfavorite", older)
+    need(page.id not in favorite_ids(page), "the page is still a favorite")
+    need("favorite:    no" in page.appf.run("page", "info", page.id), "page info still says favorite")
+
+
+def a_favorite_under_more(page):
+    pinned = page.sibling("Pinned")
+    page.appf.run("page", "favorite", pinned)
+    page.appf.run("page", "favorite", page.id, "--unpinned")
+    found = {view["view_id"]: view["is_pinned"] for view in favorites(page)}
+    same((found[pinned], found[page.id]), (True, False))
+    ids = favorite_ids(page)
+    need(ids.index(pinned) < ids.index(page.id), f"the pinned one is not first: {ids}")
+    need("more" in page.appf.run("page", "favorites"), page.appf.run("page", "favorites"))
+    for view in (pinned, page.id):
+        page.appf.run("page", "unfavorite", view)
+
+
+def a_cover_keeps_the_pin(page):
+    page.appf.run("page", "favorite", page.id)
+    page.appf.run("page", "cover", page.id, "green")
+    page.appf.run("page", "cover", page.id, "--remove")
+    found = {view["view_id"]: view["is_pinned"] for view in favorites(page)}
+    same(found.get(page.id), True)
+    page.appf.run("page", "unfavorite", page.id)
+
+
+def wrong_looks_are_refused(page):
+    page.appf.refuses("page", "icon", page.id, "hello", because="is not an emoji")
+    page.appf.refuses("page", "icon", page.id, "--icon", "chip", because="is not an icon name")
+    page.appf.refuses("page", "cover", page.id, "teal", because="is not a cover colour")
+    page.appf.refuses("page", "cover", page.id, "--file", page.appf.file("paper.pdf", PAPER),
+                      because="is not an image")
+    same(icon(page), (None, ""))
+    same(cover(page), (None, None))
+
+
+def a_new_name_drops_the_icon(page):
+    page.appf.run("page", "icon", page.id, "🚀")
+    page.appf.run("page", "rename", page.id, "Renamed")
+    if icon(page) == (0, "🚀"):
+        raise GapClosed("the page keeps its icon when appf renames it")
+    same(icon(page), (None, ""))
+
+
+case(150, "appf sets an emoji as the icon of a page and removes it", an_emoji_icon)
+case(151, "appf sets an icon of the web app's Icon tab, in a colour", an_icon_of_the_icon_tab)
+case(152, "appf sets an uploaded image and a linked image as the icon", an_image_icon)
+case(153, "appf sets a colour cover and a gradient cover and removes the cover", colour_covers)
+case(154, "appf sets an uploaded image and a linked image as the cover", image_covers)
+case(155, "appf adds pages to the Favorites, lists them newest first and takes them out",
+     favorites_newest_first)
+case(156, "appf adds a favorite that is not pinned: the web app shows it under More",
+     a_favorite_under_more)
+case(157, "appf changes the cover of a favorite and the page stays pinned", a_cover_keeps_the_pin)
+case(158, "appf refuses an icon that is not an emoji, a colour it does not know and a file that is "
+     "not an image", wrong_looks_are_refused)
+case(159, "appf renames a page and the page keeps its icon", a_new_name_drops_the_icon, FAIL,
+     gap="page rename sends only the name, and the server then drops the icon")
+
+
+def tabs(shop):
+    """The views of the shop as (layout, name), in the order of the tabs."""
+    answer = json.loads(shop.appf.run("--json", "db", "view", "list", shop.id))
+    return [(view["layout"], view["name"]) for view in answer["views"]]
+
+
+def tab_ids(shop):
+    answer = json.loads(shop.appf.run("--json", "db", "view", "list", shop.id))
+    return {view["name"]: view["view_id"] for view in answer["views"]}
+
+
+def add_view(shop, layout, *name):
+    return shop.run("view", "add", shop.id, "--layout", layout, *(("--name", *name) if name else ()))
+
+
+def a_new_database_has_one_tab(page):
+    same(tabs(Shop(page)), [("grid", "Grid")])
+
+
+def views_of_every_layout_are_added(page):
+    shop = Shop(page)
+    for layout in ("board", "calendar", "timeline", "chart", "list", "gallery", "feed"):
+        add_view(shop, layout)
+    add_view(shop, "grid", "Second grid")
+    same(tabs(shop), [("grid", "Grid"), ("board", "Board"), ("calendar", "Calendar"), ("timeline", "Timeline"),
+                      ("chart", "Chart"), ("list", "List"), ("gallery", "Gallery"), ("feed", "Feed"),
+                      ("grid", "Second grid")])
+    same(shop.names("--as-view"), ["Apple", "Pear", "Plum"])
+
+
+def a_form_comes_with_its_responses(page):
+    shop = Shop(page)
+    form = add_view(shop, "form", "Signup")
+    same(tabs(shop), [("grid", "Grid"), ("form", "Signup"), ("grid", "Responses")])
+    need("Name" in shop.run("form", "list", form), shop.run("form", "list", form))
+
+
+def a_dashboard_is_added(page):
+    shop = Shop(page)
+    add_view(shop, "dashboard")
+    same(tabs(shop), [("grid", "Grid"), ("dashboard", "Dashboard")])
+
+
+def a_view_is_renamed(page):
+    shop = Shop(page)
+    board = add_view(shop, "board")
+    shop.run("view", "rename", board, "By paid")
+    same(tabs(shop)[1], ("board", "By paid"))
+    need("By paid" in shop.run("filter", "list", board), shop.run("filter", "list", board))
+
+
+def a_view_is_copied_with_its_filters(page):
+    shop = Shop(page)
+    grid = tab_ids(shop)["Grid"]
+    add_view(shop, "list")
+    shop.run("filter", "add", grid, "Price > 1")
+    shop.run("view", "duplicate", grid)
+    same(tabs(shop), [("grid", "Grid (Copy)"), ("grid", "Grid"), ("list", "List")])
+    copy = tab_ids(shop)["Grid (Copy)"]
+    rows = json.loads(shop.appf.run("--json", "db", "rows", copy, "--as-view"))
+    same(sorted(row["cells"]["Name"] for row in rows), ["Apple", "Pear"])
+
+
+def views_change_places(page):
+    shop = Shop(page)
+    add_view(shop, "board")
+    calendar = add_view(shop, "calendar")
+    shop.run("view", "move", calendar, "--first")
+    same([name for _, name in tabs(shop)], ["Calendar", "Grid", "Board"])
+    shop.run("view", "move", calendar, "--after", tab_ids(shop)["Board"])
+    same([name for _, name in tabs(shop)], ["Grid", "Board", "Calendar"])
+
+
+def a_view_is_deleted_after_a_yes(page):
+    shop = Shop(page)
+    grid = tab_ids(shop)["Grid"]
+    board = add_view(shop, "board")
+    shop.appf.refuses("db", "view", "rm", board, because="Run it again with --yes")
+    shop.run("view", "rm", board, "--yes")
+    same(tabs(shop), [("grid", "Grid")])
+    need(board in shop.appf.run("trash", "list"), "the view is not in the trash")
+    shop.appf.refuses("db", "view", "rm", grid, "--yes", because="only view")
+    same(shop.names(), ["Apple", "Pear", "Plum"])
+
+
+def a_board_is_grouped_and_hides_groups(page):
+    shop = Shop(page)
+    board = add_view(shop, "board")
+    shop.add_field("Kind", "select")
+    shop.run("field", "option", "add", shop.id, "Kind", "Fruit", "Nut")
+    shop.run("view", "group", board, "--by", "Paid")
+    groups = json.loads(shop.appf.run("--json", "db", "view", "group", board))
+    same([(g["name"], g["visible"]) for g in groups["groups"]], [("Checked", True), ("Unchecked", True)])
+    shop.run("view", "group", board, "--by", "Kind", "--hide", "No Kind", "--hide", "nut", "--hide-empty")
+    groups = json.loads(shop.appf.run("--json", "db", "view", "group", board))
+    same(groups["field"], "Kind")
+    same(groups["hide_empty_groups"], True)
+    same([(g["name"], g["visible"]) for g in groups["groups"]],
+         [("No Kind", False), ("Fruit", True), ("Nut", False)])
+    shop.appf.refuses("db", "view", "group", board, "--by", "Price", because="select, multi select or checkbox")
+
+
+def a_calendar_and_a_timeline_use_a_date_field(page):
+    shop = Shop(page)
+    shop.add_field("Ends", "date")
+    calendar, timeline = add_view(shop, "calendar"), add_view(shop, "timeline")
+    shop.run("view", "dates", calendar, "--field", "Ends")
+    same(json.loads(shop.appf.run("--json", "db", "view", "dates", calendar))["field"], "Ends")
+    shop.run("view", "dates", timeline, "--field", "Due", "--end", "Ends")
+    dates = json.loads(shop.appf.run("--json", "db", "view", "dates", timeline))
+    same((dates["field"], dates["end_field"]), ("Due", "Ends"))
+    shop.run("view", "dates", timeline, "--no-end")
+    same(json.loads(shop.appf.run("--json", "db", "view", "dates", timeline))["end_field"], None)
+    shop.appf.refuses("db", "view", "dates", calendar, "--field", "Price", because="is not a date")
+
+
+case(160, "appf lists the views of a database as its tabs", a_new_database_has_one_tab)
+case(161, "appf adds views of every layout to a database, as the \"+\" of the tabs does",
+     views_of_every_layout_are_added)
+case(162, "appf adds a form view, with its Responses grid", a_form_comes_with_its_responses)
+case(163, "appf adds a dashboard view", a_dashboard_is_added)
+case(164, "appf renames a view", a_view_is_renamed)
+case(165, "appf copies a view with its filters, before it as the web app does", a_view_is_copied_with_its_filters)
+case(166, "appf moves the tab of a view", views_change_places)
+case(167, "appf deletes a view only with --yes, and never the last one", a_view_is_deleted_after_a_yes)
+case(168, "appf groups a board by a field and hides groups", a_board_is_grouped_and_hides_groups)
+case(169, "appf picks the date fields of a calendar and a timeline", a_calendar_and_a_timeline_use_a_date_field)

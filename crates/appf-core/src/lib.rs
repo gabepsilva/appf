@@ -21,6 +21,7 @@ pub mod sha256;
 pub mod sso;
 pub mod symbols;
 pub mod text_input;
+pub mod view_create;
 
 pub use client::AppFlowyClient;
 pub use ctx::{Ctx, GlobalOpts};
