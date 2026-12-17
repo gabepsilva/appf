@@ -44,7 +44,7 @@ $ echo "- ship it 🚀" | appf doc append "General/Meeting notes"
 | 🔎 **Discover** | Walk the page tree and search the full text of a workspace. |
 | 📝 **Write** | Read and edit documents as Markdown, block by block, with tables, columns, callouts and video. |
 | 🗃️ **Databases** | Filter, sort and search rows, with formulas and rollups worked out; add, upsert and change rows; set up fields, form questions and views: tabs, layouts, board groups, calendars and timelines. Comment on rows. |
-| 🎨 **Pages** | Give a page an icon, a cover and a width, lock it, go back to a saved version, keep it in Favorites, and give a space an icon and a colour. |
+| 🎨 **Pages** | Give a page an icon, a cover and a width, lock it, go back to a saved version, keep it in Favorites; create, copy and delete spaces, and give one an icon, a colour and its access. |
 | 📎 **Files** | Upload, download and list stored files. |
 | 🔄 **Move in and out** | Export whole trees to Markdown, and import them again. |
 | 🔐 **Sign in your way** | Password, single sign-on in the browser, or a token. |
@@ -218,6 +218,16 @@ appf account set --language fr-FR --timezone Europe/Paris --name "Ada"
 Settings left out stay as they are. `appf account set --help` lists the values. The web app's
 Profile > Display name is the name in one workspace; `--name` is the name of the account.
 
+```bash
+appf profile                                           # Settings > Profile of this workspace
+appf profile set --name "Ada" --about "Tester" --banner light-green
+appf profile set --banner-url https://example.com/wide.png --about ""   # an empty About me removes it
+```
+
+`profile` is per workspace (`-w` picks another). What is left out stays as it is. `--banner` takes the
+eight Wallpapers: purple, blue, yellow, pink, light-purple, light-green, light-yellow, light-pink. The
+avatar is kept, and cannot be set.
+
 A page is named by a PATH: `Space/Page/Sub`. Each part is a name (case does not matter) or a view
 id. A view id alone also works. When a name matches twice, the error lists the ids to pick from.
 
@@ -233,6 +243,7 @@ the first write.
 |---|---|---|
 | `login`, `logout`, `whoami` | The session. | [Authentication](#sign-in) |
 | `use`, `workspaces`, `workspace rename` | The default workspace; rename a workspace. | [Workspaces](#workspaces) |
+| `profile`, `profile set` | Your profile in the workspace: display name, About me, banner. | [Account](#account) |
 | `account`, `account set` | The name of the account and the settings of Account & App: date and time format, first day of the week, language, time zone. | [Account](#account) |
 | `health` | Checks that the server answers and shows its version. | |
 | `ls`, `tree`, `search` | Look at the page tree; full-text search. | [folder](crates/appf-folder/COMMANDS.md) |
@@ -247,6 +258,7 @@ the first write.
 | `members list/invite/role/rm/link` | The members of the workspace and their role; invite by email or by link. | [share](crates/appf-share/COMMANDS.md) |
 | `inbox`, `inbox read/archive` | The notifications of the bell: list them, mark them as read, archive them. | [share](crates/appf-share/COMMANDS.md) |
 | `trash list`, `space list` | Read only. | [folder](crates/appf-folder/COMMANDS.md) |
+| `space create/duplicate/delete/access` | Create a public or private space, copy one, move one to the trash, make one public or private. | [folder](crates/appf-folder/COMMANDS.md) |
 | `space icon/color` | Set the icon of a space and the colour behind it. | [folder](crates/appf-folder/COMMANDS.md) |
 | `doc get/blocks/append/rm-block` | Read and change a document. `doc blocks --all` lists nested blocks too. | [doc](crates/appf-doc/COMMANDS.md) |
 | `doc set-text`, `doc move-block` | Change the text of one block (and the tick of a to-do); move a block with the blocks inside it. | [doc](crates/appf-doc/COMMANDS.md) |
@@ -258,13 +270,14 @@ the first write.
 | `note list/get/add/set/rm` | The quick notes of the pen button in the sidebar, as Markdown. | [doc](crates/appf-doc/COMMANDS.md) |
 | `save` | Make a new page from Markdown. | [doc](crates/appf-doc/COMMANDS.md) |
 | `db list/fields/rows` | Read databases. `db rows` filters, sorts and searches, and shows formulas, rollups and linked titles. | [db](crates/appf-db/COMMANDS.md) |
-| `db row get/add/upsert/set/rm/move/duplicate/icon/cover` | Change rows: their cells, their place in a view, their icon and cover; copy them. | [db](crates/appf-db/COMMANDS.md) |
+| `db row get/add/upsert/set/rm/move/duplicate/icon/cover/favorite` | Change rows: their cells, their place in a view, their icon and cover; copy them; add them to the Favorites. | [db](crates/appf-db/COMMANDS.md) |
 | `db row comment list/add/reply/resolve/edit/react/file/delete` | The comments of a row, with mentions and files, as the web app shows them when the row is open. | [db](crates/appf-db/COMMANDS.md) |
 | `db field add/set/type/rename/duplicate/hide/show/rm`, `db field option add` | Make and change fields of every type, their formulas and formats, and the options of a select field. | [db](crates/appf-db/COMMANDS.md) |
 | `db filter add/list/rm`, `db sort add/list/rm` | The saved filters and sorts of a view. | [db](crates/appf-db/COMMANDS.md) |
 | `db form list/require/optional` | Which questions of a form need an answer. | [db](crates/appf-db/COMMANDS.md) |
 | `db view list/add/rename/duplicate/move/rm` | The views of a database, as the tabs above it: add a grid, board, calendar, timeline, dashboard, chart, form, list, gallery or feed. | [db](crates/appf-db/COMMANDS.md) |
 | `db view group`, `db view dates` | The field a board is grouped by and the groups it hides; the date fields of a calendar or a timeline. | [db](crates/appf-db/COMMANDS.md) |
+| `db view fields`, `db view calc`, `db field move/width/wrap` | The columns of a view: their order, width and text wrap, and the calculation at the foot of a grid. | [db](crates/appf-db/COMMANDS.md) |
 | `db view layout`, `db view calendar`, `db view timeline` | The layout of a view; the first day of the week and the range of a calendar; the zoom, table, progress and dependencies of a timeline. | [db](crates/appf-db/COMMANDS.md) |
 | `file upload/ls/url/download/info/rm/usage` | File storage. `file ls <PAGE>` lists the stored files of a page with their ids. | [file](crates/appf-file/COMMANDS.md) |
 | `export`, `import` | Markdown out and in, whole trees; a CSV file in as a new grid; an HTML, Word or PDF file in as a page; a Notion or Confluence export in as pages; `export --format pdf` makes the PDF of a page or a database view. | [sync](crates/appf-sync/COMMANDS.md) |

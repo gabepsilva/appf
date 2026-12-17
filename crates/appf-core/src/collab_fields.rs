@@ -1,5 +1,8 @@
 use serde_json::{json, Map as JsonMap, Value};
-use yrs::{Any, Array, ArrayRef, Doc, In, Map, MapPrelim, MapRef, Out, ReadTxn, Transact};
+use yrs::{
+    Any, Array, ArrayPrelim, ArrayRef, Doc, In, Map, MapPrelim, MapRef, Number, Out, ReadTxn,
+    Transact,
+};
 
 use crate::collab::refuse_nested_value;
 use crate::collab_edit::{
@@ -9,10 +12,12 @@ use crate::collab_edit::{
     FIELD_TYPE_NUMBER, FIELD_TYPE_PERSON, FIELD_TYPE_RELATION, FIELD_TYPE_ROLLUP,
     FIELD_TYPE_SINGLE_SELECT, FIELD_TYPE_SUMMARY, FIELD_TYPE_TRANSLATE, FIELD_TYPE_URL,
 };
+use crate::collab_rows::{move_entry, shown_index, Spot};
 use crate::error::{Error, Result};
 
 pub const SHOWN: i64 = 0;
 pub const HIDDEN: i64 = 2;
+pub const DEFAULT_WIDTH: i64 = 150;
 pub const COUNT_OF_A_ROLLUP: i64 = 5;
 
 const RECIPROCAL_ENTRIES: [&str; 2] = ["reciprocal_field_id", "reciprocal_field_name"];
@@ -42,6 +47,8 @@ pub struct DatabaseView {
     pub layout_settings: Value,
     pub is_inline: bool,
     pub embedded: bool,
+    pub field_settings: Value,
+    pub calculations: Vec<Value>,
 }
 
 pub fn default_type_option(field_type: i64) -> Value {
@@ -184,6 +191,8 @@ pub fn database_views(doc: &Doc, database_id: &str) -> Result<Vec<DatabaseView>>
                     .map_or(Value::Null, |out| json_of(&out, &txn)),
                 is_inline: matches!(view.get(&txn, "is_inline"), Some(Out::Any(Any::Bool(true)))),
                 embedded: matches!(view.get(&txn, "embedded"), Some(Out::Any(Any::Bool(true)))),
+                calculations: items_in(&view, &txn, "calculations"),
+                field_settings: settings,
             })
         })
         .collect();
@@ -395,6 +404,50 @@ pub fn set_field_visibility(
     view_ids: &[String],
     visibility: i64,
 ) -> Result<usize> {
+    set_field_setting(
+        doc,
+        database_id,
+        field_id,
+        view_ids,
+        "visibility",
+        &Any::from(visibility),
+    )
+}
+
+fn is_the_same_setting(stored: Option<Out>, key: &str, wanted: &Any) -> bool {
+    let stored = match stored {
+        Some(Out::Any(any)) => any,
+        None => match key {
+            "visibility" => Any::from(SHOWN),
+            "wrap" => Any::Bool(false),
+            "width" => Any::from(DEFAULT_WIDTH),
+            _ => return false,
+        },
+        Some(_) => return false,
+    };
+    match (setting_number(&stored), setting_number(wanted)) {
+        (Some(stored), Some(wanted)) => stored == wanted,
+        _ => &stored == wanted,
+    }
+}
+
+pub fn setting_number(any: &Any) -> Option<f64> {
+    match any {
+        Any::Number(Number::Float(number)) => Some(*number),
+        Any::Number(Number::Int(number)) => Some(*number as f64),
+        Any::String(text) => text.trim().parse::<f64>().ok(),
+        _ => None,
+    }
+}
+
+pub fn set_field_setting(
+    doc: &Doc,
+    database_id: &str,
+    field_id: &str,
+    view_ids: &[String],
+    key: &str,
+    value: &Any,
+) -> Result<usize> {
     let root = doc.get_or_insert_map("data");
     let mut places: Vec<(MapRef, Option<MapRef>, Option<MapRef>)> = Vec::new();
     {
@@ -442,13 +495,156 @@ pub fn set_field_visibility(
                 setting
             }
         };
-        if stored_number(setting.get(&txn, "visibility")).unwrap_or(SHOWN) != visibility {
+        if !is_the_same_setting(setting.get(&txn, key), key, value) {
             changed += 1;
         }
-        setting.insert(&mut txn, "visibility", In::from(Any::from(visibility)));
+        setting.insert(&mut txn, key, In::from(value.clone()));
     }
     txn.commit();
     Ok(changed)
+}
+
+fn view_of_database(
+    database: &MapRef,
+    txn: &impl ReadTxn,
+    database_id: &str,
+    view_id: &str,
+) -> Result<MapRef> {
+    let views = expect_map(
+        database
+            .get(txn, "views")
+            .ok_or_else(|| not_as_expected("The list of views"))?,
+        "database/views",
+    )?;
+    match views.get(txn, view_id) {
+        Some(Out::YMap(view)) => Ok(view),
+        _ => Err(Error::Validation(format!(
+            "Database {database_id} has no view {view_id}."
+        ))),
+    }
+}
+
+pub fn place_field(
+    doc: &Doc,
+    database_id: &str,
+    view_id: &str,
+    field_id: &str,
+    spot: &Spot,
+) -> Result<bool> {
+    if field_id == spot.anchor() {
+        return Err(Error::Validation(format!(
+            "Field {field_id} cannot go before or after itself."
+        )));
+    }
+    let root = doc.get_or_insert_map("data");
+    let (orders, from, anchor) = {
+        let txn = doc.transact();
+        let database = database_map(&root, &txn, database_id)?;
+        let view = view_of_database(&database, &txn, database_id, view_id)?;
+        let Some(Out::YArray(orders)) = view.get(&txn, "field_orders") else {
+            return Err(not_as_expected(&format!(
+                "The order of the fields of view {view_id}"
+            )));
+        };
+        let index = |id: &str| {
+            shown_index(&orders, &txn, id)
+                .ok_or_else(|| Error::Validation(format!("Field {id} is not in view {view_id}.")))
+        };
+        let from = index(field_id)?;
+        let anchor = index(spot.anchor())?;
+        (orders.clone(), from, anchor)
+    };
+    let before = {
+        let txn = doc.transact();
+        ids_of_order(&orders, &txn)
+    };
+    let mut txn = doc.transact_mut();
+    move_entry(&orders, &mut txn, from, anchor, spot);
+    let after = ids_of_order(&orders, &txn);
+    txn.commit();
+    Ok(before != after)
+}
+
+fn ids_of_order(orders: &ArrayRef, txn: &impl ReadTxn) -> Vec<String> {
+    orders
+        .iter(txn)
+        .filter_map(|out| Some(json_of(&out, txn).get("id")?.as_str()?.to_string()))
+        .collect()
+}
+
+pub fn set_calculation(
+    doc: &Doc,
+    database_id: &str,
+    view_id: &str,
+    field_id: &str,
+    calculation: Option<(i64, Any)>,
+) -> Result<()> {
+    let root = doc.get_or_insert_map("data");
+    let (view, list, found) = {
+        let txn = doc.transact();
+        let database = database_map(&root, &txn, database_id)?;
+        field_of_database(&database, &txn, database_id, field_id)?;
+        let view = view_of_database(&database, &txn, database_id, view_id)?;
+        let list = match view.get(&txn, "calculations") {
+            Some(Out::YArray(list)) => Some(list),
+            None => None,
+            Some(_) => {
+                return Err(not_as_expected(&format!(
+                    "The calculations of view {view_id}"
+                )))
+            }
+        };
+        let found = list.as_ref().and_then(|list| {
+            list.iter(&txn).position(|out| {
+                json_of(&out, &txn).get("field_id").and_then(Value::as_str) == Some(field_id)
+            })
+        });
+        (view, list, found.map(|index| index as u32))
+    };
+    let mut txn = doc.transact_mut();
+    let Some((kind, value)) = calculation else {
+        if let (Some(list), Some(index)) = (list, found) {
+            list.remove(&mut txn, index);
+        }
+        txn.commit();
+        return Ok(());
+    };
+    let list = match list {
+        Some(list) => list,
+        None => view.insert(&mut txn, "calculations", ArrayPrelim::default()),
+    };
+    let stored = found.and_then(|index| list.get(&txn, index));
+    if let Some(Out::YMap(entry)) = &stored {
+        entry.insert(&mut txn, "ty", Any::from(kind as f64));
+        entry.insert(&mut txn, "calculation_value", value);
+        txn.commit();
+        return Ok(());
+    }
+    let kept_id = stored.and_then(|out| {
+        json_of(&out, &txn)
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    });
+    let index = match found {
+        Some(index) => {
+            list.remove(&mut txn, index);
+            index
+        }
+        None => list.len(&txn),
+    };
+    let entry = MapPrelim::from_iter([
+        (
+            "id".to_string(),
+            In::from(kept_id.unwrap_or_else(new_short_id)),
+        ),
+        ("field_id".to_string(), In::from(field_id)),
+        ("ty".to_string(), In::from(Any::from(kind as f64))),
+        ("calculation_value".to_string(), In::from(value)),
+    ]);
+    list.insert(&mut txn, index, entry);
+    txn.commit();
+    Ok(())
 }
 
 pub fn duplicate_database_field(

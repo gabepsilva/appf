@@ -77,6 +77,7 @@ pub async fn run(ctx: &Ctx, cmd: DbCmd) -> Result<()> {
             RowCmd::Duplicate { db, row_id } => {
                 row_actions::row_duplicate(ctx, &ws, &db, &row_id).await
             }
+            RowCmd::Favorite(args) => row_actions::row_favorite(ctx, &ws, &args).await,
             RowCmd::Icon(args) => row_actions::row_icon(ctx, &ws, &args).await,
             RowCmd::Cover(args) => row_actions::row_cover(ctx, &ws, &args).await,
         },
@@ -107,6 +108,15 @@ pub async fn run(ctx: &Ctx, cmd: DbCmd) -> Result<()> {
                 field,
                 all_views,
             } => fields::set_visible(ctx, &ws, &db, &field, all_views, true).await,
+            FieldCmd::Move { db, field, place } => {
+                crate::columns::move_field(ctx, &ws, &db, &field, &place).await
+            }
+            FieldCmd::Width { db, field, pixels } => {
+                crate::columns::width(ctx, &ws, &db, &field, pixels).await
+            }
+            FieldCmd::Wrap { db, field, switch } => {
+                crate::columns::wrap(ctx, &ws, &db, &field, switch).await
+            }
             FieldCmd::Duplicate { db, field, name } => {
                 fields::duplicate(ctx, &ws, &db, &field, name.as_deref()).await
             }

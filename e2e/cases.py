@@ -11,6 +11,9 @@ import os
 import time
 import urllib.error
 import urllib.request
+import uuid
+
+
 import zipfile
 
 from client import Broken, GapClosed, need
@@ -2395,6 +2398,355 @@ case(257, "appf renames the workspace", the_workspace_is_renamed)
 case(258, "appf changes the account settings with the web app's values and keeps the others",
      account_settings_change_and_the_others_stay)
 case(259, "appf refuses a language or a time zone the web app does not have", wrong_account_settings_are_refused)
+
+
+# The columns of a grid: the calculations at its foot, the order, width and wrap of its fields.
+
+
+def view_columns(shop, view=None):
+    """The fields of a view in its order, by name."""
+    answer = view_json(shop, "fields", view or shop.id)
+    return {field["name"]: field for field in answer["fields"]}, [field["name"] for field in answer["fields"]]
+
+
+def foot(shop, view=None):
+    found, _ = view_columns(shop, view)
+    return {name: (field["calculation"]["calculate"], field["calculation"]["value"])
+            for name, field in found.items() if field["calculation"]}
+
+
+def the_foot_of_a_grid_sums_and_counts(page):
+    shop = Shop(page)
+    answer = view_json(shop, "calc", shop.id, "Price", "sum")
+    same((answer["calculate"], answer["value"]), ("sum", "12"))
+    shop.run("view", "calc", shop.id, "Name", "count")
+    shop.run("view", "calc", shop.id, "Due", "count-filled")
+    same(foot(shop), {"Name": ("count", "3"), "Price": ("sum", "12"), "Due": ("count-filled", "2")})
+    found, _ = view_columns(shop)
+    same((found["Price"]["calculation"]["stored_value"], found["Name"]["calculation"]["stored_value"]),
+         ("12", 3))
+    shown = shop.run("view", "fields", shop.id)
+    need(any(line.startswith("Price") and line.endswith("sum 12") for line in shown.splitlines()), shown)
+
+
+def a_checkbox_foot_counts_ticks(page):
+    shop = Shop(page)
+    shop.run("view", "calc", shop.id, "Paid", "count-checked")
+    same(foot(shop), {"Paid": ("count-checked", "1")})
+    shop.run("view", "calc", shop.id, "Paid", "count-unchecked")
+    same(foot(shop), {"Paid": ("count-unchecked", "2")})
+    shop.appf.refuses("db", "view", "calc", shop.id, "Paid", "count-empty", because="count-checked")
+
+
+def the_foot_counts_the_rows_the_filters_keep(page):
+    shop = Shop(page)
+    shop.run("filter", "add", shop.id, "Price > 5")
+    shop.run("view", "calc", shop.id, "Price", "sum")
+    shop.run("view", "calc", shop.id, "Name", "count")
+    same(foot(shop), {"Name": ("count", "1"), "Price": ("sum", "10")})
+
+
+def each_view_has_its_own_foot(page):
+    shop = Shop(page)
+    add_view(shop, "grid", "Second")
+    second = tab_ids(shop)["Second"]
+    shop.run("view", "calc", shop.id, "Price", "sum")
+    shop.run("view", "calc", shop.id, "Price", "max")
+    same(foot(shop), {"Price": ("max", "10")})
+    same(foot(shop, second), {})
+    shop.run("view", "calc", shop.id, "Price", "none")
+    same(foot(shop), {})
+
+
+def a_foot_the_field_or_the_view_cannot_have_is_refused(page):
+    shop = Shop(page)
+    shop.appf.refuses("db", "view", "calc", shop.id, "Name", "sum", because="It can: count, count-empty")
+    add_view(shop, "board", "Board")
+    board = tab_ids(shop)["Board"]
+    shop.appf.refuses("db", "view", "calc", board, "Price", "sum", because="is not a grid")
+    same(foot(shop), {})
+
+
+def an_average_comes_with_a_note_on_the_web_app(page):
+    shop = Shop(page)
+    answer = view_json(shop, "calc", shop.id, "Price", "average")
+    same(answer["value"], "6")
+    need(any("Something went wrong" in note for note in answer["notes"]), answer)
+    same(view_json(shop, "calc", shop.id, "Price", "median")["value"], "6")
+    same(view_json(shop, "calc", shop.id, "Price", "min")["value"], "2")
+    same(view_json(shop, "calc", shop.id, "Price", "count-empty")["notes"], [])
+
+
+def a_field_moves_in_one_view(page):
+    shop = Shop(page)
+    add_view(shop, "grid", "Second")
+    second = tab_ids(shop)["Second"]
+    _, before = view_columns(shop)
+    shop.run("field", "move", shop.id, "Paid", "--before", "Type")
+    _, after = view_columns(shop)
+    same(after, ["Name", "Paid"] + [name for name in before[1:] if name != "Paid"])
+    same(view_columns(shop, second)[1], before)
+    shop.run("field", "move", shop.id, "Type", "--after", "Due")
+    same(view_columns(shop)[1].index("Type"), view_columns(shop)[1].index("Due") + 1)
+    shop.appf.refuses("db", "field", "move", shop.id, "Name", "--after", "Due", because="primary field")
+    shop.appf.refuses("db", "field", "move", shop.id, "Due", "--before", "Name", because="primary field")
+
+
+def a_field_gets_a_width_in_one_view(page):
+    shop = Shop(page)
+    add_view(shop, "grid", "Second")
+    second = tab_ids(shop)["Second"]
+    shop.run("field", "width", shop.id, "Price", "220")
+    same(view_columns(shop)[0]["Price"]["width"], 220)
+    same(view_columns(shop, second)[0]["Price"]["width"], 150)
+    shop.appf.refuses("db", "field", "width", shop.id, "Price", "40", because="at least 50 pixels")
+    same(view_columns(shop)[0]["Price"]["width"], 220)
+
+
+def a_field_wraps_and_stays_hidden(page):
+    shop = Shop(page)
+    shop.run("field", "hide", shop.id, "Due")
+    shop.run("field", "wrap", shop.id, "Due", "on")
+    found, _ = view_columns(shop)
+    same((found["Due"]["wrap"], found["Due"]["visible"]), (True, False))
+    shop.run("field", "show", shop.id, "Due")
+    shop.run("field", "wrap", shop.id, "Due", "off")
+    found, _ = view_columns(shop)
+    same((found["Due"]["wrap"], found["Due"]["visible"]), (False, True))
+
+
+def the_rows_of_a_view_follow_its_field_order(page):
+    shop = Shop(page)
+    shop.run("field", "move", shop.id, "Price", "--after", "Name")
+    header = shop.run("rows", shop.id, "--as-view").splitlines()[0].split()
+    same(header[:3], ["ROW", "Name", "Price"])
+
+
+case(260, "appf sets the calculations at the foot of a grid and shows their values, as the web app's "
+     "Calculate menu", the_foot_of_a_grid_sums_and_counts)
+case(261, "appf counts the checked and the unchecked boxes at the foot of a grid", a_checkbox_foot_counts_ticks)
+case(262, "appf works out the foot of a grid over the rows its filters keep",
+     the_foot_counts_the_rows_the_filters_keep)
+case(263, "appf changes a calculation and takes it away with none; each view has its own",
+     each_view_has_its_own_foot)
+case(264, "appf refuses a calculation the field does not offer, and a foot on a view that is not a grid",
+     a_foot_the_field_or_the_view_cannot_have_is_refused)
+case(265, "appf works out an average, a median and a min, and notes that the web app 0.22.6 does not "
+     "open such a grid", an_average_comes_with_a_note_on_the_web_app)
+case(266, "appf moves a field left or right in one view, as dragging its header does; the primary field "
+     "stays first", a_field_moves_in_one_view)
+case(267, "appf sets the width of a column in one view and refuses less than 50 pixels",
+     a_field_gets_a_width_in_one_view)
+case(268, "appf wraps the text of a field and keeps it hidden or shown", a_field_wraps_and_stays_hidden)
+case(269, "appf lists the rows of a view with its fields in the order set by db field move",
+     the_rows_of_a_view_follow_its_field_order)
+
+
+def web_request(page, method, path, body=None):
+    """Sends a request with a method the web app uses, signed in as the test user. Returns the answer."""
+    server = page.appf.server
+    account = {"email": server.email, "password": server.password}
+    token = server.request("/gotrue/token?grant_type=password", account)["access_token"]
+    return server.request(path, body, token, method)
+
+
+def spaces(page):
+    return {space["name"]: space for space in json.loads(page.appf.run("--json", "space", "list"))}
+
+
+def space_visibility(page, space):
+    path = f"/api/workspace/{workspace_id(page)}/spaces/{space}/permission"
+    return web_request(page, "GET", path)["data"]["permission"]["visibility"]
+
+
+def trashed(page):
+    return [view["view_id"] for view in json.loads(page.appf.run("--json", "trash", "list"))["views"]]
+
+
+def a_space_is_created_public_or_private_with_its_icon(page):
+    team = page.appf.run("space", "create", "TC-270 team", "--icon", "map_travel/airplane", "--color", "orange")
+    alone = page.appf.run("space", "create", "TC-270 alone", "--private")
+    found = spaces(page)
+    same((found["TC-270 team"]["view_id"], found["TC-270 alone"]["view_id"]), (team, alone))
+    same(found["TC-270 team"]["extra"]["space_icon"], "map_travel/airplane")
+    same(found["TC-270 team"]["extra"]["space_icon_color"], "0xFFFF8933")
+    same((space_visibility(page, team), space_visibility(page, alone)), ("public", "private"))
+    shown = page.appf.run("space", "list")
+    need("map_travel/airplane orange" in shown and "private" in shown, f"not shown: {shown}")
+    for space in team, alone:
+        page.appf.run("space", "delete", space, "--yes")
+
+
+def a_space_is_duplicated_with_its_pages_icon_and_access(page):
+    space = page.appf.run("space", "create", "TC-271 base", "--icon", "map_travel/airplane", "--private")
+    page.appf.create(space, "TC-271 inside")
+    copy = page.appf.run("space", "duplicate", "TC-271 base")
+    found = spaces(page)
+    same(found["TC-271 base (Copy)"]["view_id"], copy)
+    same(found["TC-271 base (Copy)"]["extra"]["space_icon"], "map_travel/airplane")
+    same(space_visibility(page, copy), "private")
+    need("TC-271 inside" in page.appf.run("ls", copy), "the page was not copied")
+    for gone in space, copy:
+        page.appf.run("space", "delete", gone, "--yes")
+
+
+def a_space_goes_to_the_trash_with_its_pages_after_a_yes(page):
+    space = page.appf.run("space", "create", "TC-272 old")
+    inside = page.appf.create(space, "TC-272 inside")
+    page.appf.refuses("space", "delete", space, because="--yes")
+    same(spaces(page)["TC-272 old"]["view_id"], space)
+    page.appf.run("space", "delete", "TC-272 old", "--yes")
+    need("TC-272 old" not in spaces(page), "the space is still in the sidebar")
+    need(space in trashed(page), "the space is not in the trash")
+    page.appf.run("page", "restore", space)
+    need(inside in page.appf.run("ls", space), "the page did not come back with the space")
+    page.appf.run("space", "delete", space, "--yes")
+
+
+def a_space_is_made_private_after_a_yes_and_public_again(page):
+    space = page.appf.run("space", "create", "TC-273 room")
+    page.appf.refuses("space", "access", space, "private", because="--yes")
+    same(space_visibility(page, space), "public")
+    page.appf.run("space", "access", "TC-273 room", "private", "--yes")
+    same(space_visibility(page, space), "private")
+    same(spaces(page)["TC-273 room"]["is_private"], True)
+    page.appf.run("space", "access", space, "public")
+    same(space_visibility(page, space), "public")
+    page.appf.run("space", "delete", space, "--yes")
+
+
+def a_space_of_the_web_app_is_read_and_deleted(page):
+    permission = {"visibility": "private", "owner_access_level": 50, "member_default_access_level": 30,
+                  "everyone_else_access_level": None, "invite_policy": "owners_only",
+                  "sidebar_edit_policy": "owners_only", "invite_link_enabled": False,
+                  "security": {"disable_guests": False, "disable_public_links": False, "disable_export": False}}
+    body = {"name": "TC-274 web", "space_icon": "", "space_icon_color": "", "permission": permission}
+    space = as_the_web_app(page, f"/api/workspace/{workspace_id(page)}/spaces", body)["view_id"]
+    line = next(line for line in page.appf.run("space", "list").splitlines() if "TC-274 web" in line)
+    need(space in line and "private" in line, f"not read as the web app made it: {line}")
+    page.appf.run("space", "access", space, "public")
+    same(space_visibility(page, space), "public")
+    page.appf.run("space", "delete", "TC-274 web", "--yes")
+    need(space in trashed(page), "the space is not in the trash")
+
+
+def wrong_space_commands_are_refused(page):
+    page.appf.refuses("space", "create", " ", because="cannot be empty")
+    page.appf.refuses("space", "create", "TC-275", "--icon", "airplane", because="airplane")
+    page.appf.refuses("space", "create", "TC-275", "--color", "red", because="--icon")
+    for command in (["delete", page.id, "--yes"], ["duplicate", page.id], ["access", page.id, "public"]):
+        page.appf.refuses("space", *command, because="not a space")
+    need("TC-275" not in spaces(page), "a space was made")
+
+
+def profile(page):
+    return web_request(page, "GET", f"/api/workspace/{workspace_id(page)}/workspace-profile")["data"]
+
+
+def the_profile_changes_and_the_rest_stays(page):
+    before = profile(page)
+    try:
+        page.appf.run("profile", "set", "--name", "TC-276 person", "--about", "I *test*", "--banner", "blue")
+        page.appf.run("profile", "set", "--banner", "light-green")
+        now = profile(page)
+        same((now["name"], now["description"], now["cover_image_url"]),
+             ("TC-276 person", "I *test*", "image://color-image?color=0xffe9f5d7"))
+        shown = page.appf.run("profile")
+        for line in ("TC-276 person", "I *test*", "light-green"):
+            need(line in shown, f"{line} is not shown: {shown}")
+        page.appf.run("profile", "set", "--about", "")
+        same((profile(page)["description"], profile(page)["name"]), (None, "TC-276 person"))
+        page.appf.refuses("profile", "set", "--name", " ", because="cannot be empty")
+    finally:
+        restore = {key: before[key] for key in
+                   ("name", "avatar_url", "cover_image_url", "custom_image_url", "description")}
+        web_request(page, "PUT", f"/api/workspace/{workspace_id(page)}/update-member-profile", restore)
+
+
+def a_profile_of_the_web_app_is_read(page):
+    before = profile(page)
+    path = f"/api/workspace/{workspace_id(page)}/update-member-profile"
+    try:
+        web_request(page, "PUT", path, {"name": "TC-277 web", "description": "From the web",
+                                        "cover_image_url": "image://asset-image?path=assets/images/profile_banner/banner_pink.png"})
+        shown = page.appf.run("profile")
+        for line in ("display name: TC-277 web", "about me:     From the web", "banner:       pink"):
+            need(line in shown, f"{line} is not shown: {shown}")
+        page.appf.run("profile", "set", "--about", "Changed")
+        same((profile(page)["name"], profile(page)["cover_image_url"]),
+             ("TC-277 web", "image://asset-image?path=assets/images/profile_banner/banner_pink.png"))
+    finally:
+        restore = {key: before[key] for key in
+                   ("name", "avatar_url", "cover_image_url", "custom_image_url", "description")}
+        web_request(page, "PUT", path, restore)
+
+
+def favorites_by_id(page):
+    return {view["view_id"]: view for view in json.loads(page.appf.run("--json", "page", "favorites"))}
+
+
+def a_row_is_added_to_the_favorites_and_taken_out(page):
+    shop = page.sibling("TC-278 shop", "grid")
+    row = json.loads(page.appf.run("--json", "db", "row", "add", shop, "--cell", "Name=Lime"))["id"]
+    page.appf.run("doc", "append", f"row:{row}", "--content=sour")
+    shown = page.appf.run("--json", "db", "row", "favorite", shop, row)
+    view = json.loads(shown)["view_id"]
+    listed = favorites_by_id(page)[view]
+    same((listed["name"], listed["is_pinned"]), ("Lime", True))
+    same(listed["extra"]["row_document"]["source"]["row_id"], row)
+    need("Lime" in page.appf.run("page", "favorites"), "the row is not listed by its name")
+    same(page.appf.run("doc", "get", view), "sour")
+    page.appf.run("db", "row", "favorite", shop, row, "--remove")
+    need(view not in favorites_by_id(page), "the row is still a favorite")
+    other = json.loads(page.appf.run("--json", "db", "row", "add", shop, "--cell", "Name=Kiwi"))["id"]
+    page.appf.refuses("db", "row", "favorite", shop, other, "--remove", because="not in the favorites")
+    page.appf.refuses("db", "row", "favorite", shop, "a0000009-0000-4000-8000-000000000009",
+                      because="was not found")
+
+
+def a_row_starred_in_the_web_app_is_listed_and_taken_out(page):
+    shop = page.sibling("TC-279 shop", "grid")
+    row = json.loads(page.appf.run("--json", "db", "row", "add", shop, "--cell", "Name=Plum"))["id"]
+    workspace = workspace_id(page)
+    database = json.loads(page.appf.run("--json", "page", "info", shop))["extra"]["database_id"]
+    view = row_page_id(row)
+    as_the_web_app(page, f"/api/workspace/{workspace}/orphaned-view",
+                   {"document_id": view, "row_document_source": {
+                       "database_id": database, "database_view_id": shop, "row_id": row}})
+    as_the_web_app(page, f"/api/workspace/{workspace}/page-view/{view}/update-name", {"name": "Plum"})
+    as_the_web_app(page, f"/api/workspace/{workspace}/page-view/{view}/favorite",
+                   {"is_favorite": True, "is_pinned": True})
+    same(favorites_by_id(page)[view]["name"], "Plum")
+    page.appf.run("db", "row", "favorite", shop, row, "--remove")
+    need(view not in favorites_by_id(page), "the row is still a favorite")
+
+
+def row_page_id(row):
+    return str(uuid.uuid5(uuid.UUID(row), "document_id"))
+
+
+case(270, "appf creates a public space with an icon and colour, and a private space, as Create new space does",
+     a_space_is_created_public_or_private_with_its_icon)
+case(271, "appf duplicates a space with its pages, its icon and its access",
+     a_space_is_duplicated_with_its_pages_icon_and_access)
+case(272, "appf moves a space with its pages to the trash only after a yes, and page restore brings it back",
+     a_space_goes_to_the_trash_with_its_pages_after_a_yes)
+case(273, "appf makes a space private only after a yes, and public again",
+     a_space_is_made_private_after_a_yes_and_public_again)
+case(274, "appf reads a private space that the web app made, changes its access and deletes it",
+     a_space_of_the_web_app_is_read_and_deleted)
+case(275, "appf refuses a space without a name, a wrong icon, and a page where a space is meant",
+     wrong_space_commands_are_refused)
+case(276, "appf changes the display name, About me and banner of the profile and keeps the rest",
+     the_profile_changes_and_the_rest_stays)
+case(277, "appf reads a profile that the web app wrote and keeps it when it changes one part",
+     a_profile_of_the_web_app_is_read)
+case(278, "appf adds a row to the Favorites under its name, as the star of an open row does, and takes it out",
+     a_row_is_added_to_the_favorites_and_taken_out)
+case(279, "appf lists a row starred in the web app and takes it out of the Favorites",
+     a_row_starred_in_the_web_app_is_listed_and_taken_out)
+
+
 case(280, "appf imports an HTML file as a page named after it, as Import > HTML does",
      an_html_file_becomes_a_page_named_after_it)
 case(281, "appf imports a Word file as a page, with the title given, as Import > Word does",

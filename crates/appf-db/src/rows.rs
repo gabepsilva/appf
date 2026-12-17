@@ -307,6 +307,28 @@ async fn find(
     })
 }
 
+pub(crate) async fn rows_of_view(
+    ctx: &Ctx,
+    ws: &str,
+    db: &str,
+    view_id: &str,
+    field_ids: &[String],
+) -> Result<(Vec<String>, Option<Book>)> {
+    let args = RowsArgs {
+        db: view_id.to_string(),
+        limit: None,
+        updated_after: None,
+        filter: Vec::new(),
+        any: false,
+        sort: Vec::new(),
+        search: None,
+        as_view: true,
+    };
+    let ids = all_row_ids(ctx, ws, db).await?;
+    let found = find(ctx, ws, db, &args, field_ids, ids).await?;
+    Ok((found.ids, found.book))
+}
+
 fn searched_text(answer: &Answer) -> &str {
     if matches!(answer.meaning, Meaning::Check(_)) {
         ""

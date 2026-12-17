@@ -1,6 +1,9 @@
 # Safety
 
-- There is no command that empties the trash, creates or deletes a workspace, or creates a space.
+- There is no command that empties the trash, or creates or deletes a workspace.
+- `space delete` moves a space and every page in it to the trash, as the web app's Delete does, and
+  needs `--yes`. `page restore` brings it back. `space access ... private` takes the space away from
+  the other members and needs `--yes`.
 - `page unpublish`, `page share rm` and `members rm` take access away and need `--yes`. The commands
   that show a page to other people, `page publish`, `page share add`, `members invite` and
   `members link`, say so in their help.
