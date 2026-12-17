@@ -242,6 +242,11 @@ pub enum ViewCmd {
         of: Option<String>,
     },
     #[command(
+        subcommand,
+        about = "Rename or delete a column of a board, as the menu of a column does"
+    )]
+    Column(crate::board_columns::ColumnCmd),
+    #[command(
         about = "Turn a view into another layout, as Settings > Layout does; rows, filters and sorts stay"
     )]
     Layout {
@@ -657,7 +662,7 @@ async fn add(
     Ok(())
 }
 
-async fn open_view<'a>(
+pub(crate) async fn open_view<'a>(
     ctx: &'a Ctx,
     ws: &'a str,
     arg: &ViewArg,
@@ -876,7 +881,7 @@ async fn rm(ctx: &Ctx, ws: &str, arg: &ViewArg, yes: bool) -> Result<()> {
     Ok(())
 }
 
-fn group_label(group: &BoardGroup, field: Option<&DatabaseField>) -> String {
+pub(crate) fn group_label(group: &BoardGroup, field: Option<&DatabaseField>) -> String {
     let field_type = field.map_or(-1, |field| field.field_type);
     if group.no_status {
         return format!("No {}", field.map_or("value", |field| field.name.as_str()));
@@ -902,7 +907,7 @@ fn group_label(group: &BoardGroup, field: Option<&DatabaseField>) -> String {
         .map_or_else(|| group.id.clone(), |option| option.name)
 }
 
-fn pick_group<'g>(
+pub(crate) fn pick_group<'g>(
     groups: &'g [BoardGroup],
     field: Option<&DatabaseField>,
     token: &str,
@@ -1464,6 +1469,7 @@ pub async fn run(ctx: &Ctx, ws: &str, cmd: ViewCmd) -> Result<()> {
         ViewCmd::Duplicate { view, name } => duplicate(ctx, ws, &view, name.as_deref()).await,
         ViewCmd::Move { view, after, .. } => move_tab(ctx, ws, &view, after.as_deref()).await,
         ViewCmd::Rm { view, yes } => rm(ctx, ws, &view, yes).await,
+        ViewCmd::Column(cmd) => crate::board_columns::run(ctx, ws, cmd).await,
         ViewCmd::Group {
             view,
             by,

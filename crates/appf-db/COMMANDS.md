@@ -398,6 +398,19 @@ that kind of field.
     appf db view group QA/Bugs/Grid --by Found --date-groups month
     appf db view group QA/Bugs/Grid --none
 
+## appf db view column rename, rm
+Usage: `appf db view column rename <BOARD> <COLUMN> <NAME>`, `appf db view column rm <BOARD> <COLUMN> [--yes]`.
+What Rename and Delete in the menu of a board column do. A column is named as in `db view group`.
+`rename` renames the option of a select or multi select field, so the new name shows in every view; the column of
+rows without a value and the columns of a checkbox have no name of their own.
+`rm` deletes the rows of the cards in the column: the rows the board shows there, after its filters, and a row of a
+multi select field also when it is in other columns. The column of an option also takes the option away from the
+field, from every board grouped by it and from the filters that name it. The column of rows without a value and
+the columns of a checkbox stay; only their rows go. Without `--yes` it lists the rows and deletes nothing.
+
+    appf db view column rename QA/Bugs/Status Open 'To triage'
+    appf db view column rm QA/Bugs/Status Wontfix --yes
+
 ## appf db view fields
 Usage: `appf db view fields <VIEW>`.
 Shows the fields of a view in its order, the primary field first: whether each shows, its width, whether its text

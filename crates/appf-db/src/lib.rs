@@ -1,5 +1,6 @@
 mod about;
 mod block_tabs;
+mod board_columns;
 mod book;
 mod cells;
 mod cmds;

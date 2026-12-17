@@ -1,11 +1,11 @@
 use appf_core::collab_fields::{database_fields, database_views, DatabaseView};
 use appf_core::collab_view_settings::{
-    change_layout, change_layout_settings, clear_view_groups, number, plain_map, set_option_color,
-    LAYOUT_GALLERY, LAYOUT_GRID, LAYOUT_LIST,
+    change_layout, change_layout_settings, clear_view_groups, delete_option, number, plain_map,
+    rename_option, set_option_color, without_option, LAYOUT_GALLERY, LAYOUT_GRID, LAYOUT_LIST,
 };
 use appf_core::collab_views::{group_board_by, LAYOUT_BOARD, LAYOUT_CALENDAR, LAYOUT_TIMELINE};
 use serde_json::{json, Value};
-use yrs::{Any, Doc, In, Map, MapPrelim, Transact};
+use yrs::{Any, Array, ArrayPrelim, Doc, In, Map, MapPrelim, Out, Transact};
 
 const DB: &str = "a0000002-0000-4000-8000-000000000002";
 
@@ -186,4 +186,70 @@ fn the_groups_of_a_view_are_cleared() {
     group_board_by(&doc, DB, "V2", "F2", &[]).expect("grouped");
     clear_view_groups(&doc, DB, "V2").expect("cleared");
     assert!(view(&doc, "V2").groups.is_empty());
+}
+
+fn options_of_status(doc: &Doc) -> Value {
+    let fields = database_fields(doc, DB).expect("fields");
+    let status = fields.iter().find(|field| field.id == "F2").expect("F2");
+    serde_json::from_str(status.option["content"].as_str().expect("text")).expect("json")
+}
+
+fn add_filter(doc: &Doc, view_id: &str, content: &str) {
+    let root = doc.get_or_insert_map("data");
+    let mut txn = doc.transact_mut();
+    let Some(Out::YMap(database)) = root.get(&txn, "database") else {
+        panic!("database")
+    };
+    let Some(Out::YMap(views)) = database.get(&txn, "views") else {
+        panic!("views")
+    };
+    let Some(Out::YMap(view)) = views.get(&txn, view_id) else {
+        panic!("view")
+    };
+    let filters = view.insert(&mut txn, "filters", ArrayPrelim::default());
+    let filter = filters.push_back(&mut txn, MapPrelim::default());
+    filter.insert(&mut txn, "id", "flt1");
+    filter.insert(&mut txn, "field_id", "F2");
+    filter.insert(&mut txn, "content", content);
+}
+
+#[test]
+fn an_option_gets_a_new_name_and_keeps_its_id_and_colour() {
+    let doc = database();
+    rename_option(&doc, DB, "F2", "o1", "In progress").expect("renamed");
+    let content = options_of_status(&doc);
+    assert_eq!(
+        content["options"][0],
+        json!({"id": "o1", "name": "In progress", "color": "Purple"})
+    );
+    assert_eq!(content["options"][1]["name"], "Done");
+    assert!(rename_option(&doc, DB, "F2", "o9", "X").is_err());
+    assert!(rename_option(&doc, DB, "F4", "o1", "X").is_err());
+}
+
+#[test]
+fn a_deleted_option_leaves_the_field_the_columns_of_boards_and_the_filters() {
+    let doc = database();
+    group_board_by(&doc, DB, "V2", "F2", &["o1".into(), "o2".into()]).expect("grouped");
+    add_filter(&doc, "V1", "o1,o2");
+    delete_option(&doc, DB, "F2", "o1").expect("deleted");
+    let content = options_of_status(&doc);
+    assert_eq!(content["options"].as_array().map(Vec::len), Some(1));
+    assert_eq!(content["options"][0]["id"], "o2");
+    let columns: Vec<Value> = view(&doc, "V2").groups[0]["groups"]
+        .as_array()
+        .expect("columns")
+        .iter()
+        .map(|column| column["id"].clone())
+        .collect();
+    assert_eq!(columns, vec![json!("F2"), json!("o2")]);
+    assert_eq!(view(&doc, "V1").filters[0]["content"], "o2");
+    assert!(delete_option(&doc, DB, "F2", "o1").is_err());
+}
+
+#[test]
+fn an_option_id_is_taken_out_of_a_filter_only_when_the_filter_names_it() {
+    assert_eq!(without_option("o1,o2", "o1").as_deref(), Some("o2"));
+    assert_eq!(without_option("o1", "o1").as_deref(), Some(""));
+    assert_eq!(without_option("o2,o3", "o1"), None);
 }
