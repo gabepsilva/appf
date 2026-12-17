@@ -197,6 +197,39 @@ pub async fn page_restore(ctx: &Ctx, view_id: &str) -> Result<()> {
     Ok(())
 }
 
+pub async fn page_restore_all(ctx: &Ctx) -> Result<()> {
+    let ws = ctx.workspace_id().await?;
+    let trash = ctx.get(&format!("/api/workspace/{ws}/trash"), &[]).await?;
+    let restored: Vec<Value> = trash_views(&trash)
+        .iter()
+        .map(|v| json!({"view_id": str_field(v, "view_id", ""), "name": str_field(v, "name", "")}))
+        .collect();
+    if !restored.is_empty() {
+        ctx.send(
+            Method::POST,
+            &format!("/api/workspace/{ws}/restore-all-pages-from-trash"),
+            None,
+        )
+        .await?;
+    }
+    if ctx.json {
+        print_json(&json!({"restored": restored}));
+        return Ok(());
+    }
+    if restored.is_empty() {
+        println!("The trash is empty; nothing was restored.");
+        return Ok(());
+    }
+    for view in &restored {
+        println!(
+            "restored {}  {}",
+            term_safe_line(str_field(view, "view_id", "")),
+            term_safe_line(str_field(view, "name", ""))
+        );
+    }
+    Ok(())
+}
+
 fn trash_views(data: &Value) -> &[Value] {
     data.get("views")
         .and_then(Value::as_array)

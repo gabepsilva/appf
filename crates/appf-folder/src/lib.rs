@@ -16,7 +16,7 @@ pub use look::{
 
 pub use pages::{
     info_lines, page_create, page_delete, page_duplicate, page_info, page_info_value, page_move,
-    page_rename, page_restore, page_trash, trash_list,
+    page_rename, page_restore, page_restore_all, page_trash, trash_list,
 };
 pub use space::{space_look, SpaceLook};
 pub use tree::{layout_word, ls, search, space_list, tree};
@@ -96,10 +96,16 @@ pub enum PageCmd {
         #[arg(help = "Space/Page path or view id")]
         path: String,
     },
-    #[command(about = "Take a page out of the trash")]
+    #[command(about = "Take a page out of the trash, or everything in it (Restore all)")]
     Restore {
-        #[arg(help = "View id of the trashed page (see `appf trash list`)")]
-        view_id: String,
+        #[arg(
+            required_unless_present = "all",
+            conflicts_with = "all",
+            help = "View id of the trashed page (see `appf trash list`)"
+        )]
+        view_id: Option<String>,
+        #[arg(long, help = "Take every page out of the trash")]
+        all: bool,
     },
     #[command(about = "Delete one trashed page for good")]
     Delete {
@@ -358,7 +364,11 @@ pub async fn run(ctx: &Ctx, cmd: Cmd) -> Result<()> {
                 after,
             } => page_move(ctx, &path, &new_parent_path, after.as_deref()).await,
             PageCmd::Trash { path } => page_trash(ctx, &path).await,
-            PageCmd::Restore { view_id } => page_restore(ctx, &view_id).await,
+            PageCmd::Restore { view_id: None, .. } => page_restore_all(ctx).await,
+            PageCmd::Restore {
+                view_id: Some(view_id),
+                ..
+            } => page_restore(ctx, &view_id).await,
             PageCmd::Delete { view_id, yes } => page_delete(ctx, &view_id, yes).await,
             PageCmd::Duplicate { path, suffix } => {
                 page_duplicate(ctx, &path, suffix.as_deref()).await
