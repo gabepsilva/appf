@@ -1,4 +1,4 @@
-use appf_core::client::{check_base_url, path_segment, same_server};
+use appf_core::client::{check_base_url, check_upload_url, path_segment, same_server};
 use appf_core::{AppFlowyClient, Ctx, Method};
 use httpmock::prelude::*;
 use serde_json::json;
@@ -232,6 +232,68 @@ fn plain_http_is_accepted_for_loopback_hosts_without_the_flag() {
     ] {
         check_base_url(address, false).unwrap_or_else(|err| panic!("{address}: {err}"));
     }
+}
+
+#[test]
+fn an_upload_address_must_be_https_unless_it_is_this_machine_and_its_signature_is_not_shown() {
+    check_upload_url(
+        "https://s3.example.com/bucket/key?X-Amz-Signature=secret",
+        false,
+    )
+    .unwrap();
+    check_upload_url(
+        "http://localhost:8000/storage/key?X-Amz-Signature=secret",
+        false,
+    )
+    .unwrap();
+    check_upload_url(
+        "http://storage.example.com/key?X-Amz-Signature=secret",
+        true,
+    )
+    .unwrap();
+    for address in [
+        "http://storage.example.com/key?X-Amz-Signature=secret",
+        "ftp://storage.example.com/key?X-Amz-Signature=secret",
+        "not an address X-Amz-Signature=secret",
+    ] {
+        let refused = check_upload_url(address, false).unwrap_err().to_string();
+        assert!(refused.contains("Nothing was uploaded"), "{refused}");
+        assert!(!refused.contains("secret"), "{refused}");
+    }
+}
+
+#[tokio::test]
+async fn a_presigned_upload_sends_the_file_without_the_session() {
+    let server = MockServer::start_async().await;
+    let put = server.mock(|when, then| {
+        when.method(PUT)
+            .path("/storage/key")
+            .header("content-type", "text/csv")
+            .header_missing("authorization")
+            .body("a,b\n");
+        then.status(200);
+    });
+    let refused = server.mock(|when, then| {
+        when.method(PUT).path("/storage/full");
+        then.status(403).body("<Error>AccessDenied</Error>");
+    });
+    let client = AppFlowyClient::new(None, None, server.base_url());
+    client.set_access_token(Some("t".into())).await;
+    let ctx = Ctx::for_test(client, true, Some(WS.into()));
+    ctx.put_presigned(&server.url("/storage/key"), b"a,b\n", "text/csv")
+        .await
+        .unwrap();
+    put.assert();
+    let error = ctx
+        .put_presigned(&server.url("/storage/full"), b"x", "text/csv")
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("403") && error.contains("AccessDenied"),
+        "{error}"
+    );
+    refused.assert();
 }
 
 #[test]
