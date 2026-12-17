@@ -2885,3 +2885,201 @@ case(294, "appf reads an emoji avatar that the web app chose and keeps it when i
      an_avatar_the_web_app_chose_is_read_and_kept)
 case(295, "appf searches the quick notes by their text, as the search of the quick notes panel does",
      quick_notes_are_searched_as_the_panel_does)
+
+
+# Group a grid, list, gallery or timeline; a random icon; a row cover from a media cell and its
+# position; rename and delete a board column; the namespace and homepage of the published site.
+
+
+def grouping(shop, view):
+    found = view_json(shop, "group", view)
+    return found["field"], [(group["name"], group["visible"]) for group in found["groups"]]
+
+
+def a_grid_is_grouped_by_a_field_and_by_a_date(page):
+    shop = Shop(page)
+    same(grouping(shop, shop.id), (None, []))
+    shop.run("view", "group", shop.id, "--by", "Paid", "--hide", "Unchecked")
+    same(grouping(shop, shop.id), ("Paid", [("Checked", True), ("Unchecked", False)]))
+    same(view_json(shop, "group", shop.id)["hide_empty_groups"], True)
+    shop.run("view", "group", shop.id, "--by", "Due", "--date-groups", "month", "--show-empty")
+    found = view_json(shop, "group", shop.id)
+    same((found["field"], found["date_groups"], found["hide_empty_groups"]), ("Due", "month", False))
+    shop.run("view", "group", shop.id, "--none")
+    same(grouping(shop, shop.id), (None, []))
+
+
+def a_list_a_gallery_and_a_timeline_are_grouped(page):
+    shop = Shop(page)
+    shop.add_field("Kind", "select")
+    shop.run("field", "option", "add", shop.id, "Kind", "Fruit", "Nut")
+    for layout in "list", "gallery", "timeline":
+        view = add_view(shop, layout).split()[0]
+        shop.run("view", "group", view, "--by", "Kind", "--hide", "nut")
+        same(grouping(shop, view), ("Kind", [("No Kind", True), ("Fruit", True), ("Nut", False)]))
+    view = add_view(shop, "list", "By price").split()[0]
+    shop.run("view", "group", view, "--by", "Price")
+    names = [name for name, _ in grouping(shop, view)[1]]
+    same((len(names), names[0]), (13, "No Price"))
+
+
+def a_grouping_that_does_not_fit_is_refused(page):
+    shop = Shop(page)
+    board = add_view(shop, "board").split()[0]
+    shop.add_field("Tasks", "checklist")
+    shop.appf.refuses("db", "view", "group", board, "--none", because="always grouped")
+    shop.appf.refuses("db", "view", "group", shop.id, "--by", "Tasks", because="Tasks")
+    shop.run("view", "group", shop.id, "--by", "Paid")
+    shop.appf.refuses("db", "view", "group", shop.id, "--date-groups", "week", because="date")
+    calendar = add_view(shop, "calendar").split()[0]
+    shop.appf.refuses("db", "view", "group", calendar, "--by", "Paid", because="not a board")
+    same(grouping(shop, shop.id)[0], "Paid")
+
+
+def a_page_gets_a_random_emoji_or_icon(page):
+    page.appf.run("page", "icon", page.id, "--random")
+    kind, value = icon(page)
+    same(kind, 0)
+    need(value and len(value) <= 2, f"not one emoji: {value!r}")
+    result = page.appf.start(["page", "icon", page.id, "--random", "icon"])
+    if result.returncode != 0:
+        need("list of icons" in result.stderr, f"refused for another reason: {result.stderr.strip()}")
+        same(icon(page), (kind, value))
+        return
+    kind, value = icon(page)
+    same(kind, 2)
+    chosen = json.loads(value)
+    need(chosen.get("groupName") and chosen.get("iconName"), f"no icon: {chosen}")
+    need(chosen.get("color", "").startswith("0xFF"), f"no colour: {chosen}")
+
+
+def a_row_takes_its_cover_from_a_media_cell_and_moves_it(page):
+    shop = Shop(page)
+    shop.add_field("Photos", "media")
+    apple = shop.ids["Apple"]
+    shop.run("row", "set", shop.id, apple, "--cell", f"Photos={SITE}/apple.png,{SITE}/notes.pdf")
+    shop.run("row", "cover", shop.id, apple, "--media", "Photos")
+    same(row_look(shop, apple)[1], {"cover_type": 1, "data": f"{SITE}/apple.png", "offset": 0})
+    shop.run("row", "cover", shop.id, apple, "--position", "100")
+    same(row_look(shop, apple)[1], {"cover_type": 1, "data": f"{SITE}/apple.png", "offset": 1})
+    need("position 100%" in shop.run("row", "get", shop.id, apple), "the position is not shown")
+    shop.run("row", "cover", shop.id, apple, "--position", "25")
+    same(row_look(shop, apple)[1]["offset"], -0.5)
+
+
+def a_cover_from_media_or_a_position_that_does_not_fit_is_refused(page):
+    shop = Shop(page)
+    shop.add_field("Photos", "media")
+    pear, plum = shop.ids["Pear"], shop.ids["Plum"]
+    shop.run("row", "set", shop.id, pear, "--cell", f"Photos={SITE}/a.png,{SITE}/b.png")
+    shop.appf.refuses("db", "row", "cover", shop.id, pear, "--media", "Photos", because="--name")
+    shop.run("row", "cover", shop.id, pear, "--media", "Photos", "--name", "b.png")
+    same(row_look(shop, pear)[1]["data"], f"{SITE}/b.png")
+    shop.appf.refuses("db", "row", "cover", shop.id, plum, "--media", "Photos", because="image")
+    shop.appf.refuses("db", "row", "cover", shop.id, plum, "--media", "Price", because="not a media field")
+    shop.run("row", "cover", shop.id, plum, "green")
+    shop.appf.refuses("db", "row", "cover", shop.id, plum, "--position", "50", because="image")
+    shop.appf.refuses("db", "row", "cover", shop.id, pear, "--position", "120", because="from 0")
+    same(row_look(shop, plum)[1]["cover_type"], 0)
+
+
+def a_shop_board_by_kind(shop):
+    board = add_view(shop, "board").split()[0]
+    shop.add_field("Kind", "select")
+    shop.run("field", "option", "add", shop.id, "Kind", "Fruit", "Nut")
+    shop.run("row", "set", shop.id, shop.ids["Apple"], "--cell", "Kind=Fruit")
+    shop.run("row", "set", shop.id, shop.ids["Pear"], "--cell", "Kind=Nut")
+    shop.run("view", "group", board, "--by", "Kind")
+    return board
+
+
+def a_board_column_is_renamed(page):
+    shop = Shop(page)
+    board = a_shop_board_by_kind(shop)
+    shop.run("view", "column", "rename", board, "fruit", "Berry")
+    same(grouping(shop, board)[1], [("No Kind", True), ("Berry", True), ("Nut", True)])
+    same(shop.values("Kind")["Apple"], "Berry")
+    shop.appf.refuses("db", "view", "column", "rename", board, "No Kind", "Empty", because="no option")
+    shop.appf.refuses("db", "view", "column", "rename", shop.id, "Nut", "Seed", because="not a board")
+
+
+def a_board_column_is_deleted_with_its_cards(page):
+    shop = Shop(page)
+    board = a_shop_board_by_kind(shop)
+    second = second_tab(shop)
+    shop.run("filter", "add", second, "Kind is Fruit, Nut")
+    shop.appf.refuses("db", "view", "column", "rm", board, "Nut", because="--yes")
+    same(sorted(shop.names()), ["Apple", "Pear", "Plum"])
+    shop.run("view", "column", "rm", board, "Nut", "--yes")
+    same(sorted(shop.names()), ["Apple", "Plum"])
+    same(grouping(shop, board)[1], [("No Kind", True), ("Fruit", True)])
+    need("Nut" not in shop.run("fields", shop.id), "the option is left")
+    need("Kind is Fruit" in shop.run("filter", "list", second), shop.run("filter", "list", second))
+    shop.run("view", "group", board, "--by", "Paid")
+    shop.run("view", "column", "rm", board, "Unchecked", "--yes")
+    same(shop.names(), ["Apple"])
+    same(grouping(shop, board)[1], [("Checked", True), ("Unchecked", True)])
+
+
+def site_now(page):
+    return json.loads(page.appf.run("--json", "site"))
+
+
+def without_a_homepage_after(check):
+    """The server does not give the first namespace, the workspace id, back once it changed, so
+    the namespace stays; only the homepage is taken away again."""
+    @functools.wraps(check)
+    def checked(page):
+        try:
+            check(page)
+        finally:
+            page.appf.run("site", "homepage", "--remove")
+    return checked
+
+
+@without_a_homepage_after
+def the_site_gets_a_namespace_and_a_homepage(page):
+    name = f"tc-310-{uuid.uuid4().hex[:8]}"
+    page.appf.run("site", "namespace", name)
+    now = site_now(page)
+    same((now["namespace"], now["url"]), (name, f"{page.appf.server.url}/{name}"))
+    page.appf.run("page", "publish", page.id)
+    page.appf.run("site", "homepage", page.id)
+    same(site_now(page)["homepage"]["view_id"], page.id)
+    need(page.id in page.appf.run("site"), page.appf.run("site"))
+    page.appf.run("site", "homepage", "--remove")
+    same(site_now(page)["homepage"], None)
+
+
+@without_a_homepage_after
+def a_namespace_or_a_homepage_that_does_not_fit_is_refused(page):
+    before = site_now(page)["namespace"]
+    page.appf.refuses("site", "namespace", "Bad Name", because="space")
+    page.appf.refuses("site", "namespace", "a/b", because="/")
+    other = page.sibling("Draft")
+    page.appf.refuses("site", "homepage", other, because="not published")
+    now = site_now(page)
+    same((now["namespace"], now["homepage"]), (before, None))
+
+
+case(300, "appf groups a grid by a field and a date, hides a group and takes the grouping away, as "
+     "Settings > Group does", a_grid_is_grouped_by_a_field_and_by_a_date)
+case(301, "appf groups a list, a gallery and a timeline, also by a number in ranges",
+     a_list_a_gallery_and_a_timeline_are_grouped)
+case(302, "appf refuses a grouping the web app does not offer and leaves the grouping as it was",
+     a_grouping_that_does_not_fit_is_refused)
+case(303, "appf gives a page a random emoji, or a random icon in a random colour when the server serves the "
+     "web app's icons, as the Shuffle button does",
+     a_page_gets_a_random_emoji_or_icon)
+case(304, "appf makes an image of a media cell the cover of its row and moves it up or down, as Set as "
+     "cover and Reposition do", a_row_takes_its_cover_from_a_media_cell_and_moves_it)
+case(305, "appf refuses a cover from a media cell without one image, and a position without an image cover",
+     a_cover_from_media_or_a_position_that_does_not_fit_is_refused)
+case(306, "appf renames the column of a board, and so its option, as Rename in the column menu does",
+     a_board_column_is_renamed)
+case(307, "appf deletes a board column with the rows of its cards, its option and its filter value, as "
+     "Delete in the column menu does", a_board_column_is_deleted_with_its_cards)
+case(308, "appf changes the namespace of the published site and sets and removes its homepage, as Sites does",
+     the_site_gets_a_namespace_and_a_homepage)
+case(309, "appf refuses a namespace with a space or a slash and a homepage that is not published",
+     a_namespace_or_a_homepage_that_does_not_fit_is_refused)
