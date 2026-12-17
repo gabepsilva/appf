@@ -153,6 +153,7 @@ Fields belong to the database: a change shows in every view of it.
 appf db view list "QA/Bugs"                                   # id, layout and name of each tab
 appf db view add "QA/Bugs" --layout board --name "By status"  # prints the new view id
 appf db view group "QA/Bugs/By status" --by Status --hide "No Status"
+appf db view group "QA/Bugs/Grid" --by Found --date-groups month   # a grid, list, gallery or timeline too; --none ungroups
 appf db view dates "QA/Bugs/Calendar" --field Found
 appf db view layout "QA/Bugs/By status" calendar             # Settings > Layout; adds a "Date" field if none
 appf db view calendar "QA/Bugs/Calendar" --week-starts monday --show week

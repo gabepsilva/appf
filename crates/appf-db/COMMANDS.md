@@ -367,16 +367,25 @@ the block's list of tabs in step, so the web app shows the change. Moving such a
     appf db view rm QA/Bugs/Status --yes
 
 ## appf db view group
-Usage: `appf db view group <VIEW> [--by FIELD] [--hide GROUP]... [--show GROUP]... [--hide-empty | --show-empty]
-[--color-columns | --no-color-columns] [--color GROUP=COLOR]... [--collapse-hidden | --expand-hidden]
-[--calculate CALCULATION [--of FIELD]]`.
-Shows how a board groups its cards: the field, each group and whether it shows. The options change it, as
-"Group" in the settings of a board does. `--by` takes a select, multi select or checkbox field, the fields the web
-app offers; every group of the new field shows. A group is an option of the field, `No <field>` for the cards
-without a value, or `Checked` and `Unchecked` for a checkbox. Hiding `No <field>` also hides that column of the
-board. `--hide-empty` hides the groups without cards.
+Usage: `appf db view group <VIEW> [--by FIELD | --none] [--date-groups CONDITION] [--hide GROUP]... [--show GROUP]...
+[--hide-empty | --show-empty] [--color-columns | --no-color-columns] [--color GROUP=COLOR]...
+[--collapse-hidden | --expand-hidden] [--calculate CALCULATION [--of FIELD]]`.
+Shows how a view groups its rows: the field, each group and whether it shows. The options change it, as
+"Group" in the settings of a view does. A board is grouped by a select, multi select or checkbox field, the fields
+the web app offers, and is always grouped. A grid, a list, a gallery and a timeline are also grouped by a text,
+number, URL, date, relation, person, created by or last edited by field, and `--none` takes their grouping away.
+Every group of the new field shows. A group is an option of the field, `No <field>` for the rows without a value,
+or `Checked` and `Unchecked` for a checkbox. Hiding `No <field>` also hides that column of a board.
+`--hide-empty` hides the groups without rows; a grid, a list, a gallery and a timeline hide them unless
+`--show-empty` is given.
 
-The other options are those of "Color columns" in the settings and of the menu of a column.
+The groups of a text, URL, date, relation or person field are the values of the cells. The web app lists them when
+it opens the view; `--hide` takes the value itself, such as the text of a cell. A number is grouped in ranges of
+10 from 0 to 100, with one group below and one above; change the ranges in the web app. `--date-groups` sets how a
+grouping by a date groups the rows: `relative` (the default), `day`, `week`,
+`month` or `year`.
+
+The other options belong to a board: those of "Color columns" in the settings and of the menu of a column.
 `--color-columns` tints each column with the colour of its option. `--color` gives an option one of the ten colours
 of the column menu: `purple`, `pink`, `light-pink`, `orange`, `yellow`, `lime`, `green`, `aqua`, `blue`, `cream`.
 That colour belongs to the option, so it shows in every view. `--collapse-hidden` folds the section of hidden groups
@@ -386,6 +395,8 @@ that kind of field.
 
     appf db view group QA/Bugs/Status --by Status --hide 'No Status' --hide Closed
     appf db view group QA/Bugs/Status --color-columns --color Open=green --calculate sum --of Points
+    appf db view group QA/Bugs/Grid --by Found --date-groups month
+    appf db view group QA/Bugs/Grid --none
 
 ## appf db view fields
 Usage: `appf db view fields <VIEW>`.
@@ -445,7 +456,7 @@ Shows or changes the "Timeline settings" of a timeline and its zoom.
 | `--shift` | When a bar moves, the bars that depend on it move `overlap-only`, `keep-gap` or `never` |
 | `--avoid-weekends`, `--count-weekends` | Whether a shifted bar skips Saturdays and Sundays |
 
-The grouping of a timeline, and "Set up dependencies", which makes the relation field, are only in the web app.
+"Set up dependencies", which makes the relation field, is only in the web app. `db view group` groups a timeline.
 
     appf db view timeline QA/Bugs/Timeline --zoom week --progress Progress --dependencies 'Blocked by'
 

@@ -6,12 +6,17 @@ use yrs::{
 
 use crate::collab_edit::{
     database_map, expect_map, field_of_database, new_short_id, not_as_expected, stored_number,
-    value_to_in, Stamp, FIELD_TYPE_CHECKBOX, FIELD_TYPE_CREATED_TIME, FIELD_TYPE_DATE_TIME,
-    FIELD_TYPE_LAST_EDITED_TIME, FIELD_TYPE_MULTI_SELECT, FIELD_TYPE_SINGLE_SELECT,
+    value_to_in, Stamp, FIELD_TYPE_CHECKBOX, FIELD_TYPE_CREATED_BY, FIELD_TYPE_CREATED_TIME,
+    FIELD_TYPE_DATE_TIME, FIELD_TYPE_LAST_EDITED_BY, FIELD_TYPE_LAST_EDITED_TIME,
+    FIELD_TYPE_MULTI_SELECT, FIELD_TYPE_NUMBER, FIELD_TYPE_PERSON, FIELD_TYPE_RELATION,
+    FIELD_TYPE_RICH_TEXT, FIELD_TYPE_SINGLE_SELECT, FIELD_TYPE_URL,
 };
 use crate::error::{Error, Result};
 
+pub const LAYOUT_GRID: i64 = 0;
 pub const LAYOUT_BOARD: i64 = 1;
+pub const LAYOUT_LIST: i64 = 4;
+pub const LAYOUT_GALLERY: i64 = 5;
 pub const LAYOUT_CALENDAR: i64 = 2;
 pub const LAYOUT_FORM: i64 = 7;
 pub const LAYOUT_TIMELINE: i64 = 8;
@@ -25,6 +30,10 @@ const CHECKED_GROUP: &str = "Yes";
 const UNCHECKED_GROUP: &str = "No";
 const HIDE_NO_STATUS: &str = "hide_ungrouped_column";
 pub const HIDE_EMPTY_GROUPS: &str = "hide_empty_groups";
+const SHOWN_EMPTY_GROUPS: &str = "shown_empty_group_ids";
+pub const GROUPED_LAYOUTS: [i64; 4] = [LAYOUT_GRID, LAYOUT_LIST, LAYOUT_GALLERY, LAYOUT_TIMELINE];
+const GROUPED_WHAT: &str = "a grid, a list, a gallery or a timeline";
+const NUMBER_GROUPS: &str = "{\"hide_empty\":false,\"mode\":2,\"range_start\":\"0\",\"range_end\":\"100\",\"range_interval\":\"10\",\"sort_descending\":false}";
 pub const START_FIELD: &str = "field_id";
 pub const END_FIELD: &str = "end_field_id";
 
@@ -744,6 +753,288 @@ pub fn set_date_field(
         Some(id) => settings.insert(&mut txn, key, id),
         None => settings.insert(&mut txn, key, Any::Null),
     };
+    stamp_view(&mut txn, &view);
+    txn.commit();
+    Ok(())
+}
+
+pub fn can_group_a_view(field_type: i64) -> bool {
+    matches!(
+        field_type,
+        FIELD_TYPE_RICH_TEXT
+            | FIELD_TYPE_NUMBER
+            | FIELD_TYPE_URL
+            | FIELD_TYPE_CHECKBOX
+            | FIELD_TYPE_SINGLE_SELECT
+            | FIELD_TYPE_MULTI_SELECT
+            | FIELD_TYPE_DATE_TIME
+            | FIELD_TYPE_RELATION
+            | FIELD_TYPE_PERSON
+            | FIELD_TYPE_CREATED_BY
+            | FIELD_TYPE_LAST_EDITED_BY
+    )
+}
+
+pub fn has_fixed_groups(field_type: i64) -> bool {
+    matches!(
+        field_type,
+        FIELD_TYPE_SINGLE_SELECT | FIELD_TYPE_MULTI_SELECT | FIELD_TYPE_CHECKBOX
+    )
+}
+
+pub fn date_groups_content(condition: i64) -> String {
+    format!("{{\"hide_empty\":false,\"condition\":{condition}}}")
+}
+
+pub fn view_group_content(field_type: i64) -> String {
+    match field_type {
+        FIELD_TYPE_DATE_TIME => date_groups_content(0),
+        FIELD_TYPE_NUMBER => NUMBER_GROUPS.to_string(),
+        _ => String::new(),
+    }
+}
+
+pub fn view_group_ids(field_id: &str, field_type: i64, option_ids: &[String]) -> Vec<String> {
+    if has_fixed_groups(field_type) {
+        return board_group_ids(field_id, field_type, option_ids);
+    }
+    let mut ids = vec![field_id.to_string()];
+    if field_type == FIELD_TYPE_NUMBER {
+        ids.push("number_below_0".to_string());
+        for low in (0..100).step_by(10) {
+            let closed = if low == 90 { "closed_" } else { "" };
+            ids.push(format!("number_interval_{closed}{low}_{}", low + 10));
+        }
+        ids.push("number_above_100".to_string());
+    }
+    ids
+}
+
+pub fn number_group_label(id: &str) -> Option<String> {
+    let rest = id.strip_prefix("number_")?;
+    let pair = |rest: &str| {
+        rest.split_once('_')
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+    };
+    if let Some(value) = rest.strip_prefix("below_") {
+        return Some(format!("Below {value}"));
+    }
+    if let Some(value) = rest.strip_prefix("above_") {
+        return Some(format!("Above {value}"));
+    }
+    if let Some(value) = rest.strip_prefix("value_") {
+        return Some(value.to_string());
+    }
+    if let Some((low, high)) = rest.strip_prefix("interval_closed_").and_then(pair) {
+        return Some(format!("{low}–{high}"));
+    }
+    if let Some((low, high)) = rest.strip_prefix("interval_").and_then(pair) {
+        return Some(format!("{low}–<{high}"));
+    }
+    let (low, high) = rest.strip_prefix("range_").and_then(pair)?;
+    Some(format!("{low} to {high}"))
+}
+
+fn grouped_view(doc: &Doc, database_id: &str, view_id: &str) -> Result<(MapRef, MapRef, i64)> {
+    let (database, view) =
+        view_with_layout(doc, database_id, view_id, &GROUPED_LAYOUTS, GROUPED_WHAT)?;
+    let layout = {
+        let txn = doc.transact();
+        stored_number(view.get(&txn, "layout")).unwrap_or(LAYOUT_GRID)
+    };
+    Ok((database, view, layout))
+}
+
+pub fn group_view_by(
+    doc: &Doc,
+    database_id: &str,
+    view_id: &str,
+    field_id: &str,
+    option_ids: &[String],
+) -> Result<String> {
+    let (database, view, layout) = grouped_view(doc, database_id, view_id)?;
+    let (field_type, groups) = {
+        let txn = doc.transact();
+        let (_, field) = field_of_database(&database, &txn, database_id, field_id)?;
+        let field_type = stored_number(field.get(&txn, "ty")).unwrap_or(-1);
+        (field_type, list_of(&view, &txn, "groups")?)
+    };
+    if !can_group_a_view(field_type) {
+        return Err(Error::Validation(format!(
+            "A grid, a list, a gallery or a timeline is grouped by a text, number, URL, checkbox, select, \
+             multi select, date, relation, person, created by or last edited by field; field {field_id} is none of them."
+        )));
+    }
+    let id = format!("g:{}", new_short_id());
+    let mut txn = doc.transact_mut();
+    let groups = match groups {
+        Some(groups) => {
+            let count = groups.len(&txn);
+            groups.remove_range(&mut txn, 0, count);
+            groups
+        }
+        None => view.insert(&mut txn, "groups", ArrayPrelim::default()),
+    };
+    let setting = groups.push_back(&mut txn, MapPrelim::default());
+    setting.insert(&mut txn, "id", id.as_str());
+    setting.insert(&mut txn, "field_id", field_id);
+    setting.insert(&mut txn, "ty", In::from(Any::from(field_type)));
+    setting.insert(&mut txn, "content", view_group_content(field_type));
+    setting.insert(&mut txn, "collapsed_group_ids", ArrayPrelim::default());
+    let columns = setting.insert(&mut txn, "groups", ArrayPrelim::default());
+    for group in view_group_ids(field_id, field_type, option_ids) {
+        let column = columns.push_back(&mut txn, MapPrelim::default());
+        column.insert(&mut txn, "id", group);
+        column.insert(&mut txn, "visible", true);
+    }
+    let settings = layout_settings(&mut txn, &view, layout)?;
+    if settings.get(&txn, HIDE_EMPTY_GROUPS).is_none() {
+        settings.insert(&mut txn, HIDE_EMPTY_GROUPS, true);
+    }
+    stamp_view(&mut txn, &view);
+    txn.commit();
+    Ok(id)
+}
+
+pub fn clear_view_grouping(doc: &Doc, database_id: &str, view_id: &str) -> Result<bool> {
+    let (_, view, _) = grouped_view(doc, database_id, view_id)?;
+    let groups = {
+        let txn = doc.transact();
+        list_of(&view, &txn, "groups")?
+    };
+    let mut txn = doc.transact_mut();
+    let Some(groups) = groups.filter(|groups| groups.len(&txn) > 0) else {
+        return Ok(false);
+    };
+    let count = groups.len(&txn);
+    groups.remove_range(&mut txn, 0, count);
+    stamp_view(&mut txn, &view);
+    txn.commit();
+    Ok(true)
+}
+
+fn first_grouping(view: &MapRef, txn: &impl ReadTxn, view_id: &str) -> Result<MapRef> {
+    match list_of(view, txn, "groups")?.and_then(|list| list.get(txn, 0)) {
+        Some(Out::YMap(setting)) => Ok(setting),
+        _ => Err(Error::Validation(format!(
+            "View {view_id} is not grouped by a field yet."
+        ))),
+    }
+}
+
+pub fn set_view_group_visible(
+    doc: &Doc,
+    database_id: &str,
+    view_id: &str,
+    group_id: &str,
+    visible: bool,
+) -> Result<()> {
+    let (_, view, _) = grouped_view(doc, database_id, view_id)?;
+    let (columns, found) = {
+        let txn = doc.transact();
+        let setting = first_grouping(&view, &txn, view_id)?;
+        let columns = match list_of(&setting, &txn, "groups")? {
+            Some(columns) => columns,
+            None => return Err(not_as_expected("The groups of this view")),
+        };
+        let found = index_in(&columns, &txn, |group| {
+            group.get("id") == Some(&json!(group_id))
+        });
+        (columns, found)
+    };
+    let mut txn = doc.transact_mut();
+    match found {
+        Some((_, Out::YMap(group), _)) => {
+            group.insert(&mut txn, "visible", visible);
+        }
+        Some((index, _, mut value)) => {
+            if let Some(entries) = value.as_object_mut() {
+                entries.insert("visible".into(), json!(visible));
+            }
+            columns.remove(&mut txn, index);
+            columns.insert(&mut txn, index, value_to_in(&value)?);
+        }
+        None => {
+            let column = columns.push_back(&mut txn, MapPrelim::default());
+            column.insert(&mut txn, "id", group_id);
+            column.insert(&mut txn, "visible", visible);
+        }
+    }
+    stamp_view(&mut txn, &view);
+    txn.commit();
+    Ok(())
+}
+
+pub fn set_view_hide_empty(doc: &Doc, database_id: &str, view_id: &str, hide: bool) -> Result<()> {
+    let (_, view, layout) = grouped_view(doc, database_id, view_id)?;
+    let mut txn = doc.transact_mut();
+    let settings = layout_settings(&mut txn, &view, layout)?;
+    settings.insert(&mut txn, HIDE_EMPTY_GROUPS, hide);
+    if !hide && settings.get(&txn, SHOWN_EMPTY_GROUPS).is_some() {
+        settings.insert(&mut txn, SHOWN_EMPTY_GROUPS, ArrayPrelim::default());
+    }
+    stamp_view(&mut txn, &view);
+    txn.commit();
+    Ok(())
+}
+
+pub fn set_date_groups(doc: &Doc, database_id: &str, view_id: &str, condition: i64) -> Result<()> {
+    let (database, view, _) = grouped_view(doc, database_id, view_id)?;
+    let (setting, field_id, hide_empty, unchanged) = {
+        let txn = doc.transact();
+        let setting = first_grouping(&view, &txn, view_id)?;
+        let field_id = match setting.get(&txn, "field_id") {
+            Some(Out::Any(Any::String(id))) => id.to_string(),
+            _ => return Err(not_as_expected("The grouping of this view")),
+        };
+        let (_, field) = field_of_database(&database, &txn, database_id, &field_id)?;
+        if stored_number(field.get(&txn, "ty")) != Some(FIELD_TYPE_DATE_TIME) {
+            return Err(Error::Validation(format!(
+                "View {view_id} is not grouped by a date field."
+            )));
+        }
+        let content: Value = match setting.get(&txn, "content") {
+            Some(Out::Any(Any::String(text))) => serde_json::from_str(&text).unwrap_or(Value::Null),
+            _ => Value::Null,
+        };
+        let hide_empty = content
+            .get("hide_empty")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let unchanged = content.get("condition").and_then(Value::as_i64) == Some(condition);
+        (setting, field_id, hide_empty, unchanged)
+    };
+    if unchanged {
+        return Ok(());
+    }
+    let content = format!("{{\"hide_empty\":{hide_empty},\"condition\":{condition}}}");
+    let mut txn = doc.transact_mut();
+    setting.insert(&mut txn, "content", content);
+    if let Some(Out::YArray(columns)) = setting.get(&txn, "groups") {
+        let mut index = columns.len(&txn);
+        while index > 0 {
+            index -= 1;
+            let keep = match columns.get(&txn, index) {
+                Some(column) => json_of(&column, &txn).get("id") == Some(&json!(field_id)),
+                None => true,
+            };
+            if !keep {
+                columns.remove(&mut txn, index);
+            }
+        }
+    }
+    if let Some(Out::YArray(collapsed)) = setting.get(&txn, "collapsed_group_ids") {
+        let mut index = collapsed.len(&txn);
+        while index > 0 {
+            index -= 1;
+            let keep = collapsed
+                .get(&txn, index)
+                .is_some_and(|id| json_of(&id, &txn) == json!(field_id));
+            if !keep {
+                collapsed.remove(&mut txn, index);
+            }
+        }
+    }
     stamp_view(&mut txn, &view);
     txn.commit();
     Ok(())

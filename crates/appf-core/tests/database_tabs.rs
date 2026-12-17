@@ -1,7 +1,9 @@
 use appf_core::collab_fields::{database_views, DatabaseView};
 use appf_core::collab_views::{
-    board_group_ids, board_groups, group_board_by, remove_view, rename_view, set_board_flag,
-    set_date_field, set_group_visible, BoardGroup, END_FIELD, HIDE_EMPTY_GROUPS, START_FIELD,
+    board_group_ids, board_groups, clear_view_grouping, group_board_by, group_view_by,
+    number_group_label, remove_view, rename_view, set_board_flag, set_date_field, set_date_groups,
+    set_group_visible, set_view_group_visible, set_view_hide_empty, view_group_ids, BoardGroup,
+    END_FIELD, HIDE_EMPTY_GROUPS, START_FIELD,
 };
 use serde_json::{json, Value};
 use yrs::{Any, Doc, In, Map, MapPrelim, Transact};
@@ -198,4 +200,151 @@ fn a_date_field_is_refused_on_other_views_and_other_fields() {
     assert!(set_date_field(&doc, DB, "V3", START_FIELD, Some("F5")).is_err());
     assert!(set_date_field(&doc, DB, "V2", START_FIELD, Some("F4")).is_err());
     assert!(set_date_field(&doc, DB, "V3", END_FIELD, Some("F4")).is_err());
+}
+
+fn group_setting(doc: &Doc, id: &str) -> Value {
+    view(doc, id).groups[0].clone()
+}
+
+#[test]
+fn a_grid_is_grouped_by_a_select_as_the_web_app_groups_it() {
+    let doc = database();
+    group_view_by(&doc, DB, "V1", "F2", &["o1".to_string(), "o2".to_string()]).expect("grouped");
+    let setting = group_setting(&doc, "V1");
+    assert_eq!(setting["field_id"], "F2");
+    assert_eq!(setting["ty"], 3);
+    assert_eq!(setting["content"], "");
+    assert!(setting["id"].as_str().unwrap().starts_with("g:"));
+    assert_eq!(
+        groups(&doc, "V1"),
+        [
+            ("F2".into(), true),
+            ("o1".into(), true),
+            ("o2".into(), true)
+        ]
+    );
+    assert_eq!(
+        view(&doc, "V1").layout_settings["0"][HIDE_EMPTY_GROUPS],
+        true
+    );
+}
+
+#[test]
+fn a_timeline_grouped_by_a_number_gets_the_ten_ranges_from_0_to_100() {
+    let doc = database();
+    group_view_by(&doc, DB, "V4", "F5", &[]).expect("grouped");
+    let setting = group_setting(&doc, "V4");
+    let content: Value = serde_json::from_str(setting["content"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        content,
+        json!({"hide_empty": false, "mode": 2, "range_start": "0", "range_end": "100",
+               "range_interval": "10", "sort_descending": false})
+    );
+    let ids: Vec<String> = groups(&doc, "V4").into_iter().map(|(id, _)| id).collect();
+    assert_eq!(ids.len(), 13);
+    assert_eq!(ids[..3], ["F5", "number_below_0", "number_interval_0_10"]);
+    assert_eq!(
+        ids[11..],
+        ["number_interval_closed_90_100", "number_above_100"]
+    );
+    assert_eq!(
+        view(&doc, "V4").layout_settings["8"][HIDE_EMPTY_GROUPS],
+        true
+    );
+}
+
+#[test]
+fn number_groups_are_named_as_the_web_app_names_them() {
+    assert_eq!(
+        number_group_label("number_below_0").as_deref(),
+        Some("Below 0")
+    );
+    assert_eq!(
+        number_group_label("number_above_100").as_deref(),
+        Some("Above 100")
+    );
+    assert_eq!(
+        number_group_label("number_interval_10_20").as_deref(),
+        Some("10–<20")
+    );
+    assert_eq!(
+        number_group_label("number_interval_closed_90_100").as_deref(),
+        Some("90–100")
+    );
+    assert_eq!(number_group_label("number_value_7").as_deref(), Some("7"));
+    assert_eq!(
+        number_group_label("number_range_0_10").as_deref(),
+        Some("0 to 10")
+    );
+    assert_eq!(number_group_label("F5"), None);
+}
+
+#[test]
+fn text_and_date_groupings_start_with_the_group_without_a_value() {
+    assert_eq!(view_group_ids("F1", 0, &[]), ["F1"]);
+    assert_eq!(view_group_ids("F3", 5, &[]), ["Yes", "No"]);
+    let doc = database();
+    group_view_by(&doc, DB, "V1", "F4", &[]).expect("grouped");
+    assert_eq!(
+        group_setting(&doc, "V1")["content"],
+        "{\"hide_empty\":false,\"condition\":0}"
+    );
+}
+
+#[test]
+fn a_grid_is_not_grouped_by_a_field_the_web_app_does_not_offer_nor_is_a_calendar() {
+    let doc = database();
+    assert!(group_view_by(&doc, DB, "V1", "F6", &[]).is_err());
+    assert!(group_view_by(&doc, DB, "V3", "F2", &[]).is_err());
+    assert!(group_view_by(&doc, DB, "V2", "F2", &[]).is_err());
+}
+
+#[test]
+fn the_grouping_of_a_grid_is_taken_away() {
+    let doc = database();
+    group_view_by(&doc, DB, "V1", "F2", &[]).expect("grouped");
+    assert!(clear_view_grouping(&doc, DB, "V1").expect("cleared"));
+    assert!(view(&doc, "V1").groups.is_empty());
+    assert!(!clear_view_grouping(&doc, DB, "V1").expect("nothing to clear"));
+}
+
+#[test]
+fn a_hidden_value_of_a_text_grouping_gets_its_own_group() {
+    let doc = database();
+    group_view_by(&doc, DB, "V1", "F1", &[]).expect("grouped");
+    set_view_group_visible(&doc, DB, "V1", "Apple", false).expect("hidden");
+    set_view_group_visible(&doc, DB, "V1", "F1", false).expect("hidden");
+    assert_eq!(
+        groups(&doc, "V1"),
+        [("F1".into(), false), ("Apple".into(), false)]
+    );
+    set_view_group_visible(&doc, DB, "V1", "Apple", true).expect("shown");
+    assert_eq!(groups(&doc, "V1")[1], ("Apple".into(), true));
+}
+
+#[test]
+fn a_grid_shows_its_empty_groups_again_but_not_with_the_flag_of_a_board() {
+    let doc = database();
+    group_view_by(&doc, DB, "V1", "F2", &[]).expect("grouped");
+    set_view_hide_empty(&doc, DB, "V1", false).expect("shown");
+    assert_eq!(
+        view(&doc, "V1").layout_settings["0"][HIDE_EMPTY_GROUPS],
+        false
+    );
+    assert!(set_view_hide_empty(&doc, DB, "V2", true).is_err());
+}
+
+#[test]
+fn a_new_date_condition_drops_the_groups_of_the_old_one() {
+    let doc = database();
+    group_view_by(&doc, DB, "V1", "F4", &[]).expect("grouped");
+    set_view_group_visible(&doc, DB, "V1", "2026/12/01", false).expect("hidden");
+    set_date_groups(&doc, DB, "V1", 3).expect("by month");
+    assert_eq!(
+        group_setting(&doc, "V1")["content"],
+        "{\"hide_empty\":false,\"condition\":3}"
+    );
+    assert_eq!(groups(&doc, "V1"), [("F4".into(), true)]);
+    group_view_by(&doc, DB, "V1", "F2", &[]).expect("grouped");
+    assert!(set_date_groups(&doc, DB, "V1", 1).is_err());
 }
