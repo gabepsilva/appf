@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import secrets
 import socket
 import subprocess
@@ -81,6 +82,43 @@ class ThrowawayServer:
         if "data" not in answer:
             raise RuntimeError(f"no view was made: {answer}")
         return answer["data"]["view_id"]
+
+    def make_space_custom(self, space_id):
+        """Gives a space Custom access, as Manage Space of the web app does. `appf` has no command
+        for Custom access. Returns nothing."""
+        account = {"email": self.email, "password": self.password}
+        token = self.request("/gotrue/token?grant_type=password", account)["access_token"]
+        workspace = self.request("/api/workspace", token=token)["data"][0]["workspace_id"]
+        permission = {"visibility": "custom", "owner_access_level": 50,
+                      "member_default_access_level": 30, "everyone_else_access_level": 10,
+                      "invite_policy": "owners_only", "sidebar_edit_policy": "owners_only",
+                      "invite_link_enabled": False,
+                      "security": {"disable_guests": False, "disable_public_links": False,
+                                   "disable_export": False}}
+        answer = self.request(f"/api/workspace/{workspace}/spaces/{space_id}",
+                              {"permission": permission}, token, "PATCH")
+        if answer.get("code", 0) != 0:
+            raise RuntimeError(f"the space did not become custom: {answer}")
+
+    def approve_links(self):
+        """The Approve links of the access request emails the server sent, newest first, as the
+        HTML of the email holds them."""
+        found = []
+        for message in self.mail("/api/v1/messages")["messages"]:
+            if "requested access" in message["Subject"]:
+                html = self.mail(f"/api/v1/message/{message['ID']}")["HTML"]
+                found += re.findall(r'href="([^"]*approve-request[^"]*)"', html)
+        return found
+
+    def mail(self, path):
+        """Reads the API of the mail catcher, which only the containers can reach."""
+        answer = subprocess.run(
+            ["docker", "compose", "--progress", "quiet", "--project-name", self.project,
+             "--file", os.path.join(FOLDER, "compose.yml"), "exec", "-T", "proxy",
+             "wget", "-qO-", f"http://mail:8025{path}"],
+            env=self.environment, stdin=subprocess.DEVNULL, capture_output=True, check=True,
+        )
+        return json.loads(answer.stdout)
 
     def name_the_user(self, name):
         """Changes the name of the test user, as the settings of the web app do."""

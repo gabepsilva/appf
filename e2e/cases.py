@@ -3083,3 +3083,154 @@ case(308, "appf changes the namespace of the published site and sets and removes
      the_site_gets_a_namespace_and_a_homepage)
 case(309, "appf refuses a namespace with a space or a slash and a homepage that is not published",
      a_namespace_or_a_homepage_that_does_not_fit_is_refused)
+
+
+# Groups of the workspace, pages and spaces shared with a group, access requests.
+
+
+def groups_now(page):
+    return {group["name"]: group for group in json.loads(page.appf.run("--json", "groups", "list"))}
+
+
+def group_members(page, group):
+    return [person["email"] for person in json.loads(page.appf.run("--json", "groups", "members", group))]
+
+
+def shared_groups(page, view_id):
+    answer = json.loads(page.appf.run("--json", "page", "share", "list", view_id))
+    return {group["name"]: group["access_level"] for group in answer["groups"]}
+
+
+def a_group_is_created_renamed_and_deleted(page):
+    page.appf.run("groups", "create", "TC-310 Team")
+    group = groups_now(page)["TC-310 Team"]
+    same((group["member_count"], group["source"]), (0, "manual"))
+    page.appf.refuses("groups", "create", "TC-310 Team", because="already exists")
+    page.appf.run("groups", "rename", "tc-310 team", "TC-310 Crew")
+    same(groups_now(page)["TC-310 Crew"]["group_id"], group["group_id"])
+    need("TC-310 Team" not in groups_now(page), groups_now(page))
+    need("TC-310 Crew" in page.appf.run("groups", "list"), page.appf.run("groups", "list"))
+    page.appf.refuses("groups", "delete", "TC-310 Crew", because="--yes")
+    page.appf.run("groups", "delete", group["group_id"], "--yes")
+    need("TC-310 Crew" not in groups_now(page), groups_now(page))
+
+
+def a_member_joins_and_leaves_a_group(page):
+    owner = page.appf.server.email
+    page.appf.run("groups", "create", "TC-311 Team")
+    try:
+        page.appf.run("groups", "add", "TC-311 Team", owner)
+        same(group_members(page, "TC-311 Team"), [owner])
+        same(groups_now(page)["TC-311 Team"]["member_count"], 1)
+        page.appf.refuses("groups", "add", "TC-311 Team", "nobody@example.com",
+                          because="not a member of the workspace")
+        page.appf.run("groups", "rm", "TC-311 Team", owner)
+        same(group_members(page, "TC-311 Team"), [])
+        page.appf.refuses("groups", "rm", "TC-311 Team", owner, because="not in group")
+        page.appf.refuses("groups", "add", "TC-311 Nobody", owner, because="No group named")
+    finally:
+        page.appf.run("groups", "delete", "TC-311 Team", "--yes")
+
+
+def a_page_is_shared_with_a_group(page):
+    page.appf.run("groups", "create", "TC-312 Team")
+    try:
+        page.appf.run("groups", "add", "TC-312 Team", page.appf.server.email)
+        page.appf.run("page", "share", "add", page.id, "--group", "TC-312 Team", "--access", "comment")
+        same(shared_groups(page, page.id), {"TC-312 Team": 20})
+        shown = page.appf.run("page", "share", "list", page.id)
+        need("TC-312 Team" in shown and "can comment" in shown.split("GROUP", 1)[-1], shown)
+        page.appf.run("page", "share", "add", page.id, "--group", "tc-312 team", "--access", "edit")
+        same(shared_groups(page, page.id), {"TC-312 Team": 30})
+        page.appf.refuses("page", "share", "rm", page.id, "--group", "TC-312 Team", because="--yes")
+        page.appf.run("page", "share", "rm", page.id, "--group", "TC-312 Team", "--yes")
+        same(shared_groups(page, page.id), {})
+        page.appf.refuses("page", "share", "add", page.id, "--group", "TC-312 None",
+                          because="No group named")
+        page.appf.refuses("page", "share", "add", page.id, because="--group")
+    finally:
+        page.appf.run("groups", "delete", "TC-312 Team", "--yes")
+
+
+def space_groups(page, space):
+    return {group["name"]: (group["role"], group["access_level"])
+            for group in json.loads(page.appf.run("--json", "space", "group", "list", space))}
+
+
+def a_custom_space_gets_a_group(page):
+    page.appf.run("groups", "create", "TC-313 Team")
+    space = page.appf.run("space", "create", "TC-313 space")
+    try:
+        page.appf.refuses("space", "group", "add", space, "TC-313 Team", because="public access")
+        page.appf.server.make_space_custom(space)
+        page.appf.run("space", "group", "add", space, "TC-313 Team")
+        same(space_groups(page, space), {"TC-313 Team": ("member", 30)})
+        page.appf.refuses("space", "group", "add", space, "TC-313 Team", "--role", "owner",
+                          because="--yes")
+        page.appf.run("space", "group", "add", space, "TC-313 Team", "--role", "owner", "--yes")
+        same(space_groups(page, space), {"TC-313 Team": ("owner", 50)})
+        same(groups_now(page)["TC-313 Team"]["associated_space_count"], 1)
+        page.appf.refuses("space", "group", "rm", space, "TC-313 Team", because="--yes")
+        page.appf.run("space", "group", "rm", space, "TC-313 Team", "--yes")
+        same(space_groups(page, space), {})
+    finally:
+        page.appf.run("space", "delete", space, "--yes")
+        page.appf.run("groups", "delete", "TC-313 Team", "--yes")
+
+
+def asks_for_access(reader, workspace, target):
+    return json.loads(reader.run("--json", "-w", workspace, "access", "request", target))
+
+
+def an_access_request_is_sent_listed_and_approved(page):
+    reader, workspace = reader_of(page)
+    locked = page.sibling("Locked")
+    result = reader.start(["-w", workspace, "doc", "get", locked])
+    need(result.returncode != 0, "the reader opens a page not shared with them")
+    link = page.appf.run("page", "share", "link", locked)
+    sent = asks_for_access(reader, workspace, link)
+    same((sent["view_id"], sent["workspace_id"]), (locked, workspace))
+    listed = [item for item in json.loads(page.appf.run("--json", "access", "list"))
+              if item["view_id"] == locked]
+    need(listed and listed[0]["metadata"]["requester_name"] == READER, listed)
+    shown = page.appf.run("access", "list")
+    need(locked in shown and READER in shown, shown)
+    emailed = [link for link in page.appf.server.approve_links() if sent["request_id"] in link]
+    need(emailed, "no email holds the Approve link")
+    answer = json.loads(page.appf.run("--json", "access", "approve", emailed[0]))
+    same((answer["email"], answer["view_id"]), (READER, locked))
+    reader.run("-w", workspace, "doc", "get", locked)
+    viewers = {item["email"]: item["access_level"] for item in shared_with_page(page, locked)}
+    same(viewers.get(READER), 10)
+    page.appf.refuses("access", "approve", sent["request_id"], because="already approved")
+
+
+def shared_with_page(page, view_id):
+    return json.loads(page.appf.run("--json", "page", "share", "list", view_id))["shared_with"]
+
+
+def an_access_request_that_does_not_fit_is_refused(page):
+    reader, workspace = reader_of(page)
+    locked = page.sibling("Locked")
+    reader.refuses("-w", workspace, "access", "request", "General/Locked", because="neither a view id")
+    sent = asks_for_access(reader, workspace, locked)
+    reader.refuses("-w", workspace, "access", "request", locked, because="existing access request")
+    reader.refuses("-w", workspace, "access", "approve", sent["request_id"], because="only workspace owner")
+    page.appf.refuses("access", "approve", "https://example.com/app/approve-request",
+                      because="neither a request id")
+    page.appf.run("access", "approve", f"{page.appf.server.url}/app/approve-request?request_id={sent['request_id']}")
+
+
+case(310, "appf creates, renames and deletes a group of the workspace, as Settings > People > Groups does",
+     a_group_is_created_renamed_and_deleted)
+case(311, "appf adds a member to a group and takes them out, and refuses someone who is not a member",
+     a_member_joins_and_leaves_a_group)
+case(312, "appf shares a page with a group, changes its access and takes it away, as the Share tab does",
+     a_page_is_shared_with_a_group)
+case(313, "appf gives a group a role in a space with custom access and takes it away, as Manage Space "
+     "does, and refuses a public space", a_custom_space_gets_a_group)
+case(314, "appf asks for access to a page, lists the request for the owner and approves it from the "
+     "link of the email, as Request access and the approve page do",
+     an_access_request_is_sent_listed_and_approved)
+case(315, "appf refuses a request that is not a page, a second request, and an approval by someone who "
+     "is not the owner", an_access_request_that_does_not_fit_is_refused)
