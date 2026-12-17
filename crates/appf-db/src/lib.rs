@@ -223,6 +223,10 @@ pub enum RowCmd {
         #[arg(help = "Row id")]
         row_id: String,
     },
+    #[command(
+        about = "Add a row to the Favorites of the sidebar, as the star of an open row does, or take it out"
+    )]
+    Favorite(row_actions::RowFavoriteArgs),
     #[command(about = "Set or remove the icon of a row: an emoji")]
     Icon(row_actions::RowIconArgs),
     #[command(about = "Set or remove the cover of a row: a colour or an image")]
