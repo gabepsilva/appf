@@ -1125,6 +1125,120 @@ case(168, "appf groups a board by a field and hides groups", a_board_is_grouped_
 case(169, "appf picks the date fields of a calendar and a timeline", a_calendar_and_a_timeline_use_a_date_field)
 
 
+def view_json(shop, *arguments):
+    return json.loads(shop.appf.run("--json", "db", "view", *arguments))
+
+
+def field_names(shop):
+    return [field["name"] for field in json.loads(shop.appf.run("--json", "db", "fields", shop.id))]
+
+
+def a_grid_becomes_a_board_grouped_by_its_first_select(page):
+    shop = Shop(page)
+    grid = tab_ids(shop)["Grid"]
+    shop.run("view", "layout", grid, "board")
+    same(tabs(shop), [("board", "Grid")])
+    same(view_json(shop, "group", grid)["field"], "Type")
+    shop.run("view", "layout", grid, "grid")
+    same(tabs(shop), [("grid", "Grid")])
+    same(shop.names("--as-view"), ["Apple", "Pear", "Plum"])
+
+
+def a_view_becomes_a_calendar_a_timeline_and_a_list(page):
+    shop = Shop(page)
+    grid = tab_ids(shop)["Grid"]
+    shop.run("filter", "add", grid, "Price > 1")
+    shop.run("view", "layout", grid, "calendar")
+    same(view_json(shop, "dates", grid)["field"], "Due")
+    shop.run("view", "layout", grid, "timeline")
+    same(view_json(shop, "timeline", grid)["zoom"], "month")
+    shop.run("view", "layout", grid, "list")
+    same(tabs(shop), [("list", "Grid")])
+    same(sorted(row["cells"]["Name"] for row in shop.rows("--as-view")), ["Apple", "Pear"])
+    same(field_names(shop).count("Date"), 0)
+    shop.appf.refuses("db", "view", "layout", grid, "form", because="appf db view add --layout form")
+
+
+def a_calendar_without_a_date_field_gets_one(page):
+    plain = page.sibling("Plain", "grid")
+    grid = json.loads(page.appf.run("--json", "db", "view", "list", plain))["views"][0]["view_id"]
+    page.appf.run("db", "view", "layout", grid, "calendar")
+    fields = [field["name"] for field in json.loads(page.appf.run("--json", "db", "fields", plain))]
+    same(fields.count("Date"), 1)
+    same(json.loads(page.appf.run("--json", "db", "view", "calendar", grid))["field"], "Date")
+
+
+def a_board_colours_its_columns_and_calculates(page):
+    shop = Shop(page)
+    board = add_view(shop, "board")
+    shop.run("field", "option", "add", shop.id, "Type", "Fruit", "Nut")
+    shop.run("view", "group", board, "--by", "Type", "--hide", "Nut", "--color-columns", "--color", "Fruit=green",
+             "--expand-hidden", "--calculate", "sum", "--of", "Price")
+    board_view = view_json(shop, "group", board)
+    same((board_view["color_columns"], board_view["collapse_hidden_groups"]), (True, False))
+    same(board_view["calculation"], {"calculate": "sum", "of": "Price"})
+    same([(g["name"], g["color"]) for g in board_view["groups"]][1], ("Fruit", "green"))
+    shop.run("view", "group", board, "--no-color-columns", "--collapse-hidden", "--calculate", "count")
+    board_view = view_json(shop, "group", board)
+    same((board_view["color_columns"], board_view["collapse_hidden_groups"]), (False, True))
+    same(board_view["calculation"], {"calculate": "count", "of": None})
+
+
+def a_board_refuses_what_its_menus_do_not_offer(page):
+    shop = Shop(page)
+    board = add_view(shop, "board")
+    shop.run("view", "group", board, "--by", "Type")
+    shop.appf.refuses("db", "view", "group", board, "--calculate", "sum", "--of", "Name", because="It can: count-unique")
+    shop.appf.refuses("db", "view", "group", board, "--color", "No Type=green", because="no option to colour")
+    shop.appf.refuses("db", "view", "group", board, "--color", "No Type=charcoal", because="Unknown colour")
+
+
+def a_calendar_shows_some_days_from_monday(page):
+    shop = Shop(page)
+    calendar = add_view(shop, "calendar")
+    shop.run("view", "calendar", calendar, "--week-starts", "monday", "--show", "3")
+    same(view_json(shop, "calendar", calendar)["shows"], "3 days")
+    same(view_json(shop, "calendar", calendar)["week_starts"], "monday")
+    shop.run("view", "calendar", calendar, "--show", "month")
+    same(view_json(shop, "calendar", calendar)["shows"], "month")
+
+
+def a_timeline_takes_its_settings(page):
+    shop = Shop(page)
+    timeline = add_view(shop, "timeline")
+    shop.add_field("After", "relation", "--relation", shop.id)
+    shop.run("view", "timeline", timeline, "--zoom", "bi-week", "--week-starts", "monday", "--hide-table",
+             "--table-field", "Price", "--progress", "Price", "--dependencies", "After", "--field-lists", "blocking",
+             "--shift", "keep-gap", "--avoid-weekends")
+    settings = view_json(shop, "timeline", timeline)
+    same({key: settings[key] for key in ("zoom", "week_starts", "show_table", "table_fields", "progress_field",
+                                         "dependency_field", "field_lists", "shift", "avoid_weekends")},
+         {"zoom": "bi-week", "week_starts": "monday", "show_table": False, "table_fields": ["Price"],
+          "progress_field": "Price", "dependency_field": "After", "field_lists": "blocking", "shift": "keep-gap",
+          "avoid_weekends": True})
+    shop.run("view", "timeline", timeline, "--no-progress", "--no-dependencies", "--no-table-fields")
+    settings = view_json(shop, "timeline", timeline)
+    same((settings["progress_field"], settings["dependency_field"], settings["table_fields"]), (None, None, []))
+
+
+def a_timeline_refuses_fields_of_the_wrong_kind(page):
+    shop = Shop(page)
+    timeline = add_view(shop, "timeline")
+    shop.appf.refuses("db", "view", "timeline", timeline, "--progress", "Due", because="is not a number field")
+    shop.appf.refuses("db", "view", "timeline", timeline, "--dependencies", "Price", because="relation field")
+    shop.appf.refuses("db", "view", "calendar", timeline, "--show", "week", because="is not a calendar")
+
+
+case(170, "appf turns a grid into a board grouped by its first select, and back", a_grid_becomes_a_board_grouped_by_its_first_select)
+case(171, "appf turns a view into a calendar, a timeline and a list; filters stay", a_view_becomes_a_calendar_a_timeline_and_a_list)
+case(172, "appf adds a Date field for a calendar when there is none, as the web app does", a_calendar_without_a_date_field_gets_one)
+case(173, "appf colours the columns of a board, folds the hidden groups and sets the column calculation", a_board_colours_its_columns_and_calculates)
+case(174, "appf refuses a column calculation or colour the board menu does not offer", a_board_refuses_what_its_menus_do_not_offer)
+case(175, "appf sets the first day of the week and the days a calendar shows", a_calendar_shows_some_days_from_monday)
+case(176, "appf sets the zoom, table, progress, dependencies and weekends of a timeline", a_timeline_takes_its_settings)
+case(177, "appf refuses timeline fields of the wrong kind", a_timeline_refuses_fields_of_the_wrong_kind)
+
+
 # The tabs of a database inside a document are listed in its block, as the web app keeps them there.
 
 

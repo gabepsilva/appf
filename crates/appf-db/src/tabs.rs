@@ -1,4 +1,5 @@
 use appf_core::collab_fields::{DatabaseField, DatabaseView};
+use appf_core::collab_view_settings::change_layout_settings;
 use appf_core::collab_views::{
     board_groups, can_group_a_board, can_place_on_dates, group_board_by, remove_view, rename_view,
     set_board_flag, set_date_field, set_group_visible, BoardGroup, END_FIELD, HIDE_EMPTY_GROUPS,
@@ -15,6 +16,11 @@ use crate::block_tabs::BlockTabs;
 use crate::cmds::{items, resolve_database};
 use crate::held::select_options;
 use crate::open::OpenDatabase;
+use crate::view_settings::{
+    board_flag_changes, color_option, group_calculation, option_color, shown_calculation,
+    split_color, CalendarShow, FieldLists, Shift, TimelineChange, WeekStart, Zoom,
+    COLLAPSE_HIDDEN_GROUPS, SHOW_COLOR_COLUMNS,
+};
 use crate::views::ViewArg;
 use crate::DbArg;
 
@@ -45,7 +51,7 @@ pub enum NewLayout {
 }
 
 impl NewLayout {
-    fn layout(self) -> Layout {
+    pub fn layout(self) -> Layout {
         match self {
             NewLayout::Grid => Layout::Grid,
             NewLayout::Board => Layout::Board,
@@ -148,6 +154,126 @@ pub enum ViewCmd {
         hide_empty: bool,
         #[arg(long, help = "Show groups without cards again")]
         show_empty: bool,
+        #[arg(
+            long,
+            conflicts_with = "no_color_columns",
+            help = "Colour each column with the colour of its option"
+        )]
+        color_columns: bool,
+        #[arg(long, help = "Columns without colours again")]
+        no_color_columns: bool,
+        #[arg(
+            long,
+            value_name = "GROUP=COLOR",
+            help = "Give the option of a column a colour: purple, pink, light-pink, orange, yellow, \
+                    lime, green, aqua, blue or cream; repeat for more"
+        )]
+        color: Vec<String>,
+        #[arg(
+            long,
+            conflicts_with = "expand_hidden",
+            help = "Fold the section of hidden groups to a narrow strip"
+        )]
+        collapse_hidden: bool,
+        #[arg(long, help = "Open the section of hidden groups again")]
+        expand_hidden: bool,
+        #[arg(
+            long,
+            value_name = "CALCULATION",
+            help = "What the head of each column shows: count (the cards), or a calculation such as \
+                    sum or count-unique of the field --of names"
+        )]
+        calculate: Option<String>,
+        #[arg(
+            long,
+            value_name = "FIELD",
+            requires = "calculate",
+            help = "The field the calculation reads"
+        )]
+        of: Option<String>,
+    },
+    #[command(
+        about = "Turn a view into another layout, as Settings > Layout does; rows, filters and sorts stay"
+    )]
+    Layout {
+        #[command(flatten)]
+        view: ViewArg,
+        #[arg(value_enum, help = "The new layout")]
+        layout: NewLayout,
+    },
+    #[command(about = "Show or change how a calendar shows its rows")]
+    Calendar {
+        #[command(flatten)]
+        view: ViewArg,
+        #[arg(long, value_enum, help = "The first day of each week")]
+        week_starts: Option<WeekStart>,
+        #[arg(
+            long,
+            value_name = "RANGE",
+            value_parser = CalendarShow::parse,
+            help = "month, week, day, or a number of days from 1 to 8"
+        )]
+        show: Option<CalendarShow>,
+    },
+    #[command(about = "Show or change the settings of a timeline")]
+    Timeline {
+        #[command(flatten)]
+        view: ViewArg,
+        #[arg(long, value_enum, help = "The time one column stands for")]
+        zoom: Option<Zoom>,
+        #[arg(long, value_enum, help = "The first day of each week")]
+        week_starts: Option<WeekStart>,
+        #[arg(
+            long,
+            conflicts_with = "hide_table",
+            help = "Show the table next to the bars"
+        )]
+        show_table: bool,
+        #[arg(long, help = "Hide the table next to the bars")]
+        hide_table: bool,
+        #[arg(
+            long,
+            value_name = "FIELD",
+            conflicts_with = "no_table_fields",
+            help = "A field the table shows after the name; repeat for more. The list replaces the one before"
+        )]
+        table_field: Vec<String>,
+        #[arg(long, help = "The table shows only the name")]
+        no_table_fields: bool,
+        #[arg(
+            long,
+            value_name = "FIELD",
+            conflicts_with = "no_progress",
+            help = "A number field that fills each bar, as a percent"
+        )]
+        progress: Option<String>,
+        #[arg(long, help = "Bars without progress")]
+        no_progress: bool,
+        #[arg(
+            long,
+            value_name = "FIELD",
+            conflicts_with = "no_dependencies",
+            help = "A relation field to rows of this database that draws the dependencies"
+        )]
+        dependencies: Option<String>,
+        #[arg(long, help = "No dependencies")]
+        no_dependencies: bool,
+        #[arg(long, value_enum, help = "What the dependency field lists")]
+        field_lists: Option<FieldLists>,
+        #[arg(
+            long,
+            value_enum,
+            help = "What happens to the rows that depend on a row that moves"
+        )]
+        shift: Option<Shift>,
+        #[arg(
+            long,
+            conflicts_with = "count_weekends",
+            help = "Shifted rows skip Saturdays and Sundays"
+        )]
+        avoid_weekends: bool,
+        #[arg(long, help = "Shifted rows may land on weekends")]
+        count_weekends: bool,
     },
     #[command(about = "Show or change the date field that a calendar or a timeline lays rows on")]
     Dates {
@@ -240,11 +366,12 @@ fn tabs_in(container: &Value, views: &[DatabaseView]) -> Vec<Tab> {
         .filter_map(|child| {
             let id = str_field(child, "view_id", "");
             let stored = views.iter().find(|view| view.id == id);
-            let layout = child
-                .get("layout")
-                .and_then(Value::as_i64)
-                .and_then(database_layout)
-                .or_else(|| stored.and_then(layout_word))?;
+            let layout = stored.and_then(layout_word).or_else(|| {
+                child
+                    .get("layout")
+                    .and_then(Value::as_i64)
+                    .and_then(database_layout)
+            })?;
             Some(Tab {
                 id: id.to_string(),
                 name: str_field(child, "name", "").to_string(),
@@ -742,6 +869,11 @@ struct GroupChange<'a> {
     hide: &'a [String],
     show: &'a [String],
     hide_empty: Option<bool>,
+    color_columns: Option<bool>,
+    colors: &'a [String],
+    collapse_hidden: Option<bool>,
+    calculate: Option<&'a str>,
+    of: Option<&'a str>,
 }
 
 impl GroupChange<'_> {
@@ -750,7 +882,41 @@ impl GroupChange<'_> {
             && self.hide.is_empty()
             && self.show.is_empty()
             && self.hide_empty.is_none()
+            && self.color_columns.is_none()
+            && self.colors.is_empty()
+            && self.collapse_hidden.is_none()
+            && self.calculate.is_none()
     }
+}
+
+fn either(on: bool, off: bool) -> Option<bool> {
+    match (on, off) {
+        (true, _) => Some(true),
+        (_, true) => Some(false),
+        _ => None,
+    }
+}
+
+fn color_groups(
+    open: &OpenDatabase<'_>,
+    field: Option<&DatabaseField>,
+    listed: &[BoardGroup],
+    colors: &[String],
+) -> Result<()> {
+    for text in colors {
+        let (token, color) = split_color(text)?;
+        let group = pick_group(listed, field, token)?;
+        let field = field
+            .filter(|field| !group.no_status && field.field_type != CHECKBOX)
+            .ok_or_else(|| {
+                Error::Validation(format!(
+                    "The column {} has no option to colour.",
+                    quoted(&group_label(group, field))
+                ))
+            })?;
+        color_option(open, field, &group.id, color)?;
+    }
+    Ok(())
 }
 
 fn change_groups(
@@ -778,21 +944,34 @@ fn change_groups(
             .map(|found| found.groups)
             .unwrap_or_default();
     }
-    let (field_id, listed) = board_groups(&groups).ok_or_else(|| {
-        Error::Validation(format!(
-            "Board {} is not grouped by a field yet. Pick one with --by.",
-            quoted(&view.name)
-        ))
-    })?;
-    let field = open.fields.iter().find(|field| field.id == field_id);
-    for (tokens, visible) in [(change.hide, false), (change.show, true)] {
-        for token in tokens {
-            let group = pick_group(&listed, field, token)?;
-            set_group_visible(&open.doc, &open.id, &view.id, &group.id, visible)?;
+    let needs_groups =
+        !change.hide.is_empty() || !change.show.is_empty() || !change.colors.is_empty();
+    if needs_groups {
+        let (field_id, listed) = board_groups(&groups).ok_or_else(|| {
+            Error::Validation(format!(
+                "Board {} is not grouped by a field yet. Pick one with --by.",
+                quoted(&view.name)
+            ))
+        })?;
+        let field = open.fields.iter().find(|field| field.id == field_id);
+        for (tokens, visible) in [(change.hide, false), (change.show, true)] {
+            for token in tokens {
+                let group = pick_group(&listed, field, token)?;
+                set_group_visible(&open.doc, &open.id, &view.id, &group.id, visible)?;
+            }
         }
+        color_groups(open, field, &listed, change.colors)?;
     }
     if let Some(hide) = change.hide_empty {
         set_board_flag(&open.doc, &open.id, &view.id, HIDE_EMPTY_GROUPS, hide)?;
+    }
+    let calculation = match change.calculate {
+        Some(calculate) => Some(group_calculation(open, calculate, change.of)?),
+        None => None,
+    };
+    let flags = board_flag_changes(change.color_columns, change.collapse_hidden, calculation);
+    if !flags.is_empty() {
+        change_layout_settings(&open.doc, &open.id, &view.id, LAYOUT_BOARD, &flags)?;
     }
     appf_core::collab_fields::database_views(&open.doc, &open.id)?
         .into_iter()
@@ -800,27 +979,49 @@ fn change_groups(
         .ok_or_else(|| Error::Other(format!("View {} is gone.", view.id)))
 }
 
-fn show_groups(ctx: &Ctx, open: &OpenDatabase<'_>, view: &DatabaseView) {
-    let Some((field_id, groups)) = board_groups(&view.groups) else {
-        if ctx.json {
-            print_json(&json!({"view_id": view.id, "field_id": null, "groups": []}));
-        } else {
-            println!("Board {} is not grouped by a field.", quoted(&view.name));
-        }
-        return;
-    };
-    let field = open.fields.iter().find(|field| field.id == field_id);
+fn show_groups(ctx: &Ctx, open: &OpenDatabase<'_>, view: &DatabaseView) -> Result<()> {
+    let fields = appf_core::collab_fields::database_fields(&open.doc, &open.id)?;
+    let grouping = board_groups(&view.groups);
+    let field = grouping
+        .as_ref()
+        .and_then(|(field_id, _)| fields.iter().find(|field| &field.id == field_id));
+    let groups = grouping
+        .as_ref()
+        .map_or(&[][..], |(_, groups)| groups.as_slice());
     let hide_empty = board_flag(view, HIDE_EMPTY_GROUPS);
+    let color_columns = board_flag(view, SHOW_COLOR_COLUMNS);
+    let collapse_hidden = view
+        .layout_settings
+        .get(LAYOUT_BOARD.to_string())
+        .and_then(|settings| settings.get(COLLAPSE_HIDDEN_GROUPS))
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let calculation = shown_calculation(open, view);
+    let color_of = |group: &BoardGroup| {
+        field
+            .filter(|_| !group.no_status)
+            .and_then(|field| option_color(field, &group.id))
+    };
     if ctx.json {
         let listed: Vec<Value> = groups
             .iter()
-            .map(|group| json!({"id": group.id, "name": group_label(group, field), "visible": group.visible}))
+            .map(|group| {
+                json!({"id": group.id, "name": group_label(group, field), "visible": group.visible,
+                                "color": color_of(group)})
+            })
             .collect();
-        print_json(&json!({"view_id": view.id, "field_id": field_id,
+        print_json(&json!({"view_id": view.id,
+                           "field_id": grouping.as_ref().map(|(field_id, _)| field_id),
                            "field": field.map(|field| &field.name),
-                           "hide_empty_groups": hide_empty, "groups": listed}));
-        return;
+                           "hide_empty_groups": hide_empty, "color_columns": color_columns,
+                           "collapse_hidden_groups": collapse_hidden,
+                           "calculation": calculation, "groups": listed}));
+        return Ok(());
     }
+    let Some((field_id, _)) = &grouping else {
+        println!("Board {} is not grouped by a field.", quoted(&view.name));
+        return Ok(());
+    };
     println!(
         "Board {} is grouped by {}{}",
         quoted(&view.name),
@@ -831,6 +1032,19 @@ fn show_groups(ctx: &Ctx, open: &OpenDatabase<'_>, view: &DatabaseView) {
             ""
         }
     );
+    println!(
+        "Columns are {}coloured; the hidden groups are {}; each column shows {}",
+        if color_columns { "" } else { "not " },
+        if collapse_hidden { "folded" } else { "open" },
+        match calculation["of"].as_str() {
+            Some(of) => format!(
+                "{} of {}",
+                calculation["calculate"].as_str().unwrap_or_default(),
+                quoted(of)
+            ),
+            None => "the count of its cards".to_string(),
+        }
+    );
     let rows: Vec<Vec<String>> = groups
         .iter()
         .map(|group| {
@@ -838,10 +1052,12 @@ fn show_groups(ctx: &Ctx, open: &OpenDatabase<'_>, view: &DatabaseView) {
                 group.id.clone(),
                 term_safe_line(&group_label(group, field)),
                 if group.visible { "shown" } else { "hidden" }.to_string(),
+                color_of(group).unwrap_or_default(),
             ]
         })
         .collect();
-    print_table(&["ID", "GROUP", ""], &rows);
+    print_table(&["ID", "GROUP", "", "COLOR"], &rows);
+    Ok(())
 }
 
 async fn group(ctx: &Ctx, ws: &str, arg: &ViewArg, change: GroupChange<'_>) -> Result<()> {
@@ -853,13 +1069,11 @@ async fn group(ctx: &Ctx, ws: &str, arg: &ViewArg, change: GroupChange<'_>) -> R
         )));
     }
     if change.is_empty() {
-        show_groups(ctx, &open, &view);
-        return Ok(());
+        return show_groups(ctx, &open, &view);
     }
     let changed = change_groups(&open, &view, &change)?;
     open.save().await?;
-    show_groups(ctx, &open, &changed);
-    Ok(())
+    show_groups(ctx, &open, &changed)
 }
 
 fn date_setting(view: &DatabaseView, key: &str) -> Option<String> {
@@ -966,6 +1180,14 @@ async fn dates(
     Ok(())
 }
 
+fn optional_field(field: Option<&str>, none: bool) -> Option<Option<&str>> {
+    match (field, none) {
+        (Some(field), _) => Some(Some(field)),
+        (None, true) => Some(None),
+        (None, false) => None,
+    }
+}
+
 pub async fn run(ctx: &Ctx, ws: &str, cmd: ViewCmd) -> Result<()> {
     match cmd {
         ViewCmd::List(db) => list(ctx, ws, &db).await,
@@ -981,18 +1203,70 @@ pub async fn run(ctx: &Ctx, ws: &str, cmd: ViewCmd) -> Result<()> {
             show,
             hide_empty,
             show_empty,
+            color_columns,
+            no_color_columns,
+            color,
+            collapse_hidden,
+            expand_hidden,
+            calculate,
+            of,
         } => {
             let change = GroupChange {
                 by: by.as_deref(),
                 hide: &hide,
                 show: &show,
-                hide_empty: match (hide_empty, show_empty) {
-                    (true, _) => Some(true),
-                    (_, true) => Some(false),
-                    _ => None,
-                },
+                hide_empty: either(hide_empty, show_empty),
+                color_columns: either(color_columns, no_color_columns),
+                colors: &color,
+                collapse_hidden: either(collapse_hidden, expand_hidden),
+                calculate: calculate.as_deref(),
+                of: of.as_deref(),
             };
             group(ctx, ws, &view, change).await
+        }
+        ViewCmd::Layout { view, layout } => {
+            let (open, found) = open_view(ctx, ws, &view).await?;
+            crate::view_settings::layout(ctx, open, found, layout.layout()).await
+        }
+        ViewCmd::Calendar {
+            view,
+            week_starts,
+            show,
+        } => {
+            let (open, found) = open_view(ctx, ws, &view).await?;
+            crate::view_settings::calendar(ctx, open, found, week_starts, show).await
+        }
+        ViewCmd::Timeline {
+            view,
+            zoom,
+            week_starts,
+            show_table,
+            hide_table,
+            table_field,
+            no_table_fields,
+            progress,
+            no_progress,
+            dependencies,
+            no_dependencies,
+            field_lists,
+            shift,
+            avoid_weekends,
+            count_weekends,
+        } => {
+            let change = TimelineChange {
+                week_starts,
+                zoom,
+                show_table: either(show_table, hide_table),
+                table_fields: (no_table_fields || !table_field.is_empty())
+                    .then_some(table_field.as_slice()),
+                progress: optional_field(progress.as_deref(), no_progress),
+                dependencies: optional_field(dependencies.as_deref(), no_dependencies),
+                field_lists,
+                shift,
+                avoid_weekends: either(avoid_weekends, count_weekends),
+            };
+            let (open, found) = open_view(ctx, ws, &view).await?;
+            crate::view_settings::timeline(ctx, open, found, change).await
         }
         ViewCmd::Dates {
             view,
@@ -1081,6 +1355,15 @@ mod tests {
             [("v-grid", "grid"), ("v-board", "board"), ("v-form", "form")]
         );
         assert_eq!(tabs[0].name, "Name v-grid");
+    }
+
+    #[test]
+    fn a_tab_shows_the_layout_of_its_view_when_the_folder_still_has_the_old_one() {
+        let tree = tree();
+        let page = find_view(&tree, "page").expect("page");
+        let tabs = tabs_in(page, &[stored("v-grid", 2, false)]);
+        assert_eq!(tabs[0].layout, "calendar");
+        assert_eq!(tabs[1].layout, "board");
     }
 
     #[test]

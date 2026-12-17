@@ -19,6 +19,7 @@ mod setup;
 mod tabs;
 mod upsert_key;
 mod values;
+mod view_settings;
 mod views;
 
 use appf_core::{Ctx, Result};
