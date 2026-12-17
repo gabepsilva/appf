@@ -125,14 +125,17 @@ change at once, also in a row that is open. The comments on a piece of text of t
 another kind: see `appf doc comment` with `row:<ROW_ID>`.
 
     appf db row comment list <DB> <ROW_ID> [--show open|resolved|all]
-    appf db row comment add <DB> <ROW_ID> <TEXT>
-    appf db row comment reply <DB> <ROW_ID> <COMMENT_ID> <TEXT>
+    appf db row comment add <DB> <ROW_ID> [TEXT] [--file F]...
+    appf db row comment reply <DB> <ROW_ID> <COMMENT_ID> [TEXT] [--file F]...
     appf db row comment resolve <DB> <ROW_ID> <COMMENT_ID> [--reopen]
     appf db row comment edit <DB> <ROW_ID> <COMMENT_ID> <TEXT>
     appf db row comment react <DB> <ROW_ID> <COMMENT_ID> <EMOJI> [--remove]
+    appf db row comment file <DB> <ROW_ID> <COMMENT_ID> [NAME] [-o LOCAL_FILE] [--force]
     appf db row comment delete <DB> <ROW_ID> <COMMENT_ID> --yes
 
     appf db row comment add QA/Bugs a0000007-0000-4000-8000-000000000007 "Seen on Windows too."
+    appf db row comment add QA/Bugs a0000007-0000-4000-8000-000000000007 "Ask @[Ada](person:ada@example.com)" --file log.txt
+    appf db row comment file QA/Bugs a0000007-0000-4000-8000-000000000007 0f9e5c1a-... log.txt -o log.txt
     appf db row comment list QA/Bugs a0000007-0000-4000-8000-000000000007
     appf db row comment reply QA/Bugs a0000007-0000-4000-8000-000000000007 0f9e5c1a-... "Fixed in 0.2."
     appf db row comment react QA/Bugs a0000007-0000-4000-8000-000000000007 0f9e5c1a-... 👍
@@ -145,9 +148,13 @@ another kind: see `appf doc comment` with `row:<ROW_ID>`.
   app, a resolve or a reaction counts as a change. A mention shows as `@Name`, a file as `[file: NAME]`.
   `--show` picks the threads: the row page shows the open ones (the default), the Feed view all.
   With `--json` it prints the comments as they are stored, in the same order.
-- `add` and `reply` write as you. A mention is written as the web app writes it: `@[Name](PERSON_ID)`,
-  with an id of a member. As in the web app, the people mentioned, and the others in a thread you
+- `add` and `reply` write as you. `@[Ada](person:WHO)` mentions a member by name, email or id; it
+  is stored as the web app's @ picker stores it, `@[NAME](PERSON_ID)` with the member's name (or the
+  email when the name is empty). `edit` takes it too. A name that is no member's, or that two members
+  share, is refused. As in the web app, the people mentioned, and the others in a thread you
   reply to, are told through the server's notification call.
+- `--file` attaches a local file; give it again for more. As in the web app, each file is uploaded to
+  the file storage of the database's first view, and a comment may hold only files, no text.
 - `reply` to a reply goes into the same thread. A resolved thread takes no reply: open it with
   `resolve --reopen` first.
 - `resolve` takes the first comment of a thread; a reply is refused. A resolved thread no longer shows
@@ -156,8 +163,9 @@ another kind: see `appf doc comment` with `row:<ROW_ID>`.
 - `react` adds your reaction; `--remove` takes it off. The web app's emoji picker gives any emoji.
 - `delete` needs `--yes`. Without it, appf lists the comment and its replies and ends with an error.
   Deleting the first comment of a thread deletes its replies too. Nothing keeps a copy to restore.
-- appf cannot attach a file to a comment. `list` shows the names of the files that the web app
-  attached.
+- `file` shows the files of a comment with their links. With `-o` it saves one: name it by its
+  name or id when the comment holds more than one. It refuses to overwrite a local file unless
+  `--force`. The web app downloads a file when you click it.
 
 ## appf db field add
 Adds a field. Types: text, number, date, select, multiselect, checkbox, url, checklist, formula, relation,

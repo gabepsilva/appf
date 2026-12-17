@@ -104,6 +104,7 @@ name = "appf-db"
 version = "0.1.1"
 dependencies = [
  "appf-core",
+ "appf-file",
  "appf-formula",
  "clap",
  "futures",
