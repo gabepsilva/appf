@@ -157,6 +157,9 @@ appf db view dates "QA/Bugs/Calendar" --field Found
 appf db view layout "QA/Bugs/By status" calendar             # Settings > Layout; adds a "Date" field if none
 appf db view calendar "QA/Bugs/Calendar" --week-starts monday --show week
 appf db view timeline "QA/Bugs/Timeline" --zoom week --progress Progress
+appf db view fields "QA/Bugs/Grid"                            # order, shown, width, wrap, calculation
+appf db view calc "QA/Bugs/Grid" Points sum                   # the foot of a grid; none takes it away
+appf db field move "QA/Bugs/Grid" Owner --after Title         # also: field width, field wrap
 appf db view rm "QA/Bugs/By status" --yes
 ```
 

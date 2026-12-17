@@ -241,6 +241,17 @@ Hides a field in the view that `<DB>` names, or shows it again. The cells stay.
 
     appf db field hide QA/Bugs Remarks
 
+## appf db field move, width, wrap
+Usage: `appf db field move <VIEW> <FIELD> --before FIELD | --after FIELD`, `appf db field width <VIEW> <FIELD> <PIXELS>`,
+`appf db field wrap <VIEW> <FIELD> on|off`.
+Change the column of a field in one view, as the header of a grid does: `move` drags it left or right, `width`
+drags its edge, `wrap` is "Wrap text" in its menu. The other views keep theirs. The primary field always comes first.
+A column is at least 50 pixels wide; a new one is 150. `db view fields` shows them.
+
+    appf db field move QA/Bugs/Grid Owner --after Title
+    appf db field width QA/Bugs/Grid Remarks 320
+    appf db field wrap QA/Bugs/Grid Remarks on
+
 ## appf db field duplicate
 Usage: `appf db field duplicate <DB> <FIELD> [--name NAME]`.
 Makes a copy of a field next to it, with its settings and cells.
@@ -350,6 +361,29 @@ that kind of field.
 
     appf db view group QA/Bugs/Status --by Status --hide 'No Status' --hide Closed
     appf db view group QA/Bugs/Status --color-columns --color Open=green --calculate sum --of Points
+
+## appf db view fields
+Usage: `appf db view fields <VIEW>`.
+Shows the fields of a view in its order, the primary field first: whether each shows, its width, whether its text
+wraps, and the calculation at the foot of a grid with its value.
+
+    appf db view fields QA/Bugs/Grid
+
+## appf db view calc
+Usage: `appf db view calc <VIEW> <FIELD> <CALCULATION>`.
+Sets what the foot of a grid shows under a field, as its "Calculate" menu does. `none` takes it away. Each view
+has its own. Every field takes `count`, `count-empty` and `count-filled`; a number, or a formula that gives a
+number, also `sum`, `average`, `min`, `max` and `median`. A checkbox takes `count-checked` and `count-unchecked`,
+a checklist `count-completed` and `count-uncompleted` instead of the empty and filled counts.
+The value counts the rows the filters of the view keep. appf works it out and prints it; `db view fields` works it
+out again. The web app stores the value it shows and writes it again when it opens the grid. appf stores its value when it
+sets a calculation; `--json` of `db view fields` has the stored one as `stored_value`.
+The web app 0.22.6 shows "Something went wrong" when it opens a grid with an `average`, `min`, `max` or `median`
+at its foot, also one it set itself. appf says so in a note. Another calculation, or `none`, makes the grid open again.
+
+    appf db view calc QA/Bugs/Grid Points sum
+    appf db view calc QA/Bugs/Grid Done count-checked
+    appf db view calc QA/Bugs/Grid Points none
 
 ## appf db view layout
 Usage: `appf db view layout <VIEW> <LAYOUT>`.
