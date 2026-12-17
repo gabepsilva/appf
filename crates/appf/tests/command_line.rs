@@ -80,6 +80,13 @@ fn a_byte_order_mark_does_not_reach_the_document() {
             "user": {"id": WS, "email": "user@example.com"},
         }));
     });
+    server.mock(|when, then| {
+        when.method(GET)
+            .path(format!("/api/workspace/{WS}/view/{DOC}"));
+        then.status(200).json_body(json!({
+            "code": 0, "message": "ok", "data": {"view_id": DOC, "is_locked": false},
+        }));
+    });
     let heading = server.mock(|when, then| {
         when.method(POST)
             .path(format!("/api/workspace/{WS}/page-view/{DOC}/append-block"))

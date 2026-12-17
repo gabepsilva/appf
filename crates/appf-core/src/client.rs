@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -185,6 +186,7 @@ struct ClientInner {
     backoff_base: f64,
     reauth_lock: Mutex<()>,
     write_marks: AtomicU64,
+    collab_versions: std::sync::Mutex<HashMap<String, String>>,
 }
 
 struct WriteInFlight<'a>(&'a AtomicU64);
@@ -240,12 +242,30 @@ impl AppFlowyClient {
                 backoff_base: 0.5,
                 reauth_lock: Mutex::new(()),
                 write_marks: AtomicU64::new(0),
+                collab_versions: std::sync::Mutex::new(HashMap::new()),
             }),
         }
     }
 
     pub fn write_marks(&self) -> u64 {
         self.inner.write_marks.load(Ordering::Relaxed)
+    }
+
+    pub fn remember_collab_version(&self, object_id: &str, version: Option<&str>) {
+        if let Ok(mut versions) = self.inner.collab_versions.lock() {
+            match version {
+                Some(version) => versions.insert(object_id.to_string(), version.to_string()),
+                None => versions.remove(object_id),
+            };
+        }
+    }
+
+    pub fn collab_version(&self, object_id: &str) -> Option<String> {
+        self.inner
+            .collab_versions
+            .lock()
+            .ok()
+            .and_then(|versions| versions.get(object_id).cloned())
     }
 
     pub async fn email(&self) -> Option<String> {

@@ -93,6 +93,7 @@ pub async fn fetch_collab_doc(
         .request(Method::GET, &path, Some(&params), None)
         .await?;
     let bytes = decode_doc_state(&data)?;
+    client.remember_collab_version(object_id, collab_version_of(&data));
     drop(data);
     let whose = format!(" for collab {object_id}");
     on_decode_thread(|| doc_from_state(&bytes, &whose))
@@ -112,23 +113,37 @@ pub async fn push_web_update(
         path_segment(object_id)?
     );
     let update = doc.transact().encode_state_as_update_v1(since);
-    let body = web_update_body(&update, collab_type)?;
+    let version = client.collab_version(object_id);
+    let body = web_update_body(&update, collab_type, version.as_deref())?;
     client
         .request_content(Method::POST, &path, &body, "application/json")
         .await?;
     Ok(update.len())
 }
 
+pub fn collab_version_of(data: &Value) -> Option<&str> {
+    data.get("collab_version")
+        .and_then(Value::as_str)
+        .filter(|version| !version.is_empty())
+}
+
 #[derive(serde::Serialize)]
 struct WebUpdate<'a> {
     collab_type: i64,
     doc_state: &'a [u8],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    version: Option<&'a str>,
 }
 
-fn web_update_body(update: &[u8], collab_type: i64) -> serde_json::Result<Vec<u8>> {
+fn web_update_body(
+    update: &[u8],
+    collab_type: i64,
+    version: Option<&str>,
+) -> serde_json::Result<Vec<u8>> {
     serde_json::to_vec(&WebUpdate {
         collab_type,
         doc_state: update,
+        version,
     })
 }
 
@@ -1413,9 +1428,29 @@ mod tests {
             "doc_state": update.iter().map(|b| json!(*b)).collect::<Vec<_>>(),
             "collab_type": COLLAB_TYPE_DATABASE,
         });
-        let body = web_update_body(&update, COLLAB_TYPE_DATABASE).unwrap();
+        let body = web_update_body(&update, COLLAB_TYPE_DATABASE, None).unwrap();
         assert_eq!(body, serde_json::to_vec(&as_value).unwrap());
         assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), as_value);
+    }
+
+    #[test]
+    fn web_update_body_names_the_version_of_a_restored_collab() {
+        let body =
+            web_update_body(&[1, 2], 0, Some("01a28486-1700-7e40-9b96-76b8d3d6847b")).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&body).unwrap(),
+            json!({"collab_type": 0, "doc_state": [1, 2], "version": "01a28486-1700-7e40-9b96-76b8d3d6847b"})
+        );
+    }
+
+    #[test]
+    fn the_collab_version_is_read_only_when_the_server_sends_one() {
+        assert_eq!(
+            collab_version_of(&json!({"collab_version": "v1"})),
+            Some("v1")
+        );
+        assert_eq!(collab_version_of(&json!({"collab_version": null})), None);
+        assert_eq!(collab_version_of(&json!({"version": 0})), None);
     }
 
     fn field(id: &str, name: &str, field_type: i64, content: Value) -> CellField {

@@ -4,6 +4,7 @@ use appf_core::{Ctx, Error, Method, Result};
 use serde_json::{json, Value};
 
 use crate::look::look_lines;
+use crate::settings::{width_of, width_text};
 use crate::tree::layout_word;
 use crate::Layout;
 
@@ -97,6 +98,10 @@ pub fn info_lines(view: &Value) -> Vec<String> {
         format!("children:    {children}"),
     ];
     lines.extend(look_lines(view));
+    if layout_word(view) == "page" {
+        let width = width_of(view.get("extra").unwrap_or(&Value::Null));
+        lines.push(format!("width:       {}", width_text(width)));
+    }
     lines.extend([
         format!("private:     {}", flag("is_private")),
         format!("favorite:    {}", flag("is_favorite")),

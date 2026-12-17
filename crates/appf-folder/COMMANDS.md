@@ -24,7 +24,8 @@ Example: `appf page create General/Notes "Weekly" --layout grid`
 
 ## page info
 `appf page info <PATH>`
-Shows name, id, type, parent, dates, child count, icon, cover and flags, `favorite` among them. The
+Shows name, id, type, parent, dates, child count, icon, cover, the width of a document and flags,
+`favorite` and `locked` among them. The
 children are the pages right under it, as `appf tree` and the sidebar show them; with `--json`,
 `children` lists them, `icon` holds the icon and `extra.cover` the cover.
 Example: `appf page info General/Notes`
@@ -99,6 +100,37 @@ Example: `appf page favorite General/Notes`
 Lists the favorites in the order the web app shows them: the pinned ones first, then the others, each
 newest first. `SHOWN IN` says `sidebar` or `more`. Read only.
 Example: `appf page favorites`
+
+## page lock / unlock
+`appf page lock <PATH>`, `appf page unlock <PATH>`
+Locks a document page, as the web app's Lock page does, or unlocks it. The web app then shows the page
+read-only with a "Locked" badge. While a page is locked, the `doc` commands that change its text refuse
+it and say so; comments can still be added, as in the web app. The page keeps its name, icon and cover.
+Only a document page can be locked.
+Example: `appf page lock General/Notes`
+
+## page width
+`appf page width <PATH> <default|full|PX>`
+Sets how wide the text of a document page is, as the web app's Document width: `default` (952 px),
+`full` (the whole window), or a width in pixels from 480 to 1920 (Custom width). The other settings of
+the page, such as the cover, stay. A locked page is refused, as the web app greys the item out.
+`page info` shows the width.
+Example: `appf page width General/Notes 1200`
+
+## page history
+`appf page history <PATH> [--show VERSION]`
+Lists the saved versions of a document page, newest first, as the web app's Version history: id, time
+and name. `--show` prints one version as Markdown, as `doc get` prints the page. The server saves a
+version when a page is restored (the text it had); AppFlowy Cloud 0.22.6 saves none on its own, and
+the web app does not ask for one, so a new page has no versions.
+Example: `appf page history General/Notes --show 0a1b2c3d-0000-4000-8000-000000000001`
+
+## page restore-version
+`appf page restore-version <PATH> <VERSION>`
+Brings a document page back to a saved version, as the web app's Restore button. The text the page had
+is kept as a new version, so a restore can be undone with another restore. The web app shows the page
+as restored, also where it is open.
+Example: `appf page restore-version General/Notes 0a1b2c3d-0000-4000-8000-000000000001`
 
 ## trash list
 `appf trash list`

@@ -169,6 +169,22 @@ appf page favorites
 - `page info` shows the icon, the cover and `favorite: yes`.
 - `page rename` drops the icon of the page: set it again with `page icon` after a rename.
 
+## Lock, width and versions
+
+```bash
+appf page lock "General/Notes"                     # unlock undoes it
+appf page width "General/Notes" full               # default, full, or 480 to 1920 pixels
+appf page history "General/Notes"                  # the saved versions, newest first
+appf page history "General/Notes" --show <VERSION> # one version as Markdown
+appf page restore-version "General/Notes" <VERSION>
+```
+
+- These work on document pages only, as in the web app.
+- The `doc` commands that change text refuse a locked page; comments still work. Unlock the page
+  only when the user asks to change it.
+- A restore keeps the text the page had as a new version. A page often has no versions: the
+  server saves none on its own.
+
 ## Comments
 
 ```bash
