@@ -5,11 +5,13 @@ does today: it passes while that stays true. PARTIAL and FAIL cases say in `gap`
 """
 
 import functools
+import io
 import json
 import os
 import time
 import urllib.error
 import urllib.request
+import zipfile
 
 from client import Broken, GapClosed, need
 
@@ -2222,6 +2224,161 @@ def wrong_account_settings_are_refused(page):
     page.appf.refuses("account", "set", because="required")
 
 
+def zipped(files):
+    """A .zip file in memory, with these names and texts."""
+    content = io.BytesIO()
+    with zipfile.ZipFile(content, "w") as archive:
+        for name, text in files.items():
+            archive.writestr(name, text)
+    return content.getvalue()
+
+
+WORD_MAIN = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+WORD_PACKAGE = "http://schemas.openxmlformats.org/package/2006"
+WORD_DOCUMENT = "application/vnd.openxmlformats-officedocument.wordprocessingml"
+
+
+def word_file(heading, *runs):
+    """A small .docx: a heading, then one paragraph of runs, each (text, bold)."""
+    styles = f'<w:styles xmlns:w="{WORD_MAIN}"><w:style w:type="paragraph" w:styleId="Heading1">' \
+             '<w:name w:val="heading 1"/></w:style></w:styles>'
+    words = "".join(f'<w:r>{"<w:rPr><w:b/></w:rPr>" if bold else ""}'
+                    f'<w:t xml:space="preserve">{text}</w:t></w:r>' for text, bold in runs)
+    body = f'<w:document xmlns:w="{WORD_MAIN}"><w:body><w:p><w:pPr><w:pStyle w:val="Heading1"/>' \
+           f'</w:pPr><w:r><w:t>{heading}</w:t></w:r></w:p><w:p>{words}</w:p></w:body></w:document>'
+    relation = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    return zipped({
+        "[Content_Types].xml":
+            f'<Types xmlns="{WORD_PACKAGE}/content-types">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            '<Default Extension="xml" ContentType="application/xml"/>'
+            f'<Override PartName="/word/document.xml" ContentType="{WORD_DOCUMENT}.document.main+xml"/>'
+            f'<Override PartName="/word/styles.xml" ContentType="{WORD_DOCUMENT}.styles+xml"/></Types>',
+        "_rels/.rels":
+            f'<Relationships xmlns="{WORD_PACKAGE}/relationships"><Relationship Id="rId1" '
+            f'Type="{relation}/officeDocument" Target="word/document.xml"/></Relationships>',
+        "word/_rels/document.xml.rels":
+            f'<Relationships xmlns="{WORD_PACKAGE}/relationships"><Relationship Id="rId1" '
+            f'Type="{relation}/styles" Target="styles.xml"/></Relationships>',
+        "word/document.xml": body,
+        "word/styles.xml": styles,
+    })
+
+
+NOTION_EXPORT = {
+    "Trip plan 0a1b2c3d4e5f60718293a4b5c6d7e8f9.md":
+        "# Trip plan\n\nPack a **tent** and boots.\n\n"
+        "[Day one](Trip%20plan%200a1b2c3d4e5f60718293a4b5c6d7e8f9/Day%20one%20112233445566778899aabbccddeeff00.md)\n",
+    "Trip plan 0a1b2c3d4e5f60718293a4b5c6d7e8f9/Day one 112233445566778899aabbccddeeff00.md":
+        "# Day one\n\nWalk to the lake.\n",
+}
+
+
+def confluence_page(title, body, breadcrumbs=""):
+    return (f'<html><head><title>{title}</title></head><body><div id="page"><div id="main">'
+            f'<div id="main-header">{breadcrumbs}<h1 id="title-heading" class="pagetitle">'
+            f'<span id="title-text">{title}</span></h1></div><div id="content" class="view">{body}'
+            '</div></div></div></body></html>')
+
+
+CONFLUENCE_EXPORT = {
+    "TEAM/index.html": confluence_page("Team space",
+        '<div id="main-content" class="pageSection"><div class="pageSectionHeader">'
+        '<h2 id="space-details" class="pageSectionTitle">Space Details:</h2></div>'
+        '<table class="confluenceTable"><tr><th class="confluenceTh">Key</th><td class="confluenceTd">TEAM</td></tr>'
+        '<tr><th class="confluenceTh">Name</th><td class="confluenceTd">Team space</td></tr></table></div>'
+        '<div class="pageSection"><div class="pageSectionHeader"><h2 class="pageSectionTitle">Available Pages:</h2>'
+        '</div><ul><li><a href="Release-notes_98305.html">Release notes</a></li></ul></div>'),
+    "TEAM/Release-notes_98305.html": confluence_page("Team space : Release notes",
+        '<div id="main-content" class="wiki-content group"><p>Version two adds <strong>dark mode</strong>.</p></div>',
+        '<div id="breadcrumb-section"><ol id="breadcrumbs"><li><a href="index.html">Team space</a></li></ol></div>'),
+}
+
+
+def imported_as_pages(page, file_name, content, *options):
+    """Imports a file under the page; returns the answer, after checking that the new pages it names
+    are the children of the page, last."""
+    answer = json.loads(page.appf.run("--json", "import", page.id, page.appf.file(file_name, content), *options))
+    children = [(child["view_id"], child["name"]) for child in json.loads(page.appf.run("--json", "ls", page.id))]
+    made = [(answer["view_id"], answer["name"])] if "view_id" in answer else \
+        [(made["view_id"], made["name"]) for made in answer["pages"]]
+    need(made, f"no page was made: {answer}")
+    same(children[-len(made):], made)
+    return answer
+
+
+def an_html_file_becomes_a_page_named_after_it(page):
+    html = ("<html><body><h1>Garden plan</h1><p>Plant <b>tomatoes</b> in May.</p>"
+            "<ul><li>Water daily</li><li>Weed weekly</li></ul></body></html>")
+    answer = imported_as_pages(page, "garden.html", html)
+    same((answer["name"], answer["format"], answer["warnings"]), ("garden", "html", []))
+    same(page.appf.run("doc", "get", answer["view_id"]),
+         "# Garden plan\n\nPlant **tomatoes** in May.\n\n- Water daily\n- Weed weekly")
+
+
+def a_word_file_becomes_a_page_with_the_title_given(page):
+    word = word_file("Picnic list", ("Bring bread and ", False), ("cheese", True), (".", False))
+    answer = imported_as_pages(page, "picnic.docx", word, "--title", "TC-281 picnic")
+    same(answer["name"], "TC-281 picnic")
+    same(page.appf.run("doc", "get", answer["view_id"]), "# Picnic list\n\nBring bread and **cheese**.")
+    shown = page.appf.run("import", page.id, page.appf.file("again.docx", word)).splitlines()
+    need(shown[0].endswith("  again") and shown[-1] == "1 page imported, 0 warnings", shown)
+
+
+def a_pdf_that_appf_exported_comes_back_as_a_page(page):
+    source = page.sibling("TC-282 pancakes")
+    page.appf.run("doc", "append", source, "--content=# Pancake recipe\n\nMix flour, milk and eggs.\n\n- Heat the pan\n")
+    page.appf.run("export", source, "--format", "pdf", "-o", "tc282.pdf")
+    with open(os.path.join(page.appf.folder, "tc282.pdf"), "rb") as file:
+        answer = imported_as_pages(page, "pancakes.pdf", file.read())
+    text = page.appf.run("doc", "get", answer["view_id"])
+    for line in ("# Pancake recipe", "Mix flour, milk and eggs.", "- Heat the pan"):
+        need(line in text, f"{line!r} is not on the page: {text}")
+
+
+def a_notion_export_becomes_pages_with_their_subpages(page):
+    answer = imported_as_pages(page, "notion.zip", zipped(NOTION_EXPORT), "--from", "notion")
+    same([made["name"] for made in answer["pages"]], ["Trip plan"])
+    same((answer["source"], answer["report"]["imported_collabs"], answer["report"]["failed_collabs"]),
+         ("notion", 3, 0))
+    trip = answer["pages"][0]["view_id"]
+    day = [(child["view_id"], child["name"]) for child in json.loads(page.appf.run("--json", "ls", trip))]
+    same([name for _, name in day], ["Day one"])
+    same(page.appf.run("doc", "get", trip), f"# Trip plan\n\nPack a **tent** and boots.\n\n@[Day one]({day[0][0]})")
+    same(page.appf.run("doc", "get", day[0][0]), "# Day one\n\nWalk to the lake.")
+
+
+def a_confluence_export_becomes_pages(page):
+    shown = page.appf.run("import", page.id, page.appf.file("confluence.zip", zipped(CONFLUENCE_EXPORT)),
+                          "--from", "confluence").splitlines()
+    need(shown[0].endswith("  Release notes"), shown)
+    same(shown[-1], "Confluence export imported: 2 of 2 items, 0 failed, 0 skipped")
+    same(page.appf.run("doc", "get", shown[0].split()[0]), "Version two adds **dark mode**.")
+
+
+def imports_that_do_not_fit_are_refused_and_make_nothing(page):
+    export = page.appf.file("export.zip", zipped(NOTION_EXPORT))
+    page.appf.refuses("import", page.id, export, because="--from notion or --from confluence")
+    page.appf.refuses("import", page.id, page.appf.file("a.html", "<p>a</p>"), "--from", "notion",
+                      because="is not a .zip file")
+    page.appf.refuses("import", page.id, export, "--from", "notion", "--title", "T",
+                      because="are not for a Notion or Confluence export")
+    page.appf.refuses("import", page.id, page.appf.file("b.docx", word_file("B", ("b", False))), "--no-assets",
+                      because="--no-assets is for Markdown")
+    page.appf.refuses("import", page.id, page.appf.file("broken.docx", b"not a zip"),
+                      because="is not a Word (.docx) document")
+    page.appf.refuses("import", page.id, page.appf.file("other.zip", zipped({"notes.txt": "hello"})),
+                      "--from", "confluence", because="did not import the Confluence export")
+    same(json.loads(page.appf.run("--json", "ls", page.id)), [])
+
+
+def a_large_notion_export_goes_up_in_parts(page):
+    export = dict(NOTION_EXPORT)
+    export["Trip plan 0a1b2c3d4e5f60718293a4b5c6d7e8f9/map.bin"] = os.urandom(90 * 2**20)
+    answer = imported_as_pages(page, "large.zip", zipped(export), "--from", "notion")
+    same([made["name"] for made in answer["pages"]], ["Trip plan"])
+
+
 case(250, "appf writes a quick note from Markdown, lists it with its first line, reads it back",
      a_note_is_written_listed_and_read_as_markdown)
 case(251, "appf replaces a quick note, and deletes it only after a yes", a_note_is_replaced_and_deleted_after_a_yes)
@@ -2238,3 +2395,16 @@ case(257, "appf renames the workspace", the_workspace_is_renamed)
 case(258, "appf changes the account settings with the web app's values and keeps the others",
      account_settings_change_and_the_others_stay)
 case(259, "appf refuses a language or a time zone the web app does not have", wrong_account_settings_are_refused)
+case(280, "appf imports an HTML file as a page named after it, as Import > HTML does",
+     an_html_file_becomes_a_page_named_after_it)
+case(281, "appf imports a Word file as a page, with the title given, as Import > Word does",
+     a_word_file_becomes_a_page_with_the_title_given)
+case(282, "appf imports a PDF file as a page with its text, as Import > PDF does",
+     a_pdf_that_appf_exported_comes_back_as_a_page)
+case(283, "appf imports a Notion export as pages with their subpages, as Import > Notion does",
+     a_notion_export_becomes_pages_with_their_subpages)
+case(284, "appf imports a Confluence space export as pages, as Import > Confluence does",
+     a_confluence_export_becomes_pages)
+case(285, "appf refuses an import that does not fit, and says why the server refused one",
+     imports_that_do_not_fit_are_refused_and_make_nothing)
+case(286, "appf uploads a large Notion export in parts", a_large_notion_export_goes_up_in_parts)
