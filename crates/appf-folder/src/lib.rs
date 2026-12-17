@@ -57,7 +57,7 @@ pub enum Cmd {
     },
     #[command(
         subcommand,
-        about = "Create, rename, move, trash or restore a page; set its icon, cover and width; lock it; see its versions; add it to the favorites"
+        about = "Create, rename, move, trash or restore a page; set its icon, cover and width; lock it; see its versions; add it to the favorites; publish and share it"
     )]
     Page(PageCmd),
     #[command(
@@ -194,6 +194,29 @@ pub enum PageCmd {
         #[arg(help = "Id of the version (see `appf page history`)")]
         version: String,
     },
+    #[command(
+        about = "Publish a page to the web: anyone who has its public address can read it, without signing in. Publishing again updates the public copy and changes the settings given"
+    )]
+    Publish(appf_share::PublishArgs),
+    #[command(about = "Take a published page off the web")]
+    Unpublish {
+        #[arg(help = "Space/Page path or view id")]
+        path: String,
+        #[arg(long, help = "Confirm that the public address stops working")]
+        yes: bool,
+    },
+    #[command(
+        about = "List the published pages of the workspace with their public address, or show how one page is published"
+    )]
+    Published {
+        #[arg(help = "Space/Page path or view id. Leave out to list every published page")]
+        path: Option<String>,
+    },
+    #[command(
+        subcommand,
+        about = "Who can open a page: list, share with people, change or take away their access, copy the link"
+    )]
+    Share(appf_share::ShareCmd),
 }
 
 #[derive(Debug, Args)]
@@ -406,6 +429,10 @@ pub async fn run(ctx: &Ctx, cmd: Cmd) -> Result<()> {
             PageCmd::RestoreVersion { path, version } => {
                 page_restore_version(ctx, &path, &version).await
             }
+            PageCmd::Publish(a) => appf_share::page_publish(ctx, &a.path, a.options()).await,
+            PageCmd::Unpublish { path, yes } => appf_share::page_unpublish(ctx, &path, yes).await,
+            PageCmd::Published { path } => appf_share::page_published(ctx, path.as_deref()).await,
+            PageCmd::Share(cmd) => appf_share::run_share(ctx, cmd).await,
         },
         Cmd::Space(SpaceCmd::List) => space_list(ctx).await,
         Cmd::Space(SpaceCmd::Icon(a)) => space_look(ctx, &a.space, a.look()).await,

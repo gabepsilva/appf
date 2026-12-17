@@ -1,0 +1,15 @@
+[package]
+name = "appf-share"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "appf commands that show pages to other people: publish to the web, share a page with people, workspace members"
+
+[dependencies]
+appf-core.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+httpmock.workspace = true
+tokio = { workspace = true, features = ["full"] }

@@ -74,6 +74,8 @@ enum Command {
     File(appf_file::Cmd),
     #[command(flatten)]
     Sync(appf_sync::Cmd),
+    #[command(flatten)]
+    Share(appf_share::Cmd),
 }
 
 #[derive(Debug, Args)]
@@ -178,6 +180,7 @@ async fn dispatch(ctx: &Ctx, command: Command) -> Result<()> {
         Command::Db(cmd) => appf_db::run(ctx, cmd).await,
         Command::File(cmd) => appf_file::run(ctx, cmd).await,
         Command::Sync(cmd) => appf_sync::run(ctx, cmd).await,
+        Command::Share(cmd) => appf_share::run(ctx, cmd).await,
     }
 }
 

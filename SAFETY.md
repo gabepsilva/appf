@@ -1,7 +1,9 @@
 # Safety
 
-- There is no command that empties the trash, creates or deletes a workspace, creates a space, or
-  changes members or sharing.
+- There is no command that empties the trash, creates or deletes a workspace, or creates a space.
+- `page unpublish`, `page share rm` and `members rm` take access away and need `--yes`. The commands
+  that show a page to other people, `page publish`, `page share add`, `members invite` and
+  `members link`, say so in their help.
 - The `page` commands do not refuse a space. `page rename`, `page move`, `page trash` and
   `page delete` send the request for a space as they do for a page, and the server decides. A space
   holds every page in it, so check the PATH first: one part, such as `General`, is a whole space.

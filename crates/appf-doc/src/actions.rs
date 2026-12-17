@@ -4,6 +4,7 @@ use std::str::FromStr;
 use appf_core::collab::refuse_nested_value;
 use appf_core::output::{print_json, term_safe_line};
 use appf_core::render::is_database_block;
+pub use appf_core::web_link::web_app_origin;
 use appf_core::{Ctx, Error, Result};
 use clap::{Args, ValueEnum};
 use serde_json::{json, Value};
@@ -725,26 +726,6 @@ pub fn turn_into(doc: &Doc, id: &str, kind: TurnKind) -> Result<Turned> {
         changed: true,
         ids,
     })
-}
-
-const OFFICIAL_SERVER: &str = "beta.appflowy.cloud";
-const OFFICIAL_WEB_APP: &str = "https://appflowy.com";
-
-pub fn web_app_origin(base_url: &str) -> String {
-    let trimmed = base_url.trim().trim_end_matches('/');
-    let host = host_of(trimmed);
-    if host.as_deref() == Some(OFFICIAL_SERVER) {
-        return OFFICIAL_WEB_APP.to_string();
-    }
-    trimmed.to_string()
-}
-
-fn host_of(url: &str) -> Option<String> {
-    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
-    let host_port = rest.split(['/', '?', '#']).next()?;
-    let host = host_port.rsplit_once('@').map_or(host_port, |(_, h)| h);
-    let host = host.split(':').next()?;
-    Some(host.to_ascii_lowercase())
 }
 
 pub fn block_link(base_url: &str, workspace_id: &str, view_id: &str, block_id: &str) -> String {

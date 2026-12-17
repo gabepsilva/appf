@@ -3,10 +3,11 @@ name = "appf-folder"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "appf commands for the folder tree: ls, tree, search, page, space, trash, icons, covers and favorites"
+description = "appf commands for the folder tree: ls, tree, search, page, space, trash, icons, covers, favorites, publishing and sharing"
 
 [dependencies]
 appf-core.workspace = true
+appf-share.workspace = true
 clap.workspace = true
 mime_guess.workspace = true
 serde.workspace = true
