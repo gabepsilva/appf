@@ -13,6 +13,7 @@ mod open;
 mod order;
 mod retype;
 mod rollup;
+mod row_actions;
 mod row_comments;
 mod rows;
 mod setup;
@@ -157,6 +158,8 @@ pub enum RowCmd {
             help = "The row's document (Markdown) as text"
         )]
         doc: Option<String>,
+        #[command(flatten)]
+        spot: row_actions::SpotArgs,
     },
     #[command(
         about = "Create or update a row by its upsert key (the same key always addresses the same row)"
@@ -205,6 +208,25 @@ pub enum RowCmd {
         #[command(flatten)]
         cells: CellArgs,
     },
+    #[command(
+        about = "Move a row above or below another row in one view, as dragging it in the web app does"
+    )]
+    Move(row_actions::MoveArgs),
+    #[command(
+        about = "Copy a row with its cells, icon, cover and document; the copy goes just below it"
+    )]
+    Duplicate {
+        #[arg(
+            help = "Database id, or PATH / view id of a database view, such as a grid or a list"
+        )]
+        db: String,
+        #[arg(help = "Row id")]
+        row_id: String,
+    },
+    #[command(about = "Set or remove the icon of a row: an emoji")]
+    Icon(row_actions::RowIconArgs),
+    #[command(about = "Set or remove the cover of a row: a colour or an image")]
+    Cover(row_actions::RowCoverArgs),
     #[command(
         subcommand,
         about = "The comments of a row, as the web app shows them when the row is open"
