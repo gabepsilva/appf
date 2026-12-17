@@ -5,6 +5,7 @@ pub mod collab_dashboard;
 pub mod collab_doc;
 pub mod collab_edit;
 pub mod collab_fields;
+pub mod collab_view_settings;
 pub mod collab_views;
 pub mod config;
 pub mod ctx;

@@ -43,7 +43,8 @@ $ echo "- ship it 🚀" | appf doc append "General/Meeting notes"
 |---|---|
 | 🔎 **Discover** | Walk the page tree and search the full text of a workspace. |
 | 📝 **Write** | Read and edit documents as Markdown, block by block, with tables, columns, callouts and video. |
-| 🗃️ **Databases** | Filter, sort and search rows, with formulas and rollups worked out; add, upsert and change rows; set up fields, views and form questions. |
+| 🗃️ **Databases** | Filter, sort and search rows, with formulas and rollups worked out; add, upsert and change rows; set up fields, form questions and views: tabs, layouts, board groups, calendars and timelines. Comment on rows. |
+| 🎨 **Pages** | Give a page an icon and a cover, keep it in Favorites, and give a space an icon and a colour. |
 | 📎 **Files** | Upload, download and list stored files. |
 | 🔄 **Move in and out** | Export whole trees to Markdown, and import them again. |
 | 🔐 **Sign in your way** | Password, single sign-on in the browser, or a token. |
@@ -227,6 +228,7 @@ the first write.
 | `page share list/add/rm/link` | Who can open a page: share it with people at an access level, change or take it away, copy its link. | [share](crates/appf-share/COMMANDS.md) |
 | `members list/invite/role/rm/link` | The members of the workspace and their role; invite by email or by link. | [share](crates/appf-share/COMMANDS.md) |
 | `trash list`, `space list` | Read only. | [folder](crates/appf-folder/COMMANDS.md) |
+| `space icon/color` | Set the icon of a space and the colour behind it. | [folder](crates/appf-folder/COMMANDS.md) |
 | `doc get/blocks/append/rm-block` | Read and change a document. `doc blocks --all` lists nested blocks too. | [doc](crates/appf-doc/COMMANDS.md) |
 | `doc set-text`, `doc move-block` | Change the text of one block (and the tick of a to-do); move a block with the blocks inside it. | [doc](crates/appf-doc/COMMANDS.md) |
 | `doc text-color`, `doc text-background`, `doc block-background`, `doc align` | Colour text or its background, give a block a background colour, align a line: the web app's colour names. | [doc](crates/appf-doc/COMMANDS.md) |
@@ -243,6 +245,7 @@ the first write.
 | `db form list/require/optional` | Which questions of a form need an answer. | [db](crates/appf-db/COMMANDS.md) |
 | `db view list/add/rename/duplicate/move/rm` | The views of a database, as the tabs above it: add a grid, board, calendar, timeline, dashboard, chart, form, list, gallery or feed. | [db](crates/appf-db/COMMANDS.md) |
 | `db view group`, `db view dates` | The field a board is grouped by and the groups it hides; the date fields of a calendar or a timeline. | [db](crates/appf-db/COMMANDS.md) |
+| `db view layout`, `db view calendar`, `db view timeline` | The layout of a view; the first day of the week and the range of a calendar; the zoom, table, progress and dependencies of a timeline. | [db](crates/appf-db/COMMANDS.md) |
 | `file upload/ls/url/download/info/rm/usage` | File storage. `file ls <PAGE>` lists the stored files of a page with their ids. | [file](crates/appf-file/COMMANDS.md) |
 | `export`, `import` | Markdown out and in, whole trees. | [sync](crates/appf-sync/COMMANDS.md) |
 

@@ -269,7 +269,9 @@ The web app then does not send a form with an empty required question. `db row a
 ## appf db view list
 Shows the views of a database in the order of the tabs above it in the web app: their number, id, layout and name.
 `<DB>` is the database page, one of its views, or the database id.
-A database that is only inside a document has no tabs here: appf lists its views without an order.
+A database inside a document (a grid, board, ... block) has its own tabs: name the block's database or one of its
+views, and appf lists the tabs of that block. Given only the id of a database that is inside documents, appf lists
+all its views without an order.
 
     appf db view list QA/Bugs
 
@@ -281,7 +283,7 @@ called by its layout, and a form "Form builder". appf prints the id of the new v
 The server sets the view up as for the web app: a board is grouped by a select field, a calendar and a timeline
 use a date field. When the database has none, the server adds a select field "Status" or a date field "Date".
 A form gets a "Responses" grid next to it and a "Respondent" person field.
-Views are added only to a database page with tabs; for a database inside a document, use `appf doc add`.
+For a database inside a document, the view becomes a tab of that block, as the "+" of the block does.
 
     appf db view add QA/Bugs --layout board --name 'By status'
 
@@ -291,21 +293,72 @@ filters and sorts; as in the web app, the copy goes just before it and is called
 copied. `move <VIEW> --after <OTHER>` or `move <VIEW> --first` puts a tab in another place.
 `rm <VIEW> --yes` deletes a view: it goes to the trash and leaves the database. The rows and the other views stay.
 Without `--yes`, appf says what it would delete. The only view of a database is not deleted: trash the page.
-`<VIEW>` is named as for `db filter`.
+`<VIEW>` is named as for `db filter`. The tabs of a database inside a document are those of its block: appf keeps
+the block's list of tabs in step, so the web app shows the change. Moving such a tab changes only the block.
 
     appf db view rename 'QA/Bugs/By status' Status
     appf db view move QA/Bugs/Status --first
     appf db view rm QA/Bugs/Status --yes
 
 ## appf db view group
-Usage: `appf db view group <VIEW> [--by FIELD] [--hide GROUP]... [--show GROUP]... [--hide-empty | --show-empty]`.
+Usage: `appf db view group <VIEW> [--by FIELD] [--hide GROUP]... [--show GROUP]... [--hide-empty | --show-empty]
+[--color-columns | --no-color-columns] [--color GROUP=COLOR]... [--collapse-hidden | --expand-hidden]
+[--calculate CALCULATION [--of FIELD]]`.
 Shows how a board groups its cards: the field, each group and whether it shows. The options change it, as
 "Group" in the settings of a board does. `--by` takes a select, multi select or checkbox field, the fields the web
 app offers; every group of the new field shows. A group is an option of the field, `No <field>` for the cards
 without a value, or `Checked` and `Unchecked` for a checkbox. Hiding `No <field>` also hides that column of the
 board. `--hide-empty` hides the groups without cards.
 
+The other options are those of "Color columns" in the settings and of the menu of a column.
+`--color-columns` tints each column with the colour of its option. `--color` gives an option one of the ten colours
+of the column menu: `purple`, `pink`, `light-pink`, `orange`, `yellow`, `lime`, `green`, `aqua`, `blue`, `cream`.
+That colour belongs to the option, so it shows in every view. `--collapse-hidden` folds the section of hidden groups
+to a strip, `--expand-hidden` opens it. `--calculate` sets what the head of every column shows: `count` for the
+cards, or a calculation of `db field add --calculate` with the field `--of` names, among those the menu offers for
+that kind of field.
+
     appf db view group QA/Bugs/Status --by Status --hide 'No Status' --hide Closed
+    appf db view group QA/Bugs/Status --color-columns --color Open=green --calculate sum --of Points
+
+## appf db view layout
+Usage: `appf db view layout <VIEW> <LAYOUT>`.
+Turns a view into a `grid`, `board`, `calendar`, `timeline`, `list`, `gallery` or `feed`, as "Layout" in the
+settings of a view does. The rows, filters and sorts stay. As in the web app, a board is grouped by the first select,
+multi select or checkbox field when it has no such grouping, and a calendar or a timeline uses its date field from
+before or the first date field. When there is none, appf adds a date field "Date" to the database. A board that
+becomes a grid or a feed, and a list that becomes a calendar or another layout, lose their groups. appf does not
+turn a view into or out of a form, a chart or a dashboard: add one of those with `db view add`.
+
+    appf db view layout QA/Bugs/Grid board
+
+## appf db view calendar
+Usage: `appf db view calendar <VIEW> [--week-starts sunday|monday] [--show RANGE]`.
+Shows or changes how a calendar shows its rows: the first day of the week, from "Calendar settings", and what it
+shows, from the menu next to its title: `month`, `week`, `day` or a number of days from 1 to 8.
+Without `--week-starts` each person sees the first day of their own settings.
+
+    appf db view calendar QA/Bugs/Calendar --week-starts monday --show 3
+
+## appf db view timeline
+Usage: `appf db view timeline <VIEW> [OPTIONS]`.
+Shows or changes the "Timeline settings" of a timeline and its zoom.
+
+| Option | Sets |
+|---|---|
+| `--zoom` | `hours`, `day`, `week`, `bi-week`, `month`, `quarter` or `year` |
+| `--week-starts` | `sunday` or `monday` |
+| `--show-table`, `--hide-table` | The table next to the bars |
+| `--table-field FIELD`..., `--no-table-fields` | The fields the table shows after the name, in the order of the view |
+| `--progress FIELD`, `--no-progress` | A number field that fills each bar, as a percent |
+| `--dependencies FIELD`, `--no-dependencies` | A relation field to rows of the same database that links the bars |
+| `--field-lists` | `blocked-by`: the field lists the rows a row waits for; `blocking`: the rows that wait for it |
+| `--shift` | When a bar moves, the bars that depend on it move `overlap-only`, `keep-gap` or `never` |
+| `--avoid-weekends`, `--count-weekends` | Whether a shifted bar skips Saturdays and Sundays |
+
+The grouping of a timeline, and "Set up dependencies", which makes the relation field, are only in the web app.
+
+    appf db view timeline QA/Bugs/Timeline --zoom week --progress Progress --dependencies 'Blocked by'
 
 ## appf db view dates
 Usage: `appf db view dates <VIEW> [--field FIELD] [--end FIELD | --no-end]`.

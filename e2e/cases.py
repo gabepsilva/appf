@@ -1127,6 +1127,244 @@ case(168, "appf groups a board by a field and hides groups", a_board_is_grouped_
 case(169, "appf picks the date fields of a calendar and a timeline", a_calendar_and_a_timeline_use_a_date_field)
 
 
+def view_json(shop, *arguments):
+    return json.loads(shop.appf.run("--json", "db", "view", *arguments))
+
+
+def field_names(shop):
+    return [field["name"] for field in json.loads(shop.appf.run("--json", "db", "fields", shop.id))]
+
+
+def a_grid_becomes_a_board_grouped_by_its_first_select(page):
+    shop = Shop(page)
+    grid = tab_ids(shop)["Grid"]
+    shop.run("view", "layout", grid, "board")
+    same(tabs(shop), [("board", "Grid")])
+    same(view_json(shop, "group", grid)["field"], "Type")
+    shop.run("view", "layout", grid, "grid")
+    same(tabs(shop), [("grid", "Grid")])
+    same(shop.names("--as-view"), ["Apple", "Pear", "Plum"])
+
+
+def a_view_becomes_a_calendar_a_timeline_and_a_list(page):
+    shop = Shop(page)
+    grid = tab_ids(shop)["Grid"]
+    shop.run("filter", "add", grid, "Price > 1")
+    shop.run("view", "layout", grid, "calendar")
+    same(view_json(shop, "dates", grid)["field"], "Due")
+    shop.run("view", "layout", grid, "timeline")
+    same(view_json(shop, "timeline", grid)["zoom"], "month")
+    shop.run("view", "layout", grid, "list")
+    same(tabs(shop), [("list", "Grid")])
+    same(sorted(row["cells"]["Name"] for row in shop.rows("--as-view")), ["Apple", "Pear"])
+    same(field_names(shop).count("Date"), 0)
+    shop.appf.refuses("db", "view", "layout", grid, "form", because="appf db view add --layout form")
+
+
+def a_calendar_without_a_date_field_gets_one(page):
+    plain = page.sibling("Plain", "grid")
+    grid = json.loads(page.appf.run("--json", "db", "view", "list", plain))["views"][0]["view_id"]
+    page.appf.run("db", "view", "layout", grid, "calendar")
+    fields = [field["name"] for field in json.loads(page.appf.run("--json", "db", "fields", plain))]
+    same(fields.count("Date"), 1)
+    same(json.loads(page.appf.run("--json", "db", "view", "calendar", grid))["field"], "Date")
+
+
+def a_board_colours_its_columns_and_calculates(page):
+    shop = Shop(page)
+    board = add_view(shop, "board")
+    shop.run("field", "option", "add", shop.id, "Type", "Fruit", "Nut")
+    shop.run("view", "group", board, "--by", "Type", "--hide", "Nut", "--color-columns", "--color", "Fruit=green",
+             "--expand-hidden", "--calculate", "sum", "--of", "Price")
+    board_view = view_json(shop, "group", board)
+    same((board_view["color_columns"], board_view["collapse_hidden_groups"]), (True, False))
+    same(board_view["calculation"], {"calculate": "sum", "of": "Price"})
+    same([(g["name"], g["color"]) for g in board_view["groups"]][1], ("Fruit", "green"))
+    shop.run("view", "group", board, "--no-color-columns", "--collapse-hidden", "--calculate", "count")
+    board_view = view_json(shop, "group", board)
+    same((board_view["color_columns"], board_view["collapse_hidden_groups"]), (False, True))
+    same(board_view["calculation"], {"calculate": "count", "of": None})
+
+
+def a_board_refuses_what_its_menus_do_not_offer(page):
+    shop = Shop(page)
+    board = add_view(shop, "board")
+    shop.run("view", "group", board, "--by", "Type")
+    shop.appf.refuses("db", "view", "group", board, "--calculate", "sum", "--of", "Name", because="It can: count-unique")
+    shop.appf.refuses("db", "view", "group", board, "--color", "No Type=green", because="no option to colour")
+    shop.appf.refuses("db", "view", "group", board, "--color", "No Type=charcoal", because="Unknown colour")
+
+
+def a_calendar_shows_some_days_from_monday(page):
+    shop = Shop(page)
+    calendar = add_view(shop, "calendar")
+    shop.run("view", "calendar", calendar, "--week-starts", "monday", "--show", "3")
+    same(view_json(shop, "calendar", calendar)["shows"], "3 days")
+    same(view_json(shop, "calendar", calendar)["week_starts"], "monday")
+    shop.run("view", "calendar", calendar, "--show", "month")
+    same(view_json(shop, "calendar", calendar)["shows"], "month")
+
+
+def a_timeline_takes_its_settings(page):
+    shop = Shop(page)
+    timeline = add_view(shop, "timeline")
+    shop.add_field("After", "relation", "--relation", shop.id)
+    shop.run("view", "timeline", timeline, "--zoom", "bi-week", "--week-starts", "monday", "--hide-table",
+             "--table-field", "Price", "--progress", "Price", "--dependencies", "After", "--field-lists", "blocking",
+             "--shift", "keep-gap", "--avoid-weekends")
+    settings = view_json(shop, "timeline", timeline)
+    same({key: settings[key] for key in ("zoom", "week_starts", "show_table", "table_fields", "progress_field",
+                                         "dependency_field", "field_lists", "shift", "avoid_weekends")},
+         {"zoom": "bi-week", "week_starts": "monday", "show_table": False, "table_fields": ["Price"],
+          "progress_field": "Price", "dependency_field": "After", "field_lists": "blocking", "shift": "keep-gap",
+          "avoid_weekends": True})
+    shop.run("view", "timeline", timeline, "--no-progress", "--no-dependencies", "--no-table-fields")
+    settings = view_json(shop, "timeline", timeline)
+    same((settings["progress_field"], settings["dependency_field"], settings["table_fields"]), (None, None, []))
+
+
+def a_timeline_refuses_fields_of_the_wrong_kind(page):
+    shop = Shop(page)
+    timeline = add_view(shop, "timeline")
+    shop.appf.refuses("db", "view", "timeline", timeline, "--progress", "Due", because="is not a number field")
+    shop.appf.refuses("db", "view", "timeline", timeline, "--dependencies", "Price", because="relation field")
+    shop.appf.refuses("db", "view", "calendar", timeline, "--show", "week", because="is not a calendar")
+
+
+case(170, "appf turns a grid into a board grouped by its first select, and back", a_grid_becomes_a_board_grouped_by_its_first_select)
+case(171, "appf turns a view into a calendar, a timeline and a list; filters stay", a_view_becomes_a_calendar_a_timeline_and_a_list)
+case(172, "appf adds a Date field for a calendar when there is none, as the web app does", a_calendar_without_a_date_field_gets_one)
+case(173, "appf colours the columns of a board, folds the hidden groups and sets the column calculation", a_board_colours_its_columns_and_calculates)
+case(174, "appf refuses a column calculation or colour the board menu does not offer", a_board_refuses_what_its_menus_do_not_offer)
+case(175, "appf sets the first day of the week and the days a calendar shows", a_calendar_shows_some_days_from_monday)
+case(176, "appf sets the zoom, table, progress, dependencies and weekends of a timeline", a_timeline_takes_its_settings)
+case(177, "appf refuses timeline fields of the wrong kind", a_timeline_refuses_fields_of_the_wrong_kind)
+
+
+# The tabs of a database inside a document are listed in its block, as the web app keeps them there.
+
+
+def block_tabs(page, kind="grid"):
+    return page.block(kind).data["view_ids"]
+
+
+def listed_tabs(page, view):
+    answer = json.loads(page.appf.run("--json", "db", "view", "list", view))
+    return [view["view_id"] for view in answer["views"]]
+
+
+def inline_grid(page):
+    page.add("grid")
+    return block_tabs(page)[0]
+
+
+def a_tab_is_added_to_a_database_inside_a_page(page):
+    grid = inline_grid(page)
+    board = page.appf.run("db", "view", "add", grid, "--layout", "board")
+    same(block_tabs(page), [grid, board])
+    same(listed_tabs(page, grid), [grid, board])
+    same(page.block("grid").data["view_id"], grid)
+
+
+def a_tab_inside_a_page_is_copied_before_it(page):
+    grid = inline_grid(page)
+    board = page.appf.run("db", "view", "add", grid, "--layout", "board")
+    copy = page.appf.run("db", "view", "duplicate", board)
+    same(block_tabs(page), [grid, copy, board])
+
+
+def a_tab_inside_a_page_changes_places(page):
+    grid = inline_grid(page)
+    board = page.appf.run("db", "view", "add", grid, "--layout", "board")
+    calendar = page.appf.run("db", "view", "add", grid, "--layout", "calendar")
+    page.appf.run("db", "view", "move", calendar, "--first")
+    same(block_tabs(page), [calendar, grid, board])
+    same(page.block("grid").data["view_id"], calendar)
+    page.appf.run("db", "view", "move", calendar, "--after", board)
+    same(block_tabs(page), [grid, board, calendar])
+
+
+def a_tab_inside_a_page_is_deleted(page):
+    grid = inline_grid(page)
+    board = page.appf.run("db", "view", "add", grid, "--layout", "board")
+    page.appf.run("db", "view", "rm", board, "--yes")
+    same(block_tabs(page), [grid])
+    need(board in page.appf.run("trash", "list"), "the view is not in the trash")
+    page.appf.refuses("db", "view", "rm", grid, "--yes", because="only view")
+
+
+def a_linked_view_inside_a_page_has_its_own_tabs(page):
+    grid = inline_grid(page)
+    page.add("linked-board", "--db", grid)
+    linked = block_tabs(page, "board")[0]
+    calendar = page.appf.run("db", "view", "add", linked, "--layout", "calendar")
+    same(block_tabs(page, "board"), [linked, calendar])
+    same(block_tabs(page), [grid])
+    parent = json.loads(page.appf.run("--json", "page", "info", calendar))["parent_view_id"]
+    same(parent, page.id)
+
+
+SPACE = "Shared"
+
+
+def space_look(page):
+    spaces = json.loads(page.appf.run("--json", "space", "list"))
+    extra = next(space["extra"] for space in spaces if space["name"] == SPACE)
+    return extra.get("space_icon"), extra.get("space_icon_color")
+
+
+def with_the_space_put_back(check):
+    @functools.wraps(check)
+    def checked(page):
+        try:
+            check(page)
+        finally:
+            page.appf.run("space", "icon", SPACE, "interface_essential/home-3", "--color", "purple")
+    return checked
+
+
+@with_the_space_put_back
+def a_space_gets_an_icon_and_a_colour(page):
+    page.appf.run("space", "icon", SPACE, "map_travel/airplane", "--color", "orange")
+    same(space_look(page), ("map_travel/airplane", "0xFFFF8933"))
+    need("map_travel/airplane orange" in page.appf.run("space", "list"), page.appf.run("space", "list"))
+
+
+@with_the_space_put_back
+def a_space_changes_colour_and_loses_its_icon(page):
+    page.appf.run("space", "icon", SPACE, "map_travel/airplane", "--color", "orange")
+    page.appf.run("space", "color", SPACE, "blue")
+    same(space_look(page), ("map_travel/airplane", "0xFF409BF8"))
+    page.appf.run("space", "icon", SPACE, "--remove")
+    same(space_look(page), ("", ""))
+
+
+def icons_of_spaces_and_pages_do_not_mix(page):
+    page.appf.refuses("page", "icon", SPACE, "🚀", because="is a space")
+    page.appf.refuses("space", "icon", page.id, "map_travel/airplane", because="not a space")
+    page.appf.refuses("space", "icon", SPACE, "airplane", because="not an icon name")
+
+
+def a_space_is_renamed(page):
+    try:
+        page.appf.run("page", "rename", SPACE, "Team")
+        spaces = json.loads(page.appf.run("--json", "space", "list"))
+        need("Team" in [space["name"] for space in spaces], spaces)
+    finally:
+        page.appf.run("page", "rename", "Team", SPACE)
+
+
+case(180, "appf adds a tab to a database inside a page, and its block lists it", a_tab_is_added_to_a_database_inside_a_page)
+case(181, "appf copies a tab of a database inside a page, before it", a_tab_inside_a_page_is_copied_before_it)
+case(182, "appf moves a tab of a database inside a page", a_tab_inside_a_page_changes_places)
+case(183, "appf deletes a tab of a database inside a page, never the last one", a_tab_inside_a_page_is_deleted)
+case(184, "appf adds a tab to a linked view inside a page, under that page", a_linked_view_inside_a_page_has_its_own_tabs)
+case(185, "appf sets the icon of a space and its colour", a_space_gets_an_icon_and_a_colour)
+case(186, "appf changes the colour of a space and removes its icon", a_space_changes_colour_and_loses_its_icon)
+case(187, "appf keeps the icons of spaces and pages apart", icons_of_spaces_and_pages_do_not_mix)
+case(188, "appf renames a space", a_space_is_renamed)
+
+
 # Mentions and files in the comments of a row.
 
 

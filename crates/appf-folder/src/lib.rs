@@ -1,5 +1,6 @@
 mod look;
 mod pages;
+mod space;
 mod tree;
 
 use std::path::PathBuf;
@@ -17,6 +18,7 @@ pub use pages::{
     info_lines, page_create, page_delete, page_duplicate, page_info, page_info_value, page_move,
     page_rename, page_restore, page_trash, trash_list,
 };
+pub use space::{space_look, SpaceLook};
 pub use tree::{layout_word, ls, search, space_list, tree};
 
 #[derive(Debug, Subcommand)]
@@ -51,7 +53,10 @@ pub enum Cmd {
         about = "Create, rename, move, trash or restore a page; set its icon and cover; add it to the favorites; publish and share it"
     )]
     Page(PageCmd),
-    #[command(subcommand, about = "Look at the spaces of the workspace")]
+    #[command(
+        subcommand,
+        about = "List the spaces of the workspace; set the icon and colour of one"
+    )]
     Space(SpaceCmd),
     #[command(subcommand, about = "Look at the trash")]
     Trash(TrashCmd),
@@ -286,8 +291,50 @@ impl Layout {
 
 #[derive(Debug, Subcommand)]
 pub enum SpaceCmd {
-    #[command(about = "List the spaces of the workspace")]
+    #[command(about = "List the spaces of the workspace with their icon and colour")]
     List,
+    #[command(about = "Set or remove the icon of a space, as its Manage Space window does")]
+    Icon(SpaceIconArgs),
+    #[command(about = "Set the colour behind the icon of a space")]
+    Color {
+        #[arg(help = "Name or view id of the space")]
+        space: String,
+        #[arg(value_enum, help = "One of the web app's twelve icon colours")]
+        color: IconColor,
+    },
+}
+
+#[derive(Debug, Args)]
+#[command(group(ArgGroup::new("look").required(true).args(["icon", "remove"])))]
+pub struct SpaceIconArgs {
+    #[arg(help = "Name or view id of the space")]
+    pub space: String,
+    #[arg(
+        value_name = "GROUP/NAME",
+        help = "An icon of the web app's Icon tab, such as map_travel/airplane"
+    )]
+    pub icon: Option<String>,
+    #[arg(
+        long,
+        value_enum,
+        requires = "icon",
+        help = "Colour behind the icon; the space keeps its colour when left out"
+    )]
+    pub color: Option<IconColor>,
+    #[arg(
+        long,
+        help = "Remove the icon and its colour; the web app shows the first letter of the name"
+    )]
+    pub remove: bool,
+}
+
+impl SpaceIconArgs {
+    fn look(&self) -> SpaceLook<'_> {
+        match &self.icon {
+            Some(icon) => SpaceLook::Icon(icon, self.color),
+            None => SpaceLook::Remove,
+        }
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -329,6 +376,10 @@ pub async fn run(ctx: &Ctx, cmd: Cmd) -> Result<()> {
             PageCmd::Share(cmd) => appf_share::run_share(ctx, cmd).await,
         },
         Cmd::Space(SpaceCmd::List) => space_list(ctx).await,
+        Cmd::Space(SpaceCmd::Icon(a)) => space_look(ctx, &a.space, a.look()).await,
+        Cmd::Space(SpaceCmd::Color { space, color }) => {
+            space_look(ctx, &space, SpaceLook::Color(color)).await
+        }
         Cmd::Trash(TrashCmd::List) => trash_list(ctx).await,
     }
 }
