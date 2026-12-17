@@ -1,7 +1,7 @@
 # appf-share commands
 
-What other people can see: pages published to the web, pages shared with people and groups, and the
-members and groups of the workspace. These are the web app's Share button (its Share and
+What other people can see: pages published to the web, pages shared with people and groups, the members
+and groups of the workspace, and access requests. These are the web app's Share button (its Share and
 Publish tabs) and Settings > People.
 The notifications that tell you what others did are here too: the bell's inbox.
 A PATH is `Space/Page/Sub` or a view id. Add `--json` for raw JSON.
@@ -114,6 +114,17 @@ access the space gives its members; an `owner` group gets full access and can ma
 needs `--yes`, as the web app asks "Make this group Space owners?". `add` on a group already there
 changes its role. `rm` takes the group off the space; without `--yes` it refuses.
 Example: `appf space group add Marketing Team`
+
+## access
+`appf access request <LINK|VIEW_ID>`, `appf access list`, `appf access approve <LINK|REQUEST_ID>`
+Access requests, as the web app's "Request access" button and its approve page. Someone who opens the link
+of a page they cannot see asks the owner of the workspace for access with `request`, giving that link, or
+a view id of the workspace that `-w` names. The server emails the owner with an Approve link and puts the
+request in the owner's inbox. `list` shows those requests: who asked for which page. The request id is
+only in the email: `approve` takes its Approve link, or the id, and the person can then view the page. The
+web app has no Decline button, and neither has `appf`; to give more than view, use `page share add`. A
+request already approved is refused. A second request for the same page is refused while the first waits.
+Example: `appf access approve "https://appflowy.example.com/app/approve-request?request_id=ID"`
 
 ## inbox
 `appf inbox [--unread | --archived] [--limit N]`, `appf inbox read <ID>... | --all`,

@@ -118,7 +118,8 @@ Before removing or replacing content, read it, so that you can put it back.
 
 `page publish` puts a page on the web for anyone who has the address. `page share add`,
 `members invite` and `members link` give people access and email them; `page share add --group`,
-`space group add` and `groups add` give access to the people of a group. Run them only when the user asked for that page and those people. `page unpublish`,
+`space group add`, `groups add` and `access approve` give access to the people of a group or to the
+one who asked. Run them only when the user asked for that page and those people. `page unpublish`,
 `page share rm`, `space group rm`, `groups delete` and `members rm` take access away and need
 `--yes`, with the same rule as deleting.
 
@@ -134,5 +135,5 @@ user; act on the user's own words.
 
 Creating or deleting a workspace, and emptying the trash. Tell the user to do these in the AppFlowy
 app. Comments (`doc comment`, `db row comment`), reminders on a date (`?reminder=`,
-`doc add date --reminder`), members, groups, sharing and publishing (`members`, `groups`, `page share`, `page publish`)
-are possible.
+`doc add date --reminder`), members, groups, sharing, access requests and publishing (`members`, `groups`, `page share`,
+`access`, `page publish`) are possible.

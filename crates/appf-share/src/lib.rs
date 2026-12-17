@@ -1,3 +1,4 @@
+mod access;
 mod groups;
 mod inbox;
 mod members;
@@ -10,6 +11,10 @@ use appf_core::{Ctx, Error, Result};
 use clap::{ArgGroup, Args, Subcommand, ValueEnum};
 use serde_json::Value;
 
+pub use access::{
+    access_approve, access_list, access_request, is_access_request, page_of, request_id_of,
+    request_rows, status_word,
+};
 pub use groups::{
     check_custom_space, find_group, group_add, group_create, group_delete, group_members,
     group_remove, group_rename, group_rows, groups_list, share_groups_add, share_groups_remove,
@@ -41,6 +46,11 @@ pub enum Cmd {
         about = "The groups of the workspace, as Settings > People > Groups shows them: list, create, rename, delete, add and remove members"
     )]
     Groups(GroupsCmd),
+    #[command(
+        subcommand,
+        about = "Access requests: ask for access to a page you cannot open, list the requests sent to you, approve one"
+    )]
+    Access(AccessCmd),
     #[command(
         about = "The notifications of the bell: list the Inbox, Unread or Archived tab, mark them as read, archive them"
     )]
@@ -94,6 +104,34 @@ pub enum GroupsCmd {
         group: String,
         #[arg(required = true, help = "Email addresses")]
         emails: Vec<String>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AccessCmd {
+    #[command(
+        about = "Ask the owner of the workspace for access to a page you cannot open, as Request access does. The owner gets an email with an Approve link"
+    )]
+    Request {
+        #[arg(
+            value_name = "LINK|VIEW_ID",
+            help = "The link of the page (…/app/WORKSPACE_ID/VIEW_ID), or its view id in the workspace of -w"
+        )]
+        page: String,
+    },
+    #[command(
+        about = "List the access requests sent to you: who asked for which page. They are notifications of the bell"
+    )]
+    List,
+    #[command(
+        about = "Approve an access request, as the Approve button of its email does: the person can then view the page"
+    )]
+    Approve {
+        #[arg(
+            value_name = "LINK|REQUEST_ID",
+            help = "The Approve link of the email (…/app/approve-request?request_id=ID), or the request id"
+        )]
+        request: String,
     },
 }
 
@@ -372,6 +410,11 @@ pub async fn run(ctx: &Ctx, cmd: Cmd) -> Result<()> {
             GroupsCmd::Members { group } => group_members(ctx, &group).await,
             GroupsCmd::Add { group, emails } => group_add(ctx, &group, &emails).await,
             GroupsCmd::Rm { group, emails } => group_remove(ctx, &group, &emails).await,
+        },
+        Cmd::Access(cmd) => match cmd {
+            AccessCmd::Request { page } => access_request(ctx, &page).await,
+            AccessCmd::List => access_list(ctx).await,
+            AccessCmd::Approve { request } => access_approve(ctx, &request).await,
         },
         Cmd::Inbox(args) => match args.action {
             Some(InboxCmd::Read(t)) => inbox_act(ctx, Action::Read, &t.ids, t.all).await,

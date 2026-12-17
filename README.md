@@ -47,7 +47,7 @@ $ echo "- ship it 🚀" | appf doc append "General/Meeting notes"
 | 🎨 **Pages** | Give a page an icon (or a random one), a cover and a width, lock it, go back to a saved version, keep it in Favorites; create, copy and delete spaces, and give one an icon, a colour and its access. |
 | 📎 **Files** | Upload, download and list stored files. |
 | 🔄 **Move in and out** | Export whole trees to Markdown or a page to PDF; import Markdown, text, CSV, HTML, Word and PDF files and Notion or Confluence exports. |
-| 🌐 **Share** | Publish a page to the web and set the site's namespace and homepage, share it with people and groups, manage the members and groups, read the notification inbox and keep and search quick notes. |
+| 🌐 **Share** | Publish a page to the web and set the site's namespace and homepage, share it with people and groups, manage the members and groups, ask for and approve access; read the notification inbox and keep and search quick notes. |
 | 🔐 **Sign in your way** | Password, single sign-on in the browser, or a token. |
 | 🤖 **AI ready** | `--json` on every command, and a skill that teaches an agent to use it. |
 | 🛡️ **Careful** | [It refuses](SAFETY.md) to do what could lose your data. |
@@ -262,6 +262,7 @@ the first write.
 | `page share list/add/rm/link` | Who can open a page: share it with people or groups at an access level, change or take it away, copy its link. | [share](crates/appf-share/COMMANDS.md) |
 | `members list/invite/role/rm/link` | The members of the workspace and their role; invite by email or by link. | [share](crates/appf-share/COMMANDS.md) |
 | `groups list/create/rename/delete/members/add/rm` | The groups of the workspace and the members in them. | [share](crates/appf-share/COMMANDS.md) |
+| `access request/list/approve` | Ask for access to a page; list and approve the requests sent to you. | [share](crates/appf-share/COMMANDS.md) |
 | `inbox`, `inbox read/archive` | The notifications of the bell: list them, mark them as read, archive them. | [share](crates/appf-share/COMMANDS.md) |
 | `trash list`, `space list` | Read only. | [folder](crates/appf-folder/COMMANDS.md) |
 | `space create/duplicate/delete/access` | Create a public or private space, copy one, move one to the trash, make one public or private. | [folder](crates/appf-folder/COMMANDS.md) |
@@ -448,7 +449,7 @@ install commands above keep taking the newest final release, never a candidate.
 | `appf-formula` | The formula language of databases: reads, checks and works out an expression. |
 | `appf-file` | File storage. |
 | `appf-sync` | Markdown export and import. |
-| `appf-share` | Publishing to the web, sharing a page with people and groups, workspace members and groups, the notification inbox. |
+| `appf-share` | Publishing to the web, sharing a page with people and groups, workspace members and groups, access requests, the notification inbox. |
 
 Each command crate exposes `Cmd` (a `clap` sub-command set) and `run(ctx, cmd)`.
 

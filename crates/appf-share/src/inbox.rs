@@ -75,6 +75,17 @@ async fn fetch(ctx: &Ctx, path: &str, tab: Tab, limit: Option<usize>) -> Result<
     }
 }
 
+pub async fn fetch_all(ctx: &Ctx) -> Result<Vec<Value>> {
+    let path = notifications_path(ctx).await?;
+    let mut all = fetch(ctx, &path, Tab::Inbox, None).await?.notifications;
+    all.extend(fetch(ctx, &path, Tab::Archived, None).await?.notifications);
+    Ok(all)
+}
+
+pub fn notification_when(notification: &Value) -> String {
+    when(str_field(notification, "created_at", ""))
+}
+
 pub async fn inbox_list(ctx: &Ctx, tab: Tab, limit: usize) -> Result<()> {
     let path = notifications_path(ctx).await?;
     let listing = fetch(ctx, &path, tab, Some(limit)).await?;
@@ -115,7 +126,7 @@ pub fn notification_row(notification: &Value) -> Vec<String> {
             "*".into()
         },
         str_field(notification, "id", "").to_string(),
-        when(str_field(notification, "created_at", "")),
+        notification_when(notification),
         what(notification),
         first_text(metadata, &["actor_name", "requester_name", "inviter_name"]).to_string(),
         place.to_string(),
