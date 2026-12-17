@@ -28,7 +28,7 @@ pub use settings::{
 };
 pub use space::{
     new_space_body, permission_with_access, space_access, space_create, space_delete,
-    space_duplicate, space_look, SpaceAccess, SpaceLook,
+    space_duplicate, space_group, space_look, SpaceAccess, SpaceLook,
 };
 pub use tree::{layout_word, ls, recent_in_viewed_order, recent_list, search, space_list, tree};
 
@@ -413,6 +413,11 @@ pub enum SpaceCmd {
         #[arg(value_enum, help = "One of the web app's twelve icon colours")]
         color: IconColor,
     },
+    #[command(
+        subcommand,
+        about = "The groups that have access to a space with custom access: list, add or change, take away"
+    )]
+    Group(appf_share::SpaceGroupCmd),
 }
 
 #[derive(Debug, Args)]
@@ -540,6 +545,7 @@ pub async fn run(ctx: &Ctx, cmd: Cmd) -> Result<()> {
         Cmd::Space(SpaceCmd::Color { space, color }) => {
             space_look(ctx, &space, SpaceLook::Color(color)).await
         }
+        Cmd::Space(SpaceCmd::Group(cmd)) => space_group(ctx, cmd).await,
         Cmd::Trash(TrashCmd::List) => trash_list(ctx).await,
     }
 }

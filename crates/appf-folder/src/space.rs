@@ -111,6 +111,27 @@ pub fn space_look_text(extra: &Value) -> String {
     text.trim_end().to_string()
 }
 
+pub async fn space_group(ctx: &Ctx, cmd: appf_share::SpaceGroupCmd) -> Result<()> {
+    use appf_share::SpaceGroupCmd;
+    let space = match &cmd {
+        SpaceGroupCmd::List { space }
+        | SpaceGroupCmd::Add { space, .. }
+        | SpaceGroupCmd::Rm { space, .. } => space,
+    };
+    let (ws, node) = find_space(ctx, space).await?;
+    let id = str_field(&node, "view_id", "");
+    let name = str_field(&node, "name", "");
+    match &cmd {
+        SpaceGroupCmd::List { .. } => appf_share::space_groups_list(ctx, &ws, id).await,
+        SpaceGroupCmd::Add {
+            group, role, yes, ..
+        } => appf_share::space_group_add(ctx, &ws, id, name, group, *role, *yes).await,
+        SpaceGroupCmd::Rm { group, yes, .. } => {
+            appf_share::space_group_remove(ctx, &ws, id, name, group, *yes).await
+        }
+    }
+}
+
 async fn find_space(ctx: &Ctx, path: &str) -> Result<(String, Value)> {
     let ws = ctx.workspace_id().await?;
     let node = ctx.resolve_path(&ws, Some(path)).await?;

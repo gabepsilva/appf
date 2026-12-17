@@ -47,7 +47,7 @@ $ echo "- ship it 🚀" | appf doc append "General/Meeting notes"
 | 🎨 **Pages** | Give a page an icon (or a random one), a cover and a width, lock it, go back to a saved version, keep it in Favorites; create, copy and delete spaces, and give one an icon, a colour and its access. |
 | 📎 **Files** | Upload, download and list stored files. |
 | 🔄 **Move in and out** | Export whole trees to Markdown or a page to PDF; import Markdown, text, CSV, HTML, Word and PDF files and Notion or Confluence exports. |
-| 🌐 **Share** | Publish a page to the web and set the site's namespace and homepage, share it with people, manage the members; read the notification inbox and keep and search quick notes. |
+| 🌐 **Share** | Publish a page to the web and set the site's namespace and homepage, share it with people and groups, manage the members and groups, read the notification inbox and keep and search quick notes. |
 | 🔐 **Sign in your way** | Password, single sign-on in the browser, or a token. |
 | 🤖 **AI ready** | `--json` on every command, and a skill that teaches an agent to use it. |
 | 🛡️ **Careful** | [It refuses](SAFETY.md) to do what could lose your data. |
@@ -259,12 +259,14 @@ the first write.
 | `page history/restore-version` | List the saved versions of a page, show one, bring the page back to one. | [folder](crates/appf-folder/COMMANDS.md) |
 | `page publish/unpublish/published` | Publish a page to the web and print its public address; its name, comments and "duplicate as template"; list the published pages. | [share](crates/appf-share/COMMANDS.md) |
 | `site`, `site namespace/homepage` | The namespace of the published pages and the homepage of the site. | [share](crates/appf-share/COMMANDS.md) |
-| `page share list/add/rm/link` | Who can open a page: share it with people at an access level, change or take it away, copy its link. | [share](crates/appf-share/COMMANDS.md) |
+| `page share list/add/rm/link` | Who can open a page: share it with people or groups at an access level, change or take it away, copy its link. | [share](crates/appf-share/COMMANDS.md) |
 | `members list/invite/role/rm/link` | The members of the workspace and their role; invite by email or by link. | [share](crates/appf-share/COMMANDS.md) |
+| `groups list/create/rename/delete/members/add/rm` | The groups of the workspace and the members in them. | [share](crates/appf-share/COMMANDS.md) |
 | `inbox`, `inbox read/archive` | The notifications of the bell: list them, mark them as read, archive them. | [share](crates/appf-share/COMMANDS.md) |
 | `trash list`, `space list` | Read only. | [folder](crates/appf-folder/COMMANDS.md) |
 | `space create/duplicate/delete/access` | Create a public or private space, copy one, move one to the trash, make one public or private. | [folder](crates/appf-folder/COMMANDS.md) |
 | `space icon/color` | Set the icon of a space and the colour behind it. | [folder](crates/appf-folder/COMMANDS.md) |
+| `space group list/add/rm` | The groups of a space with custom access, and their role. | [share](crates/appf-share/COMMANDS.md) |
 | `doc get/blocks/append/rm-block` | Read and change a document. `doc blocks --all` lists nested blocks too. | [doc](crates/appf-doc/COMMANDS.md) |
 | `doc set-text`, `doc move-block` | Change the text of one block (and the tick of a to-do); move a block with the blocks inside it. | [doc](crates/appf-doc/COMMANDS.md) |
 | `doc text-color`, `doc text-background`, `doc block-background`, `doc align` | Colour text or its background, give a block a background colour, align a line: the web app's colour names. | [doc](crates/appf-doc/COMMANDS.md) |
@@ -446,7 +448,7 @@ install commands above keep taking the newest final release, never a candidate.
 | `appf-formula` | The formula language of databases: reads, checks and works out an expression. |
 | `appf-file` | File storage. |
 | `appf-sync` | Markdown export and import. |
-| `appf-share` | Publishing to the web, sharing a page with people, workspace members, the notification inbox. |
+| `appf-share` | Publishing to the web, sharing a page with people and groups, workspace members and groups, the notification inbox. |
 
 Each command crate exposes `Cmd` (a `clap` sub-command set) and `run(ctx, cmd)`.
 
