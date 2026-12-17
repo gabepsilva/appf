@@ -13,6 +13,7 @@ NEWEST_IMAGES = {
     "E2E_CLOUD_IMAGE": "appflowyinc/appflowy_cloud:latest",
     "E2E_GOTRUE_IMAGE": "appflowyinc/gotrue:latest",
     "E2E_WEB_IMAGE": "appflowyinc/appflowy_web:latest",
+    "E2E_WORKER_IMAGE": "appflowyinc/appflowy_worker:latest",
 }
 
 
@@ -39,7 +40,7 @@ class ThrowawayServer:
     def __enter__(self):
         try:
             if self.newest:
-                self.compose("pull", "--quiet", "cloud", "gotrue", *(["web"] if self.web else []))
+                self.compose("pull", "--quiet", "cloud", "gotrue", "worker", *(["web"] if self.web else []))
             self.compose("up", "--detach", "--wait", "--wait-timeout", "240", "--quiet-pull")
             self.create_test_user()
         except (subprocess.CalledProcessError, OSError) as error:
@@ -55,9 +56,14 @@ class ThrowawayServer:
         self.delete()
 
     def create_test_user(self):
-        account = {"email": self.email, "password": self.password}
-        token = self.request("/gotrue/signup", account)["access_token"]
-        self.request(f"/api/user/verify/{token}")
+        self.sign_up(self.email, self.password)
+
+    def sign_up(self, email, password):
+        """Makes a user who can sign in, as the sign-up page of the web app does."""
+        token = self.request("/gotrue/signup", {"email": email, "password": password})["access_token"]
+        answer = self.request(f"/api/user/verify/{token}")
+        if answer.get("code", 0) != 0:
+            raise RuntimeError(f"{email} cannot sign up: {answer.get('message')}")
 
     def database_view(self, beside, database_view, name, layout):
         """Adds a view that `appf` has no command for to a database. Returns the id of the view."""
@@ -93,7 +99,7 @@ class ThrowawayServer:
 
     def print_logs(self):
         self.compose("ps", "--all", check=False)
-        for service in ("gotrue", "cloud", "storage", "proxy"):
+        for service in ("gotrue", "cloud", "worker", "storage", "proxy"):
             self.compose("logs", "--no-color", "--tail", "25", service, check=False)
 
     def delete(self):
