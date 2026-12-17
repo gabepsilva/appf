@@ -43,6 +43,10 @@ In `jq`, an empty cell can be `""`, `null` or missing, and `test` fails on `null
 | Add a row | `db row add` |
 | Change a row you have the id of | `db row set` |
 | Write the same row again and again from a script | `db row upsert --key KEY` |
+| Add a row just above or below another one | `db row add --before ROW` / `--after ROW` |
+| Change the order of the rows in one view | `db row move <VIEW> <ROW_ID> --before ROW` |
+| Copy a row, just below it | `db row duplicate` |
+| Give a row an icon (one emoji) or a cover | `db row icon`, `db row cover` (`--remove` takes it away) |
 
 ```bash
 appf db row add "QA/Bugs" --cell 'Title=Crash on start' --cell 'Tags=ui,startup' --doc-file notes.md
