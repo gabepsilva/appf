@@ -102,6 +102,13 @@ Lists the favorites in the order the web app shows them: the pinned ones first, 
 newest first. `SHOWN IN` says `sidebar` or `more`. Read only.
 Example: `appf page favorites`
 
+## page recent
+`appf page recent`
+Lists the recent pages that the Search window of the web app shows, the last one opened first. The web
+app adds a page there each time you open it. `appf` reads pages without adding them, so that a script
+that reads many pages does not fill the list. Read only.
+Example: `appf page recent`
+
 ## page lock / unlock
 `appf page lock <PATH>`, `appf page unlock <PATH>`
 Locks a document page, as the web app's Lock page does, or unlocks it. The web app then shows the page
