@@ -1237,3 +1237,217 @@ case(174, "appf refuses a column calculation or colour the board menu does not o
 case(175, "appf sets the first day of the week and the days a calendar shows", a_calendar_shows_some_days_from_monday)
 case(176, "appf sets the zoom, table, progress, dependencies and weekends of a timeline", a_timeline_takes_its_settings)
 case(177, "appf refuses timeline fields of the wrong kind", a_timeline_refuses_fields_of_the_wrong_kind)
+
+
+# The tabs of a database inside a document are listed in its block, as the web app keeps them there.
+
+
+def block_tabs(page, kind="grid"):
+    return page.block(kind).data["view_ids"]
+
+
+def listed_tabs(page, view):
+    answer = json.loads(page.appf.run("--json", "db", "view", "list", view))
+    return [view["view_id"] for view in answer["views"]]
+
+
+def inline_grid(page):
+    page.add("grid")
+    return block_tabs(page)[0]
+
+
+def a_tab_is_added_to_a_database_inside_a_page(page):
+    grid = inline_grid(page)
+    board = page.appf.run("db", "view", "add", grid, "--layout", "board")
+    same(block_tabs(page), [grid, board])
+    same(listed_tabs(page, grid), [grid, board])
+    same(page.block("grid").data["view_id"], grid)
+
+
+def a_tab_inside_a_page_is_copied_before_it(page):
+    grid = inline_grid(page)
+    board = page.appf.run("db", "view", "add", grid, "--layout", "board")
+    copy = page.appf.run("db", "view", "duplicate", board)
+    same(block_tabs(page), [grid, copy, board])
+
+
+def a_tab_inside_a_page_changes_places(page):
+    grid = inline_grid(page)
+    board = page.appf.run("db", "view", "add", grid, "--layout", "board")
+    calendar = page.appf.run("db", "view", "add", grid, "--layout", "calendar")
+    page.appf.run("db", "view", "move", calendar, "--first")
+    same(block_tabs(page), [calendar, grid, board])
+    same(page.block("grid").data["view_id"], calendar)
+    page.appf.run("db", "view", "move", calendar, "--after", board)
+    same(block_tabs(page), [grid, board, calendar])
+
+
+def a_tab_inside_a_page_is_deleted(page):
+    grid = inline_grid(page)
+    board = page.appf.run("db", "view", "add", grid, "--layout", "board")
+    page.appf.run("db", "view", "rm", board, "--yes")
+    same(block_tabs(page), [grid])
+    need(board in page.appf.run("trash", "list"), "the view is not in the trash")
+    page.appf.refuses("db", "view", "rm", grid, "--yes", because="only view")
+
+
+def a_linked_view_inside_a_page_has_its_own_tabs(page):
+    grid = inline_grid(page)
+    page.add("linked-board", "--db", grid)
+    linked = block_tabs(page, "board")[0]
+    calendar = page.appf.run("db", "view", "add", linked, "--layout", "calendar")
+    same(block_tabs(page, "board"), [linked, calendar])
+    same(block_tabs(page), [grid])
+    parent = json.loads(page.appf.run("--json", "page", "info", calendar))["parent_view_id"]
+    same(parent, page.id)
+
+
+SPACE = "Shared"
+
+
+def space_look(page):
+    spaces = json.loads(page.appf.run("--json", "space", "list"))
+    extra = next(space["extra"] for space in spaces if space["name"] == SPACE)
+    return extra.get("space_icon"), extra.get("space_icon_color")
+
+
+def with_the_space_put_back(check):
+    @functools.wraps(check)
+    def checked(page):
+        try:
+            check(page)
+        finally:
+            page.appf.run("space", "icon", SPACE, "interface_essential/home-3", "--color", "purple")
+    return checked
+
+
+@with_the_space_put_back
+def a_space_gets_an_icon_and_a_colour(page):
+    page.appf.run("space", "icon", SPACE, "map_travel/airplane", "--color", "orange")
+    same(space_look(page), ("map_travel/airplane", "0xFFFF8933"))
+    need("map_travel/airplane orange" in page.appf.run("space", "list"), page.appf.run("space", "list"))
+
+
+@with_the_space_put_back
+def a_space_changes_colour_and_loses_its_icon(page):
+    page.appf.run("space", "icon", SPACE, "map_travel/airplane", "--color", "orange")
+    page.appf.run("space", "color", SPACE, "blue")
+    same(space_look(page), ("map_travel/airplane", "0xFF409BF8"))
+    page.appf.run("space", "icon", SPACE, "--remove")
+    same(space_look(page), ("", ""))
+
+
+def icons_of_spaces_and_pages_do_not_mix(page):
+    page.appf.refuses("page", "icon", SPACE, "🚀", because="is a space")
+    page.appf.refuses("space", "icon", page.id, "map_travel/airplane", because="not a space")
+    page.appf.refuses("space", "icon", SPACE, "airplane", because="not an icon name")
+
+
+def a_space_is_renamed(page):
+    try:
+        page.appf.run("page", "rename", SPACE, "Team")
+        spaces = json.loads(page.appf.run("--json", "space", "list"))
+        need("Team" in [space["name"] for space in spaces], spaces)
+    finally:
+        page.appf.run("page", "rename", "Team", SPACE)
+
+
+case(180, "appf adds a tab to a database inside a page, and its block lists it", a_tab_is_added_to_a_database_inside_a_page)
+case(181, "appf copies a tab of a database inside a page, before it", a_tab_inside_a_page_is_copied_before_it)
+case(182, "appf moves a tab of a database inside a page", a_tab_inside_a_page_changes_places)
+case(183, "appf deletes a tab of a database inside a page, never the last one", a_tab_inside_a_page_is_deleted)
+case(184, "appf adds a tab to a linked view inside a page, under that page", a_linked_view_inside_a_page_has_its_own_tabs)
+case(185, "appf sets the icon of a space and its colour", a_space_gets_an_icon_and_a_colour)
+case(186, "appf changes the colour of a space and removes its icon", a_space_changes_colour_and_loses_its_icon)
+case(187, "appf keeps the icons of spaces and pages apart", icons_of_spaces_and_pages_do_not_mix)
+case(188, "appf renames a space", a_space_is_renamed)
+
+
+# Mentions and files in the comments of a row.
+
+
+def mentions_by_name_and_email(page):
+    talk = Talk(page)
+    me = json.loads(talk.shop.appf.run("--json", "whoami"))
+    talk.shop.appf.server.name_the_user("Ada Lovelace")
+    try:
+        first = talk.add("Ask @[Ada](person:Ada Lovelace) and @[x](person:tester@example.com).")
+        same(talk.one(first)["content"],
+             f"Ask @[Ada Lovelace]({me['uuid']}) and @[Ada Lovelace]({me['uuid']}).")
+        shown = talk.run("list")
+        need("Ask @Ada Lovelace and @Ada Lovelace." in shown, shown)
+        time.sleep(1)
+        talk.run("edit", first, "Now @[A](person:ada lovelace)")
+        same(talk.one(first)["content"], f"Now @[Ada Lovelace]({me['uuid']})")
+    finally:
+        talk.shop.appf.server.name_the_user(me["name"])
+
+
+def a_mention_of_a_stranger_is_refused(page):
+    talk = Talk(page)
+    talk.refuses("add", "Ask @[Bo](person:bo@example.com)", because="No member")
+    same(talk.ids("all"), [])
+
+
+def comment_files(talk, comment_id):
+    return json.loads(talk.one(comment_id)["attachments"])
+
+
+def files_go_with_a_comment_and_a_reply(page):
+    talk = Talk(page)
+    photo, paper = talk.shop.appf.file("photo.png", PHOTO), talk.shop.appf.file("paper.pdf", PAPER)
+    first = json.loads(talk.shop.appf.run("--json", "db", "row", "comment", "add", talk.shop.id,
+                                          talk.row, "Two files", "--file", photo, "--file", paper))
+    files = comment_files(talk, first["comment_id"])
+    same([(f["name"], f["file_type"], f["size"]) for f in files],
+         [("photo.png", "image/png", len(PHOTO)), ("paper.pdf", "application/pdf", len(PAPER))])
+    view = json.loads(talk.shop.appf.run("--json", "db", "view", "list", talk.shop.id))["views"][0]
+    for file in files:
+        need(f"/v1/blob/{view['view_id']}/" in file["url"], file)
+        need(file["uploaded_at"] > 10**12, f"not in milliseconds: {file}")
+    time.sleep(1)
+    reply = json.loads(talk.shop.appf.run("--json", "db", "row", "comment", "reply", talk.shop.id,
+                                          talk.row, first["comment_id"], "--file", paper))
+    same(talk.one(reply["comment_id"])["content"], "")
+    shown = talk.run("list")
+    need("Two files [file: photo.png] [file: paper.pdf]" in shown, shown)
+
+
+def a_file_of_a_comment_is_shown_and_saved(page):
+    talk = Talk(page)
+    paper = talk.shop.appf.file("paper.pdf", PAPER)
+    first = json.loads(talk.shop.appf.run("--json", "db", "row", "comment", "add", talk.shop.id,
+                                          talk.row, "--file", paper))["comment_id"]
+    links = talk.run("file", first)
+    need("paper.pdf" in links and "/api/file_storage/" in links, links)
+    saved = os.path.join(talk.shop.appf.folder, "saved.pdf")
+    talk.run("file", first, "-o", saved)
+    with open(saved, "rb") as file:
+        same(file.read(), PAPER)
+
+
+def a_file_is_saved_only_when_it_is_clear_which(page):
+    talk = Talk(page)
+    paper = talk.shop.appf.file("paper.pdf", PAPER)
+    two = json.loads(talk.shop.appf.run("--json", "db", "row", "comment", "add", talk.shop.id,
+                                        talk.row, "x", "--file", paper, "--file", paper))["comment_id"]
+    talk.refuses("file", two, "-o", "out.pdf", because="Name the one")
+    talk.refuses("file", two, "paper.pdf", "-o", "out.pdf", because="more than one")
+    bare = talk.add("no file")
+    talk.refuses("file", bare, because="has no file")
+    kept = talk.shop.appf.file("kept.pdf", b"mine")
+    file_id = comment_files(talk, two)[0]["id"]
+    talk.refuses("file", two, file_id, "-o", kept, because="already exists")
+    talk.refuses("add", "y", "--file", "missing.pdf", because="Cannot read")
+
+
+case(190, "appf mentions a member in a comment of a row by name or email, as the web app's @ "
+     "picker writes it", mentions_by_name_and_email)
+case(191, "appf refuses a mention of someone who is not a member, and writes nothing",
+     a_mention_of_a_stranger_is_refused)
+case(192, "appf attaches files to a comment and a reply of a row, as the web app stores them",
+     files_go_with_a_comment_and_a_reply)
+case(193, "appf shows the links of the files of a comment and saves one",
+     a_file_of_a_comment_is_shown_and_saved)
+case(194, "appf saves a file of a comment only when it is clear which, and keeps a local file",
+     a_file_is_saved_only_when_it_is_clear_which)

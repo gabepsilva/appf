@@ -12,6 +12,7 @@ use appf_core::{Ctx, Error, Method, Result};
 use clap::{Subcommand, ValueEnum};
 use serde_json::{json, Value};
 
+use crate::block_tabs::BlockTabs;
 use crate::cmds::{items, resolve_database};
 use crate::held::select_options;
 use crate::open::OpenDatabase;
@@ -298,10 +299,10 @@ struct Tab {
     layout: &'static str,
 }
 
-#[derive(Debug, Clone, PartialEq)]
 struct Tabs {
     container: Option<String>,
     tabs: Vec<Tab>,
+    block: Option<BlockTabs>,
 }
 
 fn database_of(node: &Value) -> Option<&str> {
@@ -380,6 +381,29 @@ fn tabs_in(container: &Value, views: &[DatabaseView]) -> Vec<Tab> {
         .collect()
 }
 
+fn block_tab_list(tree: &Value, ids: &[String], views: &[DatabaseView]) -> Vec<Tab> {
+    ids.iter()
+        .filter_map(|id| {
+            let node = find_view(tree, id);
+            let stored = views.iter().find(|view| &view.id == id);
+            let layout = node
+                .and_then(|node| node.get("layout"))
+                .and_then(Value::as_i64)
+                .and_then(database_layout)
+                .or_else(|| stored.and_then(layout_word))?;
+            let name = node
+                .map(|node| str_field(node, "name", ""))
+                .or_else(|| stored.map(|view| view.name.as_str()))
+                .unwrap_or_default();
+            Some(Tab {
+                id: id.clone(),
+                name: name.to_string(),
+                layout,
+            })
+        })
+        .collect()
+}
+
 fn layout_word(view: &DatabaseView) -> Option<&'static str> {
     Layout::from_database_number(view.layout).map(Layout::word)
 }
@@ -406,29 +430,53 @@ async fn tabs_of(open: &OpenDatabase<'_>, named: &[&str]) -> Result<Tabs> {
             ids.insert(0, &resolved);
         }
     }
+    for id in &ids {
+        if let Some(block) = BlockTabs::find(open.ctx, open.ws, &tree, id, &open.id).await? {
+            return Ok(Tabs {
+                container: Some(block.parent.clone()),
+                tabs: block_tab_list(&tree, &block.ids, &open.views),
+                block: Some(block),
+            });
+        }
+    }
     Ok(match container_in(&tree, &open.id, &ids)? {
         Some(container) => Tabs {
             container: Some(str_field(container, "view_id", "").to_string()),
             tabs: tabs_in(container, &open.views),
+            block: None,
         },
         None => Tabs {
             container: None,
             tabs: loose_tabs(&open.views),
+            block: None,
         },
     })
 }
 
-fn tabs_are_embedded(open: &OpenDatabase<'_>, tabs: &[Tab]) -> bool {
-    open.views
-        .iter()
-        .filter(|view| tabs.iter().any(|tab| tab.id == view.id))
-        .any(|view| view.embedded)
+fn tabs_are_embedded(open: &OpenDatabase<'_>, tabs: &Tabs) -> bool {
+    tabs.block.is_some()
+        || open
+            .views
+            .iter()
+            .filter(|view| tabs.tabs.iter().any(|tab| tab.id == view.id))
+            .any(|view| view.embedded)
+}
+
+fn tab_ids(tabs: &[Tab]) -> Vec<String> {
+    tabs.iter().map(|tab| tab.id.clone()).collect()
+}
+
+async fn save_block(ctx: &Ctx, ws: &str, tabs: &Tabs, ids: Vec<String>) -> Result<()> {
+    match &tabs.block {
+        Some(block) => block.save(ctx, ws, &ids).await,
+        None => Ok(()),
+    }
 }
 
 fn no_tabs(database_id: &str) -> Error {
     Error::Validation(format!(
-        "Database {database_id} has no page with tabs in the folder; it is only inside a document. \
-         Change its views in the web app."
+        "Database {database_id} is only inside documents, and appf cannot tell which block you mean. \
+         Name a view of that block, as `appf db view list` shows it."
     ))
 }
 
@@ -477,7 +525,7 @@ async fn list(ctx: &Ctx, ws: &str, arg: &DbArg) -> Result<()> {
     print_table(&["#", "VIEW ID", "LAYOUT", "NAME"], &rows);
     if tabs.container.is_none() {
         eprintln!(
-            "note: this database is only inside a document, so its views have no tab order here."
+            "note: this database is only inside documents; name a view of one block to see its tabs in order."
         );
     }
     Ok(())
@@ -492,7 +540,7 @@ async fn add(
 ) -> Result<()> {
     let open = open_db(ctx, ws, &arg.db).await?;
     let tabs = tabs_of(&open, &[arg.db.as_str()]).await?;
-    let container = tabs.container.ok_or_else(|| no_tabs(&open.id))?;
+    let container = tabs.container.clone().ok_or_else(|| no_tabs(&open.id))?;
     let layout = layout.layout();
     let name = name.unwrap_or(layout.view_name());
     let view = if layout == Layout::Dashboard {
@@ -507,7 +555,7 @@ async fn add(
             after,
             &open.id,
             name,
-            tabs_are_embedded(&open, &tabs.tabs),
+            tabs_are_embedded(&open, &tabs),
         )
         .await?
     } else {
@@ -518,10 +566,13 @@ async fn add(
             name,
             copy_of: None,
             place: Place::End,
-            embedded: tabs_are_embedded(&open, &tabs.tabs),
+            embedded: tabs_are_embedded(&open, &tabs),
         };
         create_database_view(ctx, ws, &tab).await?
     };
+    let mut ids = tab_ids(&tabs.tabs);
+    ids.push(view.clone());
+    save_block(ctx, ws, &tabs, ids).await?;
     if ctx.json {
         print_json(
             &json!({"view_id": view, "database_id": open.id, "layout": layout.word(), "name": name}),
@@ -579,7 +630,7 @@ fn copy_name(name: &str) -> String {
 async fn duplicate(ctx: &Ctx, ws: &str, arg: &ViewArg, name: Option<&str>) -> Result<()> {
     let (open, view) = open_view(ctx, ws, arg).await?;
     let tabs = tabs_of(&open, &[view.id.as_str()]).await?;
-    let container = tabs.container.ok_or_else(|| no_tabs(&open.id))?;
+    let container = tabs.container.clone().ok_or_else(|| no_tabs(&open.id))?;
     let index = tabs
         .tabs
         .iter()
@@ -597,18 +648,28 @@ async fn duplicate(ctx: &Ctx, ws: &str, arg: &ViewArg, name: Option<&str>) -> Re
             ))
         })?;
     let name = name.map_or_else(|| copy_name(&tabs.tabs[index].name), str::to_string);
+    let place = match &tabs.block {
+        Some(_) => Place::Index(folder_index(ctx, ws, &container, &view.id).await?),
+        None => Place::Index(index),
+    };
     let tab = NewTab {
         database_id: &open.id,
         parent: &container,
         layout,
         name: &name,
         copy_of: Some(&view.id),
-        place: Place::Index(index),
-        embedded: tabs_are_embedded(&open, &tabs.tabs),
+        place,
+        embedded: tabs_are_embedded(&open, &tabs),
     };
     let copy = create_database_view(ctx, ws, &tab).await?;
-    let before = index.checked_sub(1).map(|at| tabs.tabs[at].id.as_str());
-    put_after(ctx, ws, &copy, &container, before).await?;
+    if tabs.block.is_some() {
+        let mut ids = tab_ids(&tabs.tabs);
+        ids.insert(index, copy.clone());
+        save_block(ctx, ws, &tabs, ids).await?;
+    } else {
+        let before = index.checked_sub(1).map(|at| tabs.tabs[at].id.as_str());
+        put_after(ctx, ws, &copy, &container, before).await?;
+    }
     if ctx.json {
         print_json(&json!({"view_id": copy, "copy_of": view.id, "name": name}));
     } else {
@@ -616,6 +677,26 @@ async fn duplicate(ctx: &Ctx, ws: &str, arg: &ViewArg, name: Option<&str>) -> Re
         eprintln!("Copied view {} to {}", view.id, quoted(&name));
     }
     Ok(())
+}
+
+fn moved(ids: &[String], view: &str, after: Option<&str>) -> Vec<String> {
+    let mut ids: Vec<String> = ids.iter().filter(|id| *id != view).cloned().collect();
+    let at = after
+        .and_then(|after| ids.iter().position(|id| id == after))
+        .map_or(0, |at| at + 1);
+    ids.insert(at, view.to_string());
+    ids
+}
+
+async fn folder_index(ctx: &Ctx, ws: &str, parent: &str, view: &str) -> Result<usize> {
+    let tree = ctx.folder_tree(ws).await?;
+    Ok(find_view(&tree, parent)
+        .and_then(|parent| {
+            items(parent.get("children").unwrap_or(&Value::Null))
+                .iter()
+                .position(|child| str_field(child, "view_id", "") == view)
+        })
+        .unwrap_or(0))
 }
 
 async fn put_after(
@@ -637,7 +718,7 @@ async fn put_after(
 async fn move_tab(ctx: &Ctx, ws: &str, arg: &ViewArg, after: Option<&str>) -> Result<()> {
     let (open, view) = open_view(ctx, ws, arg).await?;
     let tabs = tabs_of(&open, &[view.id.as_str()]).await?;
-    let container = tabs.container.ok_or_else(|| no_tabs(&open.id))?;
+    let container = tabs.container.clone().ok_or_else(|| no_tabs(&open.id))?;
     let prev = match after {
         Some(after) => {
             let other = open.view_named(after).await?;
@@ -654,7 +735,17 @@ async fn move_tab(ctx: &Ctx, ws: &str, arg: &ViewArg, after: Option<&str>) -> Re
         }
         None => None,
     };
-    put_after(ctx, ws, &view.id, &container, prev.as_deref()).await?;
+    if tabs.block.is_some() {
+        save_block(
+            ctx,
+            ws,
+            &tabs,
+            moved(&tab_ids(&tabs.tabs), &view.id, prev.as_deref()),
+        )
+        .await?;
+    } else {
+        put_after(ctx, ws, &view.id, &container, prev.as_deref()).await?;
+    }
     if ctx.json {
         print_json(&json!({"view_id": view.id, "after": prev}));
     } else {
@@ -692,6 +783,13 @@ async fn rm(ctx: &Ctx, ws: &str, arg: &ViewArg, yes: bool) -> Result<()> {
     }
     if remove_view(&open.doc, &open.id, &view.id)? {
         open.save().await?;
+    }
+    if tabs.block.is_some() {
+        let ids = tab_ids(&tabs.tabs)
+            .into_iter()
+            .filter(|id| *id != view.id)
+            .collect();
+        save_block(ctx, ws, &tabs, ids).await?;
     }
     let tree = ctx.folder_tree(ws).await?;
     if find_view(&tree, &view.id).is_some() {
@@ -1332,6 +1430,14 @@ mod tests {
         );
         let refused = pick_group(&groups, Some(&select), "Closed").expect_err("unknown");
         assert!(refused.to_string().contains("\"Open\""), "{refused}");
+    }
+
+    #[test]
+    fn a_moved_tab_goes_after_the_one_named_or_first() {
+        let ids: Vec<String> = ["a", "b", "c"].map(String::from).to_vec();
+        assert_eq!(moved(&ids, "c", Some("a")), ["a", "c", "b"]);
+        assert_eq!(moved(&ids, "a", Some("c")), ["b", "c", "a"]);
+        assert_eq!(moved(&ids, "b", None), ["b", "a", "c"]);
     }
 
     #[test]

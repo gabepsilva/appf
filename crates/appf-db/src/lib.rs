@@ -1,4 +1,5 @@
 mod about;
+mod block_tabs;
 mod book;
 mod cells;
 mod cmds;

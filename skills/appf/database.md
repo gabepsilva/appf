@@ -107,7 +107,9 @@ The comments shown when a row is open in the app. `doc comment` is for comments 
 ```bash
 appf db row comment list "QA/Bugs" <ROW_ID>                 # open threads; --show all for resolved too
 appf db row comment add "QA/Bugs" <ROW_ID> "Seen on Windows too."
+appf db row comment add "QA/Bugs" <ROW_ID> "Ask @[Ada](person:ada@example.com)" --file log.txt
 appf db row comment reply "QA/Bugs" <ROW_ID> <COMMENT_ID> "Fixed in 0.2."
+appf db row comment file "QA/Bugs" <ROW_ID> <COMMENT_ID> log.txt -o log.txt  # without -o: the links
 appf db row comment resolve "QA/Bugs" <ROW_ID> <COMMENT_ID>  # --reopen to open it again
 ```
 

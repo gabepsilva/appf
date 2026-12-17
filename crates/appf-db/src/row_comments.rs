@@ -1,8 +1,11 @@
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 use appf_core::collab_edit::{
     fetch_collab_doc, now_unix, push_web_update, COLLAB_TYPE_DATABASE_ROW,
 };
+use appf_core::local_file::read_regular_file;
+use appf_core::mention_lookup::{find_person, people_of};
 use appf_core::output::{print_json, print_table, str_field, term_safe_line};
 use appf_core::{Ctx, Error, Method, Result};
 use appf_formula::{Clock, Moment};
@@ -47,9 +50,16 @@ pub enum CommentCmd {
         #[arg(
             value_name = "TEXT",
             allow_hyphen_values = true,
-            help = "The text of the comment. @[Name](person id) mentions a member"
+            required_unless_present = "files",
+            help = "The text of the comment. @[Name](person:NAME) mentions a member, by name, email or id"
         )]
-        content: String,
+        content: Option<String>,
+        #[arg(
+            long = "file",
+            value_name = "FILE",
+            help = "Attach a local file; give it again for more files"
+        )]
+        files: Vec<PathBuf>,
     },
     #[command(about = "Reply to a comment; the reply goes at the end of its thread")]
     Reply {
@@ -63,9 +73,16 @@ pub enum CommentCmd {
         #[arg(
             value_name = "TEXT",
             allow_hyphen_values = true,
-            help = "The text of the reply"
+            required_unless_present = "files",
+            help = "The text of the reply. @[Name](person:NAME) mentions a member"
         )]
-        content: String,
+        content: Option<String>,
+        #[arg(
+            long = "file",
+            value_name = "FILE",
+            help = "Attach a local file; give it again for more files"
+        )]
+        files: Vec<PathBuf>,
     },
     #[command(about = "Resolve a thread, or open it again with --reopen")]
     Resolve {
@@ -85,8 +102,28 @@ pub enum CommentCmd {
         row: RowArgs,
         #[arg(value_name = "COMMENT_ID", help = "The comment to change")]
         comment_id: String,
-        #[arg(value_name = "TEXT", allow_hyphen_values = true, help = "The new text")]
+        #[arg(
+            value_name = "TEXT",
+            allow_hyphen_values = true,
+            help = "The new text. @[Name](person:NAME) mentions a member"
+        )]
         content: String,
+    },
+    #[command(about = "Show the files of a comment with their links, or save one with -o")]
+    File {
+        #[command(flatten)]
+        row: RowArgs,
+        #[arg(value_name = "COMMENT_ID", help = "The comment that holds the file")]
+        comment_id: String,
+        #[arg(
+            value_name = "NAME",
+            help = "The file, by its name or id; needed with -o when the comment has more than one"
+        )]
+        name: Option<String>,
+        #[arg(short, long, value_name = "LOCAL_FILE", help = "Save the file here")]
+        output: Option<PathBuf>,
+        #[arg(long, help = "Overwrite the local file when it exists")]
+        force: bool,
     },
     #[command(about = "Add a reaction (an emoji) to a comment, or take yours off with --remove")]
     React {
@@ -297,13 +334,152 @@ impl Me {
     }
 }
 
-fn checked(content: &str) -> Result<&str> {
-    if content.trim().is_empty() {
+fn checked(content: &str, files: usize) -> Result<&str> {
+    if content.trim().is_empty() && files == 0 {
         return Err(Error::Validation(
-            "The text is empty. The web app takes no empty comment.".into(),
+            "The text is empty. The web app takes no empty comment; attach a file with --file or write a text.".into(),
         ));
     }
     Ok(content)
+}
+
+async fn with_people(ctx: &Ctx, ws: &str, content: &str) -> Result<String> {
+    let found = comments::mentions_by_person(content);
+    if found.is_empty() {
+        return Ok(content.to_string());
+    }
+    let answer = ctx
+        .get(&format!("/api/workspace/{ws}/mentionable-person"), &[])
+        .await?;
+    let people = people_of(&answer);
+    let mut written = Vec::new();
+    for mention in found {
+        let person = find_person(&people, &mention.who)?;
+        let label = comments::mention_label(&person.name, &person.email);
+        written.push((mention, label, person.id.clone()));
+    }
+    Ok(comments::with_mentions_written(content, &written))
+}
+
+struct LocalFile {
+    name: String,
+    file_type: String,
+    bytes: Vec<u8>,
+}
+
+fn read_files(paths: &[PathBuf]) -> Result<Vec<LocalFile>> {
+    paths
+        .iter()
+        .map(|path| {
+            let bytes = read_regular_file(path).map_err(|refused| {
+                Error::Validation(format!(
+                    "Cannot read the local file '{}': {refused}. Check the path.",
+                    path.display()
+                ))
+            })?;
+            Ok(LocalFile {
+                name: file_name(path),
+                file_type: file_type(path),
+                bytes,
+            })
+        })
+        .collect()
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".to_string())
+}
+
+fn file_type(path: &Path) -> String {
+    mime_guess::from_path(path)
+        .first_raw()
+        .unwrap_or("application/octet-stream")
+        .to_string()
+}
+
+fn now_millis() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or_default()
+}
+
+fn attachment(file: &LocalFile, url: &str, now: i64) -> Value {
+    json!({
+        "id": uuid::Uuid::new_v4().to_string(),
+        "name": file.name,
+        "url": url,
+        "file_type": file.file_type,
+        "size": file.bytes.len(),
+        "uploaded_at": now,
+    })
+}
+
+async fn upload(ctx: &Ctx, ws: &str, view: &str, files: &[LocalFile]) -> Result<Vec<Value>> {
+    let mut attached = Vec::new();
+    for file in files {
+        let answer = ctx
+            .client
+            .upload_file_multipart(ws, view, &file.bytes, &file.file_type)
+            .await?;
+        let url = str_field(&answer, "url", "");
+        if url.is_empty() {
+            return Err(Error::Other(format!(
+                "The server took {} but gave no link to it.",
+                file.name
+            )));
+        }
+        attached.push(attachment(file, url, now_millis()));
+    }
+    Ok(attached)
+}
+
+fn notified_text(content: &str, attachments: &[Value]) -> String {
+    if !content.trim().is_empty() {
+        return content.to_string();
+    }
+    attachments
+        .iter()
+        .map(|file| str_field(file, "name", "").to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn pick_files<'c>(comment: &'c Comment, wanted: Option<&str>) -> Result<Vec<&'c Value>> {
+    if comment.attachments.is_empty() {
+        return Err(Error::Validation(format!(
+            "Comment {} has no file.",
+            comment.id
+        )));
+    }
+    let Some(wanted) = wanted else {
+        return Ok(comment.attachments.iter().collect());
+    };
+    if let Some(file) = comment
+        .attachments
+        .iter()
+        .find(|file| str_field(file, "id", "") == wanted)
+    {
+        return Ok(vec![file]);
+    }
+    let named: Vec<&Value> = comment
+        .attachments
+        .iter()
+        .filter(|file| str_field(file, "name", "") == wanted)
+        .collect();
+    match named.len() {
+        0 => Err(Error::Validation(format!(
+            "Comment {} has no file '{wanted}'. Run the command without a name to see its files.",
+            comment.id
+        ))),
+        1 => Ok(named),
+        _ => Err(Error::Validation(format!(
+            "Comment {} has more than one file named '{wanted}'. Give the id instead.",
+            comment.id
+        ))),
+    }
 }
 
 fn only_your_own(me: &Me, comment: &Comment, what: &str) -> Result<()> {
@@ -433,9 +609,17 @@ async fn list(ctx: &Ctx, row: &RowArgs, show: Show) -> Result<()> {
     Ok(())
 }
 
-async fn add(ctx: &Ctx, row: &RowArgs, content: &str, reply_to: Option<&str>) -> Result<Value> {
-    let content = checked(content)?;
+async fn add(
+    ctx: &Ctx,
+    row: &RowArgs,
+    content: &str,
+    files: &[PathBuf],
+    reply_to: Option<&str>,
+) -> Result<Value> {
+    let content = checked(content, files.len())?;
+    let local = read_files(files)?;
     let (open, me) = tokio::try_join!(OpenRow::open(ctx, row), Me::load(ctx))?;
+    let content = with_people(ctx, &open.ws, content).await?;
     let parent = match reply_to {
         Some(id) => {
             let first = open.first_of(open.find(id)?)?;
@@ -450,24 +634,83 @@ async fn add(ctx: &Ctx, row: &RowArgs, content: &str, reply_to: Option<&str>) ->
         }
         None => String::new(),
     };
+    let attachments = match local.is_empty() {
+        true => Vec::new(),
+        false => upload(ctx, &open.ws, &open.a_view().await?, &local).await?,
+    };
     let id = uuid::Uuid::new_v4().to_string();
     comments::add(
         &open.doc,
         &NewComment {
             id: &id,
             parent: &parent,
-            content,
+            content: &content,
             author: &me.uuid,
             now: now_unix(),
+            attachments: &attachments,
         },
     )?;
     open.save().await?;
     let first = (!parent.is_empty()).then_some(parent.as_str());
-    open.notify(&me.uuid, &id, content, first, "").await;
-    Ok(match first {
-        Some(first) => json!({"row_id": open.id, "comment_id": id, "reply_to": first}),
-        None => json!({"row_id": open.id, "comment_id": id}),
-    })
+    let told = notified_text(&content, &attachments);
+    open.notify(&me.uuid, &id, &told, first, "").await;
+    let mut out = json!({"row_id": open.id, "comment_id": id});
+    if let Some(first) = first {
+        out["reply_to"] = json!(first);
+    }
+    if !attachments.is_empty() {
+        out["attachments"] = json!(attachments);
+    }
+    Ok(out)
+}
+
+async fn files(
+    ctx: &Ctx,
+    row: &RowArgs,
+    id: &str,
+    wanted: Option<&str>,
+    output: Option<&Path>,
+    force: bool,
+) -> Result<()> {
+    let open = OpenRow::open(ctx, row).await?;
+    let picked = pick_files(open.find(id)?, wanted)?;
+    let Some(output) = output else {
+        if ctx.json {
+            print_json(&json!({"row_id": open.id, "comment_id": id, "files": picked}));
+            return Ok(());
+        }
+        let rows: Vec<Vec<String>> = picked
+            .iter()
+            .map(|file| {
+                [
+                    str_field(file, "id", ""),
+                    str_field(file, "name", ""),
+                    str_field(file, "file_type", ""),
+                    &file.get("size").map(Value::to_string).unwrap_or_default(),
+                    str_field(file, "url", ""),
+                ]
+                .map(term_safe_line)
+                .to_vec()
+            })
+            .collect();
+        print_table(&["FILE ID", "NAME", "TYPE", "BYTES", "LINK"], &rows);
+        return Ok(());
+    };
+    let [file] = picked.as_slice() else {
+        return Err(Error::Validation(format!(
+            "Comment {id} has {} files. Name the one to save.",
+            picked.len()
+        )));
+    };
+    let url = str_field(file, "url", "");
+    if appf_file::parse_file_url(url).is_none() {
+        return Err(Error::Validation(format!(
+            "The link of '{}' does not point at the file storage of AppFlowy, so appf does not fetch it: {}",
+            str_field(file, "name", ""),
+            term_safe_line(url)
+        )));
+    }
+    appf_file::download(ctx, url, None, output, force).await
 }
 
 async fn resolve(ctx: &Ctx, row: &RowArgs, id: &str, resolved: bool) -> Result<Value> {
@@ -488,14 +731,15 @@ async fn resolve(ctx: &Ctx, row: &RowArgs, id: &str, resolved: bool) -> Result<V
 }
 
 async fn edit(ctx: &Ctx, row: &RowArgs, id: &str, content: &str) -> Result<Value> {
-    let content = checked(content)?;
+    let content = checked(content, 0)?;
     let (open, me) = tokio::try_join!(OpenRow::open(ctx, row), Me::load(ctx))?;
     let comment = open.find(id)?;
     only_your_own(&me, comment, "edit")?;
+    let content = with_people(ctx, &open.ws, content).await?;
     let earlier = comment.content.clone();
-    comments::edit(&open.doc, id, content, now_unix())?;
+    comments::edit(&open.doc, id, &content, now_unix())?;
     open.save().await?;
-    open.notify(&me.uuid, id, content, None, &earlier).await;
+    open.notify(&me.uuid, id, &content, None, &earlier).await;
     Ok(json!({"row_id": open.id, "comment_id": id, "edited": true}))
 }
 
@@ -554,12 +798,30 @@ async fn delete(ctx: &Ctx, row: &RowArgs, id: &str, yes: bool) -> Result<Value> 
 pub async fn run(ctx: &Ctx, cmd: CommentCmd) -> Result<()> {
     let out = match cmd {
         CommentCmd::List { row, show } => return list(ctx, &row, show).await,
-        CommentCmd::Add { row, content } => add(ctx, &row, &content, None).await?,
+        CommentCmd::Add {
+            row,
+            content,
+            files,
+        } => add(ctx, &row, &content.unwrap_or_default(), &files, None).await?,
         CommentCmd::Reply {
             row,
             comment_id,
             content,
-        } => add(ctx, &row, &content, Some(&comment_id)).await?,
+            files,
+        } => {
+            let content = content.unwrap_or_default();
+            add(ctx, &row, &content, &files, Some(&comment_id)).await?
+        }
+        CommentCmd::File {
+            row,
+            comment_id,
+            name,
+            output,
+            force,
+        } => {
+            let output = output.as_deref();
+            return files(ctx, &row, &comment_id, name.as_deref(), output, force).await;
+        }
         CommentCmd::Resolve {
             row,
             comment_id,
@@ -649,6 +911,7 @@ mod tests {
                     content: str_field(raw, "content", ""),
                     author: str_field(raw, "author_id", ""),
                     now: raw["created_at"].as_i64().unwrap_or_default(),
+                    attachments: &[],
                 },
             )
             .unwrap();
@@ -685,6 +948,52 @@ mod tests {
         assert_eq!(shown_text(&c), "see [file: plan.pdf]");
     }
 
+    fn with_files(names: &[(&str, &str)]) -> Comment {
+        Comment {
+            attachments: names
+                .iter()
+                .map(|(id, name)| json!({"id": id, "name": name, "url": format!("http://x/{id}")}))
+                .collect(),
+            ..comment(json!({"id": "a", "content": "", "author_id": "x", "created_at": 1}))
+        }
+    }
+
+    #[test]
+    fn a_file_is_picked_by_its_id_or_its_name() {
+        let c = with_files(&[("f1", "a.txt"), ("f2", "b.txt"), ("f3", "b.txt")]);
+        assert_eq!(pick_files(&c, None).unwrap().len(), 3);
+        assert_eq!(pick_files(&c, Some("a.txt")).unwrap()[0]["id"], "f1");
+        assert_eq!(pick_files(&c, Some("f3")).unwrap()[0]["id"], "f3");
+        assert!(pick_files(&c, Some("b.txt")).is_err());
+        assert!(pick_files(&c, Some("c.txt")).is_err());
+        assert!(pick_files(&with_files(&[]), None).is_err());
+    }
+
+    #[test]
+    fn an_attachment_holds_what_the_web_app_stores() {
+        let file = LocalFile {
+            name: "plan.pdf".into(),
+            file_type: file_type(Path::new("dir/plan.pdf")),
+            bytes: vec![1, 2, 3],
+        };
+        let stored = attachment(&file, "http://x/f", 1_700_000_000_123);
+        assert_eq!(stored["name"], "plan.pdf");
+        assert_eq!(stored["url"], "http://x/f");
+        assert_eq!(stored["file_type"], "application/pdf");
+        assert_eq!(stored["size"], 3);
+        assert_eq!(stored["uploaded_at"], 1_700_000_000_123_i64);
+        assert!(uuid::Uuid::parse_str(stored["id"].as_str().unwrap()).is_ok());
+        assert_eq!(file_type(Path::new("notes")), "application/octet-stream");
+        assert_eq!(file_name(Path::new("/some/dir/notes.txt")), "notes.txt");
+    }
+
+    #[test]
+    fn a_comment_of_only_files_is_told_by_their_names() {
+        let files = [json!({"name": "a.png"}), json!({"name": "b.pdf"})];
+        assert_eq!(notified_text(" ", &files), "a.png, b.pdf");
+        assert_eq!(notified_text("see", &files), "see");
+    }
+
     #[test]
     fn only_the_author_may_change_a_comment() {
         let me = Me {
@@ -703,8 +1012,9 @@ mod tests {
 
     #[test]
     fn an_empty_text_is_refused() {
-        assert!(checked("  \n").is_err());
-        assert_eq!(checked("hi").unwrap(), "hi");
+        assert!(checked("  \n", 0).is_err());
+        assert_eq!(checked("hi", 0).unwrap(), "hi");
+        assert_eq!(checked("", 1).unwrap(), "");
     }
 
     #[test]

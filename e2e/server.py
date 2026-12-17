@@ -75,6 +75,12 @@ class ThrowawayServer:
             raise RuntimeError(f"no view was made: {answer}")
         return answer["data"]["view_id"]
 
+    def name_the_user(self, name):
+        """Changes the name of the test user, as the settings of the web app do."""
+        account = {"email": self.email, "password": self.password}
+        token = self.request("/gotrue/token?grant_type=password", account)["access_token"]
+        self.request("/api/user/update", {"name": name}, token)
+
     def request(self, path, body=None, token=None):
         request = urllib.request.Request(
             self.url + path,
