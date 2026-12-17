@@ -1,3 +1,5 @@
+mod access;
+mod groups;
 mod inbox;
 mod members;
 mod publish;
@@ -6,9 +8,18 @@ mod site;
 
 use appf_core::output::{print_json, term_safe_line};
 use appf_core::{Ctx, Error, Result};
-use clap::{Args, Subcommand, ValueEnum};
+use clap::{ArgGroup, Args, Subcommand, ValueEnum};
 use serde_json::Value;
 
+pub use access::{
+    access_approve, access_list, access_request, is_access_request, page_of, request_id_of,
+    request_rows, status_word,
+};
+pub use groups::{
+    check_custom_space, find_group, group_add, group_create, group_delete, group_members,
+    group_remove, group_rename, group_rows, groups_list, share_groups_add, share_groups_remove,
+    shared_group_rows, space_group_add, space_group_remove, space_groups_list, uid_of, SpaceRole,
+};
 pub use inbox::{check_ids, inbox_act, inbox_list, notification_row, what, Action, Tab};
 pub use members::{
     member_invite, member_link, member_remove, member_role, members_list, members_rows, Role,
@@ -31,6 +42,16 @@ pub enum Cmd {
     )]
     Members(MembersCmd),
     #[command(
+        subcommand,
+        about = "The groups of the workspace, as Settings > People > Groups shows them: list, create, rename, delete, add and remove members"
+    )]
+    Groups(GroupsCmd),
+    #[command(
+        subcommand,
+        about = "Access requests: ask for access to a page you cannot open, list the requests sent to you, approve one"
+    )]
+    Access(AccessCmd),
+    #[command(
         about = "The notifications of the bell: list the Inbox, Unread or Archived tab, mark them as read, archive them"
     )]
     Inbox(InboxArgs),
@@ -38,6 +59,119 @@ pub enum Cmd {
         about = "The site of the workspace, as Sites in the web app shows it: the namespace of the published pages and the homepage"
     )]
     Site(SiteArgs),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum GroupsCmd {
+    #[command(about = "List the groups with their number of members and spaces")]
+    List,
+    #[command(about = "Create a group, as Create group does, and print its id")]
+    Create {
+        #[arg(allow_hyphen_values = true, help = "Name of the new group")]
+        name: String,
+    },
+    #[command(about = "Rename a group")]
+    Rename {
+        #[arg(help = "Name or id of the group")]
+        group: String,
+        #[arg(allow_hyphen_values = true, help = "The new name")]
+        name: String,
+    },
+    #[command(
+        about = "Delete a group. Its members lose the access the group gave them to pages and spaces"
+    )]
+    Delete {
+        #[arg(help = "Name or id of the group")]
+        group: String,
+        #[arg(long, help = "Confirm that the group is deleted")]
+        yes: bool,
+    },
+    #[command(about = "List the people in a group")]
+    Members {
+        #[arg(help = "Name or id of the group")]
+        group: String,
+    },
+    #[command(about = "Add members of the workspace to a group. Guests cannot be in a group")]
+    Add {
+        #[arg(help = "Name or id of the group")]
+        group: String,
+        #[arg(required = true, help = "Email addresses of members of the workspace")]
+        emails: Vec<String>,
+    },
+    #[command(about = "Take people out of a group")]
+    Rm {
+        #[arg(help = "Name or id of the group")]
+        group: String,
+        #[arg(required = true, help = "Email addresses")]
+        emails: Vec<String>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AccessCmd {
+    #[command(
+        about = "Ask the owner of the workspace for access to a page you cannot open, as Request access does. The owner gets an email with an Approve link"
+    )]
+    Request {
+        #[arg(
+            value_name = "LINK|VIEW_ID",
+            help = "The link of the page (…/app/WORKSPACE_ID/VIEW_ID), or its view id in the workspace of -w"
+        )]
+        page: String,
+    },
+    #[command(
+        about = "List the access requests sent to you: who asked for which page. They are notifications of the bell"
+    )]
+    List,
+    #[command(
+        about = "Approve an access request, as the Approve button of its email does: the person can then view the page"
+    )]
+    Approve {
+        #[arg(
+            value_name = "LINK|REQUEST_ID",
+            help = "The Approve link of the email (…/app/approve-request?request_id=ID), or the request id"
+        )]
+        request: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SpaceGroupCmd {
+    #[command(about = "List the groups that have access to a space, with their role")]
+    List {
+        #[arg(help = "Name or view id of the space")]
+        space: String,
+    },
+    #[command(
+        about = "Give a group access to a space with custom access, or change its role, as Manage Space does"
+    )]
+    Add {
+        #[arg(help = "Name or view id of the space")]
+        space: String,
+        #[arg(help = "Name or id of the group")]
+        group: String,
+        #[arg(
+            long,
+            value_enum,
+            default_value = "member",
+            help = "The role of the group in the space"
+        )]
+        role: SpaceRole,
+        #[arg(
+            long,
+            help = "Confirm that the group becomes Space owner and can manage the space"
+        )]
+        yes: bool,
+    },
+    #[command(about = "Take away the access a group has to a space with custom access")]
+    Rm {
+        #[arg(help = "Name or view id of the space")]
+        space: String,
+        #[arg(help = "Name or id of the group")]
+        group: String,
+        #[arg(long, help = "Confirm that the members of the group lose access")]
+        yes: bool,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -208,13 +342,21 @@ pub enum ShareCmd {
         path: String,
     },
     #[command(
-        about = "Share a page with people, or change their access. They can then open it; the server emails each one, and a person outside the workspace joins it as a guest"
+        about = "Share a page with people or groups, or change their access. They can then open it; the server emails each person, and a person outside the workspace joins it as a guest",
+        override_usage = "appf page share add <PATH> [EMAIL]... [--group <GROUP>]... [--access <ACCESS>]",
+        group(ArgGroup::new("who").required(true).multiple(true).args(["emails", "groups"]))
     )]
     Add {
         #[arg(help = "Space/Page path or view id")]
         path: String,
-        #[arg(required = true, help = "Email addresses")]
+        #[arg(help = "Email addresses")]
         emails: Vec<String>,
+        #[arg(
+            long = "group",
+            value_name = "GROUP",
+            help = "Name or id of a group; repeat it for several"
+        )]
+        groups: Vec<String>,
         #[arg(
             long,
             value_enum,
@@ -223,12 +365,22 @@ pub enum ShareCmd {
         )]
         access: Access,
     },
-    #[command(about = "Take away the access of people to a page")]
+    #[command(
+        about = "Take away the access of people or groups to a page",
+        override_usage = "appf page share rm <PATH> [EMAIL]... [--group <GROUP>]... --yes",
+        group(ArgGroup::new("who").required(true).multiple(true).args(["emails", "groups"]))
+    )]
     Rm {
         #[arg(help = "Space/Page path or view id")]
         path: String,
-        #[arg(required = true, help = "Email addresses")]
+        #[arg(help = "Email addresses")]
         emails: Vec<String>,
+        #[arg(
+            long = "group",
+            value_name = "GROUP",
+            help = "Name or id of a group; repeat it for several"
+        )]
+        groups: Vec<String>,
         #[arg(long, help = "Confirm that they lose access")]
         yes: bool,
     },
@@ -249,6 +401,20 @@ pub async fn run(ctx: &Ctx, cmd: Cmd) -> Result<()> {
             MembersCmd::Role { email, role } => member_role(ctx, &email, role).await,
             MembersCmd::Rm { emails, yes } => member_remove(ctx, &emails, yes).await,
             MembersCmd::Link { new } => member_link(ctx, new).await,
+        },
+        Cmd::Groups(cmd) => match cmd {
+            GroupsCmd::List => groups_list(ctx).await,
+            GroupsCmd::Create { name } => group_create(ctx, &name).await,
+            GroupsCmd::Rename { group, name } => group_rename(ctx, &group, &name).await,
+            GroupsCmd::Delete { group, yes } => group_delete(ctx, &group, yes).await,
+            GroupsCmd::Members { group } => group_members(ctx, &group).await,
+            GroupsCmd::Add { group, emails } => group_add(ctx, &group, &emails).await,
+            GroupsCmd::Rm { group, emails } => group_remove(ctx, &group, &emails).await,
+        },
+        Cmd::Access(cmd) => match cmd {
+            AccessCmd::Request { page } => access_request(ctx, &page).await,
+            AccessCmd::List => access_list(ctx).await,
+            AccessCmd::Approve { request } => access_approve(ctx, &request).await,
         },
         Cmd::Inbox(args) => match args.action {
             Some(InboxCmd::Read(t)) => inbox_act(ctx, Action::Read, &t.ids, t.all).await,
@@ -278,9 +444,31 @@ pub async fn run_share(ctx: &Ctx, cmd: ShareCmd) -> Result<()> {
         ShareCmd::Add {
             path,
             emails,
+            groups,
             access,
-        } => share_add(ctx, &path, &emails, access).await,
-        ShareCmd::Rm { path, emails, yes } => share_remove(ctx, &path, &emails, yes).await,
+        } => {
+            if !emails.is_empty() {
+                share_add(ctx, &path, &emails, access).await?;
+            }
+            if !groups.is_empty() {
+                share_groups_add(ctx, &path, &groups, access).await?;
+            }
+            Ok(())
+        }
+        ShareCmd::Rm {
+            path,
+            emails,
+            groups,
+            yes,
+        } => {
+            if !emails.is_empty() {
+                share_remove(ctx, &path, &emails, yes).await?;
+            }
+            if !groups.is_empty() {
+                share_groups_remove(ctx, &path, &groups, yes).await?;
+            }
+            Ok(())
+        }
         ShareCmd::Link { path } => share_link(ctx, &path).await,
     }
 }

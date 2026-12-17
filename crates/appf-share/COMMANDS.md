@@ -1,7 +1,8 @@
 # appf-share commands
 
-What other people can see: pages published to the web, pages shared with people, and the members of
-the workspace. These are the web app's Share button (its Share and Publish tabs) and Settings > People.
+What other people can see: pages published to the web, pages shared with people and groups, the members
+and groups of the workspace, and access requests. These are the web app's Share button (its Share and
+Publish tabs) and Settings > People.
 The notifications that tell you what others did are here too: the bell's inbox.
 A PATH is `Space/Page/Sub` or a view id. Add `--json` for raw JSON.
 
@@ -39,23 +40,26 @@ Example: `appf site namespace team-docs`, then `appf site homepage General/Notes
 ## page share list
 `appf page share list <PATH>`
 Shows who can open a page: each person with their access (can view, can comment, can edit, full
-access), their role, and `pending` until they accept the invitation. The first line is the general
+access), their role, and `pending` until they accept the invitation; then the groups the page is
+shared with, with their access and number of members. The first line is the general
 access, which comes from the space of the page: in a public space, anyone in the workspace has the
 access the space gives its members; in a private space access is restricted to the people listed.
 Change it in the settings of the space.
 Example: `appf page share list General/Notes`
 
 ## page share add
-`appf page share add <PATH> <EMAIL>... [--access view|comment|edit|full]`
-Shares a page with people, or changes the access they have. They can then open it. The server emails
-each one; a person who is not in the workspace joins it as a guest who sees only the pages shared with
-them. The default access is `view`, as in the web app. The server needs a working mail setup for this.
-Example: `appf page share add General/Notes user@example.com --access comment`
+`appf page share add <PATH> [EMAIL]... [--group GROUP]... [--access view|comment|edit|full]`
+Shares a page with people or groups, or changes the access they have, as the "Email or group" box of
+the Share tab does. They can then open it. The server emails each person; a person who is not in the
+workspace joins it as a guest who sees only the pages shared with them. A group is named by its name or
+id (`groups list`); the server sends no email for it. The default access is `view`, as in the web app.
+The server needs a working mail setup for people.
+Example: `appf page share add General/Notes user@example.com --group Team --access comment`
 
 ## page share rm
-`appf page share rm <PATH> <EMAIL>... --yes`
-Takes away the access people were given to a page. Without `--yes` it refuses.
-Example: `appf page share rm General/Notes user@example.com --yes`
+`appf page share rm <PATH> [EMAIL]... [--group GROUP]... --yes`
+Takes away the access people or groups were given to a page. Without `--yes` it refuses.
+Example: `appf page share rm General/Notes --group Team --yes`
 
 ## page share link
 `appf page share link <PATH>`
@@ -90,6 +94,37 @@ Example: `appf members rm user@example.com --yes`
 Prints the invite link of the workspace ("Copy link"), and makes one when there is none. Anyone who has
 the link can join the workspace. `--new` makes a new link ("generate a new link"); the old one stops working.
 Example: `appf members link`
+
+## groups
+`appf groups list`, `groups create <NAME>`, `groups rename <GROUP> <NAME>`, `groups delete <GROUP> --yes`,
+`groups members <GROUP>`, `groups add <GROUP> <EMAIL>...`, `groups rm <GROUP> <EMAIL>...`
+The groups of Settings > People > Groups. A group gathers members of the workspace, so that a page or a
+space can be shared with all of them at once. GROUP is the name of a group, in any case, or its id.
+Two groups cannot have the same name. Only members can be in a group: the server refuses a guest. Deleting
+a group takes away the access it gave; without `--yes` it refuses. Only the owner of the workspace can
+change groups.
+Example: `appf groups create Team`, then `appf groups add Team user@example.com`
+
+## space group
+`appf space group list <SPACE>`, `space group add <SPACE> <GROUP> [--role member|owner] [--yes]`,
+`space group rm <SPACE> <GROUP> --yes`
+The groups in the Members tab of Manage Space. Only a space with Custom access has one: make it Custom in
+Manage Space of the web app first; `appf` refuses on a public or private space. A `member` group gets the
+access the space gives its members; an `owner` group gets full access and can manage the space, so it
+needs `--yes`, as the web app asks "Make this group Space owners?". `add` on a group already there
+changes its role. `rm` takes the group off the space; without `--yes` it refuses.
+Example: `appf space group add Marketing Team`
+
+## access
+`appf access request <LINK|VIEW_ID>`, `appf access list`, `appf access approve <LINK|REQUEST_ID>`
+Access requests, as the web app's "Request access" button and its approve page. Someone who opens the link
+of a page they cannot see asks the owner of the workspace for access with `request`, giving that link, or
+a view id of the workspace that `-w` names. The server emails the owner with an Approve link and puts the
+request in the owner's inbox. `list` shows those requests: who asked for which page. The request id is
+only in the email: `approve` takes its Approve link, or the id, and the person can then view the page. The
+web app has no Decline button, and neither has `appf`; to give more than view, use `page share add`. A
+request already approved is refused. A second request for the same page is refused while the first waits.
+Example: `appf access approve "https://appflowy.example.com/app/approve-request?request_id=ID"`
 
 ## inbox
 `appf inbox [--unread | --archived] [--limit N]`, `appf inbox read <ID>... | --all`,

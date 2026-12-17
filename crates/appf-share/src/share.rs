@@ -5,6 +5,7 @@ use appf_core::{Ctx, Method, Result};
 use clap::ValueEnum;
 use serde_json::{json, Value};
 
+use crate::groups::shared_group_rows;
 use crate::{check_emails, needs_yes, print_done};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -95,6 +96,18 @@ pub async fn share_list(ctx: &Ctx, path: &str) -> Result<()> {
         })
         .collect();
     print_table(&["EMAIL", "ACCESS", "ROLE", "INVITE", "NAME"], &rows);
+    let groups = details
+        .get("groups")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if !groups.is_empty() {
+        println!();
+        print_table(
+            &["GROUP", "ACCESS", "MEMBERS"],
+            &shared_group_rows(&groups, false),
+        );
+    }
     Ok(())
 }
 
