@@ -31,8 +31,9 @@ services:
       APPFLOWY_S3_SECRET_KEY: ${E2E_SECRET}
       APPFLOWY_S3_BUCKET: appflowy
       APPFLOWY_S3_PRESIGNED_URL_ENDPOINT: http://localhost:${E2E_PORT}/storage
-      APPFLOWY_MAILER_SMTP_HOST: localhost
-      APPFLOWY_MAILER_SMTP_PORT: 465
+      APPFLOWY_MAILER_SMTP_HOST: mail
+      APPFLOWY_MAILER_SMTP_PORT: 1025
+      APPFLOWY_MAILER_SMTP_TLS_KIND: none
       APPFLOWY_MAILER_SMTP_USERNAME: nobody@example.com
       APPFLOWY_MAILER_SMTP_EMAIL: nobody@example.com
       APPFLOWY_MAILER_SMTP_PASSWORD: ${E2E_SECRET}
@@ -50,6 +51,8 @@ services:
         condition: service_healthy
       storage:
         condition: service_healthy
+      mail:
+        condition: service_healthy
 
   # The web app. Only `e2e/compare` starts it.
   web:
@@ -63,6 +66,18 @@ services:
       test: wget --quiet --output-document /dev/null http://127.0.0.1/login
       interval: 2s
       timeout: 5s
+      retries: 60
+
+  # Catches the emails the server sends when a page is shared with a person. Nothing leaves it.
+  mail:
+    image: axllent/mailpit:v1.27.11@sha256:e22dce5b36f93c77082e204a3942fb6b283b7896e057458400a4c88344c3df68
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: "true"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "true"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 1s
+      timeout: 3s
       retries: 60
 
   gotrue:
