@@ -814,7 +814,7 @@ pub async fn text_colour(
     colour: &Colour,
     matching: Option<&str>,
 ) -> Result<Value> {
-    let open = ops::OpenDoc::existing(ctx, path).await?;
+    let open = ops::OpenDoc::to_change(ctx, path).await?;
     let done = colour_text(&open.doc, block_id, layer, colour, matching)?;
     let bytes = open.push(ctx).await?;
     Ok(json!({
@@ -824,7 +824,7 @@ pub async fn text_colour(
 }
 
 pub async fn align(ctx: &Ctx, path: &str, block_id: &str, align: Align) -> Result<Value> {
-    let open = ops::OpenDoc::existing(ctx, path).await?;
+    let open = ops::OpenDoc::to_change(ctx, path).await?;
     let done = align_block(&open.doc, block_id, align)?;
     let bytes = push_changed(ctx, &open, done.changed).await?;
     Ok(json!({
@@ -839,7 +839,7 @@ pub async fn block_background(
     block_id: &str,
     colour: &Colour,
 ) -> Result<Value> {
-    let open = ops::OpenDoc::existing(ctx, path).await?;
+    let open = ops::OpenDoc::to_change(ctx, path).await?;
     let done = colour_block(&open.doc, block_id, colour)?;
     let bytes = push_changed(ctx, &open, done.changed).await?;
     Ok(json!({
@@ -855,7 +855,7 @@ fn id_map(ids: Vec<(String, String)>) -> serde_json::Map<String, Value> {
 }
 
 pub async fn duplicate(ctx: &Ctx, path: &str, block_id: &str) -> Result<Value> {
-    let open = ops::OpenDoc::existing(ctx, path).await?;
+    let open = ops::OpenDoc::to_change(ctx, path).await?;
     let done = duplicate_block(&open.doc, block_id)?;
     let bytes = open.push(ctx).await?;
     Ok(json!({
@@ -866,7 +866,7 @@ pub async fn duplicate(ctx: &Ctx, path: &str, block_id: &str) -> Result<Value> {
 }
 
 pub async fn turn(ctx: &Ctx, path: &str, block_id: &str, kind: TurnKind) -> Result<Value> {
-    let open = ops::OpenDoc::existing(ctx, path).await?;
+    let open = ops::OpenDoc::to_change(ctx, path).await?;
     let done = turn_into(&open.doc, block_id, kind)?;
     let bytes = push_changed(ctx, &open, done.changed).await?;
     Ok(json!({

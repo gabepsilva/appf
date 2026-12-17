@@ -30,9 +30,22 @@ pub fn ok(data: Value) -> Value {
 }
 
 pub async fn ctx_for(server: &MockServer) -> Ctx {
+    mock_pages_unlocked(server).await;
     let client = AppFlowyClient::new(None, None, server.base_url());
     client.set_access_token(Some("t".into())).await;
     Ctx::for_test(client, true, Some(WS.into()))
+}
+
+pub async fn mock_pages_unlocked(server: &MockServer) {
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path_matches(format!("^/api/workspace/{WS}/view/[^/]+$"))
+                .query_param("depth", "0");
+            then.status(200)
+                .json_body(ok(json!({"is_locked": false, "layout": 0})));
+        })
+        .await;
 }
 
 pub async fn mock_collab_get(server: &MockServer, doc: &Doc) {
