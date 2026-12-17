@@ -2760,3 +2760,128 @@ case(284, "appf imports a Confluence space export as pages, as Import > Confluen
 case(285, "appf refuses an import that does not fit, and says why the server refused one",
      imports_that_do_not_fit_are_refused_and_make_nothing)
 case(286, "appf uploads a large Notion export in parts", a_large_notion_export_goes_up_in_parts)
+
+
+def a_text_file_becomes_a_page_read_as_markdown(page):
+    path = page.appf.file("Week.txt", "# Week\n\n- milk\n- **bread**\n\n> buy early\n")
+    view = page.appf.run("import", page.id, path).split()[0]
+    same(json.loads(page.appf.run("--json", "page", "info", view))["name"], "Week")
+    same(page.appf.run("doc", "get", view), "# Week\n\n- milk\n- **bread**\n\n> buy early")
+    page.appf.refuses("import", page.id, page.appf.file("Week.rtf", "{\\rtf1 hi}"),
+                      because="not a Markdown or text file")
+    same([child["name"] for child in json.loads(page.appf.run("--json", "ls", page.id))], ["Week"])
+
+
+def stored_cells(shop, row):
+    return json.loads(shop.appf.run("--json", "db", "row", "get", shop.id, row))["cells"]
+
+
+def a_field_is_cleared_in_every_row_after_a_yes(page):
+    shop = Shop(page)
+    shop.appf.refuses("db", "field", "clear", shop.id, "Price", because="--yes")
+    same((shop.values("Price")["Apple"], shop.values("Price")["Pear"]), ("2", "10"))
+    shown = shop.run("field", "clear", shop.id, "price", "--yes")
+    need("3 row(s)" in shown, f"not every cell was emptied: {shown}")
+    need(not any(shop.values("Price").values()), f"a price is left: {shop.values('Price')}")
+    need(stored_cells(shop, shop.ids["Apple"])["Due"], "another cell of the row was emptied")
+    need("Price" in shop.run("fields", shop.id), "the field is gone")
+    shop.run("field", "clear", shop.id, "Name", "--yes")
+    names = [row["cells"]["Name"] for row in shop.rows()]
+    need(len(names) == 3 and not any(names), f"a name is left: {names}")
+
+
+def a_field_is_added_next_to_another_in_every_view(page):
+    shop = Shop(page)
+    add_view(shop, "grid", "Second")
+    second = tab_ids(shop)["Second"]
+    shop.run("field", "add", shop.id, "Notes", "--before", "Due")
+    shop.run("field", "add", shop.id, "Amount", "--type", "number", "--after", "Name")
+    for view in (None, second):
+        _, order = view_columns(shop, view)
+        same(order[:2], ["Name", "Amount"])
+        same(order.index("Notes") + 1, order.index("Due"))
+    shop.appf.refuses("db", "field", "add", shop.id, "Early", "--before", "Name", because="primary field")
+    shop.appf.refuses("db", "field", "add", shop.id, "Lost", "--after", "Nothing", because="No field")
+    names = view_columns(shop)[1]
+    need("Early" not in names and "Lost" not in names, f"a field was added: {names}")
+
+
+def the_avatar_and_banner_change_and_the_rest_stays(page):
+    before = profile(page)
+    workspace = workspace_id(page)
+    try:
+        page.appf.run("profile", "set", "--name", "TC-293 person", "--about", "Stays")
+        page.appf.run("profile", "set", "--avatar", "🦊")
+        same((profile(page)["avatar_url"], profile(page)["name"]), ("🦊", "TC-293 person"))
+        page.appf.run("profile", "set", "--avatar-file", page.appf.file("me.png", PHOTO),
+                      "--banner-file", page.appf.file("wide.png", PHOTO + b" wide"))
+        now = profile(page)
+        stored = f"/api/file_storage/{workspace}/v1/blob/{workspace}/"
+        need(stored in now["avatar_url"] and stored in now["cover_image_url"], f"not uploaded: {now}")
+        same(now["custom_image_url"], now["cover_image_url"])
+        same((now["name"], now["description"]), ("TC-293 person", "Stays"))
+        page.appf.run("file", "download", now["avatar_url"], "-o", "avatar.png")
+        with open(os.path.join(page.appf.folder, "avatar.png"), "rb") as saved:
+            same(saved.read(), PHOTO)
+        page.appf.refuses("profile", "set", "--avatar", "fox", because="not an emoji")
+        page.appf.refuses("profile", "set", "--avatar-file", page.appf.file("me.txt", "text"),
+                          because="not an image")
+        same(profile(page)["avatar_url"], now["avatar_url"])
+    finally:
+        restore = {key: before[key] for key in
+                   ("name", "avatar_url", "cover_image_url", "custom_image_url", "description")}
+        web_request(page, "PUT", f"/api/workspace/{workspace}/update-member-profile", restore)
+
+
+def an_avatar_the_web_app_chose_is_read_and_kept(page):
+    before = profile(page)
+    path = f"/api/workspace/{workspace_id(page)}/update-member-profile"
+    try:
+        web_request(page, "PUT", path, {"name": "TC-294 web", "avatar_url": "🐙",
+                                        "cover_image_url": "image://asset-image?path=assets/images/profile_banner/banner_blue.png"})
+        need("avatar:       🐙" in page.appf.run("profile"), page.appf.run("profile"))
+        page.appf.run("profile", "set", "--banner", "pink")
+        same((profile(page)["avatar_url"], profile(page)["name"]), ("🐙", "TC-294 web"))
+    finally:
+        restore = {key: before[key] for key in
+                   ("name", "avatar_url", "cover_image_url", "custom_image_url", "description")}
+        web_request(page, "PUT", path, restore)
+
+
+def found_notes(page, text):
+    """The notes `appf note search` finds. The server may take a minute to reach its search service."""
+    for _ in range(30):
+        result = page.appf.start(("--json", "note", "search", text))
+        if result.returncode == 0:
+            return {note["id"] for note in json.loads(result.stdout)}
+        need("search service" in result.stderr, f"note search: {result.stderr.strip()}")
+        time.sleep(3)
+    raise Broken("the server did not reach its search service")
+
+
+def quick_notes_are_searched_as_the_panel_does(page):
+    mine = page.appf.run("note", "add", "--content=TC-295 cherry jam")
+    body = {"data": [{"type": "paragraph", "delta": [{"insert": "TC-295 cherry pie"}], "children": []}]}
+    web = as_the_web_app(page, f"/api/workspace/{workspace_id(page)}/quick-note", body)["id"]
+    other = page.appf.run("note", "add", "--content=TC-295 plum")
+    same(found_notes(page, "TC-295 cherry"), {mine, web})
+    same(found_notes(page, "jam"), {mine})
+    same(found_notes(page, "TC-295 CHERRY"), set())
+    need("TC-295 plum" in page.appf.run("note", "search", "plum"), "not listed with its title")
+    page.appf.refuses("note", "search", " ", because="note list")
+    for note in mine, web, other:
+        page.appf.run("note", "rm", note, "--yes")
+
+
+case(290, "appf imports a .txt file as a page read as Markdown, as Import > Text & Markdown does",
+     a_text_file_becomes_a_page_read_as_markdown)
+case(291, "appf empties every cell of a field only after a yes, as Clear cells does; the field stays",
+     a_field_is_cleared_in_every_row_after_a_yes)
+case(292, "appf adds a field left or right of another in every view, as Insert left and Insert right do",
+     a_field_is_added_next_to_another_in_every_view)
+case(293, "appf sets the avatar to an emoji or an uploaded image and uploads a banner, keeping the rest",
+     the_avatar_and_banner_change_and_the_rest_stays)
+case(294, "appf reads an emoji avatar that the web app chose and keeps it when it changes the banner",
+     an_avatar_the_web_app_chose_is_read_and_kept)
+case(295, "appf searches the quick notes by their text, as the search of the quick notes panel does",
+     quick_notes_are_searched_as_the_panel_does)

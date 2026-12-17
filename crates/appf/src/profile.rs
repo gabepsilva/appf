@@ -1,6 +1,8 @@
+use std::path::{Path, PathBuf};
+
 use appf_core::output::{print_json, str_field, term_safe_line};
 use appf_core::{Ctx, Error, Method, Result};
-use appf_folder::check_web_address;
+use appf_folder::{check_emoji, check_web_address, upload_image};
 use clap::{Args, Subcommand, ValueEnum};
 use serde_json::{json, Value};
 
@@ -35,8 +37,23 @@ pub struct ProfileSetArgs {
     #[arg(
         long,
         group = "change",
+        value_name = "EMOJI",
+        conflicts_with = "avatar_file",
+        help = "Avatar: one emoji, as Edit Avatar > Emoji does"
+    )]
+    avatar: Option<String>,
+    #[arg(
+        long,
+        group = "change",
+        value_name = "IMAGE",
+        help = "Avatar: upload this image file, as Edit Avatar > Upload does"
+    )]
+    avatar_file: Option<PathBuf>,
+    #[arg(
+        long,
+        group = "change",
         value_enum,
-        conflicts_with = "banner_url",
+        conflicts_with_all = ["banner_url", "banner_file"],
         help = "Banner Image: one of the web app's eight Wallpapers"
     )]
     banner: Option<Banner>,
@@ -44,9 +61,23 @@ pub struct ProfileSetArgs {
         long,
         group = "change",
         value_name = "URL",
+        conflicts_with = "banner_file",
         help = "Banner Image: the image at this web address, as a Custom Image"
     )]
     banner_url: Option<String>,
+    #[arg(
+        long,
+        group = "change",
+        value_name = "IMAGE",
+        help = "Banner Image: upload this image file, as Custom Image > Upload does"
+    )]
+    banner_file: Option<PathBuf>,
+}
+
+#[derive(Debug, Default)]
+pub struct Uploaded {
+    avatar: Option<String>,
+    banner: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -118,7 +149,11 @@ pub fn banner_text(stored: Option<&str>) -> String {
     }
 }
 
-pub fn profile_update(args: &ProfileSetArgs, current: &Value) -> Result<Value> {
+pub fn profile_update(
+    args: &ProfileSetArgs,
+    current: &Value,
+    uploaded: &Uploaded,
+) -> Result<Value> {
     let kept = |key: &str| current.get(key).cloned().unwrap_or(Value::Null);
     let name = match &args.name {
         Some(name) if name.trim().is_empty() => {
@@ -134,17 +169,31 @@ pub fn profile_update(args: &ProfileSetArgs, current: &Value) -> Result<Value> {
         Some(about) => json!(about.trim()),
         None => kept("description"),
     };
-    let (cover, custom) = match (&args.banner, &args.banner_url) {
-        (Some(banner), _) => (json!(banner.stored()), kept("custom_image_url")),
-        (_, Some(url)) => {
+    let avatar = match (&args.avatar, &uploaded.avatar) {
+        (Some(emoji), _) => {
+            check_emoji(emoji).map_err(|_| {
+                Error::Validation(format!(
+                    "'{}' is not an emoji. Give one emoji, such as 🦊, or an image with --avatar-file.",
+                    term_safe_line(emoji)
+                ))
+            })?;
+            json!(emoji)
+        }
+        (_, Some(url)) => json!(url),
+        _ => kept("avatar_url"),
+    };
+    let (cover, custom) = match (&args.banner, &args.banner_url, &uploaded.banner) {
+        (Some(banner), _, _) => (json!(banner.stored()), kept("custom_image_url")),
+        (_, Some(url), _) => {
             check_web_address(url)?;
             (json!(url), json!(url))
         }
+        (_, _, Some(url)) => (json!(url), json!(url)),
         _ => (kept("cover_image_url"), kept("custom_image_url")),
     };
     Ok(json!({
         "name": name,
-        "avatar_url": kept("avatar_url"),
+        "avatar_url": avatar,
         "cover_image_url": cover,
         "custom_image_url": custom,
         "description": description,
@@ -187,12 +236,28 @@ pub async fn profile_show(ctx: &Ctx) -> Result<()> {
     Ok(())
 }
 
+async fn upload(ctx: &Ctx, ws: &str, file: Option<&Path>) -> Result<Option<String>> {
+    match file {
+        Some(file) => Ok(Some(upload_image(ctx, ws, ws, file).await?)),
+        None => Ok(None),
+    }
+}
+
 pub async fn profile_set(ctx: &Ctx, args: &ProfileSetArgs) -> Result<()> {
     let ws = ctx.workspace_id().await?;
     let current = ctx
         .get(&profile_path(&ws, "workspace-profile"), &[])
         .await?;
-    let body = profile_update(args, &current)?;
+    let checked = profile_update(args, &current, &Uploaded::default())?;
+    let uploaded = Uploaded {
+        avatar: upload(ctx, &ws, args.avatar_file.as_deref()).await?,
+        banner: upload(ctx, &ws, args.banner_file.as_deref()).await?,
+    };
+    let body = if args.avatar_file.is_some() || args.banner_file.is_some() {
+        profile_update(args, &current, &uploaded)?
+    } else {
+        checked
+    };
     ctx.send(
         Method::PUT,
         &profile_path(&ws, "update-member-profile"),
@@ -219,6 +284,10 @@ mod tests {
         }
     }
 
+    fn profile_update_now(args: &ProfileSetArgs, current: &Value) -> Result<Value> {
+        profile_update(args, current, &Uploaded::default())
+    }
+
     fn current() -> Value {
         json!({
             "uid": "1",
@@ -233,7 +302,7 @@ mod tests {
 
     #[test]
     fn every_field_is_sent_and_the_ones_left_out_keep_their_value() {
-        let body = profile_update(&set_args(&["--name", " Grace "]), &current()).unwrap();
+        let body = profile_update_now(&set_args(&["--name", " Grace "]), &current()).unwrap();
         assert_eq!(
             body,
             json!({
@@ -248,12 +317,12 @@ mod tests {
 
     #[test]
     fn wallpapers_are_stored_as_the_web_app_stores_them() {
-        let body = profile_update(&set_args(&["--banner", "blue"]), &current()).unwrap();
+        let body = profile_update_now(&set_args(&["--banner", "blue"]), &current()).unwrap();
         assert_eq!(
             body["cover_image_url"],
             "image://asset-image?path=assets/images/profile_banner/banner_blue.png"
         );
-        let body = profile_update(&set_args(&["--banner", "light-pink"]), &current()).unwrap();
+        let body = profile_update_now(&set_args(&["--banner", "light-pink"]), &current()).unwrap();
         assert_eq!(
             body["cover_image_url"],
             "image://color-image?color=0xfffae3e3"
@@ -264,17 +333,44 @@ mod tests {
     #[test]
     fn a_banner_from_the_web_is_the_custom_image_too() {
         let url = "https://example.com/wide.png";
-        let body = profile_update(&set_args(&["--banner-url", url]), &current()).unwrap();
+        let body = profile_update_now(&set_args(&["--banner-url", url]), &current()).unwrap();
         assert_eq!(body["cover_image_url"], url);
         assert_eq!(body["custom_image_url"], url);
-        assert!(profile_update(&set_args(&["--banner-url", "wide.png"]), &current()).is_err());
+        assert!(profile_update_now(&set_args(&["--banner-url", "wide.png"]), &current()).is_err());
+    }
+
+    #[test]
+    fn an_emoji_avatar_is_stored_as_the_emoji_and_the_rest_stays() {
+        let body = profile_update_now(&set_args(&["--avatar", "🐙"]), &current()).unwrap();
+        assert_eq!(body["avatar_url"], "🐙");
+        assert_eq!(body["name"], "Ada");
+        assert_eq!(body["cover_image_url"], current()["cover_image_url"]);
+        for wrong in ["", "ab", "🐙 🦊"] {
+            let refused = profile_update_now(&set_args(&["--avatar", wrong]), &current());
+            assert!(refused.unwrap_err().to_string().contains("--avatar-file"));
+        }
+    }
+
+    #[test]
+    fn uploaded_images_become_the_avatar_and_the_custom_banner() {
+        let url = "https://example.com/api/file_storage/w/v1/blob/w/f";
+        let uploaded = Uploaded {
+            avatar: Some(format!("{url}1")),
+            banner: Some(format!("{url}2")),
+        };
+        let args = set_args(&["--avatar-file", "me.png", "--banner-file", "wide.png"]);
+        let body = profile_update(&args, &current(), &uploaded).unwrap();
+        assert_eq!(body["avatar_url"], format!("{url}1"));
+        assert_eq!(body["cover_image_url"], format!("{url}2"));
+        assert_eq!(body["custom_image_url"], format!("{url}2"));
+        assert_eq!(body["description"], "I test things");
     }
 
     #[test]
     fn an_empty_about_removes_it_and_an_empty_name_is_refused() {
-        let body = profile_update(&set_args(&["--about", ""]), &current()).unwrap();
+        let body = profile_update_now(&set_args(&["--about", ""]), &current()).unwrap();
         assert_eq!(body["description"], Value::Null);
-        assert!(profile_update(&set_args(&["--name", "  "]), &current()).is_err());
+        assert!(profile_update_now(&set_args(&["--name", "  "]), &current()).is_err());
     }
 
     #[test]

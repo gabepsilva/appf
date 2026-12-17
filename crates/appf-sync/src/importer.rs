@@ -22,6 +22,7 @@ use appf_core::{AppFlowyClient, Ctx, Error, Result};
 use crate::progress::Progress;
 
 const MARKDOWN_SUFFIXES: [&str; 2] = [".md", ".markdown"];
+const ONE_FILE_SUFFIXES: [&str; 3] = [".md", ".markdown", ".txt"];
 const INDEX_FILENAMES: [&str; 2] = ["readme.md", "index.md"];
 const IGNORED_DIRECTORIES: [&str; 7] = [
     ".git",
@@ -168,9 +169,9 @@ impl MarkdownImporter {
                 path.display()
             )));
         }
-        if !MARKDOWN_SUFFIXES.contains(&lowercase_suffix(&path).as_str()) {
+        if !ONE_FILE_SUFFIXES.contains(&lowercase_suffix(&path).as_str()) {
             return Err(Error::Validation(format!(
-                "File is not a Markdown file: {}",
+                "File is not a Markdown or text file: {}",
                 path.display()
             )));
         }

@@ -270,6 +270,19 @@ pub enum FieldCmd {
                     rollup, person, media, time, created-time, edited-time, created-by, edited-by, summary or translate"
         )]
         field_type: String,
+        #[arg(
+            long,
+            value_name = "FIELD",
+            conflicts_with = "after",
+            help = "Put the new field just left of this field in every view, as Insert left does"
+        )]
+        before: Option<String>,
+        #[arg(
+            long,
+            value_name = "FIELD",
+            help = "Put the new field just right of this field in every view, as Insert right does"
+        )]
+        after: Option<String>,
         #[command(flatten)]
         setup: Box<SetupArgs>,
     },
@@ -390,6 +403,22 @@ pub enum FieldCmd {
             help = "on wraps long text over more lines, off keeps one line"
         )]
         switch: columns::Switch,
+    },
+    #[command(
+        about = "Empty every cell of a field for good, as Clear cells of the column menu does"
+    )]
+    Clear {
+        #[arg(
+            help = "Database id, or PATH / view id of a database view, such as a grid or a list"
+        )]
+        db: String,
+        #[arg(help = "Field name (case does not matter) or field id")]
+        field: String,
+        #[arg(
+            long,
+            help = "Really empty the cells; without it the command only says what it would empty"
+        )]
+        yes: bool,
     },
     #[command(about = "Make a copy of a field, with its settings and cells, next to it")]
     Duplicate {

@@ -14,6 +14,7 @@
 - The `doc` commands that change the text of a page refuse a locked page, as the web app does.
   `page unlock` unlocks it.
 - `page delete`, `file rm`, `db row rm`, `db field rm` and `note rm` delete for good and need `--yes`.
+  `db field clear` empties every cell of a field for good and needs `--yes` too.
   Without it, the `db` commands list what would go and end with an error.
 - `file rm` refuses an id the page does not hold and deletes nothing. It also deletes nothing when the
   server does not list the files of the page.

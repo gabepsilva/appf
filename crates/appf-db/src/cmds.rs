@@ -86,10 +86,30 @@ pub async fn run(ctx: &Ctx, cmd: DbCmd) -> Result<()> {
                 db,
                 name,
                 field_type,
+                before,
+                after,
                 setup,
             } => {
                 let db = resolve_database(ctx, &ws, &db).await?;
-                field_add(ctx, &ws, &db, &name, &field_type, &setup).await
+                let spot = match (before, after) {
+                    (Some(anchor), _) => Some(Spot::Before(anchor)),
+                    (_, Some(anchor)) => Some(Spot::After(anchor)),
+                    _ => None,
+                };
+                let Some(spot) = spot else {
+                    field_add(ctx, &ws, &db, &name, &field_type, &setup).await?;
+                    return Ok(());
+                };
+                let anchor = crate::columns::insert_spot(ctx, &ws, &db, &spot).await?;
+                let id = field_add(ctx, &ws, &db, &name, &field_type, &setup).await?;
+                crate::columns::place_in_every_view(ctx, &ws, &db, &id, &anchor)
+                    .await
+                    .map_err(|e| {
+                        Error::Other(format!(
+                            "The field {name:?} ({id}) was made, but not put in its place: {e}. \
+                             Move it with `appf db field move`."
+                        ))
+                    })
             }
             FieldCmd::Set { db, field, setup } => fields::set(ctx, &ws, &db, &field, &setup).await,
             FieldCmd::Type {
@@ -117,6 +137,7 @@ pub async fn run(ctx: &Ctx, cmd: DbCmd) -> Result<()> {
             FieldCmd::Wrap { db, field, switch } => {
                 crate::columns::wrap(ctx, &ws, &db, &field, switch).await
             }
+            FieldCmd::Clear { db, field, yes } => fields::clear(ctx, &ws, &db, &field, yes).await,
             FieldCmd::Duplicate { db, field, name } => {
                 fields::duplicate(ctx, &ws, &db, &field, name.as_deref()).await
             }
@@ -918,7 +939,7 @@ async fn field_add(
     name: &str,
     field_type: &str,
     setup: &SetupArgs,
-) -> Result<()> {
+) -> Result<String> {
     if name.trim().is_empty() {
         return Err(Error::Validation(
             "The field name must not be empty.".into(),
@@ -943,7 +964,7 @@ async fn field_add(
             term_safe_line(&id_text(&data))
         );
     }
-    Ok(())
+    Ok(id_text(&data))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

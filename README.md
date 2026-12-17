@@ -223,11 +223,14 @@ Profile > Display name is the name in one workspace; `--name` is the name of the
 appf profile                                           # Settings > Profile of this workspace
 appf profile set --name "Ada" --about "Tester" --banner light-green
 appf profile set --banner-url https://example.com/wide.png --about ""   # an empty About me removes it
+appf profile set --avatar 🦊                            # or --avatar-file me.png to upload one
+appf profile set --banner-file wide.png                # a Custom Image, uploaded
 ```
 
 `profile` is per workspace (`-w` picks another). What is left out stays as it is. `--banner` takes the
-eight Wallpapers: purple, blue, yellow, pink, light-purple, light-green, light-yellow, light-pink. The
-avatar is kept, and cannot be set.
+eight Wallpapers: purple, blue, yellow, pink, light-purple, light-green, light-yellow, light-pink.
+`--avatar-file` and `--banner-file` upload the image to the file storage of the workspace, as Edit
+Avatar > Upload and Custom Image > Upload do.
 
 A page is named by a PATH: `Space/Page/Sub`. Each part is a name (case does not matter) or a view
 id. A view id alone also works. When a name matches twice, the error lists the ids to pick from.
@@ -244,7 +247,7 @@ the first write.
 |---|---|---|
 | `login`, `logout`, `whoami` | The session. | [Authentication](#sign-in) |
 | `use`, `workspaces`, `workspace rename` | The default workspace; rename a workspace. | [Workspaces](#workspaces) |
-| `profile`, `profile set` | Your profile in the workspace: display name, About me, banner. | [Account](#account) |
+| `profile`, `profile set` | Your profile in the workspace: display name, About me, avatar, banner. | [Account](#account) |
 | `account`, `account set` | The name of the account and the settings of Account & App: date and time format, first day of the week, language, time zone. | [Account](#account) |
 | `health` | Checks that the server answers and shows its version. | |
 | `ls`, `tree`, `search` | Look at the page tree; full-text search. | [folder](crates/appf-folder/COMMANDS.md) |
@@ -268,12 +271,12 @@ the first write.
 | `doc video`, `doc image` | Add a video or image block, from a link or an uploaded file. | [doc](crates/appf-doc/COMMANDS.md) |
 | `doc comment list/add/reply/resolve/delete` | Comments on a piece of text of a page, as the web app's Comments panel. | [doc](crates/appf-doc/COMMANDS.md) |
 | `doc add <KIND>` | Add a block of the kind a "/" menu item of the apps makes (50 kinds). A table takes a Markdown table or a size; columns take text per column. | [doc](crates/appf-doc/COMMANDS.md), [kinds](crates/appf-doc/SLASH.md) |
-| `note list/get/add/set/rm` | The quick notes of the pen button in the sidebar, as Markdown. | [doc](crates/appf-doc/COMMANDS.md) |
+| `note list/search/get/add/set/rm` | The quick notes of the pen button in the sidebar, as Markdown; search them. | [doc](crates/appf-doc/COMMANDS.md) |
 | `save` | Make a new page from Markdown. | [doc](crates/appf-doc/COMMANDS.md) |
 | `db list/fields/rows` | Read databases. `db rows` filters, sorts and searches, and shows formulas, rollups and linked titles. | [db](crates/appf-db/COMMANDS.md) |
 | `db row get/add/upsert/set/rm/move/duplicate/icon/cover/favorite` | Change rows: their cells, their place in a view, their icon and cover; copy them; add them to the Favorites. | [db](crates/appf-db/COMMANDS.md) |
 | `db row comment list/add/reply/resolve/edit/react/file/delete` | The comments of a row, with mentions and files, as the web app shows them when the row is open. | [db](crates/appf-db/COMMANDS.md) |
-| `db field add/set/type/rename/duplicate/hide/show/rm`, `db field option add` | Make and change fields of every type, their formulas and formats, and the options of a select field. | [db](crates/appf-db/COMMANDS.md) |
+| `db field add/set/type/rename/duplicate/clear/hide/show/rm`, `db field option add` | Make and change fields of every type, their formulas and formats, and the options of a select field; empty all cells of a field. | [db](crates/appf-db/COMMANDS.md) |
 | `db filter add/list/rm`, `db sort add/list/rm` | The saved filters and sorts of a view. | [db](crates/appf-db/COMMANDS.md) |
 | `db form list/require/optional` | Which questions of a form need an answer. | [db](crates/appf-db/COMMANDS.md) |
 | `db view list/add/rename/duplicate/move/rm` | The views of a database, as the tabs above it: add a grid, board, calendar, timeline, dashboard, chart, form, list, gallery or feed. | [db](crates/appf-db/COMMANDS.md) |

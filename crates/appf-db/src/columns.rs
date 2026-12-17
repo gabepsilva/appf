@@ -457,6 +457,50 @@ pub async fn move_field(
     Ok(())
 }
 
+pub async fn insert_spot(ctx: &Ctx, ws: &str, db: &str, spot: &Spot) -> Result<Spot> {
+    let open = OpenDatabase::open(ctx, ws, db).await?;
+    let anchor = open.field(spot.anchor())?;
+    if anchor.primary && matches!(spot, Spot::Before(_)) {
+        return Err(Error::Validation(format!(
+            "Field {} is the primary field, which always comes first. Nothing was added.",
+            quoted(&anchor.name)
+        )));
+    }
+    Ok(match spot {
+        Spot::Before(_) => Spot::Before(anchor.id.clone()),
+        _ => Spot::After(anchor.id.clone()),
+    })
+}
+
+pub async fn place_in_every_view(
+    ctx: &Ctx,
+    ws: &str,
+    db: &str,
+    field_id: &str,
+    spot: &Spot,
+) -> Result<()> {
+    let open = OpenDatabase::open(ctx, ws, db).await?;
+    let mut changed = false;
+    for view in views_holding(&open.views, &[field_id, spot.anchor()]) {
+        changed |= place_field(&open.doc, &open.id, &view.id, field_id, spot)?;
+    }
+    if changed {
+        open.save().await?;
+    }
+    Ok(())
+}
+
+pub fn views_holding<'v>(views: &'v [DatabaseView], field_ids: &[&str]) -> Vec<&'v DatabaseView> {
+    views
+        .iter()
+        .filter(|view| {
+            field_ids
+                .iter()
+                .all(|id| view.field_ids.iter().any(|known| known == id))
+        })
+        .collect()
+}
+
 async fn set_one(
     ctx: &Ctx,
     ws: &str,
