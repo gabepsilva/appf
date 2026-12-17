@@ -68,6 +68,16 @@ pub struct MoveArgs {
 }
 
 #[derive(Debug, Args)]
+pub struct RowFavoriteArgs {
+    #[arg(help = "Database id, or PATH / view id of a database view, such as a grid or a list")]
+    pub db: String,
+    #[arg(help = "Row id")]
+    pub row_id: String,
+    #[arg(long, help = "Take the row out of the Favorites")]
+    pub remove: bool,
+}
+
+#[derive(Debug, Args)]
 #[command(group(ArgGroup::new("look").required(true).args(["emoji", "remove"])))]
 pub struct RowIconArgs {
     #[arg(help = "Database id, or PATH / view id of a database view, such as a grid or a list")]
@@ -207,6 +217,100 @@ fn print_done(ctx: &Ctx, value: &Value, line: String) {
     } else {
         println!("{}", term_safe_line(&line));
     }
+}
+
+pub fn row_page_body(database_id: &str, view_id: &str, row_id: &str) -> Value {
+    json!({
+        "document_id": row_document_id(row_id),
+        "row_document_source": {
+            "database_id": database_id,
+            "database_view_id": view_id,
+            "row_id": row_id,
+        },
+    })
+}
+
+pub fn row_title(row: &Value, primary: &str) -> String {
+    match row.pointer("/cells").and_then(|cells| cells.get(primary)) {
+        Some(Value::String(text)) => text.clone(),
+        _ => String::new(),
+    }
+}
+
+pub async fn row_favorite(ctx: &Ctx, ws: &str, args: &RowFavoriteArgs) -> Result<()> {
+    let db = resolve_database(ctx, ws, &args.db).await?;
+    let row = &args.row_id;
+    let page = row_document_id(row);
+    let favorite_path = format!("/api/workspace/{ws}/page-view/{page}/favorite");
+    if args.remove {
+        let sent = ctx
+            .send(
+                Method::POST,
+                &favorite_path,
+                Some(json!({"is_favorite": false, "is_pinned": false})),
+            )
+            .await;
+        if let Err(Error::Api { code: Some(-2), .. }) = sent {
+            return Err(Error::Validation(format!(
+                "Row {} is not in the favorites.",
+                term_safe_line(row)
+            )));
+        }
+        sent?;
+        print_done(
+            ctx,
+            &json!({"row_id": row, "view_id": page, "is_favorite": false}),
+            format!("removed row {row} from the favorites"),
+        );
+        return Ok(());
+    }
+    let open = OpenDatabase::open(ctx, ws, &db).await?;
+    let view_id = match open.view_named(&args.db).await {
+        Ok(view) => view.id.clone(),
+        Err(_) => open
+            .views
+            .first()
+            .map(|view| view.id.clone())
+            .ok_or_else(|| Error::Other(format!("Database {db} has no view.")))?,
+    };
+    let found = details(ctx, ws, &db, std::slice::from_ref(row), false).await?;
+    let Some(details) = found.iter().find(|found| str_field(found, "id", "") == row) else {
+        return Err(Error::Validation(format!(
+            "Row {} was not found in database {db}.",
+            term_safe_line(row)
+        )));
+    };
+    let primary = open
+        .fields
+        .iter()
+        .find(|field| field.primary)
+        .map(|field| field.name.as_str())
+        .unwrap_or_default();
+    let name = row_title(details, primary);
+    ctx.send(
+        Method::POST,
+        &format!("/api/workspace/{ws}/orphaned-view"),
+        Some(row_page_body(&db, &view_id, row)),
+    )
+    .await?;
+    ctx.send(
+        Method::POST,
+        &format!("/api/workspace/{ws}/page-view/{page}/update-name"),
+        Some(json!({"name": name})),
+    )
+    .await?;
+    ctx.send(
+        Method::POST,
+        &favorite_path,
+        Some(json!({"is_favorite": true, "is_pinned": true})),
+    )
+    .await?;
+    print_done(
+        ctx,
+        &json!({"row_id": row, "view_id": page, "name": name, "is_favorite": true}),
+        format!("added row {row} ({name}) to the favorites"),
+    );
+    Ok(())
 }
 
 pub async fn row_icon(ctx: &Ctx, ws: &str, args: &RowIconArgs) -> Result<()> {
@@ -426,6 +530,35 @@ pub async fn row_duplicate(ctx: &Ctx, ws: &str, db_arg: &str, source_id: &str) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_page_of_a_row_is_asked_for_with_its_source_as_the_web_app_does() {
+        let row = "a0000008-0000-4000-8000-000000000008";
+        let body = row_page_body(
+            "a0000003-0000-4000-8000-000000000003",
+            "a0000004-0000-4000-8000-000000000004",
+            row,
+        );
+        assert_eq!(
+            body,
+            json!({
+                "document_id": row_document_id(row),
+                "row_document_source": {
+                    "database_id": "a0000003-0000-4000-8000-000000000003",
+                    "database_view_id": "a0000004-0000-4000-8000-000000000004",
+                    "row_id": row,
+                },
+            })
+        );
+    }
+
+    #[test]
+    fn the_name_of_a_favorite_row_is_its_primary_cell() {
+        let row = json!({"id": "r", "cells": {"Name": "Crash on start", "Done": false}});
+        assert_eq!(row_title(&row, "Name"), "Crash on start");
+        assert_eq!(row_title(&row, "Done"), "");
+        assert_eq!(row_title(&json!({"id": "r"}), "Name"), "");
+    }
 
     #[test]
     fn a_page_cover_becomes_a_row_cover_and_reads_back() {

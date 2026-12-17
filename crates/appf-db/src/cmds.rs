@@ -77,6 +77,7 @@ pub async fn run(ctx: &Ctx, cmd: DbCmd) -> Result<()> {
             RowCmd::Duplicate { db, row_id } => {
                 row_actions::row_duplicate(ctx, &ws, &db, &row_id).await
             }
+            RowCmd::Favorite(args) => row_actions::row_favorite(ctx, &ws, &args).await,
             RowCmd::Icon(args) => row_actions::row_icon(ctx, &ws, &args).await,
             RowCmd::Cover(args) => row_actions::row_cover(ctx, &ws, &args).await,
         },

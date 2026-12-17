@@ -1,4 +1,5 @@
 mod account;
+mod profile;
 
 use std::io::{IsTerminal as _, Read as _, Write as _};
 use std::process::ExitCode;
@@ -72,6 +73,13 @@ enum Command {
     Account {
         #[command(subcommand)]
         cmd: Option<account::AccountCmd>,
+    },
+    #[command(
+        about = "Show your profile in this workspace, as Settings > Profile: display name, About me, banner"
+    )]
+    Profile {
+        #[command(subcommand)]
+        cmd: Option<profile::ProfileCmd>,
     },
     #[command(about = "Check that the server answers, and show its version")]
     Health,
@@ -193,6 +201,10 @@ async fn dispatch(ctx: &Ctx, command: Command) -> Result<()> {
         Command::Account {
             cmd: Some(account::AccountCmd::Set(args)),
         } => account::account_set(ctx, &args).await,
+        Command::Profile { cmd: None } => profile::profile_show(ctx).await,
+        Command::Profile {
+            cmd: Some(profile::ProfileCmd::Set(args)),
+        } => profile::profile_set(ctx, &args).await,
         Command::Folder(cmd) => appf_folder::run(ctx, cmd).await,
         Command::Doc(cmd) => appf_doc::run(ctx, cmd).await,
         Command::Db(cmd) => appf_db::run(ctx, cmd).await,
@@ -590,6 +602,23 @@ mod tests {
         assert!(Cli::try_parse_from(["appf", "account", "set", "--date-format", "iso"]).is_ok());
         assert!(Cli::try_parse_from(["appf", "workspace", "rename"]).is_err());
         assert!(Cli::try_parse_from(["appf", "workspace", "rename", "Team"]).is_ok());
+    }
+
+    #[test]
+    fn profile_set_needs_a_change_and_one_banner() {
+        assert!(Cli::try_parse_from(["appf", "profile"]).is_ok());
+        assert!(Cli::try_parse_from(["appf", "profile", "set"]).is_err());
+        assert!(Cli::try_parse_from(["appf", "profile", "set", "--about", ""]).is_ok());
+        assert!(Cli::try_parse_from([
+            "appf",
+            "profile",
+            "set",
+            "--banner",
+            "blue",
+            "--banner-url",
+            "https://example.com/a.png"
+        ])
+        .is_err());
     }
 
     #[tokio::test]

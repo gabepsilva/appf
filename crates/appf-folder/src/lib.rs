@@ -25,7 +25,10 @@ pub use settings::{
     extra_with, lock_body, page_lock, page_width, parse_width, width_of, width_text, width_value,
     Width, NARROWEST_WIDTH, WIDEST_WIDTH,
 };
-pub use space::{space_look, SpaceLook};
+pub use space::{
+    new_space_body, permission_with_access, space_access, space_create, space_delete,
+    space_duplicate, space_look, SpaceAccess, SpaceLook,
+};
 pub use tree::{layout_word, ls, recent_in_viewed_order, recent_list, search, space_list, tree};
 
 #[derive(Debug, Subcommand)]
@@ -62,7 +65,7 @@ pub enum Cmd {
     Page(PageCmd),
     #[command(
         subcommand,
-        about = "List the spaces of the workspace; set the icon and colour of one"
+        about = "List, create, duplicate and delete the spaces of the workspace; set the icon, colour and access of one"
     )]
     Space(SpaceCmd),
     #[command(subcommand, about = "Look at the trash")]
@@ -355,6 +358,40 @@ impl Layout {
 pub enum SpaceCmd {
     #[command(about = "List the spaces of the workspace with their icon and colour")]
     List,
+    #[command(
+        about = "Create a space, as Create new space in the New page window does, and print its view id"
+    )]
+    Create(SpaceCreateArgs),
+    #[command(
+        about = "Copy a space with every page in it, as Duplicate Space does; the copy keeps the icon and the access"
+    )]
+    Duplicate {
+        #[arg(help = "Name or view id of the space")]
+        space: String,
+    },
+    #[command(
+        about = "Delete a space as the web app's Delete does: the space and every page in it go to the trash, where `appf page restore` takes them out and `appf page delete` deletes them for good"
+    )]
+    Delete {
+        #[arg(help = "Name or view id of the space")]
+        space: String,
+        #[arg(long, help = "Confirm that the space and its pages go to the trash")]
+        yes: bool,
+    },
+    #[command(
+        about = "Make a space public (everyone in the workspace can open it) or private (only you can), as Space access in Manage Space does"
+    )]
+    Access {
+        #[arg(help = "Name or view id of the space")]
+        space: String,
+        #[arg(value_enum, help = "The new access")]
+        access: SpaceAccess,
+        #[arg(
+            long,
+            help = "Confirm that a private space is taken away from everyone else in the workspace"
+        )]
+        yes: bool,
+    },
     #[command(about = "Set or remove the icon of a space, as its Manage Space window does")]
     Icon(SpaceIconArgs),
     #[command(about = "Set the colour behind the icon of a space")]
@@ -364,6 +401,30 @@ pub enum SpaceCmd {
         #[arg(value_enum, help = "One of the web app's twelve icon colours")]
         color: IconColor,
     },
+}
+
+#[derive(Debug, Args)]
+pub struct SpaceCreateArgs {
+    #[arg(allow_hyphen_values = true, help = "Name of the new space")]
+    pub name: String,
+    #[arg(
+        long,
+        value_name = "GROUP/NAME",
+        help = "An icon of the web app's Icon tab, such as map_travel/airplane. Without it the web app shows the first letter of the name"
+    )]
+    pub icon: Option<String>,
+    #[arg(
+        long,
+        value_enum,
+        requires = "icon",
+        help = "Colour behind the icon, one of the web app's twelve; purple when left out"
+    )]
+    pub color: Option<IconColor>,
+    #[arg(
+        long,
+        help = "Make the space private: only you can open it. Without it everyone in the workspace can"
+    )]
+    pub private: bool,
 }
 
 #[derive(Debug, Args)]
@@ -450,6 +511,19 @@ pub async fn run(ctx: &Ctx, cmd: Cmd) -> Result<()> {
             PageCmd::Share(cmd) => appf_share::run_share(ctx, cmd).await,
         },
         Cmd::Space(SpaceCmd::List) => space_list(ctx).await,
+        Cmd::Space(SpaceCmd::Create(a)) => {
+            let access = if a.private {
+                SpaceAccess::Private
+            } else {
+                SpaceAccess::Public
+            };
+            space_create(ctx, &a.name, a.icon.as_deref(), a.color, access).await
+        }
+        Cmd::Space(SpaceCmd::Duplicate { space }) => space_duplicate(ctx, &space).await,
+        Cmd::Space(SpaceCmd::Delete { space, yes }) => space_delete(ctx, &space, yes).await,
+        Cmd::Space(SpaceCmd::Access { space, access, yes }) => {
+            space_access(ctx, &space, access, yes).await
+        }
         Cmd::Space(SpaceCmd::Icon(a)) => space_look(ctx, &a.space, a.look()).await,
         Cmd::Space(SpaceCmd::Color { space, color }) => {
             space_look(ctx, &space, SpaceLook::Color(color)).await
