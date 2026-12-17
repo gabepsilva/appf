@@ -25,6 +25,8 @@ when pages would be deleted because of it.
 ```bash
 appf import "General" ./notes                          # a folder: a page, with a page for each file
 appf import "General" report.md --title "Report"       # one file; only here --title works
+appf import "General" plan.docx                        # an HTML, Word or PDF file: one page
+appf import "General" export.zip --from notion         # a Notion or Confluence export: its pages
 ```
 
 - A folder becomes a page, and its `README.md` or `index.md` becomes the text of that page.

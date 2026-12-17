@@ -228,6 +228,18 @@ impl Ctx {
         self.client.put_presigned(url, content, content_type).await
     }
 
+    pub async fn put_presigned_part(
+        &self,
+        url: &str,
+        content: &[u8],
+        content_type: &str,
+    ) -> Result<String> {
+        check_upload_url(url, self.allow_http)?;
+        self.client
+            .put_presigned_part(url, content, content_type)
+            .await
+    }
+
     pub async fn workspaces(&self) -> Result<Vec<Value>> {
         let body = self.get("/api/workspace", &[]).await?;
         Ok(body.as_array().cloned().unwrap_or_default())

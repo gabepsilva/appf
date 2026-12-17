@@ -3,6 +3,7 @@ pub mod export;
 pub mod importer;
 pub mod pdf;
 pub mod progress;
+pub mod server_import;
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -13,7 +14,7 @@ use appf_core::output::{layout_name, print_json, str_field, term_safe_line};
 use appf_core::{Ctx, Error, Result};
 use serde_json::{json, Value};
 
-use crate::csv_import::{import_csv, is_csv, print_csv_import, CsvImport};
+use crate::csv_import::{import_csv, print_csv_import, CsvImport};
 use crate::export::{
     allowed_on_windows, count_pages, expand_tilde, export_views_to_directory_with_losses,
     fetch_page_rendered, planned_path_inside_base, prepare_destination_directory, unique_path,
@@ -21,6 +22,10 @@ use crate::export::{
 };
 use crate::importer::{ImportSummary, MarkdownImporter};
 use crate::progress::Progress;
+use crate::server_import::{
+    import_document, import_zip, pick_kind, print_document_import, print_zip_import,
+    DocumentImport, ImportKind, ZipImport, ZipSource,
+};
 
 const EXPORT_LIMITS_HELP: &str = "\
 Markdown cannot hold everything AppFlowy can. An export followed by an import does not bring back:
@@ -66,14 +71,16 @@ pub enum Cmd {
         pdf: pdf::PdfOptions,
     },
     #[command(
-        about = "Import a local Markdown file or directory as pages, or a CSV file as a new grid, under a space or page"
+        about = "Import local Markdown, a CSV file as a grid, an HTML, Word or PDF file as a page, or a Notion or Confluence export, under a space or page"
     )]
     Import {
         #[arg(
             help = "Space or page to import under (`Space/Page` or a view id); not the workspace root"
         )]
         path: String,
-        #[arg(help = "Local Markdown file, a directory of Markdown files, or a .csv file")]
+        #[arg(
+            help = "Local Markdown file or directory, or a .csv, .html, .htm, .doc, .docx, .pdf or .zip file"
+        )]
         local: String,
         #[arg(
             long,
@@ -86,6 +93,8 @@ pub enum Cmd {
             help = "Name of the page or grid when importing a single file (default: the file name)"
         )]
         title: Option<String>,
+        #[arg(long, value_enum, help = "What made the .zip file")]
+        from: Option<ZipSource>,
     },
 }
 
@@ -116,16 +125,43 @@ pub async fn run(ctx: &Ctx, cmd: Cmd) -> Result<()> {
             local,
             no_assets,
             title,
+            from,
         } => {
             let ws = ctx.workspace_id().await?;
-            if is_csv(&expand_tilde(&local)) {
-                let done =
-                    cmd_import_csv(ctx, &ws, &path, &local, no_assets, title.as_deref()).await?;
-                print_csv_import(ctx, &done);
-                return Ok(());
+            match pick_kind(&expand_tilde(&local), from)? {
+                ImportKind::Csv => {
+                    let done = cmd_import_csv(ctx, &ws, &path, &local, no_assets, title.as_deref())
+                        .await?;
+                    print_csv_import(ctx, &done);
+                    Ok(())
+                }
+                ImportKind::Document(_) => {
+                    let done =
+                        cmd_import_document(ctx, &ws, &path, &local, no_assets, title.as_deref())
+                            .await?;
+                    print_document_import(ctx, &done);
+                    Ok(())
+                }
+                ImportKind::Zip(source) => {
+                    let done = cmd_import_zip(
+                        ctx,
+                        &ws,
+                        &path,
+                        &local,
+                        source,
+                        no_assets,
+                        title.as_deref(),
+                    )
+                    .await?;
+                    print_zip_import(ctx, &done);
+                    Ok(())
+                }
+                ImportKind::Markdown => {
+                    let summary =
+                        cmd_import(ctx, &ws, &path, &local, no_assets, title.as_deref()).await?;
+                    print_import(ctx, &summary)
+                }
             }
-            let summary = cmd_import(ctx, &ws, &path, &local, no_assets, title.as_deref()).await?;
-            print_import(ctx, &summary)
         }
     }
 }
@@ -475,6 +511,55 @@ pub async fn cmd_import_csv(
         title,
     )
     .await
+}
+
+pub async fn cmd_import_document(
+    ctx: &Ctx,
+    workspace_id: &str,
+    path: &str,
+    local: &str,
+    no_assets: bool,
+    title: Option<&str>,
+) -> Result<DocumentImport> {
+    refuse_the_workspace_root(path)?;
+    let local = expand_tilde(local);
+    let ImportKind::Document(format) = pick_kind(&local, None)? else {
+        return Err(Error::Validation(format!(
+            "{} is not an HTML, Word or PDF file. Nothing was imported.",
+            local.display()
+        )));
+    };
+    if no_assets {
+        return Err(Error::Validation(
+            "--no-assets is for Markdown; the server takes the images of this file itself. \
+             Nothing was imported."
+                .into(),
+        ));
+    }
+    let parent_view_id = ctx.resolve_view_id(workspace_id, path).await?;
+    import_document(ctx, workspace_id, &parent_view_id, &local, format, title).await
+}
+
+pub async fn cmd_import_zip(
+    ctx: &Ctx,
+    workspace_id: &str,
+    path: &str,
+    local: &str,
+    source: ZipSource,
+    no_assets: bool,
+    title: Option<&str>,
+) -> Result<ZipImport> {
+    refuse_the_workspace_root(path)?;
+    if no_assets || title.is_some() {
+        return Err(Error::Validation(
+            "--no-assets and --title are not for a Notion or Confluence export: its pages keep \
+             their own names and files. Nothing was imported."
+                .into(),
+        ));
+    }
+    let local = expand_tilde(local);
+    let parent_view_id = ctx.resolve_view_id(workspace_id, path).await?;
+    import_zip(ctx, workspace_id, &parent_view_id, &local, source).await
 }
 
 pub async fn cmd_import(
