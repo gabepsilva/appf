@@ -28,7 +28,7 @@ pub use settings::{
 };
 pub use space::{
     new_space_body, permission_with_access, space_access, space_create, space_delete,
-    space_duplicate, space_group, space_look, SpaceAccess, SpaceLook,
+    space_duplicate, space_group, space_look, SpaceAccess, SpaceLevel, SpaceLevels, SpaceLook,
 };
 pub use tree::{layout_word, ls, recent_in_viewed_order, recent_list, search, space_list, tree};
 
@@ -391,16 +391,18 @@ pub enum SpaceCmd {
         yes: bool,
     },
     #[command(
-        about = "Make a space public (everyone in the workspace can open it) or private (only you can), as Space access in Manage Space does"
+        about = "Make a space public (everyone in the workspace can open it), custom (its members and groups, and everyone else, get the access you choose) or private (only you can), as Space access in Manage Space does"
     )]
     Access {
         #[arg(help = "Name or view id of the space")]
         space: String,
         #[arg(value_enum, help = "The new access")]
         access: SpaceAccess,
+        #[command(flatten)]
+        levels: LevelArgs,
         #[arg(
             long,
-            help = "Confirm that a private space is taken away from everyone else in the workspace"
+            help = "Confirm that a private space is taken away from everyone else in the workspace, or that full access is given"
         )]
         yes: bool,
     },
@@ -439,9 +441,46 @@ pub struct SpaceCreateArgs {
     pub color: Option<IconColor>,
     #[arg(
         long,
+        conflicts_with = "custom",
         help = "Make the space private: only you can open it. Without it everyone in the workspace can"
     )]
     pub private: bool,
+    #[arg(
+        long,
+        help = "Make the space custom: its members and groups can edit, everyone else can view, unless --members or --others say otherwise"
+    )]
+    pub custom: bool,
+    #[command(flatten)]
+    pub levels: LevelArgs,
+    #[arg(long, help = "Confirm that full access is given")]
+    pub yes: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct LevelArgs {
+    #[arg(
+        long,
+        value_enum,
+        value_name = "LEVEL",
+        help = "What the members of the space can do (Space members, or Workspace members of a public space)"
+    )]
+    pub members: Option<SpaceLevel>,
+    #[arg(
+        long,
+        value_enum,
+        value_name = "LEVEL",
+        help = "What everyone else in the workspace can do in a custom space"
+    )]
+    pub others: Option<SpaceLevel>,
+}
+
+impl LevelArgs {
+    pub fn levels(&self) -> SpaceLevels {
+        SpaceLevels {
+            members: self.members,
+            others: self.others,
+        }
+    }
 }
 
 #[derive(Debug, Args)]
@@ -529,18 +568,30 @@ pub async fn run(ctx: &Ctx, cmd: Cmd) -> Result<()> {
         },
         Cmd::Space(SpaceCmd::List) => space_list(ctx).await,
         Cmd::Space(SpaceCmd::Create(a)) => {
-            let access = if a.private {
-                SpaceAccess::Private
-            } else {
-                SpaceAccess::Public
+            let access = match (a.private, a.custom) {
+                (true, _) => SpaceAccess::Private,
+                (_, true) => SpaceAccess::Custom,
+                _ => SpaceAccess::Public,
             };
-            space_create(ctx, &a.name, a.icon.as_deref(), a.color, access).await
+            space_create(
+                ctx,
+                &a.name,
+                a.icon.as_deref(),
+                a.color,
+                access,
+                a.levels.levels(),
+                a.yes,
+            )
+            .await
         }
         Cmd::Space(SpaceCmd::Duplicate { space }) => space_duplicate(ctx, &space).await,
         Cmd::Space(SpaceCmd::Delete { space, yes }) => space_delete(ctx, &space, yes).await,
-        Cmd::Space(SpaceCmd::Access { space, access, yes }) => {
-            space_access(ctx, &space, access, yes).await
-        }
+        Cmd::Space(SpaceCmd::Access {
+            space,
+            access,
+            levels,
+            yes,
+        }) => space_access(ctx, &space, access, levels.levels(), yes).await,
         Cmd::Space(SpaceCmd::Icon(a)) => space_look(ctx, &a.space, a.look()).await,
         Cmd::Space(SpaceCmd::Color { space, color }) => {
             space_look(ctx, &space, SpaceLook::Color(color)).await

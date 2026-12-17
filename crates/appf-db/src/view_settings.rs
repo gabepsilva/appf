@@ -1,7 +1,10 @@
 use appf_core::collab_edit::{
     FIELD_TYPE_CHECKBOX, FIELD_TYPE_DATE_TIME, FIELD_TYPE_NUMBER, FIELD_TYPE_RELATION,
 };
-use appf_core::collab_fields::{add_database_field, database_views, DatabaseField, DatabaseView};
+use appf_core::collab_fields::{
+    add_database_field, change_type_option, database_fields, database_views, set_field_visibility,
+    DatabaseField, DatabaseView, TypeOptionChange, HIDDEN,
+};
 use appf_core::collab_view_settings::{
     change_layout, change_layout_settings, clear_view_groups, number, plain_map, set_option_color,
 };
@@ -384,6 +387,7 @@ pub struct TimelineChange<'a> {
     pub table_fields: Option<&'a [String]>,
     pub progress: Option<Option<&'a str>>,
     pub dependencies: Option<Option<&'a str>>,
+    pub set_up_dependencies: bool,
     pub field_lists: Option<FieldLists>,
     pub shift: Option<Shift>,
     pub avoid_weekends: Option<bool>,
@@ -397,6 +401,7 @@ impl TimelineChange<'_> {
             && self.table_fields.is_none()
             && self.progress.is_none()
             && self.dependencies.is_none()
+            && !self.set_up_dependencies
             && self.field_lists.is_none()
             && self.shift.is_none()
             && self.avoid_weekends.is_none()
@@ -608,9 +613,73 @@ fn show_timeline(ctx: &Ctx, open: &OpenDatabase<'_>, view: &DatabaseView) {
     println!("  avoid weekends: {}", flag("avoid_weekends", false));
 }
 
+pub const BLOCKED_BY: &str = "Blocked by";
+pub const BLOCKING: &str = "Blocking";
+
+pub fn dependency_option(database_id: &str, other_side: Option<&str>) -> Value {
+    let mut option = json!({"database_id": database_id, "is_two_way": true,
+                            "source_limit": 0, "target_limit": 0});
+    if let Some(other_side) = other_side {
+        option["reciprocal_field_id"] = json!(other_side);
+    }
+    option
+}
+
+fn set_up_dependencies(
+    open: &OpenDatabase<'_>,
+    view: &DatabaseView,
+) -> Result<Vec<(&'static str, Option<Any>)>> {
+    let db = open.id.as_str();
+    let blocked_by = add_database_field(
+        &open.doc,
+        db,
+        BLOCKED_BY,
+        FIELD_TYPE_RELATION,
+        &dependency_option(db, None),
+    )?;
+    let blocking = add_database_field(
+        &open.doc,
+        db,
+        BLOCKING,
+        FIELD_TYPE_RELATION,
+        &dependency_option(db, Some(&blocked_by)),
+    )?;
+    change_type_option(
+        &open.doc,
+        db,
+        &blocked_by,
+        &TypeOptionChange {
+            field_type: FIELD_TYPE_RELATION,
+            set: &json!({"reciprocal_field_id": blocking}),
+            remove: &[],
+            becomes_the_type: false,
+        },
+    )?;
+    for field in [&blocked_by, &blocking] {
+        set_field_visibility(&open.doc, db, field, std::slice::from_ref(&view.id), HIDDEN)?;
+    }
+    let mut table: Vec<String> = settings_of(view, LAYOUT_TIMELINE)
+        .get("table_field_ids")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|id| Some(id.as_str()?.to_string()))
+        .collect();
+    table.extend([blocked_by.clone(), blocking]);
+    Ok(vec![
+        ("dependency_field_id", Some(Any::from(blocked_by))),
+        (
+            "table_field_ids",
+            Some(Any::Array(
+                table.into_iter().map(Any::from).collect::<Vec<_>>().into(),
+            )),
+        ),
+    ])
+}
+
 pub async fn timeline(
     ctx: &Ctx,
-    open: OpenDatabase<'_>,
+    mut open: OpenDatabase<'_>,
     view: DatabaseView,
     change: TimelineChange<'_>,
 ) -> Result<()> {
@@ -619,7 +688,11 @@ pub async fn timeline(
         show_timeline(ctx, &open, &view);
         return Ok(());
     }
-    let changes = timeline_changes(&open, &view, &change)?;
+    let mut changes = timeline_changes(&open, &view, &change)?;
+    if change.set_up_dependencies {
+        changes.extend(set_up_dependencies(&open, &view)?);
+        open.fields = database_fields(&open.doc, &open.id)?;
+    }
     change_layout_settings(&open.doc, &open.id, &view.id, LAYOUT_TIMELINE, &changes)?;
     open.save().await?;
     show_timeline(ctx, &open, &reread(&open, &view.id)?);
@@ -766,6 +839,18 @@ pub fn option_color(field: &DatabaseField, option_id: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_dependency_fields_are_two_way_relations_to_the_same_database() {
+        assert_eq!(
+            dependency_option("db-1", Some("f2")),
+            json!({"database_id": "db-1", "is_two_way": true, "reciprocal_field_id": "f2",
+                   "source_limit": 0, "target_limit": 0})
+        );
+        assert!(dependency_option("db-1", None)
+            .get("reciprocal_field_id")
+            .is_none());
+    }
 
     #[test]
     fn a_calendar_shows_a_month_a_week_a_day_or_some_days() {

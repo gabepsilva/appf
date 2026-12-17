@@ -110,7 +110,8 @@ A PATH with one part, such as `General`, is a whole space with every page in it.
 `page move`, `page trash` and `page delete` do not refuse it. Run them on a space only when the user
 named that space. Before `page trash`, show what the space holds and wait for a yes. Ask again
 before `page delete`. The same goes for `space delete --yes`, which moves a space and its pages to the
-trash, and for `space access ... private --yes`, which takes a space away from the other members.
+trash, for `space access ... private --yes`, which takes a space away from the other members, and for
+`space access ... custom`, which can lower or remove what the other members may do.
 
 Before removing or replacing content, read it, so that you can put it back.
 

@@ -623,6 +623,16 @@ mod tests {
             Cli::try_parse_from(["appf", "profile", "set", first, "x", second, "y"]).is_err()
         };
         assert!(one_of("--avatar", "--avatar-file"));
+        assert!(Cli::try_parse_from(["appf", "profile", "set", "--remove-avatar"]).is_ok());
+        assert!(Cli::try_parse_from([
+            "appf",
+            "profile",
+            "set",
+            "--remove-avatar",
+            "--avatar",
+            "x"
+        ])
+        .is_err());
         assert!(one_of("--banner-file", "--banner-url"));
         assert!(Cli::try_parse_from([
             "appf",

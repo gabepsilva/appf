@@ -43,7 +43,7 @@ $ echo "- ship it 🚀" | appf doc append "General/Meeting notes"
 |---|---|
 | 🔎 **Discover** | Walk the page tree and search the full text of a workspace. |
 | 📝 **Write** | Read and edit documents as Markdown, block by block, with tables, columns, callouts and video. |
-| 🗃️ **Databases** | Filter, sort and search rows, with formulas and rollups worked out; add, upsert and change rows; set up fields, form questions and views: tabs, layouts, groups, calendars and timelines. Comment on rows. |
+| 🗃️ **Databases** | Filter, sort and search rows, with formulas and rollups worked out; add rows, also from a row template, upsert and change them; set up fields, form questions and views: tabs, layouts, groups, calendars and timelines. Comment on rows. |
 | 🎨 **Pages** | Give a page an icon (or a random one), a cover and a width, lock it, go back to a saved version, keep it in Favorites; create, copy and delete spaces, and give one an icon, a colour and its access. |
 | 📎 **Files** | Upload, download and list stored files. |
 | 🔄 **Move in and out** | Export whole trees to Markdown or a page to PDF; import Markdown, text, CSV, HTML, Word and PDF files and Notion or Confluence exports. |
@@ -224,13 +224,16 @@ appf profile                                           # Settings > Profile of t
 appf profile set --name "Ada" --about "Tester" --banner light-green
 appf profile set --banner-url https://example.com/wide.png --about ""   # an empty About me removes it
 appf profile set --avatar 🦊                            # or --avatar-file me.png to upload one
+appf profile set --remove-avatar                       # the first letter of the name shows again
 appf profile set --banner-file wide.png                # a Custom Image, uploaded
 ```
 
 `profile` is per workspace (`-w` picks another). What is left out stays as it is. `--banner` takes the
 eight Wallpapers: purple, blue, yellow, pink, light-purple, light-green, light-yellow, light-pink.
 `--avatar-file` and `--banner-file` upload the image to the file storage of the workspace, as Edit
-Avatar > Upload and Custom Image > Upload do.
+Avatar > Upload and Custom Image > Upload do. `--remove-avatar` does what Edit Avatar > Remove does. The
+banner has no Remove in the web app: `--banner purple` picks its Default wallpaper, and the Custom Image
+stays in its slot, as in the web app.
 
 A page is named by a PATH: `Space/Page/Sub`. Each part is a name (case does not matter) or a view
 id. A view id alone also works. When a name matches twice, the error lists the ids to pick from.
@@ -265,7 +268,7 @@ the first write.
 | `access request/list/approve` | Ask for access to a page; list and approve the requests sent to you. | [share](crates/appf-share/COMMANDS.md) |
 | `inbox`, `inbox read/archive` | The notifications of the bell: list them, mark them as read, archive them. | [share](crates/appf-share/COMMANDS.md) |
 | `trash list`, `space list` | Read only. | [folder](crates/appf-folder/COMMANDS.md) |
-| `space create/duplicate/delete/access` | Create a public or private space, copy one, move one to the trash, make one public or private. | [folder](crates/appf-folder/COMMANDS.md) |
+| `space create/duplicate/delete/access` | Create a public, custom or private space, copy one, move one to the trash, change its access. | [folder](crates/appf-folder/COMMANDS.md) |
 | `space icon/color` | Set the icon of a space and the colour behind it. | [folder](crates/appf-folder/COMMANDS.md) |
 | `space group list/add/rm` | The groups of a space with custom access, and their role. | [share](crates/appf-share/COMMANDS.md) |
 | `doc get/blocks/append/rm-block` | Read and change a document. `doc blocks --all` lists nested blocks too. | [doc](crates/appf-doc/COMMANDS.md) |
@@ -279,6 +282,7 @@ the first write.
 | `save` | Make a new page from Markdown. | [doc](crates/appf-doc/COMMANDS.md) |
 | `db list/fields/rows` | Read databases. `db rows` filters, sorts and searches, and shows formulas, rollups and linked titles. | [db](crates/appf-db/COMMANDS.md) |
 | `db row get/add/upsert/set/rm/move/duplicate/icon/cover/favorite` | Change rows: their cells, their place in a view, their icon and cover; copy them; add them to the Favorites. | [db](crates/appf-db/COMMANDS.md) |
+| `db template list` | The row templates of a database; `db row add --template` starts a row from one. | [db](crates/appf-db/COMMANDS.md) |
 | `db row comment list/add/reply/resolve/edit/react/file/delete` | The comments of a row, with mentions and files, as the web app shows them when the row is open. | [db](crates/appf-db/COMMANDS.md) |
 | `db field add/set/type/rename/duplicate/clear/hide/show/rm`, `db field option add` | Make and change fields of every type, their formulas and formats, and the options of a select field; empty all cells of a field. | [db](crates/appf-db/COMMANDS.md) |
 | `db filter add/list/rm`, `db sort add/list/rm` | The saved filters and sorts of a view. | [db](crates/appf-db/COMMANDS.md) |

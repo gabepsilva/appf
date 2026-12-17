@@ -20,6 +20,7 @@ mod row_comments;
 mod rows;
 mod setup;
 mod tabs;
+mod templates;
 mod upsert_key;
 mod values;
 mod view_settings;
@@ -60,6 +61,8 @@ pub enum DbCmd {
     Form(FormCmd),
     #[command(subcommand, about = "Work on the views of a database: its tabs")]
     View(ViewCmd),
+    #[command(subcommand, about = "The row templates of a database")]
+    Template(templates::TemplateCmd),
 }
 
 #[derive(Debug, Args)]
@@ -160,6 +163,12 @@ pub enum RowCmd {
             help = "The row's document (Markdown) as text"
         )]
         doc: Option<String>,
+        #[arg(
+            long,
+            value_name = "TEMPLATE",
+            help = "Start from this row template (name or id), as a template in the menu next to New does: its cells and its page. --cell and --doc go over them"
+        )]
+        template: Option<String>,
         #[command(flatten)]
         spot: row_actions::SpotArgs,
     },

@@ -7,7 +7,9 @@ use appf_core::collab_views::{
     set_view_hide_empty, BoardGroup, END_FIELD, GROUPED_LAYOUTS, HIDE_EMPTY_GROUPS, LAYOUT_BOARD,
     LAYOUT_CALENDAR, LAYOUT_TIMELINE, START_FIELD,
 };
+use appf_core::collab_views::{number_groups_of, set_number_groups, NumberGroupChange};
 use appf_core::ctx::find_view;
+use appf_core::number_groups::{NumberGroups, NumberRange, EXACT_VALUES};
 use appf_core::output::{database_layout, print_json, print_table, str_field, term_safe_line};
 use appf_core::view_create::{add_dashboard_tab, create_database_view, Layout, NewTab, Place};
 use appf_core::{Ctx, Error, Method, Result};
@@ -15,6 +17,7 @@ use clap::{Subcommand, ValueEnum};
 use serde_json::{json, Value};
 
 use crate::block_tabs::BlockTabs;
+use crate::book::Meaning;
 use crate::cmds::{items, resolve_database};
 use crate::held::select_options;
 use crate::open::OpenDatabase;
@@ -184,6 +187,28 @@ pub enum ViewCmd {
         date_groups: Option<DateGroups>,
         #[arg(
             long,
+            num_args = 3,
+            value_names = ["START", "END", "INTERVAL"],
+            allow_hyphen_values = true,
+            conflicts_with = "exact_values",
+            help = "Group a number field in ranges: Start, End and Interval of Group numbers by > Range"
+        )]
+        range: Option<Vec<String>>,
+        #[arg(
+            long,
+            help = "Group a number field by each value (Group numbers by > Exact value)"
+        )]
+        exact_values: bool,
+        #[arg(
+            long,
+            conflicts_with = "ascending",
+            help = "Sort the groups of a number field from the highest down (Sort groups)"
+        )]
+        descending: bool,
+        #[arg(long, help = "Sort the groups of a number field from the lowest up")]
+        ascending: bool,
+        #[arg(
+            long,
             value_name = "GROUP",
             help = "Hide a group: an option, \"No <field>\" for rows without a value, \
                     \"Checked\" or \"Unchecked\", or the value of a text field; repeat for more"
@@ -331,6 +356,12 @@ pub enum ViewCmd {
         dependencies: Option<String>,
         #[arg(long, help = "No dependencies")]
         no_dependencies: bool,
+        #[arg(
+            long,
+            conflicts_with_all = ["dependencies", "no_dependencies"],
+            help = "Make the two-way relation fields \"Blocked by\" and \"Blocking\" and draw the dependencies with them, as Set up dependencies does"
+        )]
+        set_up_dependencies: bool,
         #[arg(long, value_enum, help = "What the dependency field lists")]
         field_lists: Option<FieldLists>,
         #[arg(
@@ -946,6 +977,7 @@ struct GroupChange<'a> {
     by: Option<&'a str>,
     none: bool,
     date_groups: Option<DateGroups>,
+    numbers: NumberGroupChange,
     hide: &'a [String],
     show: &'a [String],
     hide_empty: Option<bool>,
@@ -973,6 +1005,7 @@ impl GroupChange<'_> {
         self.by.is_none()
             && !self.none
             && self.date_groups.is_none()
+            && self.numbers == NumberGroupChange::default()
             && self.hide.is_empty()
             && self.show.is_empty()
             && self.hide_empty.is_none()
@@ -1170,9 +1203,9 @@ async fn group(ctx: &Ctx, ws: &str, arg: &ViewArg, change: GroupChange<'_>) -> R
             "A board is always grouped. Group it by another field with --by.".into(),
         ));
     }
-    if change.date_groups.is_some() {
+    if change.date_groups.is_some() || change.numbers != NumberGroupChange::default() {
         return Err(Error::Validation(
-            "A board is grouped by a select, multi select or checkbox field, never by a date."
+            "A board is grouped by a select, multi select or checkbox field, never by a date or a number."
                 .into(),
         ));
     }
@@ -1200,7 +1233,12 @@ async fn group_rows(
     if change.is_empty() {
         return show_row_groups(ctx, &open, &view);
     }
-    let changed = change_row_groups(&open, &view, &change)?;
+    let values = if change.numbers.exact {
+        exact_values(&open, &view, &change).await?
+    } else {
+        Vec::new()
+    };
+    let changed = change_row_groups(&open, &view, &change, &values)?;
     open.save().await?;
     show_row_groups(ctx, &open, &changed)
 }
@@ -1226,10 +1264,38 @@ fn pick_row_group(
     }
 }
 
+async fn exact_values(
+    open: &OpenDatabase<'_>,
+    view: &DatabaseView,
+    change: &GroupChange<'_>,
+) -> Result<Vec<f64>> {
+    let field_id = match change.by {
+        Some(token) => open.field(token)?.id.clone(),
+        None => match board_groups(&view.groups) {
+            Some((field_id, _)) => field_id,
+            None => return Ok(Vec::new()),
+        },
+    };
+    let wanted = [field_id.clone()];
+    let (rows, book) =
+        crate::rows::rows_of_view(open.ctx, open.ws, &open.id, &view.id, &wanted).await?;
+    let Some(book) = book else {
+        return Ok(Vec::new());
+    };
+    Ok(rows
+        .iter()
+        .filter_map(|row| match book.answer(&open.id, row, &field_id).meaning {
+            Meaning::Number(value) => Some(value),
+            _ => None,
+        })
+        .collect())
+}
+
 fn change_row_groups(
     open: &OpenDatabase<'_>,
     view: &DatabaseView,
     change: &GroupChange<'_>,
+    values: &[f64],
 ) -> Result<DatabaseView> {
     if change.none {
         clear_view_grouping(&open.doc, &open.id, &view.id)?;
@@ -1255,6 +1321,9 @@ fn change_row_groups(
     }
     if let Some(groups) = change.date_groups {
         set_date_groups(&open.doc, &open.id, &view.id, groups.condition())?;
+    }
+    if change.numbers != NumberGroupChange::default() {
+        set_number_groups(&open.doc, &open.id, &view.id, &change.numbers, values)?;
     }
     if !change.hide.is_empty() || !change.show.is_empty() {
         let now = view_again(open, &view.id)?;
@@ -1305,6 +1374,16 @@ fn show_row_groups(ctx: &Ctx, open: &OpenDatabase<'_>, view: &DatabaseView) -> R
     let dates = field
         .filter(|field| field.field_type == appf_core::collab_edit::FIELD_TYPE_DATE_TIME)
         .map(|_| DateGroups::named(date_condition(view).unwrap_or(0)));
+    let numbers = field
+        .filter(|field| field.field_type == appf_core::collab_edit::FIELD_TYPE_NUMBER)
+        .map(|_| {
+            number_groups_of(
+                view.groups
+                    .first()
+                    .and_then(|setting| setting.get("content"))
+                    .and_then(Value::as_str),
+            )
+        });
     let kind = layout_word(view).unwrap_or("view");
     if ctx.json {
         let listed: Vec<Value> = groups
@@ -1317,6 +1396,7 @@ fn show_row_groups(ctx: &Ctx, open: &OpenDatabase<'_>, view: &DatabaseView) -> R
                            "field_id": grouping.as_ref().map(|(field_id, _)| field_id),
                            "field": field.map(|field| &field.name),
                            "hide_empty_groups": hide_empty, "date_groups": dates,
+                           "number_groups": numbers.as_ref().map(number_groups_json),
                            "groups": listed}));
         return Ok(());
     }
@@ -1328,7 +1408,10 @@ fn show_row_groups(ctx: &Ctx, open: &OpenDatabase<'_>, view: &DatabaseView) -> R
         "The {kind} {} is grouped by {}{}{}",
         quoted(&view.name),
         field.map_or_else(|| field_id.clone(), |field| quoted(&field.name)),
-        dates.map_or_else(String::new, |dates| format!(" (by {dates})")),
+        dates
+            .map(|dates| format!(" (by {dates})"))
+            .or_else(|| numbers.as_ref().map(number_groups_text))
+            .unwrap_or_default(),
         if hide_empty {
             "; groups without rows are hidden"
         } else {
@@ -1347,6 +1430,34 @@ fn show_row_groups(ctx: &Ctx, open: &OpenDatabase<'_>, view: &DatabaseView) -> R
         .collect();
     print_table(&["ID", "GROUP", ""], &rows);
     Ok(())
+}
+
+fn number_groups_json(groups: &NumberGroups) -> Value {
+    let order = if groups.descending {
+        "descending"
+    } else {
+        "ascending"
+    };
+    if groups.mode == EXACT_VALUES {
+        return json!({"by": "exact value", "order": order});
+    }
+    json!({"by": "range", "start": groups.range.start, "end": groups.range.end,
+           "interval": groups.range.interval, "order": order})
+}
+
+fn number_groups_text(groups: &NumberGroups) -> String {
+    let order = if groups.descending {
+        ", descending"
+    } else {
+        ""
+    };
+    if groups.mode == EXACT_VALUES {
+        return format!(" (by exact value{order})");
+    }
+    format!(
+        " (in ranges of {} from {} to {}{order})",
+        groups.range.interval, groups.range.start, groups.range.end
+    )
 }
 
 fn date_setting(view: &DatabaseView, key: &str) -> Option<String> {
@@ -1475,6 +1586,10 @@ pub async fn run(ctx: &Ctx, ws: &str, cmd: ViewCmd) -> Result<()> {
             by,
             none,
             date_groups,
+            range,
+            exact_values,
+            descending,
+            ascending,
             hide,
             show,
             hide_empty,
@@ -1491,6 +1606,16 @@ pub async fn run(ctx: &Ctx, ws: &str, cmd: ViewCmd) -> Result<()> {
                 by: by.as_deref(),
                 none,
                 date_groups,
+                numbers: NumberGroupChange {
+                    range: match range.as_deref() {
+                        Some([start, end, interval]) => {
+                            Some(NumberRange::new(start, end, interval)?)
+                        }
+                        _ => None,
+                    },
+                    exact: exact_values,
+                    descending: either(descending, ascending),
+                },
                 hide: &hide,
                 show: &show,
                 hide_empty: either(hide_empty, show_empty),
@@ -1532,6 +1657,7 @@ pub async fn run(ctx: &Ctx, ws: &str, cmd: ViewCmd) -> Result<()> {
             no_progress,
             dependencies,
             no_dependencies,
+            set_up_dependencies,
             field_lists,
             shift,
             avoid_weekends,
@@ -1545,6 +1671,7 @@ pub async fn run(ctx: &Ctx, ws: &str, cmd: ViewCmd) -> Result<()> {
                     .then_some(table_field.as_slice()),
                 progress: optional_field(progress.as_deref(), no_progress),
                 dependencies: optional_field(dependencies.as_deref(), no_dependencies),
+                set_up_dependencies,
                 field_lists,
                 shift,
                 avoid_weekends: either(avoid_weekends, count_weekends),
