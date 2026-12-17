@@ -1,5 +1,6 @@
 mod collab_database;
 mod printed;
+mod worked_out;
 
 use appf_core::{AppFlowyClient, Ctx};
 use httpmock::prelude::*;

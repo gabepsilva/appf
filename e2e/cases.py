@@ -20,6 +20,7 @@ PAPER = b"%PDF-1.4 paper"
 ARCHIVE = b"PK\x05\x06" + bytes(18)
 SITE = "https://example.com"
 AZURE = "appflowy_them_color_tint9"
+FORM_LAYOUT = 9
 
 
 class Case:
@@ -32,7 +33,7 @@ class Case:
 
 
 def case(number, title, check, expected=PASS, gap=""):
-    need(number == len(CASES) + 1, f"case {number} is out of order")
+    need(not CASES or CASES[-1].id < f"TC-{number:03}", f"case {number} is out of order")
     need(bool(gap) == (expected != PASS), f"case {number}: PARTIAL and FAIL need a gap, PASS has none")
     CASES.append(Case(number, title, check, expected, gap))
 
@@ -531,3 +532,175 @@ case(106, "appf exports a page to a Markdown file", export_a_page)
 case(107, "appf reads the text from another program", append_from_a_pipe)
 case(108, "appf prints JSON for scripts", json_output)
 case(109, "appf accepts a text that starts with a dash", text_with_a_dash)
+
+
+# Databases. The numbers are those of the list of test cases; the ones between have no case here.
+
+
+class Shop:
+    """A grid with a Price, a Due date, a Done checkbox and three rows."""
+
+    ROWS = {
+        "Apple": ("2", "2026-12-24", "true"),
+        "Pear": ("10", "2026-12-20", "false"),
+        "Plum": ("", "", "false"),
+    }
+
+    def __init__(self, page, name="Shop"):
+        self.appf = page.appf
+        self.id = page.sibling(name, "grid")
+        for row in self.rows():
+            self.run("row", "rm", self.id, row["id"], "--yes")
+        for field, kind in ("Price", "number"), ("Due", "date"), ("Paid", "checkbox"):
+            self.run("field", "add", self.id, field, "--type", kind)
+        self.ids = {}
+        for title, (price, due, paid) in self.ROWS.items():
+            self.run("row", "add", self.id, "--cell", f"Name={title}", "--cell", f"Price={price}",
+                     "--cell", f"Due={due}", "--cell", f"Paid={paid}")
+        for row in self.rows():
+            self.ids[row["cells"]["Name"]] = row["id"]
+
+    def run(self, *arguments):
+        return self.appf.run("db", *arguments)
+
+    def rows(self, *arguments):
+        return json.loads(self.appf.run("--json", "db", "rows", self.id, *arguments))
+
+    def names(self, *arguments):
+        return [row["cells"]["Name"] for row in self.rows(*arguments)]
+
+    def values(self, field):
+        return {row["cells"]["Name"]: row["cells"].get(field) for row in self.rows()}
+
+    def add_field(self, name, kind, *settings):
+        self.run("field", "add", self.id, name, "--type", kind, *settings)
+
+    def shows(self, text):
+        need(text in self.run("fields", self.id), self.run("fields", self.id))
+
+
+def same(found, wanted):
+    need(found == wanted, f"expected {wanted}, found {found}")
+
+
+def with_a_formula(check):
+    def on_page(page):
+        shop = Shop(page)
+        shop.add_field("Twice", "formula", "--formula", 'prop("Price") * 2')
+        check(shop)
+    return on_page
+
+
+def a_formula_is_added(shop):
+    shop.shows("Formula")
+    shop.appf.refuses("db", "field", "add", shop.id, "Bad", "--type", "formula", "--formula",
+                      'prop("Nothing")', because="There is no field")
+
+
+def a_formula_shows_its_value(shop):
+    same(shop.values("Twice")["Pear"], "20")
+
+
+def a_formula_shows_its_expression(shop):
+    shop.shows('prop("Price") * 2')
+
+
+def a_formula_is_changed(shop):
+    shop.run("field", "set", shop.id, "Twice", "--formula", 'prop("Price") + 1')
+    same(shop.values("Twice")["Pear"], "11")
+
+
+def a_formula_follows_its_cells(shop):
+    shop.run("row", "set", shop.id, shop.ids["Pear"], "--cell", "Price=7")
+    same(shop.values("Twice")["Pear"], "14")
+
+
+def a_formula_follows_a_new_field_name(shop):
+    shop.run("field", "rename", shop.id, "Price", "Cost")
+    shop.shows('prop("Cost") * 2')
+    same(shop.values("Twice")["Pear"], "20")
+
+
+def a_formula_shows_time_ago(shop):
+    shop.add_field("Ago", "formula", "--formula",
+                   'format(dateBetween(parseDate("2026-12-26"), prop("Due"), "days")) + " days ago"')
+    same(shop.values("Ago")["Apple"], "2 days ago")
+
+
+def a_formula_is_deleted(shop):
+    shop.run("field", "rm", shop.id, "Twice", "--yes")
+    need("Twice" not in shop.run("fields", shop.id), "the field is still there")
+
+
+def rows_are_filtered_and_sorted(page):
+    shop = Shop(page)
+    same(shop.names("--filter", "Price > 1", "--sort", "Price desc"), ["Pear", "Apple"])
+    same(shop.names("--filter", "Price is empty"), ["Plum"])
+    same(shop.names("--filter", "Due before 2026-12-22"), ["Pear"])
+    same(shop.names("--filter", "Paid is checked", "--filter", "Price is empty", "--any"),
+         ["Apple", "Plum"])
+    same(shop.names("--search", "ear"), ["Pear"])
+
+
+def a_view_keeps_its_filters_and_sorts(page):
+    shop = Shop(page)
+    shop.run("filter", "add", shop.id, "Price is not empty")
+    shop.run("sort", "add", shop.id, "Price desc")
+    same(shop.names("--as-view"), ["Pear", "Apple"])
+    shop.run("filter", "rm", shop.id, "--all")
+    shop.run("sort", "rm", shop.id, "--all")
+    same(shop.names("--as-view"), ["Apple", "Pear", "Plum"])
+
+
+def rows_are_linked_and_summed(page):
+    shop, orders = Shop(page), Shop(page, "Orders")
+    orders.add_field("Items", "relation", "--relation", shop.id)
+    orders.add_field("Sum", "rollup", "--through", "Items", "--target", "Price", "--calculate", "sum")
+    orders.run("row", "set", orders.id, orders.ids["Plum"], "--cell", "Items=Apple,Pear")
+    same(orders.values("Sum")["Plum"], "12")
+    need("Apple, Pear" in orders.run("rows", orders.id), orders.run("rows", orders.id))
+
+
+def a_field_gets_another_type(page):
+    shop = Shop(page)
+    shop.run("field", "type", shop.id, "Price", "text")
+    same(shop.values("Price")["Pear"], "10")
+    shop.run("field", "type", shop.id, "Price", "select")
+    same(shop.values("Price")["Pear"], "10")
+
+
+def a_field_is_copied_and_hidden(page):
+    shop = Shop(page)
+    shop.run("field", "duplicate", shop.id, "Price", "--name", "Old price")
+    same(shop.values("Old price")["Pear"], "10")
+    shop.run("field", "hide", shop.id, "Price")
+    need("Price" not in shop.rows("--as-view")[0]["cells"], "the hidden field still shows")
+    shop.run("field", "show", shop.id, "Price")
+    need("Price" in shop.rows("--as-view")[0]["cells"], "the field does not show again")
+
+
+def a_question_is_required(page):
+    shop = Shop(page)
+    form = page.appf.server.database_view(page.id, shop.id, "Signup", FORM_LAYOUT)
+    shop.run("form", "require", form, "Name", "Price")
+    need(shop.run("form", "list", form).count("required") == 2, shop.run("form", "list", form))
+    shop.run("form", "optional", form, "Price")
+    need(shop.run("form", "list", form).count("required") == 1, shop.run("form", "list", form))
+
+
+case(120, "appf adds a formula field", with_a_formula(a_formula_is_added))
+case(121, "appf shows the value of a formula field", with_a_formula(a_formula_shows_its_value))
+case(122, "appf shows the expression of a formula field", with_a_formula(a_formula_shows_its_expression))
+case(123, "appf changes the expression of a formula field", with_a_formula(a_formula_is_changed))
+case(124, "appf changes a cell that a formula uses, and the formula follows",
+     with_a_formula(a_formula_follows_its_cells))
+case(125, "appf renames a field that a formula uses, and the formula still works",
+     with_a_formula(a_formula_follows_a_new_field_name))
+case(126, "appf shows a date as time ago through a formula", with_a_formula(a_formula_shows_time_ago))
+case(127, "appf deletes a formula field", with_a_formula(a_formula_is_deleted))
+case(130, "appf filters, sorts and searches the rows of a database", rows_are_filtered_and_sorted)
+case(131, "appf saves filters and sorts in a view", a_view_keeps_its_filters_and_sorts)
+case(132, "appf links rows of two databases and adds up a linked field", rows_are_linked_and_summed)
+case(133, "appf changes the type of a field and converts its cells", a_field_gets_another_type)
+case(134, "appf copies a field, hides it and shows it again", a_field_is_copied_and_hidden)
+case(135, "appf makes a question of a form required", a_question_is_required)

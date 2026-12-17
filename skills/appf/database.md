@@ -13,13 +13,26 @@ appf --json db row get "QA/Bugs" <ROW_ID>      # every cell and the row's body, 
 
 Read the fields before you write a cell: the name must match exactly, upper and lower case too.
 
-There is no filter for cells. Look at the JSON of one row for the form of each value, then filter:
+Filter and sort with `db rows`, not with `jq`:
 
 ```bash
-appf --json db rows "QA/Bugs" | jq -r '.[] | select(.cells.Status == "Open") | "\(.id)  \(.cells.Title)"'
+appf --json db rows "QA/Bugs" --filter 'Status is Open' --filter 'Found after 2026-12-01' --sort 'Found desc'
 ```
 
-An empty cell can be `""`, `null` or missing, and `test` fails on `null`. For "contains", guard it:
+| Field | Conditions in a filter |
+|---|---|
+| text, url, select | `is`, `is not`, `contains`, `is empty`, `is not empty`; text also `starts with`, `ends with` |
+| number, time | `=`, `!=`, `>`, `>=`, `<`, `<=` |
+| checkbox, checklist | `is checked`, `is unchecked`; `is complete`, `is incomplete` |
+| date | `on`, `before`, `after` and a date or `today`; `is this week`; `is in the past 7 days`; `between A and B` |
+| person, relation | `contains`, `does not contain` |
+
+All filters must fit; `--any` keeps a row that fits one. `--search TEXT` looks in every cell. `--as-view` uses the
+filters and sorts saved in the view. An error names the conditions that the field takes.
+
+Formula and rollup fields are worked out in `cells`. One that does not work is in `cell_errors` of the row.
+
+In `jq`, an empty cell can be `""`, `null` or missing, and `test` fails on `null`. For "contains", guard it:
 `select((.cells.Title // "") | test("login"; "i"))`. A date cell is an object with `start`, which is
 `null` on a cleared date.
 
@@ -67,6 +80,16 @@ deleted row brings that row back with its old body and its old values in the cel
   and clears the ticks.
 - **Empty a cell:** `--cell 'Due='`. A checkbox becomes `false`.
 
+| More field types | Value |
+|---|---|
+| relation | Titles or ids of rows of the related database: `Apple,Pear` |
+| person | Names, emails or ids of members |
+| media | Web addresses. Upload a local file first: `appf file upload` |
+| time | `1h30m`, `45m` or `08:30` |
+
+Use a JSON list when a name holds a comma: `'Items=["Salt, fine"]'`. Formula, rollup, created and edited fields
+cannot be set.
+
 An unknown select option is refused and nothing is written. Use one of the names in the error. Add
 an option when the user wants a new one: `appf db field option add "QA/Bugs" Status "Blocked"`.
 
@@ -83,7 +106,25 @@ of it, use the `doc` commands with `row:<ROW_ID>`, as on any page:
 appf db field add "QA/Bugs" "Priority" --type select
 appf db field option add "QA/Bugs" "Priority" Low High
 appf db field rename "QA/Bugs" "Priority" "Urgency"
+appf db field add "QA/Orders" "Total" --type formula --formula 'prop("Price") * prop("Amount")'
+appf db field set "QA/Orders" "Total" --number-format eur
+appf db field add "QA/Orders" "Items" --type relation --relation "QA/Products"
+appf db field add "QA/Orders" "Weight" --type rollup --through Items --target Grams --calculate sum
 ```
+
+A formula is checked before it is stored, and the error says what is wrong. `appf db fields` shows the formulas
+and the other settings. `db field type` converts every cell and empties what does not fit: ask the user first, or
+make a copy with `db field duplicate`. `db field hide` and `show` change one view only.
+
+## Saved filters, sorts and forms
+
+```bash
+appf db filter add "QA/Bugs" 'Status is Open'      # also: filter list, filter rm --all
+appf db sort add "QA/Bugs" 'Found desc'            # also: sort list, sort rm --all
+appf db form require "QA/Signup" Name Email        # also: form list, form optional
+```
+
+They change the view for everyone who opens it. To look something up, use `db rows --filter`.
 
 Fields belong to the database: a change shows in every view of it.
 

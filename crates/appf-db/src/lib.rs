@@ -1,12 +1,29 @@
+mod about;
+mod book;
 mod cells;
 mod cmds;
+mod fields;
+mod filter;
+mod held;
+mod kinds;
+mod links;
+mod open;
+mod order;
+mod retype;
+mod rollup;
+mod rows;
+mod setup;
 mod upsert_key;
+mod values;
+mod views;
 
 use appf_core::{Ctx, Result};
 use clap::{Args, Subcommand};
 
 pub use cells::{cell_value, display_cell, normalize_fields, parse_cell_arg, short};
 pub use cmds::resolve_database;
+pub use setup::SetupArgs;
+pub use views::{FilterCmd, FormCmd, SortCmd, ViewArg};
 
 #[derive(Debug, clap::Subcommand)]
 pub enum Cmd {
@@ -26,6 +43,12 @@ pub enum DbCmd {
     Row(RowCmd),
     #[command(subcommand, about = "Work on fields")]
     Field(FieldCmd),
+    #[command(subcommand, about = "Work on the filters of a view")]
+    Filter(FilterCmd),
+    #[command(subcommand, about = "Work on the sorts of a view")]
+    Sort(SortCmd),
+    #[command(subcommand, about = "Work on the questions of a form")]
+    Form(FormCmd),
 }
 
 #[derive(Debug, Args)]
@@ -45,9 +68,41 @@ pub struct RowsArgs {
         help = "Only rows updated after this time (ISO 8601, for example 2026-12-01T00:00:00Z)"
     )]
     pub updated_after: Option<String>,
+    #[arg(
+        long,
+        value_name = "FILTER",
+        help = "Only rows that fit 'FIELD CONDITION VALUE', for example 'Price > 5', 'Status is Done', \
+                'Due before 2026-12-24', 'Due is this week', 'Title contains new' or 'Owner is empty'; \
+                repeat for more filters"
+    )]
+    pub filter: Vec<String>,
+    #[arg(
+        long,
+        requires = "filter",
+        help = "Keep a row that fits one of the filters; without it a row must fit all of them"
+    )]
+    pub any: bool,
+    #[arg(
+        long,
+        value_name = "FIELD [desc]",
+        help = "Sort the rows by this field, for example 'Price' or 'Price desc'; repeat for more fields"
+    )]
+    pub sort: Vec<String>,
+    #[arg(
+        long,
+        value_name = "TEXT",
+        allow_hyphen_values = true,
+        help = "Only rows that hold this text in a cell"
+    )]
+    pub search: Option<String>,
+    #[arg(
+        long,
+        help = "Show the rows as the view DB names shows them: its filters, its sorts and its fields"
+    )]
+    pub as_view: bool,
 }
 
-#[derive(Debug, Args)]
+#[derive(Debug, Args, Default)]
 pub struct CellArgs {
     #[arg(
         long = "cell",
@@ -56,7 +111,9 @@ pub struct CellArgs {
         help = "A cell as 'Field name=value' (or 'field id=value'); repeat for more cells. \
                 Multi select: a,b. Checkbox: true or false. Number: 42, -3.5 or 1.5e3. \
                 Date: 2026-12-24, or 2026-12-24T10:00:00Z to show the time. \
-                Checklist: a,b or a JSON list. An empty value clears the cell"
+                Checklist: a,b or a JSON list. Relation: titles or ids of rows. \
+                Person: names or email addresses. Media: web addresses of files. Time: 1h30m or 08:30. \
+                An empty value clears the cell"
     )]
     pub cell: Vec<String>,
 }
@@ -169,9 +226,12 @@ pub enum FieldCmd {
         #[arg(
             long = "type",
             default_value = "text",
-            help = "Field type: text, number, date, select, multiselect, checkbox, url, checklist (or 0 to 7)"
+            help = "Field type: text, number, date, select, multiselect, checkbox, url, checklist, formula, relation, \
+                    rollup, person, media, time, created-time, edited-time, created-by, edited-by, summary or translate"
         )]
         field_type: String,
+        #[command(flatten)]
+        setup: Box<SetupArgs>,
     },
     #[command(about = "Delete a field (column) for good, with its settings in every view")]
     Rm {
@@ -202,6 +262,69 @@ pub enum FieldCmd {
         field: String,
         #[arg(allow_hyphen_values = true, help = "The new name")]
         new_name: String,
+    },
+    #[command(
+        about = "Change the settings of a field: its formula, its formats, what it links to"
+    )]
+    Set {
+        #[arg(
+            help = "Database id, or PATH / view id of a database view, such as a grid or a list"
+        )]
+        db: String,
+        #[arg(help = "Field name (case does not matter) or field id")]
+        field: String,
+        #[command(flatten)]
+        setup: Box<SetupArgs>,
+    },
+    #[command(about = "Change the type of a field; the cells keep what fits the new type")]
+    Type {
+        #[arg(
+            help = "Database id, or PATH / view id of a database view, such as a grid or a list"
+        )]
+        db: String,
+        #[arg(help = "Field name (case does not matter) or field id")]
+        field: String,
+        #[arg(help = "The new type, by the names of `db field add --type`")]
+        new_type: String,
+        #[command(flatten)]
+        setup: Box<SetupArgs>,
+    },
+    #[command(about = "Hide a field in one view of the database")]
+    Hide {
+        #[arg(
+            help = "Database id, or PATH / view id of a database view, such as a grid or a list"
+        )]
+        db: String,
+        #[arg(help = "Field name (case does not matter) or field id")]
+        field: String,
+        #[arg(long, help = "Hide it in every view of the database")]
+        all_views: bool,
+    },
+    #[command(about = "Show a hidden field again in one view of the database")]
+    Show {
+        #[arg(
+            help = "Database id, or PATH / view id of a database view, such as a grid or a list"
+        )]
+        db: String,
+        #[arg(help = "Field name (case does not matter) or field id")]
+        field: String,
+        #[arg(long, help = "Show it in every view of the database")]
+        all_views: bool,
+    },
+    #[command(about = "Make a copy of a field, with its settings and cells, next to it")]
+    Duplicate {
+        #[arg(
+            help = "Database id, or PATH / view id of a database view, such as a grid or a list"
+        )]
+        db: String,
+        #[arg(help = "Field name (case does not matter) or field id")]
+        field: String,
+        #[arg(
+            long,
+            allow_hyphen_values = true,
+            help = "Name of the copy; 'NAME (copy)' when left out"
+        )]
+        name: Option<String>,
     },
 }
 

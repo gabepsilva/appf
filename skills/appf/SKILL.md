@@ -17,7 +17,7 @@ written for Bash can change the wrong rows or damage text there.
 | Make a page, add or change text, move or remove blocks; rename, move or trash a page | [write.md](write.md) |
 | Add one special block: table, columns, callout, code, to-do, date, page link, embedded database | [blocks.md](blocks.md) |
 | Comment on text of a page; list, reply to, resolve or delete comments | [write.md](write.md#comments) |
-| List, add, change or delete database rows, fields and select options | [database.md](database.md) |
+| Filter, add, change or delete database rows; fields, formulas, select options, saved filters, forms | [database.md](database.md) |
 | Put an image, video, audio, PDF or file on a page; download or list stored files | [files.md](files.md) |
 | Copy pages out to Markdown files, or Markdown files in as pages | [export-import.md](export-import.md) |
 

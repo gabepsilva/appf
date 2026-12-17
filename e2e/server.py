@@ -59,11 +59,28 @@ class ThrowawayServer:
         token = self.request("/gotrue/signup", account)["access_token"]
         self.request(f"/api/user/verify/{token}")
 
-    def request(self, path, body=None):
+    def database_view(self, beside, database_view, name, layout):
+        """Adds a view that `appf` has no command for to a database. Returns the id of the view."""
+        account = {"email": self.email, "password": self.password}
+        token = self.request("/gotrue/token?grant_type=password", account)["access_token"]
+        workspace = self.request("/api/workspace", token=token)["data"][0]["workspace_id"]
+        databases = self.request(f"/api/workspace/{workspace}/database", token=token)["data"]
+        database = next(item["id"] for item in databases
+                        if any(view["view_id"] == database_view for view in item["views"]))
+        body = {"parent_view_id": beside, "database_id": database, "layout": layout, "name": name,
+                "embedded": False}
+        path = f"/api/workspace/{workspace}/page-view/{beside}/database-view"
+        answer = self.request(path, body, token)
+        if "data" not in answer:
+            raise RuntimeError(f"no view was made: {answer}")
+        return answer["data"]["view_id"]
+
+    def request(self, path, body=None, token=None):
         request = urllib.request.Request(
             self.url + path,
             data=json.dumps(body).encode() if body else None,
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json",
+                     **({"Authorization": f"Bearer {token}"} if token else {})},
         )
         with urllib.request.urlopen(request, timeout=30) as response:
             return json.load(response)
