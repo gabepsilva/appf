@@ -1,3 +1,4 @@
+pub mod csv_import;
 pub mod export;
 pub mod importer;
 pub mod progress;
@@ -11,6 +12,7 @@ use appf_core::output::{layout_name, print_json, str_field, term_safe_line};
 use appf_core::{Ctx, Error, Result};
 use serde_json::{json, Value};
 
+use crate::csv_import::{import_csv, is_csv, print_csv_import, CsvImport};
 use crate::export::{
     allowed_on_windows, count_pages, expand_tilde, export_views_to_directory_with_losses,
     fetch_page_rendered, planned_path_inside_base, prepare_destination_directory, unique_path,
@@ -53,13 +55,15 @@ pub enum Cmd {
         )]
         output: String,
     },
-    #[command(about = "Import a local Markdown file or directory as pages under a space or page")]
+    #[command(
+        about = "Import a local Markdown file or directory as pages, or a CSV file as a new grid, under a space or page"
+    )]
     Import {
         #[arg(
             help = "Space or page to import under (`Space/Page` or a view id); not the workspace root"
         )]
         path: String,
-        #[arg(help = "Local Markdown file, or a directory of Markdown files")]
+        #[arg(help = "Local Markdown file, a directory of Markdown files, or a .csv file")]
         local: String,
         #[arg(
             long,
@@ -69,7 +73,7 @@ pub enum Cmd {
         #[arg(
             long,
             allow_hyphen_values = true,
-            help = "Title of the page when importing a single file (default: the file name)"
+            help = "Name of the page or grid when importing a single file (default: the file name)"
         )]
         title: Option<String>,
     },
@@ -89,6 +93,12 @@ pub async fn run(ctx: &Ctx, cmd: Cmd) -> Result<()> {
             title,
         } => {
             let ws = ctx.workspace_id().await?;
+            if is_csv(&expand_tilde(&local)) {
+                let done =
+                    cmd_import_csv(ctx, &ws, &path, &local, no_assets, title.as_deref()).await?;
+                print_csv_import(ctx, &done);
+                return Ok(());
+            }
             let summary = cmd_import(ctx, &ws, &path, &local, no_assets, title.as_deref()).await?;
             print_import(ctx, &summary)
         }
@@ -397,6 +407,42 @@ fn print_export_for_people(summary: &ExportSummary) {
     println!("{line}");
 }
 
+fn refuse_the_workspace_root(path: &str) -> Result<()> {
+    if path.trim_matches('/').is_empty() {
+        return Err(Error::Validation(
+            "Import needs a space or page as PATH; importing straight under the workspace \
+             root would create spaces. Run `appf ls` and pick a space."
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
+pub async fn cmd_import_csv(
+    ctx: &Ctx,
+    workspace_id: &str,
+    path: &str,
+    local: &str,
+    no_assets: bool,
+    title: Option<&str>,
+) -> Result<CsvImport> {
+    refuse_the_workspace_root(path)?;
+    if no_assets {
+        return Err(Error::Validation(
+            "--no-assets is for Markdown; a CSV file has no images. Nothing was imported.".into(),
+        ));
+    }
+    let parent_view_id = ctx.resolve_view_id(workspace_id, path).await?;
+    import_csv(
+        ctx,
+        workspace_id,
+        &parent_view_id,
+        &expand_tilde(local),
+        title,
+    )
+    .await
+}
+
 pub async fn cmd_import(
     ctx: &Ctx,
     workspace_id: &str,
@@ -405,13 +451,7 @@ pub async fn cmd_import(
     no_assets: bool,
     title: Option<&str>,
 ) -> Result<ImportSummary> {
-    if path.trim_matches('/').is_empty() {
-        return Err(Error::Validation(
-            "Import needs a space or page as PATH; importing straight under the workspace \
-             root would create spaces. Run `appf ls` and pick a space."
-                .into(),
-        ));
-    }
+    refuse_the_workspace_root(path)?;
     let local = expand_tilde(local);
     if title.is_some() && local.is_dir() {
         return Err(Error::Validation(

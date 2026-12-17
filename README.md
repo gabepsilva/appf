@@ -229,6 +229,7 @@ the first write.
 | `page publish/unpublish/published` | Publish a page to the web and print its public address; its name, comments and "duplicate as template"; list the published pages. | [share](crates/appf-share/COMMANDS.md) |
 | `page share list/add/rm/link` | Who can open a page: share it with people at an access level, change or take it away, copy its link. | [share](crates/appf-share/COMMANDS.md) |
 | `members list/invite/role/rm/link` | The members of the workspace and their role; invite by email or by link. | [share](crates/appf-share/COMMANDS.md) |
+| `inbox`, `inbox read/archive` | The notifications of the bell: list them, mark them as read, archive them. | [share](crates/appf-share/COMMANDS.md) |
 | `trash list`, `space list` | Read only. | [folder](crates/appf-folder/COMMANDS.md) |
 | `space icon/color` | Set the icon of a space and the colour behind it. | [folder](crates/appf-folder/COMMANDS.md) |
 | `doc get/blocks/append/rm-block` | Read and change a document. `doc blocks --all` lists nested blocks too. | [doc](crates/appf-doc/COMMANDS.md) |
@@ -249,7 +250,7 @@ the first write.
 | `db view group`, `db view dates` | The field a board is grouped by and the groups it hides; the date fields of a calendar or a timeline. | [db](crates/appf-db/COMMANDS.md) |
 | `db view layout`, `db view calendar`, `db view timeline` | The layout of a view; the first day of the week and the range of a calendar; the zoom, table, progress and dependencies of a timeline. | [db](crates/appf-db/COMMANDS.md) |
 | `file upload/ls/url/download/info/rm/usage` | File storage. `file ls <PAGE>` lists the stored files of a page with their ids. | [file](crates/appf-file/COMMANDS.md) |
-| `export`, `import` | Markdown out and in, whole trees. | [sync](crates/appf-sync/COMMANDS.md) |
+| `export`, `import` | Markdown out and in, whole trees; a CSV file in as a new grid. | [sync](crates/appf-sync/COMMANDS.md) |
 
 `appf <command> --help` shows the arguments of each command.
 
@@ -409,7 +410,7 @@ install commands above keep taking the newest final release, never a candidate.
 | `appf-formula` | The formula language of databases: reads, checks and works out an expression. |
 | `appf-file` | File storage. |
 | `appf-sync` | Markdown export and import. |
-| `appf-share` | Publishing to the web, sharing a page with people, workspace members. |
+| `appf-share` | Publishing to the web, sharing a page with people, workspace members, the notification inbox. |
 
 Each command crate exposes `Cmd` (a `clap` sub-command set) and `run(ctx, cmd)`.
 

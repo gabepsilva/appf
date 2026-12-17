@@ -3,7 +3,7 @@ name = "appf-share"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "appf commands that show pages to other people: publish to the web, share a page with people, workspace members"
+description = "appf commands that show pages to other people: publish to the web, share a page with people, workspace members, the notification inbox"
 
 [dependencies]
 appf-core.workspace = true

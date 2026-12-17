@@ -1,7 +1,8 @@
 use appf_core::{AppFlowyClient, Ctx};
 use appf_folder::{
     info_lines, layout_word, ls, page_create, page_delete, page_duplicate, page_info_value,
-    page_move, page_rename, page_restore, page_trash, search, space_list, trash_list, tree, Layout,
+    page_move, page_rename, page_restore, page_restore_all, page_trash, search, space_list,
+    trash_list, tree, Layout,
 };
 use httpmock::prelude::*;
 use serde_json::json;
@@ -232,6 +233,45 @@ async fn delete_needs_yes_and_a_trashed_page() {
     del.assert();
     trash_list(&c).await.unwrap();
     assert!(list.calls() >= 2);
+}
+
+#[tokio::test]
+async fn restore_all_takes_everything_out_of_the_trash_in_one_request() {
+    let server = MockServer::start_async().await;
+    server.mock(|when, then| {
+        when.method(GET).path(format!("/api/workspace/{WS}/trash"));
+        then.status(200).json_body(ok(json!({"views": [
+            {"view_id": PAGE, "name": "Notes", "deleted_at": "2026-01-01"},
+            {"view_id": OTHER, "name": "Deep", "deleted_at": "2026-01-02"}
+        ]})));
+    });
+    let all = server.mock(|when, then| {
+        when.method(POST)
+            .path(format!("/api/workspace/{WS}/restore-all-pages-from-trash"));
+        then.status(200)
+            .json_body(json!({"code": 0, "message": "ok"}));
+    });
+    let c = ctx(&server).await;
+    page_restore_all(&c).await.unwrap();
+    all.assert();
+}
+
+#[tokio::test]
+async fn restore_all_with_an_empty_trash_sends_nothing() {
+    let server = MockServer::start_async().await;
+    server.mock(|when, then| {
+        when.method(GET).path(format!("/api/workspace/{WS}/trash"));
+        then.status(200).json_body(ok(json!({"views": []})));
+    });
+    let all = server.mock(|when, then| {
+        when.method(POST)
+            .path(format!("/api/workspace/{WS}/restore-all-pages-from-trash"));
+        then.status(200)
+            .json_body(json!({"code": 0, "message": "ok"}));
+    });
+    let c = ctx(&server).await;
+    page_restore_all(&c).await.unwrap();
+    assert_eq!(all.calls(), 0);
 }
 
 #[tokio::test]

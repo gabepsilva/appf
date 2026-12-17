@@ -1918,3 +1918,166 @@ case(237, "appf lists the saved versions of a page and shows one as Markdown",
 case(238, "appf restores a version, keeps the text the page had as a new version, and writes to "
      "the page after it", a_page_goes_back_to_a_version_and_keeps_the_text_it_had)
 case(239, "appf refuses a version a page does not have", an_unknown_version_is_refused)
+
+
+# Import a CSV file as a grid, the notifications of the bell, Restore All in the trash.
+
+FRUIT = ('Name,Count,Done,When,Site,Note\n'
+         'Apple,3,true,2026-01-05,https://example.com,"red, sweet"\n'
+         'Pear,10,no,2026-02-01 10:30,https://example.org,"two\nlines"\n')
+READER = "reader@example.com"
+
+
+def imported(page, file_name, content, *options):
+    answer = json.loads(page.appf.run("--json", "import", page.id,
+                                      page.appf.file(file_name, content), *options))
+    children = json.loads(page.appf.run("--json", "ls", page.id))
+    same([(child["view_id"], child["name"]) for child in children][-1:],
+         [(answer["page_view_id"], answer["name"])])
+    return answer
+
+
+def a_csv_file_becomes_a_grid_named_after_it(page):
+    answer = imported(page, "fruit.csv", FRUIT)
+    same((answer["name"], answer["rows"]), ("fruit", 2))
+    fields = json.loads(page.appf.run("--json", "db", "fields", answer["page_view_id"]))
+    same(sorted((field["name"], field["field_type"], field["is_primary"]) for field in fields),
+         [("Count", "Number", False), ("Done", "Checkbox", False), ("Name", "RichText", True),
+          ("Note", "RichText", False), ("Site", "URL", False), ("When", "DateTime", False)])
+    rows = json.loads(page.appf.run("--json", "db", "rows", answer["view_id"]))
+    same([(row["cells"]["Name"], row["cells"]["Count"], row["cells"]["Done"], row["cells"]["Note"])
+          for row in rows],
+         [("Apple", "3", True, "red, sweet"), ("Pear", "10", False, "two\nlines")])
+
+
+def a_csv_import_takes_a_title(page):
+    answer = imported(page, "data.csv", "Title\nOne\n", "--title", "Reading list")
+    same((answer["name"], answer["rows"]), ("Reading list", 1))
+    shown = page.appf.run("import", page.id, page.appf.file("more.csv", "Title\nOne\nTwo\n"))
+    lines = shown.splitlines()
+    need(len(lines) == 2 and lines[0].endswith("  more"), shown)
+    same(lines[1], "1 database imported, 2 rows")
+
+
+def a_csv_file_the_server_refuses_says_why(page):
+    page.appf.refuses("import", page.id, page.appf.file("bad.csv", "a,b\n1,2,3\n"),
+                      because="column count mismatch")
+    page.appf.refuses("import", page.id, page.appf.file("empty.csv", ""),
+                      because="content_length must be greater than 0")
+    page.appf.refuses("import", page.id, page.appf.file("ok.csv", "a\n1\n"), "--no-assets",
+                      because="--no-assets is for Markdown")
+    same(json.loads(page.appf.run("--json", "ls", page.id)), [])
+
+
+def reader_of(page):
+    """The second user, who can read the page, and the workspace of the test user. The page is
+    shared before the user signs up: the server has one seat, so they join as a guest. It lets a
+    page mention them a moment later."""
+    workspace = json.loads(page.appf.run("--json", "workspaces"))[0]["workspace_id"]
+    page.appf.run("page", "share", "add", page.id, READER)
+    reader = page.appf.someone_else(READER)
+    for _ in range(60):
+        result = page.appf.start(("doc", "append", page.id, f"--content=@[Reader](person:{READER})"))
+        if result.returncode == 0:
+            return reader, workspace
+        need("No member" in result.stderr, result.stderr)
+        time.sleep(1)
+    raise Broken("the reader never became someone the page can mention")
+
+
+def inbox(reader, workspace, *options):
+    answer = json.loads(reader.run("--json", "-w", workspace, "inbox", *options))
+    return answer["notifications"]
+
+
+def mention(page, reader, workspace, text):
+    """Mentions the reader on the page, and waits for the notification. Returns its id."""
+    page.appf.run("doc", "append", page.id, f"--content={text} @[Reader](person:{READER})",
+                  "--notify")
+    for _ in range(30):
+        found = [item for item in inbox(reader, workspace)
+                 if item["type"] == "mention" and item["view_id"] == page.id
+                 and not item["is_read"]]
+        if found:
+            return found[0]["id"]
+        time.sleep(1)
+    raise Broken("no mention reached the inbox of the reader")
+
+
+def a_mention_reaches_the_inbox_of_the_person(page):
+    reader, workspace = reader_of(page)
+    found = mention(page, reader, workspace, "Hello")
+    unread = inbox(reader, workspace, "--unread")
+    need(found in [item["id"] for item in unread], unread)
+    shown = reader.run("-w", workspace, "inbox", "--unread")
+    need(any(line.startswith("*") and found in line and "mention" in line
+             and page.appf.server.email in line for line in shown.splitlines()), shown)
+    same([item for item in inbox(page.appf, workspace) if item["view_id"] == page.id], [])
+
+
+def notifications_are_marked_as_read(page):
+    reader, workspace = reader_of(page)
+    first = mention(page, reader, workspace, "First")
+    second = mention(page, reader, workspace, "Second")
+    reader.run("-w", workspace, "inbox", "read", first)
+    unread = [item["id"] for item in inbox(reader, workspace, "--unread")]
+    need(first not in unread and second in unread, unread)
+    reader.run("-w", workspace, "inbox", "read", "--all")
+    same(inbox(reader, workspace, "--unread"), [])
+    same(json.loads(reader.run("--json", "-w", workspace, "inbox"))["unread_count"], 0)
+
+
+def notifications_are_archived(page):
+    reader, workspace = reader_of(page)
+    first = mention(page, reader, workspace, "First")
+    second = mention(page, reader, workspace, "Second")
+    reader.run("-w", workspace, "inbox", "archive", first)
+    listed = [item["id"] for item in inbox(reader, workspace)]
+    need(first not in listed and second in listed, listed)
+    need(first in [item["id"] for item in inbox(reader, workspace, "--archived")], "not archived")
+    reader.run("-w", workspace, "inbox", "archive", "--all")
+    same(inbox(reader, workspace), [])
+    archived = [item["id"] for item in inbox(reader, workspace, "--archived")]
+    need(first in archived and second in archived, archived)
+
+
+def an_unknown_notification_is_refused(page):
+    reader, workspace = reader_of(page)
+    found = mention(page, reader, workspace, "Keep")
+    unknown = "00000000-0000-4000-8000-000000000000"
+    reader.refuses("-w", workspace, "inbox", "read", found, unknown, because="Nothing was changed")
+    reader.refuses("-w", workspace, "inbox", "archive", "nope", because="not a notification id")
+    need(found in [item["id"] for item in inbox(reader, workspace, "--unread")],
+         "a refused command changed the notification")
+
+
+def restore_all_empties_the_trash(page):
+    first = page.appf.create(page.id, "First")
+    second = page.appf.create(page.id, "Second")
+    inner = page.appf.create(first, "Inner")
+    page.appf.run("page", "trash", first)
+    page.appf.run("page", "trash", second)
+    shown = page.appf.run("page", "restore", "--all")
+    need(f"restored {first}  First" in shown and f"restored {second}  Second" in shown, shown)
+    same(page.appf.run("trash", "list"), "(trash is empty)")
+    same(sorted(child["view_id"] for child in json.loads(page.appf.run("--json", "ls", page.id))),
+         sorted([first, second]))
+    same([child["view_id"] for child in json.loads(page.appf.run("--json", "ls", first))], [inner])
+    same(page.appf.run("page", "restore", "--all"), "The trash is empty; nothing was restored.")
+
+
+case(240, "appf imports a CSV file as a new grid under a page, named after the file, with the "
+     "field types the web app's Import > CSV gives", a_csv_file_becomes_a_grid_named_after_it)
+case(241, "appf names an imported grid with --title and prints the new page and its rows",
+     a_csv_import_takes_a_title)
+case(242, "appf says why the server refuses a CSV file, and makes no page",
+     a_csv_file_the_server_refuses_says_why)
+case(243, "appf lists a mention in the Inbox and Unread tabs of the person mentioned",
+     a_mention_reaches_the_inbox_of_the_person)
+case(244, "appf marks one notification, then all, as read", notifications_are_marked_as_read)
+case(245, "appf archives one notification, then all; the Archived tab lists them",
+     notifications_are_archived)
+case(246, "appf refuses a notification id it cannot find, and changes nothing",
+     an_unknown_notification_is_refused)
+case(247, "appf takes every page out of the trash with their sub-pages (Restore All)",
+     restore_all_empties_the_trash)

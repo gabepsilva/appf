@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import secrets
 import subprocess
 
 
@@ -22,19 +23,28 @@ def need(condition, message):
 class Appf:
     """The binary under test, with its own settings folder and only the test user's sign-in."""
 
-    def __init__(self, binary, server, folder):
+    def __init__(self, binary, server, folder, email=None, password=None):
         self.binary = binary
         self.server = server
         self.folder = folder
-        home = os.path.join(folder, "home")
+        self.others = {}
+        home = os.path.join(folder, f"home-{email}" if email else "home")
         os.mkdir(home)
         self.environment = {
             "PATH": os.environ["PATH"],
             "HOME": home,
             "APPFLOWY_BASE_URL": server.url,
-            "APPFLOWY_EMAIL": server.email,
-            "APPFLOWY_PASSWORD": server.password,
+            "APPFLOWY_EMAIL": email or server.email,
+            "APPFLOWY_PASSWORD": password or server.password,
         }
+
+    def someone_else(self, email):
+        """`appf` signed in as another user of the same server, who is made on first use."""
+        if email not in self.others:
+            password = secrets.token_hex(16)
+            self.server.sign_up(email, password)
+            self.others[email] = Appf(self.binary, self.server, self.folder, email, password)
+        return self.others[email]
 
     def run(self, *arguments, stdin=None):
         result = self.start(arguments, stdin)

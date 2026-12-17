@@ -100,6 +100,25 @@ pub fn check_base_url(base_url: &str, allow_http: bool) -> Result<()> {
     }
 }
 
+pub fn check_upload_url(url: &str, allow_http: bool) -> Result<()> {
+    let refused = |why: &str| {
+        Err(Error::Other(format!(
+            "The server gave an upload address that appf does not use: {why}. Nothing was uploaded."
+        )))
+    };
+    match origin(url) {
+        Some((scheme, _, _)) if scheme == "https" => Ok(()),
+        Some((scheme, host, _)) if scheme == "http" => {
+            if allow_http || is_loopback_host(&host) {
+                Ok(())
+            } else {
+                refused("it is plain http:// on another machine; pass --allow-http to accept it")
+            }
+        }
+        _ => refused("it is not an https:// address"),
+    }
+}
+
 fn is_token_grant(path: &str) -> bool {
     path.starts_with("/gotrue/token")
 }
@@ -789,6 +808,32 @@ impl AppFlowyClient {
     fn is_transient_part_error(err: &Error) -> bool {
         matches!(err, Error::Transport(_))
             || matches!(err.status(), Some(status) if status == 429 || status >= 500)
+    }
+
+    pub async fn put_presigned(&self, url: &str, content: &[u8], content_type: &str) -> Result<()> {
+        let response = self
+            .inner
+            .http
+            .put(url)
+            .header("Content-Type", content_type)
+            .body(content.to_vec())
+            .send()
+            .await?;
+        let status = response.status().as_u16();
+        if (200..300).contains(&status) {
+            return Ok(());
+        }
+        let body = read_body(response, ERROR_ENVELOPE_LIMIT_BYTES)
+            .await
+            .unwrap_or_default();
+        let snippet: String = String::from_utf8_lossy(&body)
+            .trim()
+            .chars()
+            .take(200)
+            .collect();
+        Err(Error::Other(format!(
+            "The file storage refused the upload (HTTP {status}): {snippet}"
+        )))
     }
 
     pub async fn request(

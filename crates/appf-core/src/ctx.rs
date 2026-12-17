@@ -3,7 +3,9 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 
-use crate::client::{check_base_url, path_segment, same_server, AppFlowyClient, DEFAULT_BASE_URL};
+use crate::client::{
+    check_base_url, check_upload_url, path_segment, same_server, AppFlowyClient, DEFAULT_BASE_URL,
+};
 use crate::config::{self, Credentials};
 use crate::error::{Error, Result};
 use crate::output::str_field;
@@ -219,6 +221,11 @@ impl Ctx {
 
     pub async fn send(&self, method: Method, path: &str, body: Option<Value>) -> Result<Value> {
         self.client.request(method, path, None, body).await
+    }
+
+    pub async fn put_presigned(&self, url: &str, content: &[u8], content_type: &str) -> Result<()> {
+        check_upload_url(url, self.allow_http)?;
+        self.client.put_presigned(url, content, content_type).await
     }
 
     pub async fn workspaces(&self) -> Result<Vec<Value>> {
