@@ -1,9 +1,11 @@
 use appf_core::collab_fields::{DatabaseField, DatabaseView};
 use appf_core::collab_view_settings::change_layout_settings;
 use appf_core::collab_views::{
-    board_groups, can_group_a_board, can_place_on_dates, group_board_by, remove_view, rename_view,
-    set_board_flag, set_date_field, set_group_visible, BoardGroup, END_FIELD, HIDE_EMPTY_GROUPS,
-    LAYOUT_BOARD, LAYOUT_CALENDAR, LAYOUT_TIMELINE, START_FIELD,
+    board_groups, can_group_a_board, can_group_a_view, can_place_on_dates, clear_view_grouping,
+    group_board_by, group_view_by, has_fixed_groups, number_group_label, remove_view, rename_view,
+    set_board_flag, set_date_field, set_date_groups, set_group_visible, set_view_group_visible,
+    set_view_hide_empty, BoardGroup, END_FIELD, GROUPED_LAYOUTS, HIDE_EMPTY_GROUPS, LAYOUT_BOARD,
+    LAYOUT_CALENDAR, LAYOUT_TIMELINE, START_FIELD,
 };
 use appf_core::ctx::find_view;
 use appf_core::output::{database_layout, print_json, print_table, str_field, term_safe_line};
@@ -25,6 +27,37 @@ use crate::views::ViewArg;
 use crate::DbArg;
 
 const CHECKBOX: i64 = appf_core::collab_edit::FIELD_TYPE_CHECKBOX;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum DateGroups {
+    Relative,
+    Day,
+    Week,
+    Month,
+    Year,
+}
+
+impl DateGroups {
+    fn condition(self) -> i64 {
+        match self {
+            DateGroups::Relative => 0,
+            DateGroups::Day => 1,
+            DateGroups::Week => 2,
+            DateGroups::Month => 3,
+            DateGroups::Year => 4,
+        }
+    }
+
+    fn named(condition: i64) -> &'static str {
+        match condition {
+            1 => "day",
+            2 => "week",
+            3 => "month",
+            4 => "year",
+            _ => "relative",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum NewLayout {
@@ -123,21 +156,37 @@ pub enum ViewCmd {
         )]
         yes: bool,
     },
-    #[command(about = "Show or change how a board groups its cards")]
+    #[command(
+        about = "Show or change how a view groups its rows: the columns of a board, or the groups of a grid, list, gallery or timeline"
+    )]
     Group {
         #[command(flatten)]
         view: ViewArg,
         #[arg(
             long,
             value_name = "FIELD",
-            help = "Group by this select, multi select or checkbox field; every group shows again"
+            help = "Group by this field: a board by a select, multi select or checkbox field; a grid, list, \
+                    gallery or timeline also by a text, number, URL, date, relation or person field. Every group shows"
         )]
         by: Option<String>,
         #[arg(
             long,
+            conflicts_with = "by",
+            help = "Take the grouping away (None in Group by); not for a board, which is always grouped"
+        )]
+        none: bool,
+        #[arg(
+            long,
+            value_enum,
+            value_name = "CONDITION",
+            help = "How a grouping by a date field groups the rows (Group condition)"
+        )]
+        date_groups: Option<DateGroups>,
+        #[arg(
+            long,
             value_name = "GROUP",
-            help = "Hide a group: an option, \"No <field>\" for cards without a value, \
-                    \"Checked\" or \"Unchecked\"; repeat for more"
+            help = "Hide a group: an option, \"No <field>\" for rows without a value, \
+                    \"Checked\" or \"Unchecked\", or the value of a text field; repeat for more"
         )]
         hide: Vec<String>,
         #[arg(
@@ -192,6 +241,11 @@ pub enum ViewCmd {
         )]
         of: Option<String>,
     },
+    #[command(
+        subcommand,
+        about = "Rename or delete a column of a board, as the menu of a column does"
+    )]
+    Column(crate::board_columns::ColumnCmd),
     #[command(
         about = "Turn a view into another layout, as Settings > Layout does; rows, filters and sorts stay"
     )]
@@ -608,7 +662,7 @@ async fn add(
     Ok(())
 }
 
-async fn open_view<'a>(
+pub(crate) async fn open_view<'a>(
     ctx: &'a Ctx,
     ws: &'a str,
     arg: &ViewArg,
@@ -827,7 +881,7 @@ async fn rm(ctx: &Ctx, ws: &str, arg: &ViewArg, yes: bool) -> Result<()> {
     Ok(())
 }
 
-fn group_label(group: &BoardGroup, field: Option<&DatabaseField>) -> String {
+pub(crate) fn group_label(group: &BoardGroup, field: Option<&DatabaseField>) -> String {
     let field_type = field.map_or(-1, |field| field.field_type);
     if group.no_status {
         return format!("No {}", field.map_or("value", |field| field.name.as_str()));
@@ -839,6 +893,11 @@ fn group_label(group: &BoardGroup, field: Option<&DatabaseField>) -> String {
             other => other.into(),
         };
     }
+    if field_type == appf_core::collab_edit::FIELD_TYPE_NUMBER {
+        if let Some(label) = number_group_label(&group.id) {
+            return label;
+        }
+    }
     field
         .and_then(|field| {
             select_options(&field.option)
@@ -848,7 +907,7 @@ fn group_label(group: &BoardGroup, field: Option<&DatabaseField>) -> String {
         .map_or_else(|| group.id.clone(), |option| option.name)
 }
 
-fn pick_group<'g>(
+pub(crate) fn pick_group<'g>(
     groups: &'g [BoardGroup],
     field: Option<&DatabaseField>,
     token: &str,
@@ -868,7 +927,7 @@ fn pick_group<'g>(
                 .map(|group| quoted(&group_label(group, field)))
                 .collect();
             Error::Validation(format!(
-                "This board has no group {}. Its groups: {}.",
+                "This view has no group {}. Its groups: {}.",
                 quoted(token),
                 names.join(", ")
             ))
@@ -885,6 +944,8 @@ fn board_flag(view: &DatabaseView, key: &str) -> bool {
 
 struct GroupChange<'a> {
     by: Option<&'a str>,
+    none: bool,
+    date_groups: Option<DateGroups>,
     hide: &'a [String],
     show: &'a [String],
     hide_empty: Option<bool>,
@@ -896,8 +957,22 @@ struct GroupChange<'a> {
 }
 
 impl GroupChange<'_> {
+    fn board_only(&self) -> Option<&'static str> {
+        if self.color_columns.is_some() || !self.colors.is_empty() {
+            Some("Colours of columns")
+        } else if self.collapse_hidden.is_some() {
+            Some("The section of hidden groups")
+        } else if self.calculate.is_some() {
+            Some("A calculation at the head of each column")
+        } else {
+            None
+        }
+    }
+
     fn is_empty(&self) -> bool {
         self.by.is_none()
+            && !self.none
+            && self.date_groups.is_none()
             && self.hide.is_empty()
             && self.show.is_empty()
             && self.hide_empty.is_none()
@@ -1081,11 +1156,25 @@ fn show_groups(ctx: &Ctx, open: &OpenDatabase<'_>, view: &DatabaseView) -> Resul
 
 async fn group(ctx: &Ctx, ws: &str, arg: &ViewArg, change: GroupChange<'_>) -> Result<()> {
     let (open, view) = open_view(ctx, ws, arg).await?;
+    if GROUPED_LAYOUTS.contains(&view.layout) {
+        return group_rows(ctx, open, view, change).await;
+    }
     if view.layout != LAYOUT_BOARD {
         return Err(Error::Validation(format!(
-            "View {} is not a board. Give the path or the id of a board.",
+            "View {} is not a board, a grid, a list, a gallery or a timeline. Give the path or the id of one.",
             quoted(&view.name)
         )));
+    }
+    if change.none {
+        return Err(Error::Validation(
+            "A board is always grouped. Group it by another field with --by.".into(),
+        ));
+    }
+    if change.date_groups.is_some() {
+        return Err(Error::Validation(
+            "A board is grouped by a select, multi select or checkbox field, never by a date."
+                .into(),
+        ));
     }
     if change.is_empty() {
         return show_groups(ctx, &open, &view);
@@ -1093,6 +1182,171 @@ async fn group(ctx: &Ctx, ws: &str, arg: &ViewArg, change: GroupChange<'_>) -> R
     let changed = change_groups(&open, &view, &change)?;
     open.save().await?;
     show_groups(ctx, &open, &changed)
+}
+
+async fn group_rows(
+    ctx: &Ctx,
+    open: OpenDatabase<'_>,
+    view: DatabaseView,
+    change: GroupChange<'_>,
+) -> Result<()> {
+    if let Some(what) = change.board_only() {
+        return Err(Error::Validation(format!(
+            "{what} belongs to a board only; {} is a {}.",
+            quoted(&view.name),
+            layout_word(&view).unwrap_or("view")
+        )));
+    }
+    if change.is_empty() {
+        return show_row_groups(ctx, &open, &view);
+    }
+    let changed = change_row_groups(&open, &view, &change)?;
+    open.save().await?;
+    show_row_groups(ctx, &open, &changed)
+}
+
+fn view_again(open: &OpenDatabase<'_>, view_id: &str) -> Result<DatabaseView> {
+    appf_core::collab_fields::database_views(&open.doc, &open.id)?
+        .into_iter()
+        .find(|found| found.id == view_id)
+        .ok_or_else(|| Error::Other(format!("View {view_id} is gone.")))
+}
+
+fn pick_row_group(
+    groups: &[BoardGroup],
+    field: Option<&DatabaseField>,
+    token: &str,
+) -> Result<String> {
+    match pick_group(groups, field, token) {
+        Ok(group) => Ok(group.id.clone()),
+        Err(_) if field.is_some_and(|field| !has_fixed_groups(field.field_type)) => {
+            Ok(token.to_string())
+        }
+        Err(err) => Err(err),
+    }
+}
+
+fn change_row_groups(
+    open: &OpenDatabase<'_>,
+    view: &DatabaseView,
+    change: &GroupChange<'_>,
+) -> Result<DatabaseView> {
+    if change.none {
+        clear_view_grouping(&open.doc, &open.id, &view.id)?;
+    }
+    if let Some(token) = change.by {
+        let field = open.field(token)?;
+        if !can_group_a_view(field.field_type) {
+            return Err(Error::Validation(format!(
+                "A {} is grouped by a text, number, URL, checkbox, select, multi select, date, relation, \
+                 person, created by or last edited by field; {} is none of them.",
+                layout_word(view).unwrap_or("view"),
+                quoted(&field.name)
+            )));
+        }
+        let grouped_by = board_groups(&view.groups).map(|(field_id, _)| field_id);
+        if grouped_by.as_deref() != Some(field.id.as_str()) {
+            let option_ids: Vec<String> = select_options(&field.option)
+                .into_iter()
+                .map(|option| option.id)
+                .collect();
+            group_view_by(&open.doc, &open.id, &view.id, &field.id, &option_ids)?;
+        }
+    }
+    if let Some(groups) = change.date_groups {
+        set_date_groups(&open.doc, &open.id, &view.id, groups.condition())?;
+    }
+    if !change.hide.is_empty() || !change.show.is_empty() {
+        let now = view_again(open, &view.id)?;
+        let (field_id, listed) = board_groups(&now.groups).ok_or_else(|| {
+            Error::Validation(format!(
+                "View {} is not grouped by a field yet. Pick one with --by.",
+                quoted(&view.name)
+            ))
+        })?;
+        let field = open.fields.iter().find(|field| field.id == field_id);
+        for (tokens, visible) in [(change.hide, false), (change.show, true)] {
+            for token in tokens {
+                let id = pick_row_group(&listed, field, token)?;
+                set_view_group_visible(&open.doc, &open.id, &view.id, &id, visible)?;
+            }
+        }
+    }
+    if let Some(hide) = change.hide_empty {
+        set_view_hide_empty(&open.doc, &open.id, &view.id, hide)?;
+    }
+    view_again(open, &view.id)
+}
+
+fn hides_empty_rows(view: &DatabaseView) -> bool {
+    view.layout_settings
+        .get(view.layout.to_string())
+        .and_then(|settings| settings.get(HIDE_EMPTY_GROUPS))
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
+}
+
+fn date_condition(view: &DatabaseView) -> Option<i64> {
+    let content = view.groups.first()?.get("content")?.as_str()?;
+    let content: Value = serde_json::from_str(content).ok()?;
+    content.get("condition")?.as_i64()
+}
+
+fn show_row_groups(ctx: &Ctx, open: &OpenDatabase<'_>, view: &DatabaseView) -> Result<()> {
+    let fields = appf_core::collab_fields::database_fields(&open.doc, &open.id)?;
+    let grouping = board_groups(&view.groups);
+    let field = grouping
+        .as_ref()
+        .and_then(|(field_id, _)| fields.iter().find(|field| &field.id == field_id));
+    let groups = grouping
+        .as_ref()
+        .map_or(&[][..], |(_, groups)| groups.as_slice());
+    let hide_empty = hides_empty_rows(view);
+    let dates = field
+        .filter(|field| field.field_type == appf_core::collab_edit::FIELD_TYPE_DATE_TIME)
+        .map(|_| DateGroups::named(date_condition(view).unwrap_or(0)));
+    let kind = layout_word(view).unwrap_or("view");
+    if ctx.json {
+        let listed: Vec<Value> = groups
+            .iter()
+            .map(|group| {
+                json!({"id": group.id, "name": group_label(group, field), "visible": group.visible})
+            })
+            .collect();
+        print_json(&json!({"view_id": view.id, "layout": kind,
+                           "field_id": grouping.as_ref().map(|(field_id, _)| field_id),
+                           "field": field.map(|field| &field.name),
+                           "hide_empty_groups": hide_empty, "date_groups": dates,
+                           "groups": listed}));
+        return Ok(());
+    }
+    let Some((field_id, _)) = &grouping else {
+        println!("The {kind} {} is not grouped.", quoted(&view.name));
+        return Ok(());
+    };
+    println!(
+        "The {kind} {} is grouped by {}{}{}",
+        quoted(&view.name),
+        field.map_or_else(|| field_id.clone(), |field| quoted(&field.name)),
+        dates.map_or_else(String::new, |dates| format!(" (by {dates})")),
+        if hide_empty {
+            "; groups without rows are hidden"
+        } else {
+            ""
+        }
+    );
+    let rows: Vec<Vec<String>> = groups
+        .iter()
+        .map(|group| {
+            vec![
+                term_safe_line(&group.id),
+                term_safe_line(&group_label(group, field)),
+                if group.visible { "shown" } else { "hidden" }.to_string(),
+            ]
+        })
+        .collect();
+    print_table(&["ID", "GROUP", ""], &rows);
+    Ok(())
 }
 
 fn date_setting(view: &DatabaseView, key: &str) -> Option<String> {
@@ -1215,9 +1469,12 @@ pub async fn run(ctx: &Ctx, ws: &str, cmd: ViewCmd) -> Result<()> {
         ViewCmd::Duplicate { view, name } => duplicate(ctx, ws, &view, name.as_deref()).await,
         ViewCmd::Move { view, after, .. } => move_tab(ctx, ws, &view, after.as_deref()).await,
         ViewCmd::Rm { view, yes } => rm(ctx, ws, &view, yes).await,
+        ViewCmd::Column(cmd) => crate::board_columns::run(ctx, ws, cmd).await,
         ViewCmd::Group {
             view,
             by,
+            none,
+            date_groups,
             hide,
             show,
             hide_empty,
@@ -1232,6 +1489,8 @@ pub async fn run(ctx: &Ctx, ws: &str, cmd: ViewCmd) -> Result<()> {
         } => {
             let change = GroupChange {
                 by: by.as_deref(),
+                none,
+                date_groups,
                 hide: &hide,
                 show: &show,
                 hide_empty: either(hide_empty, show_empty),

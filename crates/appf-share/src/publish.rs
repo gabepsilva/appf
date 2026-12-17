@@ -244,7 +244,7 @@ fn collect_published(node: &Value, found: &mut Vec<Value>) {
     }
 }
 
-async fn published_info(ctx: &Ctx, id: &str) -> Result<Option<Value>> {
+pub(crate) async fn published_info(ctx: &Ctx, id: &str) -> Result<Option<Value>> {
     match ctx
         .get(
             &format!("/api/workspace/v1/published-info/{}", path_segment(id)?),

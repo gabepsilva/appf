@@ -1,9 +1,9 @@
 use appf_core::{AppFlowyClient, Ctx};
 use appf_folder::{
-    check_emoji, check_web_address, cover_text, cover_value, extra_with_cover,
-    favorites_in_sidebar_order, favorites_list, icon_text, icon_value, info_lines, page_cover,
-    page_favorite, page_icon, recent_in_viewed_order, recent_list, CoverChoice, IconChoice,
-    IconColor,
+    check_emoji, check_web_address, cover_text, cover_value, emoji_at, extra_with_cover,
+    favorites_in_sidebar_order, favorites_list, icon_at, icon_text, icon_value, info_lines,
+    page_cover, page_favorite, page_icon, recent_in_viewed_order, recent_list, CoverChoice,
+    IconChoice, IconColor, RandomKind,
 };
 use httpmock::prelude::*;
 use serde_json::{json, Value};
@@ -405,4 +405,51 @@ async fn recent_pages_are_read_from_the_server_and_nothing_is_added() {
     recent_list(&ctx(&server).await).await.unwrap();
     list.assert();
     added.assert_calls(0);
+}
+
+#[test]
+fn every_random_emoji_is_one_emoji() {
+    let picked: Vec<String> = (0..300).map(emoji_at).collect();
+    for emoji in &picked {
+        assert!(check_emoji(emoji).is_ok(), "{emoji:?}");
+    }
+    assert_eq!(emoji_at(0), "😀");
+    assert_eq!(emoji_at(picked.len()), emoji_at(picked.len() % 213));
+}
+
+#[test]
+fn a_random_icon_is_one_of_the_list_the_web_app_serves() {
+    let icons = json!({
+        "empty": [],
+        "food_drink": [{"id": "food_drink/apple", "name": "apple"}, {"id": "food_drink/pear", "name": "pear"}],
+        "mail": [{"id": "mail/inbox", "name": "inbox"}],
+    });
+    assert_eq!(icon_at(&icons, 0, 1).as_deref(), Some("food_drink/pear"));
+    assert_eq!(icon_at(&icons, 1, 5).as_deref(), Some("mail/inbox"));
+    assert_eq!(icon_at(&json!({}), 0, 0), None);
+}
+
+#[tokio::test]
+async fn a_random_icon_is_picked_from_the_icons_of_the_server() {
+    let server = MockServer::start_async().await;
+    folder(&server);
+    server.mock(|when, then| {
+        when.method(GET).path("/af_icons/icons.json");
+        then.status(200)
+            .json_body(json!({"mail": [{"id": "mail/inbox", "name": "inbox"}]}));
+    });
+    let set = server.mock(|when, then| {
+        when.method(POST)
+            .path(format!("{}/update-icon", page_path()))
+            .body_includes("inbox");
+        then.status(200).json_body(ok(Value::Null));
+    });
+    page_icon(
+        &ctx(&server).await,
+        PAGE,
+        IconChoice::Random(RandomKind::Icon),
+    )
+    .await
+    .unwrap();
+    set.assert();
 }

@@ -62,7 +62,7 @@ Copies a page next to the original. The server names the copy "(Copy)" by defaul
 Example: `appf page duplicate General/Notes`
 
 ## page icon
-`appf page icon <PATH> <EMOJI | --icon GROUP/NAME [--color COLOUR] | --file FILE | --url URL | --remove>`
+`appf page icon <PATH> <EMOJI | --icon GROUP/NAME [--color COLOUR] | --random [icon] | --file FILE | --url URL | --remove>`
 Sets the icon of a page, as the web app's "Add icon" does. The sidebar, the breadcrumb, the page header
 and every mention of the page show it. Give one of:
 - an emoji, such as `🚀` (the Emoji tab);
@@ -70,13 +70,16 @@ and every mention of the page show it. Give one of:
   `--color`: purple (the default), rose, cyan, yellow, pink, green, lime, indigo, gray, red, blue or
   orange, the twelve colours of the web app in its order. The web app serves its list of icons at
   `/af_icons/icons.json`; `appf` checks only the form of the name;
+- `--random`, a random emoji, as the Shuffle button of the Emoji tab does; `appf` picks among the faces,
+  animals, plants and food. `--random icon` picks a random icon of the server's list in a random colour,
+  as the Shuffle button of the Icon tab does;
 - `--file`, an image that is uploaded to the files of the page (the Upload tab);
 - `--url`, an image on the web, shown the same way;
 - `--remove`, which leaves the page without an icon.
 
 Examples: `appf page icon General/Notes 🚀`,
 `appf page icon General/Notes --icon artificial_intelligence/ai-chip-spark --color green`,
-`appf page icon General/Notes --file logo.png`
+`appf page icon General/Notes --file logo.png`, `appf page icon General/Notes --random icon`
 
 ## page cover
 `appf page cover <PATH> <COLOUR | --file FILE | --url URL | --remove>`

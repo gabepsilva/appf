@@ -258,6 +258,7 @@ the first write.
 | `page lock/unlock/width` | Lock a page so that its text cannot change; set its Document width. | [folder](crates/appf-folder/COMMANDS.md) |
 | `page history/restore-version` | List the saved versions of a page, show one, bring the page back to one. | [folder](crates/appf-folder/COMMANDS.md) |
 | `page publish/unpublish/published` | Publish a page to the web and print its public address; its name, comments and "duplicate as template"; list the published pages. | [share](crates/appf-share/COMMANDS.md) |
+| `site`, `site namespace/homepage` | The namespace of the published pages and the homepage of the site. | [share](crates/appf-share/COMMANDS.md) |
 | `page share list/add/rm/link` | Who can open a page: share it with people at an access level, change or take it away, copy its link. | [share](crates/appf-share/COMMANDS.md) |
 | `members list/invite/role/rm/link` | The members of the workspace and their role; invite by email or by link. | [share](crates/appf-share/COMMANDS.md) |
 | `inbox`, `inbox read/archive` | The notifications of the bell: list them, mark them as read, archive them. | [share](crates/appf-share/COMMANDS.md) |
@@ -280,7 +281,8 @@ the first write.
 | `db filter add/list/rm`, `db sort add/list/rm` | The saved filters and sorts of a view. | [db](crates/appf-db/COMMANDS.md) |
 | `db form list/require/optional` | Which questions of a form need an answer. | [db](crates/appf-db/COMMANDS.md) |
 | `db view list/add/rename/duplicate/move/rm` | The views of a database, as the tabs above it: add a grid, board, calendar, timeline, dashboard, chart, form, list, gallery or feed. | [db](crates/appf-db/COMMANDS.md) |
-| `db view group`, `db view dates` | The field a board is grouped by and the groups it hides; the date fields of a calendar or a timeline. | [db](crates/appf-db/COMMANDS.md) |
+| `db view group`, `db view dates` | The field a board, grid, list, gallery or timeline is grouped by and the groups it hides; the date fields of a calendar or a timeline. | [db](crates/appf-db/COMMANDS.md) |
+| `db view column rename/rm` | Rename or delete a column of a board, with the rows of its cards, as the menu of a column does. | [db](crates/appf-db/COMMANDS.md) |
 | `db view fields`, `db view calc`, `db field move/width/wrap` | The columns of a view: their order, width and text wrap, and the calculation at the foot of a grid. | [db](crates/appf-db/COMMANDS.md) |
 | `db view layout`, `db view calendar`, `db view timeline` | The layout of a view; the first day of the week and the range of a calendar; the zoom, table, progress and dependencies of a timeline. | [db](crates/appf-db/COMMANDS.md) |
 | `file upload/ls/url/download/info/rm/usage` | File storage. `file ls <PAGE>` lists the stored files of a page with their ids. | [file](crates/appf-file/COMMANDS.md) |

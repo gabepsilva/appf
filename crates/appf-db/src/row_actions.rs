@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use appf_core::b64::base64_encode;
 use appf_core::collab_doc::COLLAB_TYPE_DOCUMENT;
+use appf_core::collab_edit::FIELD_TYPE_MEDIA;
 use appf_core::collab_edit::{fetch_collab_doc, push_web_update, COLLAB_TYPE_DATABASE_ROW};
 use appf_core::collab_fields::row_json;
 use appf_core::collab_rows::{
@@ -24,6 +25,7 @@ const COLOR_COVER: i64 = 0;
 const IMAGE_COVER: i64 = 1;
 const BUILT_IN_COVER: i64 = 2;
 const GRADIENT_COVER: i64 = 3;
+const MEDIA_IMAGE: i64 = 1;
 
 #[derive(Debug, Args, Default)]
 #[command(group(ArgGroup::new("spot").args(["before", "after"])))]
@@ -91,7 +93,8 @@ pub struct RowIconArgs {
 }
 
 #[derive(Debug, Args)]
-#[command(group(ArgGroup::new("look").required(true).args(["color", "file", "url", "remove"])))]
+#[command(group(ArgGroup::new("look").required(true).multiple(true).args(["color", "file", "url", "media", "remove", "position"])))]
+#[command(group(ArgGroup::new("source").args(["color", "file", "url", "media", "remove"])))]
 pub struct RowCoverArgs {
     #[arg(help = "Database id, or PATH / view id of a database view, such as a grid or a list")]
     pub db: String,
@@ -114,6 +117,26 @@ pub struct RowCoverArgs {
         help = "Show the image at this web address as the cover"
     )]
     pub url: Option<String>,
+    #[arg(
+        long,
+        value_name = "FIELD",
+        help = "Show an image of this media field of the row as the cover, as \"Set as cover\" in the menu of a file does"
+    )]
+    pub media: Option<String>,
+    #[arg(
+        long,
+        value_name = "FILE_NAME",
+        requires = "media",
+        help = "The image of the --media field to use, when the cell holds more than one"
+    )]
+    pub name: Option<String>,
+    #[arg(
+        long,
+        value_name = "PERCENT",
+        conflicts_with_all = ["color", "remove"],
+        help = "Which part of an image cover shows, from 0 (its top) to 100 (its bottom), as dragging the cover of a gallery card does"
+    )]
+    pub position: Option<f64>,
     #[arg(long, help = "Remove the cover")]
     pub remove: bool,
 }
@@ -132,6 +155,74 @@ pub fn row_cover_of(page_cover: &Value) -> Value {
     })
 }
 
+pub fn offset_of_position(percent: f64) -> Result<f64> {
+    if !(0.0..=100.0).contains(&percent) {
+        return Err(Error::Validation(format!(
+            "The position {percent} is not from 0 (the top of the image) to 100 (its bottom)."
+        )));
+    }
+    Ok(percent / 50.0 - 1.0)
+}
+
+pub fn position_of_offset(offset: f64) -> f64 {
+    ((offset.clamp(-1.0, 1.0) + 1.0) * 50.0 * 10.0).round() / 10.0
+}
+
+pub fn image_of_media_cell(
+    data: &Value,
+    field: &str,
+    wanted: Option<&str>,
+) -> Result<(String, String)> {
+    let files: Vec<Value> = data
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|file| match file {
+            Value::String(text) => serde_json::from_str(text).ok(),
+            other => Some(other.clone()),
+        })
+        .collect();
+    let images: Vec<(String, String)> = files
+        .iter()
+        .filter(|file| file.get("file_type").and_then(Value::as_i64) == Some(MEDIA_IMAGE))
+        .map(|file| {
+            (
+                str_field(file, "name", "").to_string(),
+                str_field(file, "url", "").to_string(),
+            )
+        })
+        .filter(|(_, url)| !url.is_empty())
+        .collect();
+    let names = || {
+        images
+            .iter()
+            .map(|(name, _)| format!("{name:?}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let picked: Vec<&(String, String)> = match wanted {
+        Some(wanted) => images
+            .iter()
+            .filter(|(name, url)| name == wanted || url == wanted)
+            .collect(),
+        None => images.iter().collect(),
+    };
+    match (picked.as_slice(), wanted) {
+        ([one], _) => Ok((*one).clone()),
+        ([], _) if images.is_empty() => Err(Error::Validation(format!(
+            "The {field:?} cell of this row holds no image. Only an image can be the cover."
+        ))),
+        ([], Some(wanted)) => Err(Error::Validation(format!(
+            "The {field:?} cell of this row holds no image {wanted:?}. Its images: {}.",
+            names()
+        ))),
+        _ => Err(Error::Validation(format!(
+            "The {field:?} cell of this row holds more than one image. Pick one with --name: {}.",
+            names()
+        ))),
+    }
+}
+
 pub fn row_cover_text(cover: &Value) -> Option<String> {
     let kind = match cover.get("cover_type").and_then(Value::as_i64)? {
         COLOR_COVER => "color",
@@ -143,7 +234,13 @@ pub fn row_cover_text(cover: &Value) -> Option<String> {
         Value::String(text) => text.clone(),
         other => other.to_string(),
     };
-    cover_text(&json!({"type": kind, "value": value}))
+    let text = cover_text(&json!({"type": kind, "value": value}))?;
+    match cover.get("offset").and_then(Value::as_f64) {
+        Some(offset) if offset != 0.0 && kind == "custom" => {
+            Some(format!("{text}, position {}%", position_of_offset(offset)))
+        }
+        _ => Some(text),
+    }
 }
 
 pub fn look_json(look: &RowLook) -> (Value, Value) {
@@ -335,6 +432,7 @@ pub async fn row_icon(ctx: &Ctx, ws: &str, args: &RowIconArgs) -> Result<()> {
 }
 
 pub async fn row_cover(ctx: &Ctx, ws: &str, args: &RowCoverArgs) -> Result<()> {
+    let offset = args.position.map(offset_of_position).transpose()?;
     let page_cover = match (&args.color, &args.url) {
         (Some(color), _) => Some(cover_value(color)?),
         (_, Some(url)) => {
@@ -345,14 +443,25 @@ pub async fn row_cover(ctx: &Ctx, ws: &str, args: &RowCoverArgs) -> Result<()> {
     };
     let db = resolve_database(ctx, ws, &args.db).await?;
     let row = &args.row_id;
-    let page_cover = match &args.file {
-        Some(file) => {
+    let page_cover = match (&args.file, &args.media) {
+        (Some(file), _) => {
             let url = upload_image(ctx, ws, &row_document_id(row), file).await?;
             Some(json!({"type": "custom", "value": url, "offset": 0}))
         }
-        None => page_cover,
+        (_, Some(field)) => {
+            let url = image_in_media_field(ctx, ws, &db, row, field, args.name.as_deref()).await?;
+            Some(json!({"type": "custom", "value": url, "offset": 0}))
+        }
+        _ => page_cover,
     };
-    let cover = page_cover.as_ref().map(row_cover_of);
+    let mut cover = match (page_cover, args.remove) {
+        (Some(page_cover), _) => Some(row_cover_of(&page_cover)),
+        (None, true) => None,
+        (None, false) => Some(image_cover_of_row(ctx, ws, row).await?),
+    };
+    if let (Some(cover), Some(offset)) = (cover.as_mut(), offset) {
+        cover["offset"] = json!(offset);
+    }
     let stored = cover.as_ref().map(Value::to_string).unwrap_or_default();
     change_meta(ctx, ws, &db, row, META_COVER, &stored).await?;
     let line = match cover.as_ref().and_then(row_cover_text) {
@@ -361,6 +470,46 @@ pub async fn row_cover(ctx: &Ctx, ws: &str, args: &RowCoverArgs) -> Result<()> {
     };
     print_done(ctx, &json!({"row_id": row, "cover": cover}), line);
     Ok(())
+}
+
+async fn image_cover_of_row(ctx: &Ctx, ws: &str, row: &str) -> Result<Value> {
+    let look = read_look(ctx, ws, row).await?;
+    match look.cover {
+        Some(cover) if cover.get("cover_type").and_then(Value::as_i64) == Some(IMAGE_COVER) => {
+            Ok(cover)
+        }
+        _ => Err(Error::Validation(format!(
+            "Row {} has no image cover to move. Give it one with --file, --url or --media.",
+            term_safe_line(row)
+        ))),
+    }
+}
+
+async fn image_in_media_field(
+    ctx: &Ctx,
+    ws: &str,
+    db: &str,
+    row: &str,
+    field: &str,
+    name: Option<&str>,
+) -> Result<String> {
+    let open = OpenDatabase::open(ctx, ws, db).await?;
+    let field = open.field(field)?;
+    if field.field_type != FIELD_TYPE_MEDIA {
+        return Err(Error::Validation(format!(
+            "Field {:?} is not a media field.",
+            field.name
+        )));
+    }
+    let doc = row_of_database(ctx, ws, db, row).await?;
+    let cells = row_json(&doc, row)?;
+    let data = cells
+        .get("cells")
+        .and_then(|cells| cells.get(&field.id))
+        .and_then(|cell| cell.get("data"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    Ok(image_of_media_cell(&data, &field.name, name)?.1)
 }
 
 pub async fn row_move(ctx: &Ctx, ws: &str, args: &MoveArgs) -> Result<()> {
@@ -530,6 +679,59 @@ pub async fn row_duplicate(ctx: &Ctx, ws: &str, db_arg: &str, source_id: &str) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_position_in_percent_is_the_offset_the_web_app_stores() {
+        assert_eq!(offset_of_position(0.0).unwrap(), -1.0);
+        assert_eq!(offset_of_position(50.0).unwrap(), 0.0);
+        assert_eq!(offset_of_position(100.0).unwrap(), 1.0);
+        assert!(offset_of_position(101.0).is_err());
+        assert!(offset_of_position(-1.0).is_err());
+        assert_eq!(position_of_offset(0.30000000000000004), 65.0);
+        assert_eq!(position_of_offset(-3.0), 0.0);
+    }
+
+    #[test]
+    fn a_moved_image_cover_tells_its_position() {
+        let cover = json!({"cover_type": 1, "data": "https://example.com/a.png", "offset": 0.3});
+        assert_eq!(
+            row_cover_text(&cover).as_deref(),
+            Some("image https://example.com/a.png, position 65%")
+        );
+        let centred = json!({"cover_type": 1, "data": "https://example.com/a.png"});
+        assert_eq!(
+            row_cover_text(&centred).as_deref(),
+            Some("image https://example.com/a.png")
+        );
+    }
+
+    #[test]
+    fn the_cover_comes_from_an_image_of_the_media_cell() {
+        let file = |name: &str, kind: i64| {
+            json!({"id": name, "name": name, "url": format!("https://example.com/{name}"), "upload_type": 1, "file_type": kind})
+                .to_string()
+        };
+        let one = json!([file("a.pdf", 3), file("a.png", 1)]);
+        assert_eq!(
+            image_of_media_cell(&one, "Photos", None).unwrap().1,
+            "https://example.com/a.png"
+        );
+        let two = json!([file("a.png", 1), file("b.png", 1)]);
+        let many = image_of_media_cell(&two, "Photos", None).unwrap_err();
+        assert!(many.to_string().contains("\"a.png\", \"b.png\""), "{many}");
+        assert_eq!(
+            image_of_media_cell(&two, "Photos", Some("b.png"))
+                .unwrap()
+                .0,
+            "b.png"
+        );
+        assert!(image_of_media_cell(&two, "Photos", Some("c.png")).is_err());
+        let none = json!([file("a.pdf", 3)]);
+        assert!(image_of_media_cell(&none, "Photos", None)
+            .unwrap_err()
+            .to_string()
+            .contains("no image"));
+    }
 
     #[test]
     fn the_page_of_a_row_is_asked_for_with_its_source_as_the_web_app_does() {

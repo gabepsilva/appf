@@ -9,6 +9,7 @@ const EMOJI: i64 = 0;
 const IMAGE: i64 = 1;
 const ICON: i64 = 2;
 const LONGEST_EMOJI: usize = 32;
+const ICON_LIST: &str = "/af_icons/icons.json";
 const TINT_PREFIX: &str = "appflowy_them_color_tint";
 const GRADIENT_PREFIX: &str = "appflowy_them_color_gradient";
 const COVER_COLORS: [&str; 10] = [
@@ -98,7 +99,14 @@ impl IconColor {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum RandomKind {
+    Emoji,
+    Icon,
+}
+
 pub enum IconChoice<'a> {
+    Random(RandomKind),
     Emoji(&'a str),
     Icon(&'a str, IconColor),
     File(&'a Path),
@@ -144,6 +152,59 @@ pub fn icon_parts(name: &str) -> Result<(&str, &str)> {
             term_safe_line(name)
         ))),
     }
+}
+
+const RANDOM_EMOJI: [(u32, u32); 3] = [(0x1F600, 0x1F64F), (0x1F400, 0x1F43E), (0x1F337, 0x1F37C)];
+
+pub fn random_below(count: usize) -> usize {
+    (uuid::Uuid::new_v4().as_u128() % count.max(1) as u128) as usize
+}
+
+pub fn emoji_at(index: usize) -> String {
+    let total: usize = RANDOM_EMOJI
+        .iter()
+        .map(|(first, last)| (last - first + 1) as usize)
+        .sum();
+    let mut left = index % total;
+    for (first, last) in RANDOM_EMOJI {
+        let size = (last - first + 1) as usize;
+        if left < size {
+            return char::from_u32(first + left as u32).map_or_else(String::new, String::from);
+        }
+        left -= size;
+    }
+    String::new()
+}
+
+pub fn icon_at(icons: &Value, group_pick: usize, icon_pick: usize) -> Option<String> {
+    let groups = icons.as_object()?;
+    let listed: Vec<&Value> = groups
+        .values()
+        .filter(|icons| icons.as_array().is_some_and(|list| !list.is_empty()))
+        .collect();
+    let group = listed.get(group_pick % listed.len().max(1))?.as_array()?;
+    let icon = group.get(icon_pick % group.len())?;
+    icon.get("id").and_then(Value::as_str).map(str::to_string)
+}
+
+async fn random_icon(ctx: &Ctx, kind: RandomKind) -> Result<Value> {
+    if kind == RandomKind::Emoji {
+        return Ok(json!({"ty": EMOJI, "value": emoji_at(random_below(usize::MAX))}));
+    }
+    let answer = ctx
+        .client
+        .request_bytes_ext(Method::GET, ICON_LIST, None, None, &[])
+        .await
+        .map_err(|err| {
+            Error::Other(format!(
+                "The server does not serve the web app's list of icons at {ICON_LIST}: {err}"
+            ))
+        })?;
+    let icons: Value = serde_json::from_slice(&answer.body).unwrap_or(Value::Null);
+    let id = icon_at(&icons, random_below(usize::MAX), random_below(usize::MAX))
+        .ok_or_else(|| Error::Other(format!("The list of icons at {ICON_LIST} holds no icon.")))?;
+    let color = IconColor::ALL[random_below(IconColor::ALL.len())];
+    icon_value(&id, color)
 }
 
 pub fn icon_value(name: &str, color: IconColor) -> Result<Value> {
@@ -368,6 +429,7 @@ fn print_done(ctx: &Ctx, value: &Value, line: String) {
 
 pub async fn page_icon(ctx: &Ctx, path: &str, choice: IconChoice<'_>) -> Result<()> {
     let icon = match &choice {
+        IconChoice::Random(kind) => Some(random_icon(ctx, *kind).await?),
         IconChoice::Emoji(emoji) => {
             check_emoji(emoji)?;
             Some(json!({"ty": EMOJI, "value": emoji}))
