@@ -24,6 +24,7 @@ pub mod sso;
 pub mod symbols;
 pub mod text_input;
 pub mod view_create;
+pub mod web_link;
 
 pub use client::AppFlowyClient;
 pub use ctx::{Ctx, GlobalOpts};

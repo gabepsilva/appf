@@ -8,6 +8,8 @@ import functools
 import json
 import os
 import time
+import urllib.error
+import urllib.request
 
 from client import Broken, GapClosed, need
 
@@ -1451,6 +1453,233 @@ case(193, "appf shows the links of the files of a comment and saves one",
      a_file_of_a_comment_is_shown_and_saved)
 case(194, "appf saves a file of a comment only when it is clear which, and keeps a local file",
      a_file_is_saved_only_when_it_is_clear_which)
+
+
+# Publish to the web, share a page with people, workspace members.
+
+
+class Published:
+    """What the server serves to anyone, without a session, for a published page."""
+
+    def __init__(self, page):
+        self.appf = page.appf
+
+    def info(self, page_id):
+        return json.loads(self.appf.run("--json", "page", "published", page_id))
+
+    def public_text(self, info):
+        """The stored copy of a published page, as the public web page reads it. None when the
+        server has no page at that address: it answers with an error code in the body."""
+        path = f"/api/workspace/published/{info['namespace']}/{info['publish_name']}/blob"
+        try:
+            with urllib.request.urlopen(self.appf.server.url + path, timeout=30) as response:
+                body = response.read()
+        except urllib.error.HTTPError:
+            return None
+        try:
+            answer = json.loads(body)
+        except ValueError:
+            return body
+        return None if isinstance(answer, dict) and answer.get("code", 0) != 0 else body
+
+
+def a_page_is_published_with_the_web_app_defaults(page):
+    page.append("Hello from appf")
+    shown = page.appf.run("page", "publish", page.id)
+    published = Published(page)
+    info = published.info(page.id)
+    need(info["url"] in shown and "anyone with the address" in shown, shown)
+    same(info["url"], f"{page.appf.server.url}/{info['namespace']}/{info['publish_name']}")
+    same((info["comments_enabled"], info["duplicate_enabled"]), (True, True))
+    need(b"Hello from appf" in (published.public_text(info) or b""), "the copy lacks the text")
+
+
+def a_page_is_published_with_its_settings(page):
+    name = f"tc201-{page.id[:8]}"
+    page.appf.run("page", "publish", page.id, "--name", name, "--comments", "off",
+                  "--duplicate", "off")
+    info = Published(page).info(page.id)
+    same((info["publish_name"], info["comments_enabled"], info["duplicate_enabled"]),
+         (name, False, False))
+
+
+def publishing_again_updates_the_public_copy(page):
+    page.append("First words")
+    page.appf.run("page", "publish", page.id)
+    published = Published(page)
+    before = published.info(page.id)
+    page.append("Later words")
+    need(b"Later words" not in (published.public_text(before) or b""), "it changed alone")
+    page.appf.run("page", "publish", page.id)
+    after = published.info(page.id)
+    same(after["publish_name"], before["publish_name"])
+    need(b"Later words" in (published.public_text(after) or b""), "the copy was not updated")
+
+
+def a_published_page_is_renamed_and_keeps_other_settings(page):
+    page.appf.run("page", "publish", page.id, "--comments", "off")
+    published = Published(page)
+    old = published.info(page.id)
+    name = f"tc203-{page.id[:8]}"
+    page.appf.run("page", "publish", page.id, "--name", name, "--duplicate", "off")
+    new = published.info(page.id)
+    same((new["publish_name"], new["comments_enabled"], new["duplicate_enabled"]),
+         (name, False, False))
+    need(published.public_text(new) is not None, "the new address does not answer")
+    same(published.public_text(old), None)
+
+
+def a_wrong_or_taken_publish_name_is_refused(page):
+    name = f"tc204-{page.id[:8]}"
+    page.appf.run("page", "publish", page.id, "--name", name)
+    other = page.sibling("TC-204 other")
+    page.appf.refuses("page", "publish", other, "--name", name, because="existing published view")
+    page.appf.refuses("page", "publish", other, "--name", "two words", because="web address")
+    page.appf.refuses("page", "publish", other, "--name", "", because="cannot be empty")
+    shown = page.appf.run("page", "published", other)
+    need("not published" in shown, shown)
+
+
+def published_pages_are_listed_with_their_address(page):
+    page.appf.run("page", "publish", page.id)
+    hidden = page.sibling("TC-205 not published")
+    listed = json.loads(page.appf.run("--json", "page", "published"))
+    ids = [item["view_id"] for item in listed]
+    need(page.id in ids and hidden not in ids, ids)
+    mine = next(item for item in listed if item["view_id"] == page.id)
+    same(mine["url"], Published(page).info(page.id)["url"])
+    shown = page.appf.run("page", "published")
+    need(mine["url"] in shown, shown)
+
+
+def unpublishing_needs_a_yes_and_ends_the_address(page):
+    page.append("Soon gone")
+    page.appf.run("page", "publish", page.id)
+    published = Published(page)
+    info = published.info(page.id)
+    page.appf.refuses("page", "unpublish", page.id, because="--yes")
+    need(published.public_text(info) is not None, "a refused unpublish took the page off")
+    page.appf.run("page", "unpublish", page.id, "--yes")
+    same(published.public_text(info), None)
+    same(published.info(page.id), None)
+    page.appf.refuses("page", "unpublish", page.id, "--yes", because="not published")
+
+
+def a_database_page_is_published(page):
+    shop = page.sibling("TC-207 shop", "grid")
+    page.appf.run("db", "row", "add", shop, "--cell", "Name=Public row")
+    page.appf.run("page", "publish", shop)
+    info = Published(page).info(shop)
+    meta = page.appf.server.request(
+        f"/api/workspace/v1/published/{info['namespace']}/{info['publish_name']}")["data"]
+    same((meta["view"]["view_id"], meta["view"]["layout"]), (shop, 1))
+    rows = json.loads(Published(page).public_text(info))["database_row_collabs"]
+    need(any(b"Public row" in bytes(row) for row in rows.values()), "the public copy lacks the row")
+
+
+def shared_with(page):
+    return json.loads(page.appf.run("--json", "page", "share", "list", page.id))["shared_with"]
+
+
+def person(page, email):
+    found = [item for item in shared_with(page) if item["email"] == email]
+    need(len(found) <= 1, f"{email} is listed twice: {found}")
+    return found[0] if found else None
+
+
+def a_page_is_shared_with_a_person(page):
+    page.appf.run("page", "share", "add", page.id, "friend@example.com", "--access", "comment")
+    friend = person(page, "friend@example.com")
+    same((friend["access_level"], friend["role"], friend["pending_invitation"]),
+         (20, "Guest", True))
+    shown = page.appf.run("page", "share", "list", page.id)
+    need("friend@example.com  can comment  Guest  pending" in shown, shown)
+
+
+def the_access_of_a_person_is_changed(page):
+    page.appf.run("page", "share", "add", page.id, "friend@example.com")
+    same(person(page, "friend@example.com")["access_level"], 10)
+    page.appf.run("page", "share", "add", page.id, "friend@example.com", "--access", "edit")
+    same(person(page, "friend@example.com")["access_level"], 30)
+    page.appf.run("page", "share", "add", page.id, "friend@example.com", "--access", "full")
+    same(person(page, "friend@example.com")["access_level"], 50)
+
+
+def access_is_taken_away_after_a_yes(page):
+    page.appf.run("page", "share", "add", page.id, "friend@example.com", "other@example.com")
+    page.appf.refuses("page", "share", "rm", page.id, "friend@example.com", because="--yes")
+    need(person(page, "friend@example.com"), "a refused rm took the access away")
+    page.appf.run("page", "share", "rm", page.id, "friend@example.com", "--yes")
+    same(person(page, "friend@example.com"), None)
+    need(person(page, "other@example.com"), "the other person lost access too")
+
+
+def general_access_and_the_link_of_a_page(page):
+    answer = json.loads(page.appf.run("--json", "page", "share", "list", page.id))
+    same((answer["general_access"]["anyone_in_workspace"],
+          answer["general_access"]["access_level"]), (True, 30))
+    owner = [item for item in answer["shared_with"] if item["role"] == "Owner"]
+    same([(item["email"], item["access_level"]) for item in owner],
+         [(page.appf.server.email, 50)])
+    shown = page.appf.run("page", "share", "list", page.id)
+    need(shown.startswith("general access: anyone at My Workspace: can edit"), shown)
+    workspace = json.loads(page.appf.run("--json", "workspaces"))[0]["workspace_id"]
+    same(page.appf.run("page", "share", "link", page.id),
+         f"{page.appf.server.url}/app/{workspace}/{page.id}")
+
+
+def what_is_not_an_email_or_a_free_seat_is_refused(page):
+    page.appf.refuses("page", "share", "add", page.id, "friend", because="not an email address")
+    page.appf.refuses("members", "invite", "user@example.com", because="Seat limit reached")
+    page.appf.refuses("members", "role", "user@example.com", "member", because="User not found")
+
+
+def members_and_the_invite_link(page):
+    members = json.loads(page.appf.run("--json", "members", "list"))
+    same([(item["email"], item["role"]) for item in members], [(page.appf.server.email, "Owner")])
+    shown = page.appf.run("members", "list")
+    need(page.appf.server.email in shown and "Owner" in shown, shown)
+    first = page.appf.run("members", "link")
+    need(first.startswith(f"{page.appf.server.url}/app/invited/"), first)
+    same(page.appf.run("members", "link"), first)
+    new = page.appf.run("members", "link", "--new")
+    need(new != first and new.startswith(f"{page.appf.server.url}/app/invited/"), new)
+
+
+def removing_a_member_needs_a_yes(page):
+    page.appf.refuses("members", "rm", "user@example.com", because="--yes")
+    page.appf.run("members", "rm", "user@example.com", "--yes")
+    same(len(json.loads(page.appf.run("--json", "members", "list"))), 1)
+
+
+case(200, "appf publishes a page to the web as the Publish tab does, and prints its address",
+     a_page_is_published_with_the_web_app_defaults)
+case(201, "appf publishes a page with a name of its own, without comments and duplicating",
+     a_page_is_published_with_its_settings)
+case(202, "appf publishes a page again: the public copy shows the page as it is now",
+     publishing_again_updates_the_public_copy)
+case(203, "appf renames a published page and changes one setting, keeping the others",
+     a_published_page_is_renamed_and_keeps_other_settings)
+case(204, "appf refuses a publish name that is taken or cannot be part of an address",
+     a_wrong_or_taken_publish_name_is_refused)
+case(205, "appf lists the published pages of the workspace with their public address",
+     published_pages_are_listed_with_their_address)
+case(206, "appf takes a page off the web only after a yes, and its address stops working",
+     unpublishing_needs_a_yes_and_ends_the_address)
+case(207, "appf publishes a database page with its rows", a_database_page_is_published)
+case(208, "appf shares a page with a person who can comment; they are a pending guest",
+     a_page_is_shared_with_a_person)
+case(209, "appf changes the access of a person to a page", the_access_of_a_person_is_changed)
+case(210, "appf takes away the access of one person only after a yes",
+     access_is_taken_away_after_a_yes)
+case(211, "appf shows the general access of a page, as its space gives it, and copies its link",
+     general_access_and_the_link_of_a_page)
+case(212, "appf refuses an email that is not one, and says why the server refuses a seat",
+     what_is_not_an_email_or_a_free_seat_is_refused)
+case(213, "appf lists the members of the workspace and prints its invite link, new on demand",
+     members_and_the_invite_link)
+case(214, "appf removes someone from the workspace only after a yes",
+     removing_a_member_needs_a_yes)
 
 
 # The place of a row, its copy, its icon and its cover, as the row menu and the open row of the web
