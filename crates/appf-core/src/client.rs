@@ -811,6 +811,31 @@ impl AppFlowyClient {
     }
 
     pub async fn put_presigned(&self, url: &str, content: &[u8], content_type: &str) -> Result<()> {
+        self.put_to_storage(url, content, content_type)
+            .await
+            .map(|_| ())
+    }
+
+    pub async fn put_presigned_part(
+        &self,
+        url: &str,
+        content: &[u8],
+        content_type: &str,
+    ) -> Result<String> {
+        match self.put_to_storage(url, content, content_type).await? {
+            Some(tag) => Ok(tag),
+            None => Err(Error::Other(
+                "The file storage took a part of the upload but gave no ETag for it.".into(),
+            )),
+        }
+    }
+
+    async fn put_to_storage(
+        &self,
+        url: &str,
+        content: &[u8],
+        content_type: &str,
+    ) -> Result<Option<String>> {
         let response = self
             .inner
             .http
@@ -821,7 +846,12 @@ impl AppFlowyClient {
             .await?;
         let status = response.status().as_u16();
         if (200..300).contains(&status) {
-            return Ok(());
+            return Ok(response
+                .headers()
+                .get("etag")
+                .and_then(|tag| tag.to_str().ok())
+                .map(|tag| tag.trim_matches('"').to_string())
+                .filter(|tag| !tag.is_empty()));
         }
         let body = read_body(response, ERROR_ENVELOPE_LIMIT_BYTES)
             .await
