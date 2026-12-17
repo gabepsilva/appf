@@ -46,7 +46,7 @@ Example: `appf page trash General/Notes`
 
 ## page restore
 `appf page restore <VIEW_ID>` or `appf page restore --all`
-Takes a page out of the trash. `--all` takes out everything in it, as the trash's Restore all does,
+Takes a page out of the trash. `--all` takes out everything in it, as the trash's Restore All does,
 and prints each page.
 Example: `appf page restore a0000005-0000-4000-8000-000000000005`
 

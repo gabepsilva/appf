@@ -96,7 +96,7 @@ pub enum PageCmd {
         #[arg(help = "Space/Page path or view id")]
         path: String,
     },
-    #[command(about = "Take a page out of the trash, or everything in it (Restore all)")]
+    #[command(about = "Take a page out of the trash, or everything in it (Restore All)")]
     Restore {
         #[arg(
             required_unless_present = "all",
