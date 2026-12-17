@@ -325,7 +325,7 @@ async fn page_id(ctx: &Ctx, path: &str) -> Result<(String, String)> {
     Ok((ws, id))
 }
 
-async fn upload_image(ctx: &Ctx, ws: &str, page: &str, file: &Path) -> Result<String> {
+pub async fn upload_image(ctx: &Ctx, ws: &str, page: &str, file: &Path) -> Result<String> {
     let content_type = mime_guess::from_path(file)
         .first_raw()
         .unwrap_or("application/octet-stream");

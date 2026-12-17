@@ -13,7 +13,7 @@ use clap::{ArgGroup, Args, Subcommand};
 pub use look::{
     check_emoji, check_web_address, cover_text, cover_value, extra_with_cover,
     favorites_in_sidebar_order, favorites_list, icon_text, icon_value, image_cover, look_lines,
-    page_cover, page_favorite, page_icon, CoverChoice, IconChoice, IconColor,
+    page_cover, page_favorite, page_icon, upload_image, CoverChoice, IconChoice, IconColor,
 };
 
 pub use history::{page_history, page_restore_version, shown_versions, version_rows};

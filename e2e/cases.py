@@ -1682,6 +1682,106 @@ case(214, "appf removes someone from the workspace only after a yes",
      removing_a_member_needs_a_yes)
 
 
+# The place of a row, its copy, its icon and its cover, as the row menu and the open row of the web
+# app change them.
+
+
+def names_in(shop, view):
+    rows = json.loads(shop.appf.run("--json", "db", "rows", view, "--as-view"))
+    return [row["cells"]["Name"] for row in rows]
+
+
+def second_tab(shop):
+    return shop.appf.run("db", "view", "add", shop.id, "--layout", "grid", "--name", "Second").split()[0]
+
+
+def added(shop, *arguments):
+    return json.loads(shop.appf.run("--json", "db", "row", "add", shop.id, *arguments))["id"]
+
+
+def row_look(shop, row):
+    answer = json.loads(shop.appf.run("--json", "db", "row", "get", shop.id, row))
+    return answer["icon"], answer["cover"]
+
+
+def a_new_row_goes_above_or_below_a_row_in_every_view(page):
+    shop = Shop(page)
+    second = second_tab(shop)
+    added(shop, "--cell", "Name=Fig", "--before", shop.ids["Pear"])
+    added(shop, "--cell", "Name=Kiwi", "--after", shop.ids["Apple"])
+    for view in shop.id, second:
+        same(names_in(shop, view), ["Apple", "Kiwi", "Fig", "Pear", "Plum"])
+    shop.appf.refuses("db", "row", "add", shop.id, "--cell", "Name=Lime", "--after",
+                      "00000000-0000-0000-0000-000000000000", because="No row was created")
+    same(len(shop.rows()), 5)
+
+
+def a_row_moves_in_one_view_only(page):
+    shop = Shop(page)
+    second = second_tab(shop)
+    shop.run("row", "move", second, shop.ids["Plum"], "--before", shop.ids["Apple"])
+    same(names_in(shop, second), ["Plum", "Apple", "Pear"])
+    same(names_in(shop, shop.id), ["Apple", "Pear", "Plum"])
+    shop.run("row", "move", second, shop.ids["Plum"], "--after", shop.ids["Pear"])
+    same(names_in(shop, second), ["Apple", "Pear", "Plum"])
+    shop.appf.refuses("db", "row", "move", second, shop.ids["Plum"], "--after", shop.ids["Plum"],
+                      because="before or after itself")
+
+
+def a_copy_of_a_row_comes_just_below_it(page):
+    shop = Shop(page)
+    second = second_tab(shop)
+    apple = shop.ids["Apple"]
+    shop.run("row", "icon", shop.id, apple, "🍎")
+    shop.run("row", "cover", shop.id, apple, "green")
+    copy = json.loads(shop.appf.run("--json", "db", "row", "duplicate", shop.id, apple))["id"]
+    for view in shop.id, second:
+        same(names_in(shop, view), ["Apple", "Apple", "Pear", "Plum"])
+    cells = {row["id"]: row["cells"] for row in shop.rows()}
+    same(cells[copy], cells[apple])
+    same(row_look(shop, copy), row_look(shop, apple))
+    noted = added(shop, "--cell", "Name=Notes", "--doc", "Bring a basket")
+    copy = json.loads(shop.appf.run("--json", "db", "row", "duplicate", shop.id, noted))["id"]
+    answer = json.loads(shop.appf.run("--json", "db", "row", "get", shop.id, copy))
+    same(answer["doc"], "Bring a basket")
+    same(names_in(shop, shop.id)[-2:], ["Notes", "Notes"])
+
+
+def a_row_gets_an_icon_and_loses_it(page):
+    shop = Shop(page)
+    pear = shop.ids["Pear"]
+    shop.run("row", "icon", shop.id, pear, "🍐")
+    same(row_look(shop, pear)[0], "🍐")
+    need("icon:  🍐" in shop.run("row", "get", shop.id, pear), "the icon is not shown")
+    shop.run("row", "icon", shop.id, pear, "--remove")
+    same(row_look(shop, pear)[0], None)
+    shop.appf.refuses("db", "row", "icon", shop.id, pear, "pear", because="not an emoji")
+
+
+def a_row_gets_a_cover_and_loses_it(page):
+    shop = Shop(page)
+    plum = shop.ids["Plum"]
+    shop.run("row", "cover", shop.id, plum, "aqua")
+    same(row_look(shop, plum)[1], {"cover_type": 0, "data": "appflowy_them_color_tint8", "offset": 0})
+    shop.run("row", "cover", shop.id, plum, "gradient2")
+    same(row_look(shop, plum)[1]["cover_type"], 3)
+    shop.run("row", "cover", shop.id, plum, "--url", f"{SITE}/plum.png")
+    same(row_look(shop, plum)[1], {"cover_type": 1, "data": f"{SITE}/plum.png", "offset": 0})
+    need(f"cover: image {SITE}/plum.png" in shop.run("row", "get", shop.id, plum), "the cover is not shown")
+    shop.run("row", "cover", shop.id, plum, "--remove")
+    same(row_look(shop, plum)[1], None)
+    shop.appf.refuses("db", "row", "cover", shop.id, plum, "violet", because="not a cover colour")
+
+
+case(220, "appf puts a new row above or below a row in every view that has it, as the row menu's "
+     "Insert record above and below do", a_new_row_goes_above_or_below_a_row_in_every_view)
+case(221, "appf moves a row in one view only, as dragging it in the web app does", a_row_moves_in_one_view_only)
+case(222, "appf duplicates a row with its cells, look and document, just below it in every view",
+     a_copy_of_a_row_comes_just_below_it)
+case(223, "appf sets and removes the icon of a row", a_row_gets_an_icon_and_loses_it)
+case(224, "appf sets and removes the cover of a row: a colour, a gradient, an image", a_row_gets_a_cover_and_loses_it)
+
+
 # Lock a page, set its width, and go back to a saved version: the "..." menu of a page.
 
 
