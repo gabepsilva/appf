@@ -224,13 +224,16 @@ appf profile                                           # Settings > Profile of t
 appf profile set --name "Ada" --about "Tester" --banner light-green
 appf profile set --banner-url https://example.com/wide.png --about ""   # an empty About me removes it
 appf profile set --avatar 🦊                            # or --avatar-file me.png to upload one
+appf profile set --remove-avatar                       # the first letter of the name shows again
 appf profile set --banner-file wide.png                # a Custom Image, uploaded
 ```
 
 `profile` is per workspace (`-w` picks another). What is left out stays as it is. `--banner` takes the
 eight Wallpapers: purple, blue, yellow, pink, light-purple, light-green, light-yellow, light-pink.
 `--avatar-file` and `--banner-file` upload the image to the file storage of the workspace, as Edit
-Avatar > Upload and Custom Image > Upload do.
+Avatar > Upload and Custom Image > Upload do. `--remove-avatar` does what Edit Avatar > Remove does. The
+banner has no Remove in the web app: `--banner purple` picks its Default wallpaper, and the Custom Image
+stays in its slot, as in the web app.
 
 A page is named by a PATH: `Space/Page/Sub`. Each part is a name (case does not matter) or a view
 id. A view id alone also works. When a name matches twice, the error lists the ids to pick from.

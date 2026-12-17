@@ -3340,3 +3340,31 @@ case(322, "appf groups a number in ranges with a start, end and interval, sorts 
      numbers_are_grouped_in_ranges_and_by_exact_value)
 case(323, "appf refuses number ranges that the web app refuses, and number settings on another field",
      number_ranges_the_web_app_refuses_are_refused)
+
+
+# Remove the avatar; the banner goes back to its Default wallpaper.
+
+
+def the_avatar_is_removed_and_the_banner_goes_back_to_default(page):
+    before = profile(page)
+    path = f"/api/workspace/{workspace_id(page)}/update-member-profile"
+    try:
+        page.appf.run("profile", "set", "--avatar", "🦊", "--banner-url", "https://example.com/wide.png")
+        shown = page.appf.run("profile", "set", "--remove-avatar")
+        need("avatar:       -" in shown, shown)
+        same((profile(page)["avatar_url"], profile(page)["custom_image_url"]), (None, "https://example.com/wide.png"))
+        page.appf.refuses("profile", "set", "--remove-avatar", "--avatar", "🦊", because="cannot be used with")
+        page.appf.run("profile", "set", "--banner", "purple")
+        same(profile(page)["cover_image_url"], "image://asset-image?path=assets/images/profile_banner/banner_purple.png")
+        page.appf.run("profile", "set", "--avatar", "🐙")
+        web_request(page, "PUT", path, {"name": before["name"],
+                                        "cover_image_url": profile(page)["cover_image_url"]})
+        need("avatar:       -" in page.appf.run("profile"), page.appf.run("profile"))
+    finally:
+        restore = {key: before[key] for key in
+                   ("name", "avatar_url", "cover_image_url", "custom_image_url", "description")}
+        web_request(page, "PUT", path, restore)
+
+
+case(324, "appf removes the avatar as Edit Avatar > Remove does, reads an avatar the web app removed, and "
+     "puts the banner back to its Default wallpaper", the_avatar_is_removed_and_the_banner_goes_back_to_default)

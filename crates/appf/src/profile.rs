@@ -38,7 +38,7 @@ pub struct ProfileSetArgs {
         long,
         group = "change",
         value_name = "EMOJI",
-        conflicts_with = "avatar_file",
+        conflicts_with_all = ["avatar_file", "remove_avatar"],
         help = "Avatar: one emoji, as Edit Avatar > Emoji does"
     )]
     avatar: Option<String>,
@@ -46,9 +46,16 @@ pub struct ProfileSetArgs {
         long,
         group = "change",
         value_name = "IMAGE",
+        conflicts_with = "remove_avatar",
         help = "Avatar: upload this image file, as Edit Avatar > Upload does"
     )]
     avatar_file: Option<PathBuf>,
+    #[arg(
+        long,
+        group = "change",
+        help = "Remove the avatar, as Edit Avatar > Remove does: the first letter of the name shows again"
+    )]
+    remove_avatar: bool,
     #[arg(
         long,
         group = "change",
@@ -180,6 +187,7 @@ pub fn profile_update(
             json!(emoji)
         }
         (_, Some(url)) => json!(url),
+        _ if args.remove_avatar => Value::Null,
         _ => kept("avatar_url"),
     };
     let (cover, custom) = match (&args.banner, &args.banner_url, &uploaded.banner) {
@@ -363,6 +371,14 @@ mod tests {
         assert_eq!(body["avatar_url"], format!("{url}1"));
         assert_eq!(body["cover_image_url"], format!("{url}2"));
         assert_eq!(body["custom_image_url"], format!("{url}2"));
+        assert_eq!(body["description"], "I test things");
+    }
+
+    #[test]
+    fn the_avatar_is_removed_as_edit_avatar_remove_does_and_the_rest_stays() {
+        let body = profile_update_now(&set_args(&["--remove-avatar"]), &current()).unwrap();
+        assert_eq!(body["avatar_url"], Value::Null);
+        assert_eq!(body["cover_image_url"], current()["cover_image_url"]);
         assert_eq!(body["description"], "I test things");
     }
 
