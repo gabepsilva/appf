@@ -211,8 +211,11 @@ Adds a field. Types: text, number, date, select, multiselect, checkbox, url, che
 rollup, person, media, time, created-time, edited-time, created-by, edited-by, summary, translate.
 A summary or translate field shows what the server wrote in it; appf does not ask the AI for a text.
 A relation made by appf is one-way. Make a two-way relation in the web app.
+A new field goes last. `--before FIELD` or `--after FIELD` puts it next to that field in every view that
+shows both, as Insert left and Insert right of the column menu do. The primary field always comes first.
 
     appf db field add QA/Bugs Count --type number
+    appf db field add QA/Bugs Remarks --after Title
     appf db field add QA/Orders Total --type formula --formula 'prop("Price") * prop("Amount")'
     appf db field add QA/Orders Items --type relation --relation QA/Products
     appf db field add QA/Orders Weight --type rollup --through Items --target Grams --calculate sum
@@ -266,6 +269,13 @@ Usage: `appf db field duplicate <DB> <FIELD> [--name NAME]`.
 Makes a copy of a field next to it, with its settings and cells.
 
     appf db field duplicate QA/Bugs Severity --name 'Old severity'
+
+## appf db field clear
+Usage: `appf db field clear <DB> <FIELD> --yes`.
+Empties every cell of a field for good, as Clear cells of the column menu does: the cell goes out of each row.
+The field stays. Needs `--yes`. Without it, appf says how many rows it would touch and ends with an error.
+
+    appf db field clear QA/Bugs Remarks --yes
 
 ## appf db field rename
 Usage: `appf db field rename <DB> <FIELD> <NEW_NAME>`.

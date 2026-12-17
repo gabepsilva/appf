@@ -43,7 +43,7 @@ pub async fn add(
     name: &str,
     field_type: i64,
     setup: &SetupArgs,
-) -> Result<()> {
+) -> Result<String> {
     let open = OpenDatabase::open(ctx, ws, db).await?;
     let wanted = Wanted {
         id: NOT_A_FIELD_YET,
@@ -64,7 +64,7 @@ pub async fn add(
             field_type_name(field_type)
         );
     }
-    Ok(())
+    Ok(id)
 }
 
 pub async fn set(ctx: &Ctx, ws: &str, db_arg: &str, token: &str, setup: &SetupArgs) -> Result<()> {
@@ -239,6 +239,49 @@ pub async fn duplicate(
         );
     }
     Ok(())
+}
+
+pub async fn clear(ctx: &Ctx, ws: &str, db_arg: &str, token: &str, yes: bool) -> Result<()> {
+    let db = resolve_database(ctx, ws, db_arg).await?;
+    let open = OpenDatabase::open(ctx, ws, &db).await?;
+    let field = open.field(token)?;
+    let rows = open.row_ids();
+    if !yes {
+        if ctx.json {
+            print_json(
+                &json!({"would_clear": {"field_id": field.id, "name": field.name, "rows": rows.len()}}),
+            );
+        } else {
+            println!(
+                "Would empty every cell of field {} ({}) in {} row(s) for good.",
+                quoted(&field.name),
+                term_safe_line(&field.id),
+                rows.len()
+            );
+        }
+        return Err(Error::Validation(
+            "Nothing was cleared. Run it again with --yes to empty these cells for good.".into(),
+        ));
+    }
+    let changes = rows
+        .into_iter()
+        .map(|row_id| (row_id, vec![emptied(field)]))
+        .collect();
+    let cleared = open.change_cells(changes).await?;
+    if ctx.json {
+        print_json(&json!({"field_id": field.id, "name": field.name, "rows_cleared": cleared}));
+    } else {
+        println!("Emptied field {} in {cleared} row(s)", quoted(&field.name));
+    }
+    Ok(())
+}
+
+pub fn emptied(field: &DatabaseField) -> CellChange {
+    CellChange {
+        field_id: field.id.clone(),
+        field_type: field.field_type,
+        cell: NewCell::Gone,
+    }
 }
 
 pub async fn change_type(

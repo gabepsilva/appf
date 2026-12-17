@@ -458,3 +458,209 @@ async fn field_rm_says_nothing_of_groupings_when_no_board_is_grouped_by_the_fiel
     assert!(!text.stderr.contains("grouping"), "{}", text.stderr);
     assert_eq!(text.stderr.matches("note:").count(), 1, "{}", text.stderr);
 }
+
+fn with_a_new_field_at_the_end(doc: Doc) -> Doc {
+    let root = doc.get_or_insert_map("data");
+    {
+        let mut txn = doc.transact_mut();
+        let Some(Out::YMap(database)) = root.get(&txn, "database") else {
+            panic!("a database")
+        };
+        let Some(Out::YMap(fields)) = database.get(&txn, "fields") else {
+            panic!("fields")
+        };
+        put_field(&mut txn, &fields, "F9", "Text", false);
+        let Some(Out::YMap(views)) = database.get(&txn, "views") else {
+            panic!("views")
+        };
+        for view in ["V1", "V2"] {
+            let Some(Out::YMap(view)) = views.get(&txn, view) else {
+                panic!("a view")
+            };
+            let Some(Out::YArray(orders)) = view.get(&txn, "field_orders") else {
+                panic!("orders")
+            };
+            orders.push_back(&mut txn, plain(json!({"id": "F9"})));
+        }
+    }
+    doc
+}
+
+async fn mock_new_text_field(server: &MockServer) -> httpmock::Mock<'_> {
+    server
+        .mock_async(|when, then| {
+            when.method(POST)
+                .path(format!("/api/workspace/{WS}/database/{DB}/fields"))
+                .json_body(json!({"name": "Text", "field_type": 0}));
+            then.status(200).json_body(ok(json!("F9")));
+        })
+        .await
+}
+
+#[tokio::test]
+async fn a_field_added_before_another_goes_left_of_it_in_every_view() {
+    let server = MockServer::start_async().await;
+    mock_database(&server, fields_body()).await;
+    let original = with_a_new_field_at_the_end(database_collab());
+    mock_collab(&server, &original).await;
+    let made = mock_new_text_field(&server).await;
+    let (update, bodies) = mock_web_update(&server).await;
+    let c = ctx(&server).await;
+    exec(&c, &["field", "add", DB, "Text", "--before", "note"])
+        .await
+        .unwrap();
+    made.assert_async().await;
+    assert_eq!(update.calls_async().await, 1);
+    apply_pushed(&original, &bodies);
+    let database = stored(&original);
+    for view in ["V1", "V2"] {
+        let orders = &database["views"][view]["field_orders"];
+        assert_eq!(ids(orders, "id"), ["F1", "F2", "F9", "F3"]);
+    }
+}
+
+#[tokio::test]
+async fn a_field_added_after_the_primary_field_goes_right_of_it() {
+    let server = MockServer::start_async().await;
+    mock_database(&server, fields_body()).await;
+    let original = with_a_new_field_at_the_end(database_collab());
+    mock_collab(&server, &original).await;
+    mock_new_text_field(&server).await;
+    let (_, bodies) = mock_web_update(&server).await;
+    let c = ctx(&server).await;
+    exec(&c, &["field", "add", DB, "Text", "--after", "Name"])
+        .await
+        .unwrap();
+    apply_pushed(&original, &bodies);
+    let orders = &stored(&original)["views"]["V1"]["field_orders"];
+    assert_eq!(ids(orders, "id"), ["F1", "F9", "F2", "F3"]);
+}
+
+#[tokio::test]
+async fn a_field_is_not_added_left_of_the_primary_field_or_next_to_a_missing_one() {
+    let server = MockServer::start_async().await;
+    mock_database(&server, fields_body()).await;
+    mock_collab(&server, &database_collab()).await;
+    let made = mock_new_text_field(&server).await;
+    let c = ctx(&server).await;
+    let primary = exec(&c, &["field", "add", DB, "Text", "--before", "Name"])
+        .await
+        .expect_err("refused");
+    assert!(primary.to_string().contains("primary field"), "{primary}");
+    let missing = exec(&c, &["field", "add", DB, "Text", "--after", "Price"])
+        .await
+        .expect_err("refused");
+    assert!(missing.to_string().contains("No field"), "{missing}");
+    assert_eq!(made.calls_async().await, 0);
+    let mut line = vec!["appf", "db", "field", "add", DB, "Text"];
+    line.extend(["--before", "Note", "--after", "Note"]);
+    assert!(<CliLine as clap::Parser>::try_parse_from(line).is_err());
+}
+
+#[derive(clap::Parser)]
+struct CliLine {
+    #[command(subcommand)]
+    cmd: appf_db::Cmd,
+}
+
+fn row_collab(row: &str, note: Option<&str>) -> Doc {
+    let doc = Doc::new();
+    let root = doc.get_or_insert_map("data");
+    {
+        let mut txn = doc.transact_mut();
+        let data = root.insert(&mut txn, "data", MapPrelim::default());
+        data.insert(&mut txn, "id", row);
+        data.insert(&mut txn, "database_id", DB);
+        data.insert(&mut txn, "last_modified", In::from(Any::from(100i64)));
+        let cells = data.insert(&mut txn, "cells", MapPrelim::default());
+        let name = cells.insert(&mut txn, "F1", MapPrelim::default());
+        name.insert(&mut txn, "data", row);
+        name.insert(&mut txn, "field_type", In::from(Any::from(0i64)));
+        if let Some(note) = note {
+            let cell = cells.insert(&mut txn, "F3", MapPrelim::default());
+            cell.insert(&mut txn, "data", note);
+            cell.insert(&mut txn, "field_type", In::from(Any::from(0i64)));
+        }
+    }
+    doc
+}
+
+async fn mock_row<'a>(
+    server: &'a MockServer,
+    row: &str,
+    doc: &Doc,
+) -> (httpmock::Mock<'a>, Bodies) {
+    use yrs::ReadTxn;
+    let (read, write) = (row.to_string(), row.to_string());
+    let bytes = doc
+        .transact()
+        .encode_state_as_update_v1(&yrs::StateVector::default());
+    server
+        .mock_async(move |when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/v1/{WS}/collab/{read}"))
+                .query_param("collab_type", "4");
+            then.status(200)
+                .json_body(ok(json!({"doc_state": bytes, "state_vector": []})));
+        })
+        .await;
+    let bodies: Bodies = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let keep = bodies.clone();
+    let pushed = server
+        .mock_async(move |when, then| {
+            when.method(POST)
+                .path(format!("/api/workspace/v1/{WS}/collab/{write}/web-update"))
+                .is_true(move |req| {
+                    if let Ok(body) = serde_json::from_slice::<Value>(req.body().as_ref()) {
+                        keep.lock().expect("lock").push(body);
+                    }
+                    true
+                });
+            then.status(200).json_body(ok(Value::Null));
+        })
+        .await;
+    (pushed, bodies)
+}
+
+fn cells_after(doc: &Doc, bodies: &Bodies) -> Vec<String> {
+    let bodies = bodies.lock().expect("lock");
+    let pushed: Vec<u8> = bodies[0]["doc_state"]
+        .as_array()
+        .expect("bytes")
+        .iter()
+        .map(|b| b.as_u64().expect("a byte") as u8)
+        .collect();
+    {
+        use yrs::updates::decoder::Decode;
+        let mut txn = doc.transact_mut();
+        txn.apply_update(yrs::Update::decode_v1(&pushed).expect("an update"))
+            .expect("applied");
+    }
+    let root = doc.get_or_insert_map("data");
+    let txn = doc.transact();
+    let row = as_json(root.get(&txn, "data").expect("a row"), &txn);
+    keys(&row["cells"])
+}
+
+#[tokio::test]
+async fn clear_takes_the_cell_of_the_field_out_of_every_row_that_has_one() {
+    let server = MockServer::start_async().await;
+    mock_database(&server, fields_body()).await;
+    mock_collab(&server, &database_collab()).await;
+    let first = row_collab("R1", Some("ripe"));
+    let second = row_collab("R2", None);
+    let (first_push, first_bodies) = mock_row(&server, "R1", &first).await;
+    let (second_push, _) = mock_row(&server, "R2", &second).await;
+    let c = ctx(&server).await;
+    let refused = exec(&c, &["field", "clear", DB, "Note"])
+        .await
+        .expect_err("refused");
+    assert!(refused.to_string().contains("--yes"), "{refused}");
+    assert_eq!(first_push.calls_async().await, 0);
+    exec(&c, &["field", "clear", DB, "Note", "--yes"])
+        .await
+        .unwrap();
+    assert_eq!(first_push.calls_async().await, 1);
+    assert_eq!(second_push.calls_async().await, 0);
+    assert_eq!(cells_after(&first, &first_bodies), ["F1"]);
+}
