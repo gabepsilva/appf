@@ -1123,3 +1123,93 @@ case(166, "appf moves the tab of a view", views_change_places)
 case(167, "appf deletes a view only with --yes, and never the last one", a_view_is_deleted_after_a_yes)
 case(168, "appf groups a board by a field and hides groups", a_board_is_grouped_and_hides_groups)
 case(169, "appf picks the date fields of a calendar and a timeline", a_calendar_and_a_timeline_use_a_date_field)
+
+
+# Mentions and files in the comments of a row.
+
+
+def mentions_by_name_and_email(page):
+    talk = Talk(page)
+    me = json.loads(talk.shop.appf.run("--json", "whoami"))
+    talk.shop.appf.server.name_the_user("Ada Lovelace")
+    try:
+        first = talk.add("Ask @[Ada](person:Ada Lovelace) and @[x](person:tester@example.com).")
+        same(talk.one(first)["content"],
+             f"Ask @[Ada Lovelace]({me['uuid']}) and @[Ada Lovelace]({me['uuid']}).")
+        shown = talk.run("list")
+        need("Ask @Ada Lovelace and @Ada Lovelace." in shown, shown)
+        time.sleep(1)
+        talk.run("edit", first, "Now @[A](person:ada lovelace)")
+        same(talk.one(first)["content"], f"Now @[Ada Lovelace]({me['uuid']})")
+    finally:
+        talk.shop.appf.server.name_the_user(me["name"])
+
+
+def a_mention_of_a_stranger_is_refused(page):
+    talk = Talk(page)
+    talk.refuses("add", "Ask @[Bo](person:bo@example.com)", because="No member")
+    same(talk.ids("all"), [])
+
+
+def comment_files(talk, comment_id):
+    return json.loads(talk.one(comment_id)["attachments"])
+
+
+def files_go_with_a_comment_and_a_reply(page):
+    talk = Talk(page)
+    photo, paper = talk.shop.appf.file("photo.png", PHOTO), talk.shop.appf.file("paper.pdf", PAPER)
+    first = json.loads(talk.shop.appf.run("--json", "db", "row", "comment", "add", talk.shop.id,
+                                          talk.row, "Two files", "--file", photo, "--file", paper))
+    files = comment_files(talk, first["comment_id"])
+    same([(f["name"], f["file_type"], f["size"]) for f in files],
+         [("photo.png", "image/png", len(PHOTO)), ("paper.pdf", "application/pdf", len(PAPER))])
+    view = json.loads(talk.shop.appf.run("--json", "db", "view", "list", talk.shop.id))["views"][0]
+    for file in files:
+        need(f"/v1/blob/{view['view_id']}/" in file["url"], file)
+        need(file["uploaded_at"] > 10**12, f"not in milliseconds: {file}")
+    time.sleep(1)
+    reply = json.loads(talk.shop.appf.run("--json", "db", "row", "comment", "reply", talk.shop.id,
+                                          talk.row, first["comment_id"], "--file", paper))
+    same(talk.one(reply["comment_id"])["content"], "")
+    shown = talk.run("list")
+    need("Two files [file: photo.png] [file: paper.pdf]" in shown, shown)
+
+
+def a_file_of_a_comment_is_shown_and_saved(page):
+    talk = Talk(page)
+    paper = talk.shop.appf.file("paper.pdf", PAPER)
+    first = json.loads(talk.shop.appf.run("--json", "db", "row", "comment", "add", talk.shop.id,
+                                          talk.row, "--file", paper))["comment_id"]
+    links = talk.run("file", first)
+    need("paper.pdf" in links and "/api/file_storage/" in links, links)
+    saved = os.path.join(talk.shop.appf.folder, "saved.pdf")
+    talk.run("file", first, "-o", saved)
+    with open(saved, "rb") as file:
+        same(file.read(), PAPER)
+
+
+def a_file_is_saved_only_when_it_is_clear_which(page):
+    talk = Talk(page)
+    paper = talk.shop.appf.file("paper.pdf", PAPER)
+    two = json.loads(talk.shop.appf.run("--json", "db", "row", "comment", "add", talk.shop.id,
+                                        talk.row, "x", "--file", paper, "--file", paper))["comment_id"]
+    talk.refuses("file", two, "-o", "out.pdf", because="Name the one")
+    talk.refuses("file", two, "paper.pdf", "-o", "out.pdf", because="more than one")
+    bare = talk.add("no file")
+    talk.refuses("file", bare, because="has no file")
+    kept = talk.shop.appf.file("kept.pdf", b"mine")
+    file_id = comment_files(talk, two)[0]["id"]
+    talk.refuses("file", two, file_id, "-o", kept, because="already exists")
+    talk.refuses("add", "y", "--file", "missing.pdf", because="Cannot read")
+
+
+case(190, "appf mentions a member in a comment of a row by name or email, as the web app's @ "
+     "picker writes it", mentions_by_name_and_email)
+case(191, "appf refuses a mention of someone who is not a member, and writes nothing",
+     a_mention_of_a_stranger_is_refused)
+case(192, "appf attaches files to a comment and a reply of a row, as the web app stores them",
+     files_go_with_a_comment_and_a_reply)
+case(193, "appf shows the links of the files of a comment and saves one",
+     a_file_of_a_comment_is_shown_and_saved)
+case(194, "appf saves a file of a comment only when it is clear which, and keeps a local file",
+     a_file_is_saved_only_when_it_is_clear_which)
