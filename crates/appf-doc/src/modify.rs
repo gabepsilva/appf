@@ -800,7 +800,7 @@ pub async fn set_text_and_tell(
         replace_all,
         notify,
     } = *new;
-    let open = ops::OpenDoc::existing(ctx, path).await?;
+    let open = ops::OpenDoc::to_change(ctx, path).await?;
     let mut mentions = Mentions::new(ctx, &open.ws, Some(&open.id));
     let mut written = None;
     if let (Some(_), false) = (text, replace_all) {
@@ -842,7 +842,7 @@ pub async fn set_text_and_tell(
 }
 
 pub async fn move_to(ctx: &Ctx, path: &str, block_id: &str, place: &Place) -> Result<Value> {
-    let open = ops::OpenDoc::existing(ctx, path).await?;
+    let open = ops::OpenDoc::to_change(ctx, path).await?;
     let moved = move_block(&open.doc, block_id, place)?;
     let bytes = if moved.changed {
         open.push(ctx).await?

@@ -175,6 +175,7 @@ async fn rm_block_on_a_cyclic_document_from_the_server_ends_and_pushes_one_updat
     let server = MockServer::start_async().await;
     mock_collab_get(&server, &cyclic_doc()).await;
     let bodies = mock_web_update(&server).await;
+    mock_pages_unlocked(&server).await;
     let ctx = ctx_for(&server).await;
     let out = ops::remove(&ctx, DOC, &["p1".to_string()])
         .await

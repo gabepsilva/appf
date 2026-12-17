@@ -8,6 +8,8 @@
   `page delete` send the request for a space as they do for a page, and the server decides. A space
   holds every page in it, so check the PATH first: one part, such as `General`, is a whole space.
 - `page delete` works only on what is already in the trash.
+- The `doc` commands that change the text of a page refuse a locked page, as the web app does.
+  `page unlock` unlocks it.
 - `page delete`, `file rm`, `db row rm` and `db field rm` delete for good and need `--yes`.
   Without it, the `db` commands list what would go and end with an error.
 - `file rm` refuses an id the page does not hold and deletes nothing. It also deletes nothing when the

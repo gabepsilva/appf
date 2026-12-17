@@ -281,6 +281,22 @@ fn not_a_doc(id: &str, e: Error) -> Error {
     }
 }
 
+pub async fn refuse_a_locked_page(ctx: &Ctx, ws: &str, view_id: &str) -> Result<()> {
+    let view = ctx
+        .get(
+            &format!("/api/workspace/{ws}/view/{view_id}"),
+            &[("depth", "0".to_string())],
+        )
+        .await?;
+    if view.get("is_locked").and_then(Value::as_bool) == Some(true) {
+        return Err(Error::Validation(format!(
+            "Page {view_id} is locked, so its text cannot be changed, as in the web app. \
+             Unlock it with `appf page unlock {view_id}`, then run the command again."
+        )));
+    }
+    Ok(())
+}
+
 pub(crate) struct OpenDoc {
     pub(crate) ws: String,
     pub(crate) id: String,
@@ -295,9 +311,21 @@ impl OpenDoc {
         Self::fetch(ctx, ws, id).await
     }
 
+    pub(crate) async fn to_change(ctx: &Ctx, path: &str) -> Result<Self> {
+        let ws = ctx.workspace_id().await?;
+        let (id, _) = resolve_doc(ctx, &ws, path).await?;
+        if row_id_of(path)?.is_none() {
+            refuse_a_locked_page(ctx, &ws, &id).await?;
+        }
+        Self::fetch(ctx, ws, id).await
+    }
+
     pub(crate) async fn for_new_blocks(ctx: &Ctx, path: &str) -> Result<Self> {
         let ws = ctx.workspace_id().await?;
         let (id, _) = resolve_doc_for_write(ctx, &ws, path).await?;
+        if row_id_of(path)?.is_none() {
+            refuse_a_locked_page(ctx, &ws, &id).await?;
+        }
         Self::fetch(ctx, ws, id).await
     }
 
@@ -422,10 +450,14 @@ async fn append_blocks(
 ) -> std::result::Result<usize, Stopped> {
     let total = blocks.len();
     for (written, block) in blocks.into_iter().enumerate() {
+        let mut body = json!({ "blocks": [block] });
+        if let Some(version) = ctx.client.collab_version(page_id) {
+            body["version"] = json!(version);
+        }
         ctx.send(
             Method::POST,
             &format!("/api/workspace/{ws}/page-view/{page_id}/append-block"),
-            Some(json!({ "blocks": [block] })),
+            Some(body),
         )
         .await
         .map_err(|cause| Stopped {
@@ -484,6 +516,9 @@ pub async fn append_with(
     let blocks = parse_markdown(content, smart_symbols)?;
     let ws = ctx.workspace_id().await?;
     let (id, _) = resolve_doc_for_write(ctx, &ws, path).await?;
+    if row_id_of(path)?.is_none() {
+        refuse_a_locked_page(ctx, &ws, &id).await?;
+    }
     let mut blocks = blocks
         .into_iter()
         .map(|block| serde_json::to_value(block).map(server_order))
@@ -752,7 +787,7 @@ pub async fn insert_media(
 }
 
 pub async fn remove(ctx: &Ctx, path: &str, ids: &[String]) -> Result<Value> {
-    let open = OpenDoc::existing(ctx, path).await?;
+    let open = OpenDoc::to_change(ctx, path).await?;
     let removed = edit::remove_blocks(&open.doc, ids)?;
     let bytes = open.push(ctx).await?;
     Ok(json!({"view_id": open.id, "removed": removed, "update_bytes": bytes}))

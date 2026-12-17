@@ -1,5 +1,7 @@
+mod history;
 mod look;
 mod pages;
+mod settings;
 mod space;
 mod tree;
 
@@ -14,9 +16,14 @@ pub use look::{
     page_cover, page_favorite, page_icon, upload_image, CoverChoice, IconChoice, IconColor,
 };
 
+pub use history::{page_history, page_restore_version, shown_versions, version_rows};
 pub use pages::{
     info_lines, page_create, page_delete, page_duplicate, page_info, page_info_value, page_move,
     page_rename, page_restore, page_restore_all, page_trash, trash_list,
+};
+pub use settings::{
+    extra_with, lock_body, page_lock, page_width, parse_width, width_of, width_text, width_value,
+    Width, NARROWEST_WIDTH, WIDEST_WIDTH,
 };
 pub use space::{space_look, SpaceLook};
 pub use tree::{layout_word, ls, search, space_list, tree};
@@ -50,7 +57,7 @@ pub enum Cmd {
     },
     #[command(
         subcommand,
-        about = "Create, rename, move, trash or restore a page; set its icon and cover; add it to the favorites; publish and share it"
+        about = "Create, rename, move, trash or restore a page; set its icon, cover and width; lock it; see its versions; add it to the favorites; publish and share it"
     )]
     Page(PageCmd),
     #[command(
@@ -148,6 +155,51 @@ pub enum PageCmd {
     },
     #[command(about = "List the Favorites in the order the web app shows them")]
     Favorites,
+    #[command(
+        about = "Lock a document page, as the web app's Lock page does: nobody can change its text until it is unlocked"
+    )]
+    Lock {
+        #[arg(help = "Space/Page path or view id")]
+        path: String,
+    },
+    #[command(about = "Unlock a locked page")]
+    Unlock {
+        #[arg(help = "Space/Page path or view id")]
+        path: String,
+    },
+    #[command(
+        about = "Set how wide the text of a document page is, as the web app's Document width"
+    )]
+    Width {
+        #[arg(help = "Space/Page path or view id")]
+        path: String,
+        #[arg(
+            value_name = "default|full|PX",
+            value_parser = parse_width,
+            help = "default (952 px), full (the whole window), or a width in pixels from 480 to 1920"
+        )]
+        width: Width,
+    },
+    #[command(about = "List the saved versions of a document page, or show one as Markdown")]
+    History {
+        #[arg(help = "Space/Page path or view id")]
+        path: String,
+        #[arg(
+            long,
+            value_name = "VERSION",
+            help = "Print this version of the page as Markdown, as `appf doc get` prints the page"
+        )]
+        show: Option<String>,
+    },
+    #[command(
+        about = "Bring a document page back to a saved version; the text it has now is kept as a new version"
+    )]
+    RestoreVersion {
+        #[arg(help = "Space/Page path or view id")]
+        path: String,
+        #[arg(help = "Id of the version (see `appf page history`)")]
+        version: String,
+    },
     #[command(
         about = "Publish a page to the web: anyone who has its public address can read it, without signing in. Publishing again updates the public copy and changes the settings given"
     )]
@@ -380,6 +432,13 @@ pub async fn run(ctx: &Ctx, cmd: Cmd) -> Result<()> {
             }
             PageCmd::Unfavorite { path } => page_favorite(ctx, &path, false, false).await,
             PageCmd::Favorites => favorites_list(ctx).await,
+            PageCmd::Lock { path } => page_lock(ctx, &path, true).await,
+            PageCmd::Unlock { path } => page_lock(ctx, &path, false).await,
+            PageCmd::Width { path, width } => page_width(ctx, &path, width).await,
+            PageCmd::History { path, show } => page_history(ctx, &path, show.as_deref()).await,
+            PageCmd::RestoreVersion { path, version } => {
+                page_restore_version(ctx, &path, &version).await
+            }
             PageCmd::Publish(a) => appf_share::page_publish(ctx, &a.path, a.options()).await,
             PageCmd::Unpublish { path, yes } => appf_share::page_unpublish(ctx, &path, yes).await,
             PageCmd::Published { path } => appf_share::page_published(ctx, path.as_deref()).await,

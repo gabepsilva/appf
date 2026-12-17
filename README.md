@@ -44,7 +44,7 @@ $ echo "- ship it 🚀" | appf doc append "General/Meeting notes"
 | 🔎 **Discover** | Walk the page tree and search the full text of a workspace. |
 | 📝 **Write** | Read and edit documents as Markdown, block by block, with tables, columns, callouts and video. |
 | 🗃️ **Databases** | Filter, sort and search rows, with formulas and rollups worked out; add, upsert and change rows; set up fields, form questions and views: tabs, layouts, board groups, calendars and timelines. Comment on rows. |
-| 🎨 **Pages** | Give a page an icon and a cover, keep it in Favorites, and give a space an icon and a colour. |
+| 🎨 **Pages** | Give a page an icon, a cover and a width, lock it, go back to a saved version, keep it in Favorites, and give a space an icon and a colour. |
 | 📎 **Files** | Upload, download and list stored files. |
 | 🔄 **Move in and out** | Export whole trees to Markdown, and import them again. |
 | 🔐 **Sign in your way** | Password, single sign-on in the browser, or a token. |
@@ -224,6 +224,8 @@ the first write.
 | `page create/info/rename/move/trash/restore/delete/duplicate` | Work on pages. | [folder](crates/appf-folder/COMMANDS.md) |
 | `page icon/cover` | Set or remove the icon of a page (an emoji, an icon, an image) and its cover (a colour, a gradient, an image). | [folder](crates/appf-folder/COMMANDS.md) |
 | `page favorite/unfavorite/favorites` | Add a page to the Favorites of the sidebar, take it out, list them. | [folder](crates/appf-folder/COMMANDS.md) |
+| `page lock/unlock/width` | Lock a page so that its text cannot change; set its Document width. | [folder](crates/appf-folder/COMMANDS.md) |
+| `page history/restore-version` | List the saved versions of a page, show one, bring the page back to one. | [folder](crates/appf-folder/COMMANDS.md) |
 | `page publish/unpublish/published` | Publish a page to the web and print its public address; its name, comments and "duplicate as template"; list the published pages. | [share](crates/appf-share/COMMANDS.md) |
 | `page share list/add/rm/link` | Who can open a page: share it with people at an access level, change or take it away, copy its link. | [share](crates/appf-share/COMMANDS.md) |
 | `members list/invite/role/rm/link` | The members of the workspace and their role; invite by email or by link. | [share](crates/appf-share/COMMANDS.md) |

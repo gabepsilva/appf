@@ -1782,6 +1782,144 @@ case(223, "appf sets and removes the icon of a row", a_row_gets_an_icon_and_lose
 case(224, "appf sets and removes the cover of a row: a colour, a gradient, an image", a_row_gets_a_cover_and_loses_it)
 
 
+# Lock a page, set its width, and go back to a saved version: the "..." menu of a page.
+
+
+def page_view(page, view_id=None):
+    return json.loads(page.appf.run("--json", "page", "info", view_id or page.id))
+
+
+def texts(page):
+    return [block.text for block in page.blocks()]
+
+
+def a_locked_page_keeps_its_text(page):
+    page.append("Kept")
+    page.appf.run("page", "lock", page.id)
+    need(page_view(page)["is_locked"] is True, page_view(page))
+    block = page.only_block().id
+    page.appf.refuses("doc", "append", page.id, "--content=More", because="is locked")
+    page.appf.refuses("doc", "set-text", page.id, "--", block, "Changed", because="is locked")
+    page.appf.refuses("doc", "rm-block", page.id, block, because="is locked")
+    page.appf.refuses("doc", "add", page.id, "heading1", "Title", because="is locked")
+    same(texts(page), ["Kept"])
+
+
+def a_locked_page_takes_a_comment(page):
+    page.append("Read me")
+    page.appf.run("page", "lock", page.id)
+    page.appf.run("doc", "comment", "add", page.id, page.only_block().id, "Looks good")
+    shown = page.appf.run("doc", "comment", "list", page.id)
+    need("Looks good" in shown, shown)
+
+
+def an_unlocked_page_takes_changes_again(page):
+    page.append("One")
+    page.appf.run("page", "lock", page.id)
+    page.appf.run("page", "unlock", page.id)
+    need(not page_view(page)["is_locked"], page_view(page))
+    page.append("Two")
+    same(texts(page), ["One", "Two"])
+
+
+def a_lock_keeps_the_icon_and_the_cover(page):
+    page.appf.run("page", "icon", page.id, "🚀")
+    page.appf.run("page", "cover", page.id, "blue")
+    before = page.look()
+    page.appf.run("page", "lock", page.id)
+    same(page.look(), before)
+    page.appf.run("page", "unlock", page.id)
+    same(page.look(), before)
+
+
+def only_a_document_is_locked_or_given_a_width(page):
+    grid = page.sibling("Grid", "grid")
+    for command in (("lock",), ("width",), ("history",)):
+        arguments = ("page", *command, grid, *(("full",) if command == ("width",) else ()))
+        page.appf.refuses(*arguments, because="only for document pages")
+    page.appf.refuses("page", "lock", "General", because="is a space")
+
+
+def a_page_takes_the_widths_of_the_web_app(page):
+    page.appf.run("page", "cover", page.id, "blue")
+    page.appf.run("page", "width", page.id, "full")
+    extra = page_view(page)["extra"]
+    same(extra["document_width"], {"mode": "full"})
+    same(extra["cover"]["value"], AZURE)
+    page.appf.run("page", "width", page.id, "1200")
+    same(page_view(page)["extra"]["document_width"], {"mode": "fixed", "max_width": 1200})
+    need("width:       1200 px" in page.appf.run("page", "info", page.id), "no width line")
+    page.appf.run("page", "width", page.id, "default")
+    extra = page_view(page)["extra"]
+    need("document_width" not in extra, extra)
+    same(extra["cover"]["value"], AZURE)
+
+
+def a_width_out_of_range_or_on_a_locked_page_is_refused(page):
+    for width in ("479", "1921", "wide"):
+        page.appf.refuses("page", "width", page.id, width, because="from 480 to 1920")
+    page.appf.run("page", "lock", page.id)
+    page.appf.refuses("page", "width", page.id, "full", because="is locked")
+    need("document_width" not in (page_view(page).get("extra") or {}), page_view(page))
+
+
+def the_history_lists_saved_versions_and_shows_one(page):
+    shown = page.appf.run("page", "history", page.id)
+    need("(no versions" in shown, shown)
+    page.append("First draft")
+    draft = page.appf.server.save_version(page.id, "Draft")
+    page.append("Added later")
+    versions = json.loads(page.appf.run("--json", "page", "history", page.id))
+    same([(v["version"], v["name"]) for v in versions], [(draft, "Draft")])
+    need("Draft" in page.appf.run("page", "history", page.id), "the name is not listed")
+    then = page.appf.run("page", "history", page.id, "--show", draft)
+    need("First draft" in then and "Added later" not in then, then)
+
+
+def a_page_goes_back_to_a_version_and_keeps_the_text_it_had(page):
+    page.append("First draft")
+    draft = page.appf.server.save_version(page.id, "Draft")
+    page.append("Added later")
+    page.appf.run("page", "restore-version", page.id, draft)
+    same(texts(page), ["First draft"])
+    versions = json.loads(page.appf.run("--json", "page", "history", page.id))
+    need(len(versions) == 2 and versions[1]["version"] == draft, versions)
+    kept = page.appf.run("page", "history", page.id, "--show", versions[0]["version"])
+    need("Added later" in kept, kept)
+    page.append("After the restore")
+    page.appf.run("doc", "set-text", page.id, "--", page.blocks()[0].id, "Edited")
+    same(texts(page), ["Edited", "After the restore"])
+
+
+def an_unknown_version_is_refused(page):
+    page.append("Text")
+    page.appf.server.save_version(page.id, "Only")
+    unknown = "01a28486-0000-7000-8000-000000000000"
+    page.appf.refuses("page", "history", page.id, "--show", unknown, because="has no version")
+    page.appf.refuses("page", "restore-version", page.id, unknown, because="has no version")
+    page.appf.refuses("page", "restore-version", page.id, "first", because="is not a version id")
+    same(texts(page), ["Text"])
+
+
+case(230, "appf locks a page, and then refuses to change its text, as the web app does",
+     a_locked_page_keeps_its_text)
+case(231, "appf adds a comment to a locked page, as the web app lets you",
+     a_locked_page_takes_a_comment)
+case(232, "appf unlocks a page, and its text takes changes again", an_unlocked_page_takes_changes_again)
+case(233, "appf locks and unlocks a page and keeps its icon and cover", a_lock_keeps_the_icon_and_the_cover)
+case(234, "appf locks, sizes and lists versions of document pages only, as the web app's menu",
+     only_a_document_is_locked_or_given_a_width)
+case(235, "appf sets the document width to full, a width in pixels and back to default, keeping "
+     "the cover", a_page_takes_the_widths_of_the_web_app)
+case(236, "appf refuses a width out of 480 to 1920, and any width on a locked page",
+     a_width_out_of_range_or_on_a_locked_page_is_refused)
+case(237, "appf lists the saved versions of a page and shows one as Markdown",
+     the_history_lists_saved_versions_and_shows_one)
+case(238, "appf restores a version, keeps the text the page had as a new version, and writes to "
+     "the page after it", a_page_goes_back_to_a_version_and_keeps_the_text_it_had)
+case(239, "appf refuses a version a page does not have", an_unknown_version_is_refused)
+
+
 # Import a CSV file as a grid, the notifications of the bell, Restore All in the trash.
 
 FRUIT = ('Name,Count,Done,When,Site,Note\n'

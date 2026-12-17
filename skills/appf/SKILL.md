@@ -16,6 +16,7 @@ written for Bash can change the wrong rows or damage text there.
 | Find a page, list pages, search, read a document or a row's body | [read.md](read.md) |
 | Make a page, add or change text, move or remove blocks; rename, move or trash a page | [write.md](write.md) |
 | Set the icon or the cover of a page; add it to the Favorites | [write.md](write.md#icon-cover-and-favorites) |
+| Lock a page, set its width, list or restore its versions | [write.md](write.md#lock-width-and-versions) |
 | Add one special block: table, columns, callout, code, to-do, date, page link, embedded database | [blocks.md](blocks.md) |
 | Comment on text of a page; list, reply to, resolve or delete comments | [write.md](write.md#comments) |
 | Filter, add, change or delete database rows; fields, formulas, select options, saved filters, forms, views, comments on a row | [database.md](database.md) |
