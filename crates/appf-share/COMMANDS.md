@@ -2,6 +2,7 @@
 
 What other people can see: pages published to the web, pages shared with people, and the members of
 the workspace. These are the web app's Share button (its Share and Publish tabs) and Settings > People.
+The notifications that tell you what others did are here too: the bell's inbox.
 A PATH is `Space/Page/Sub` or a view id. Add `--json` for raw JSON.
 
 ## page publish
@@ -79,3 +80,14 @@ Example: `appf members rm user@example.com --yes`
 Prints the invite link of the workspace ("Copy link"), and makes one when there is none. Anyone who has
 the link can join the workspace. `--new` makes a new link ("generate a new link"); the old one stops working.
 Example: `appf members link`
+
+## inbox
+`appf inbox [--unread | --archived] [--limit N]`, `appf inbox read <ID>... | --all`,
+`appf inbox archive <ID>... | --all`
+The notifications of the bell, newest first: the Inbox tab, or the Unread or Archived tab. `*` marks
+one not read yet. A notification says who did what on which page: a mention of you, a reply or comment,
+a page shared with you or a change of your access, an invitation, a reminder. The server makes them for
+the person they are for: mentioning yourself makes none. `read` marks notifications as read; `archive`
+moves them to the Archived tab. `--all` acts on the whole Inbox (Mark all as read, Archive all). An id
+that is not in your inbox or archive is refused, and nothing is changed.
+Example: `appf inbox read --all`

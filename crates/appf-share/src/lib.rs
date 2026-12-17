@@ -1,3 +1,4 @@
+mod inbox;
 mod members;
 mod publish;
 mod share;
@@ -7,6 +8,7 @@ use appf_core::{Ctx, Error, Result};
 use clap::{Args, Subcommand, ValueEnum};
 use serde_json::Value;
 
+pub use inbox::{check_ids, inbox_act, inbox_list, notification_row, what, Action, Tab};
 pub use members::{
     member_invite, member_link, member_remove, member_role, members_list, members_rows, Role,
 };
@@ -24,6 +26,47 @@ pub enum Cmd {
         about = "The members of the workspace, as Settings > People shows them: list, invite, change a role, remove"
     )]
     Members(MembersCmd),
+    #[command(
+        about = "The notifications of the bell: list the Inbox, Unread or Archived tab, mark them as read, archive them"
+    )]
+    Inbox(InboxArgs),
+}
+
+#[derive(Debug, Args)]
+#[command(args_conflicts_with_subcommands = true)]
+pub struct InboxArgs {
+    #[command(subcommand)]
+    pub action: Option<InboxCmd>,
+    #[arg(
+        long,
+        conflicts_with = "archived",
+        help = "Only the notifications not read yet (the Unread tab)"
+    )]
+    pub unread: bool,
+    #[arg(long, help = "The archived notifications (the Archived tab)")]
+    pub archived: bool,
+    #[arg(long, default_value_t = 50, help = "Most notifications to show")]
+    pub limit: usize,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum InboxCmd {
+    #[command(about = "Mark notifications as read")]
+    Read(Targets),
+    #[command(about = "Archive notifications: they leave the Inbox for the Archived tab")]
+    Archive(Targets),
+}
+
+#[derive(Debug, Args)]
+pub struct Targets {
+    #[arg(
+        required_unless_present = "all",
+        conflicts_with = "all",
+        help = "Notification ids (the ID column of `appf inbox`)"
+    )]
+    pub ids: Vec<String>,
+    #[arg(long, help = "Every notification of the Inbox")]
+    pub all: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -167,6 +210,20 @@ pub async fn run(ctx: &Ctx, cmd: Cmd) -> Result<()> {
             MembersCmd::Role { email, role } => member_role(ctx, &email, role).await,
             MembersCmd::Rm { emails, yes } => member_remove(ctx, &emails, yes).await,
             MembersCmd::Link { new } => member_link(ctx, new).await,
+        },
+        Cmd::Inbox(args) => match args.action {
+            Some(InboxCmd::Read(t)) => inbox_act(ctx, Action::Read, &t.ids, t.all).await,
+            Some(InboxCmd::Archive(t)) => inbox_act(ctx, Action::Archive, &t.ids, t.all).await,
+            None => {
+                let tab = if args.archived {
+                    Tab::Archived
+                } else if args.unread {
+                    Tab::Unread
+                } else {
+                    Tab::Inbox
+                };
+                inbox_list(ctx, tab, args.limit).await
+            }
         },
     }
 }
