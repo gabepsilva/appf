@@ -265,6 +265,7 @@ the first write.
 | `db form list/require/optional` | Which questions of a form need an answer. | [db](crates/appf-db/COMMANDS.md) |
 | `db view list/add/rename/duplicate/move/rm` | The views of a database, as the tabs above it: add a grid, board, calendar, timeline, dashboard, chart, form, list, gallery or feed. | [db](crates/appf-db/COMMANDS.md) |
 | `db view group`, `db view dates` | The field a board is grouped by and the groups it hides; the date fields of a calendar or a timeline. | [db](crates/appf-db/COMMANDS.md) |
+| `db view fields`, `db view calc`, `db field move/width/wrap` | The columns of a view: their order, width and text wrap, and the calculation at the foot of a grid. | [db](crates/appf-db/COMMANDS.md) |
 | `db view layout`, `db view calendar`, `db view timeline` | The layout of a view; the first day of the week and the range of a calendar; the zoom, table, progress and dependencies of a timeline. | [db](crates/appf-db/COMMANDS.md) |
 | `file upload/ls/url/download/info/rm/usage` | File storage. `file ls <PAGE>` lists the stored files of a page with their ids. | [file](crates/appf-file/COMMANDS.md) |
 | `export`, `import` | Markdown out and in, whole trees; a CSV file in as a new grid; `export --format pdf` makes the PDF of a page or a database view. | [sync](crates/appf-sync/COMMANDS.md) |

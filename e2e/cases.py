@@ -2238,3 +2238,145 @@ case(257, "appf renames the workspace", the_workspace_is_renamed)
 case(258, "appf changes the account settings with the web app's values and keeps the others",
      account_settings_change_and_the_others_stay)
 case(259, "appf refuses a language or a time zone the web app does not have", wrong_account_settings_are_refused)
+
+
+# The columns of a grid: the calculations at its foot, the order, width and wrap of its fields.
+
+
+def columns(shop, view=None):
+    """The fields of a view in its order, by name."""
+    answer = view_json(shop, "fields", view or shop.id)
+    return {field["name"]: field for field in answer["fields"]}, [field["name"] for field in answer["fields"]]
+
+
+def foot(shop, view=None):
+    found, _ = columns(shop, view)
+    return {name: (field["calculation"]["calculate"], field["calculation"]["value"])
+            for name, field in found.items() if field["calculation"]}
+
+
+def the_foot_of_a_grid_sums_and_counts(page):
+    shop = Shop(page)
+    answer = view_json(shop, "calc", shop.id, "Price", "sum")
+    same((answer["calculate"], answer["value"]), ("sum", "12"))
+    shop.run("view", "calc", shop.id, "Name", "count")
+    shop.run("view", "calc", shop.id, "Due", "count-filled")
+    same(foot(shop), {"Name": ("count", "3"), "Price": ("sum", "12"), "Due": ("count-filled", "2")})
+    found, _ = columns(shop)
+    same((found["Price"]["calculation"]["stored_value"], found["Name"]["calculation"]["stored_value"]),
+         ("12", 3))
+    shown = shop.run("view", "fields", shop.id)
+    need(any(line.startswith("Price") and line.endswith("sum 12") for line in shown.splitlines()), shown)
+
+
+def a_checkbox_foot_counts_ticks(page):
+    shop = Shop(page)
+    shop.run("view", "calc", shop.id, "Paid", "count-checked")
+    same(foot(shop), {"Paid": ("count-checked", "1")})
+    shop.run("view", "calc", shop.id, "Paid", "count-unchecked")
+    same(foot(shop), {"Paid": ("count-unchecked", "2")})
+    shop.appf.refuses("db", "view", "calc", shop.id, "Paid", "count-empty", because="count-checked")
+
+
+def the_foot_counts_the_rows_the_filters_keep(page):
+    shop = Shop(page)
+    shop.run("filter", "add", shop.id, "Price > 5")
+    shop.run("view", "calc", shop.id, "Price", "sum")
+    shop.run("view", "calc", shop.id, "Name", "count")
+    same(foot(shop), {"Name": ("count", "1"), "Price": ("sum", "10")})
+
+
+def each_view_has_its_own_foot(page):
+    shop = Shop(page)
+    add_view(shop, "grid", "Second")
+    second = tab_ids(shop)["Second"]
+    shop.run("view", "calc", shop.id, "Price", "sum")
+    shop.run("view", "calc", shop.id, "Price", "max")
+    same(foot(shop), {"Price": ("max", "10")})
+    same(foot(shop, second), {})
+    shop.run("view", "calc", shop.id, "Price", "none")
+    same(foot(shop), {})
+
+
+def a_foot_the_field_or_the_view_cannot_have_is_refused(page):
+    shop = Shop(page)
+    shop.appf.refuses("db", "view", "calc", shop.id, "Name", "sum", because="It can: count, count-empty")
+    add_view(shop, "board", "Board")
+    board = tab_ids(shop)["Board"]
+    shop.appf.refuses("db", "view", "calc", board, "Price", "sum", because="is not a grid")
+    same(foot(shop), {})
+
+
+def an_average_comes_with_a_note_on_the_web_app(page):
+    shop = Shop(page)
+    answer = view_json(shop, "calc", shop.id, "Price", "average")
+    same(answer["value"], "6")
+    need(any("Something went wrong" in note for note in answer["notes"]), answer)
+    same(view_json(shop, "calc", shop.id, "Price", "median")["value"], "6")
+    same(view_json(shop, "calc", shop.id, "Price", "min")["value"], "2")
+    same(view_json(shop, "calc", shop.id, "Price", "count-empty")["notes"], [])
+
+
+def a_field_moves_in_one_view(page):
+    shop = Shop(page)
+    add_view(shop, "grid", "Second")
+    second = tab_ids(shop)["Second"]
+    _, before = columns(shop)
+    shop.run("field", "move", shop.id, "Paid", "--before", "Type")
+    _, after = columns(shop)
+    same(after, ["Name", "Paid"] + [name for name in before[1:] if name != "Paid"])
+    same(columns(shop, second)[1], before)
+    shop.run("field", "move", shop.id, "Type", "--after", "Due")
+    same(columns(shop)[1].index("Type"), columns(shop)[1].index("Due") + 1)
+    shop.appf.refuses("db", "field", "move", shop.id, "Name", "--after", "Due", because="primary field")
+    shop.appf.refuses("db", "field", "move", shop.id, "Due", "--before", "Name", because="primary field")
+
+
+def a_field_gets_a_width_in_one_view(page):
+    shop = Shop(page)
+    add_view(shop, "grid", "Second")
+    second = tab_ids(shop)["Second"]
+    shop.run("field", "width", shop.id, "Price", "220")
+    same(columns(shop)[0]["Price"]["width"], 220)
+    same(columns(shop, second)[0]["Price"]["width"], 150)
+    shop.appf.refuses("db", "field", "width", shop.id, "Price", "40", because="at least 50 pixels")
+    same(columns(shop)[0]["Price"]["width"], 220)
+
+
+def a_field_wraps_and_stays_hidden(page):
+    shop = Shop(page)
+    shop.run("field", "hide", shop.id, "Due")
+    shop.run("field", "wrap", shop.id, "Due", "on")
+    found, _ = columns(shop)
+    same((found["Due"]["wrap"], found["Due"]["visible"]), (True, False))
+    shop.run("field", "show", shop.id, "Due")
+    shop.run("field", "wrap", shop.id, "Due", "off")
+    found, _ = columns(shop)
+    same((found["Due"]["wrap"], found["Due"]["visible"]), (False, True))
+
+
+def the_rows_of_a_view_follow_its_field_order(page):
+    shop = Shop(page)
+    shop.run("field", "move", shop.id, "Price", "--after", "Name")
+    header = shop.run("rows", shop.id, "--as-view").splitlines()[0].split()
+    same(header[:3], ["ROW", "Name", "Price"])
+
+
+case(260, "appf sets the calculations at the foot of a grid and shows their values, as the web app's "
+     "Calculate menu", the_foot_of_a_grid_sums_and_counts)
+case(261, "appf counts the checked and the unchecked boxes at the foot of a grid", a_checkbox_foot_counts_ticks)
+case(262, "appf works out the foot of a grid over the rows its filters keep",
+     the_foot_counts_the_rows_the_filters_keep)
+case(263, "appf changes a calculation and takes it away with none; each view has its own",
+     each_view_has_its_own_foot)
+case(264, "appf refuses a calculation the field does not offer, and a foot on a view that is not a grid",
+     a_foot_the_field_or_the_view_cannot_have_is_refused)
+case(265, "appf works out an average, a median and a min, and notes that the web app 0.22.6 does not "
+     "open such a grid", an_average_comes_with_a_note_on_the_web_app)
+case(266, "appf moves a field left or right in one view, as dragging its header does; the primary field "
+     "stays first", a_field_moves_in_one_view)
+case(267, "appf sets the width of a column in one view and refuses less than 50 pixels",
+     a_field_gets_a_width_in_one_view)
+case(268, "appf wraps the text of a field and keeps it hidden or shown", a_field_wraps_and_stays_hidden)
+case(269, "appf lists the rows of a view with its fields in the order set by db field move",
+     the_rows_of_a_view_follow_its_field_order)

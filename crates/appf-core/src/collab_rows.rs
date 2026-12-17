@@ -3,7 +3,7 @@ use uuid::Uuid;
 use yrs::updates::encoder::Encode;
 use yrs::{
     Any, Array, ArrayPrelim, ArrayRef, Doc, GetString, In, Map, MapPrelim, MapRef, Out, ReadTxn,
-    StateVector, Transact,
+    StateVector, Transact, TransactionMut,
 };
 
 use crate::collab_edit::{
@@ -48,7 +48,7 @@ pub fn row_document_id(row_id: &str) -> String {
     row_meta_key(row_id, META_DOCUMENT)
 }
 
-fn shown_index(orders: &ArrayRef, txn: &impl ReadTxn, row_id: &str) -> Option<u32> {
+pub(crate) fn shown_index(orders: &ArrayRef, txn: &impl ReadTxn, row_id: &str) -> Option<u32> {
     orders
         .iter(txn)
         .position(|out| {
@@ -141,23 +141,35 @@ pub fn place_row(
             }
             continue;
         };
-        let entry = match orders.get(&txn, from) {
-            Some(Out::Any(entry)) => entry,
-            _ => continue,
-        };
-        let target = match spot {
-            Spot::Before(_) => anchor,
-            Spot::After(_) => anchor + 1,
-        };
-        let target = if target > from { target - 1 } else { target };
-        if target != from {
-            orders.remove(&mut txn, from);
-            orders.insert(&mut txn, target, In::from(entry));
+        if move_entry(&orders, &mut txn, from, anchor, spot) {
+            placed.push(view_id);
         }
-        placed.push(view_id);
     }
     txn.commit();
     Ok(placed)
+}
+
+pub(crate) fn move_entry(
+    orders: &ArrayRef,
+    txn: &mut TransactionMut,
+    from: u32,
+    anchor: u32,
+    spot: &Spot,
+) -> bool {
+    let entry = match orders.get(txn, from) {
+        Some(Out::Any(entry)) => entry,
+        _ => return false,
+    };
+    let target = match spot {
+        Spot::Before(_) => anchor,
+        Spot::After(_) => anchor + 1,
+    };
+    let target = if target > from { target - 1 } else { target };
+    if target != from {
+        orders.remove(txn, from);
+        orders.insert(txn, target, In::from(entry));
+    }
+    true
 }
 
 pub fn views_with_row(doc: &Doc, database_id: &str, row_id: &str) -> Result<Vec<String>> {
