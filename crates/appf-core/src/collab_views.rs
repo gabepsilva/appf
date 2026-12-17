@@ -12,6 +12,7 @@ use crate::collab_edit::{
     FIELD_TYPE_RICH_TEXT, FIELD_TYPE_SINGLE_SELECT, FIELD_TYPE_URL,
 };
 use crate::error::{Error, Result};
+use crate::number_groups::{NumberGroups, NumberRange, EXACT_VALUES, RANGES};
 
 pub const LAYOUT_GRID: i64 = 0;
 pub const LAYOUT_BOARD: i64 = 1;
@@ -33,7 +34,6 @@ pub const HIDE_EMPTY_GROUPS: &str = "hide_empty_groups";
 const SHOWN_EMPTY_GROUPS: &str = "shown_empty_group_ids";
 pub const GROUPED_LAYOUTS: [i64; 4] = [LAYOUT_GRID, LAYOUT_LIST, LAYOUT_GALLERY, LAYOUT_TIMELINE];
 const GROUPED_WHAT: &str = "a grid, a list, a gallery or a timeline";
-const NUMBER_GROUPS: &str = "{\"hide_empty\":false,\"mode\":2,\"range_start\":\"0\",\"range_end\":\"100\",\"range_interval\":\"10\",\"sort_descending\":false}";
 pub const START_FIELD: &str = "field_id";
 pub const END_FIELD: &str = "end_field_id";
 
@@ -789,7 +789,7 @@ pub fn date_groups_content(condition: i64) -> String {
 pub fn view_group_content(field_type: i64) -> String {
     match field_type {
         FIELD_TYPE_DATE_TIME => date_groups_content(0),
-        FIELD_TYPE_NUMBER => NUMBER_GROUPS.to_string(),
+        FIELD_TYPE_NUMBER => NumberGroups::default().content(),
         _ => String::new(),
     }
 }
@@ -798,16 +798,10 @@ pub fn view_group_ids(field_id: &str, field_type: i64, option_ids: &[String]) ->
     if has_fixed_groups(field_type) {
         return board_group_ids(field_id, field_type, option_ids);
     }
-    let mut ids = vec![field_id.to_string()];
     if field_type == FIELD_TYPE_NUMBER {
-        ids.push("number_below_0".to_string());
-        for low in (0..100).step_by(10) {
-            let closed = if low == 90 { "closed_" } else { "" };
-            ids.push(format!("number_interval_{closed}{low}_{}", low + 10));
-        }
-        ids.push("number_above_100".to_string());
+        return NumberGroups::default().group_ids(field_id, &[]);
     }
-    ids
+    vec![field_id.to_string()]
 }
 
 pub fn number_group_label(id: &str) -> Option<String> {
@@ -1034,6 +1028,91 @@ pub fn set_date_groups(doc: &Doc, database_id: &str, view_id: &str, condition: i
                 collapsed.remove(&mut txn, index);
             }
         }
+    }
+    stamp_view(&mut txn, &view);
+    txn.commit();
+    Ok(())
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NumberGroupChange {
+    pub range: Option<NumberRange>,
+    pub exact: bool,
+    pub descending: Option<bool>,
+}
+
+pub fn number_groups_of(content: Option<&str>) -> NumberGroups {
+    content.map_or_else(NumberGroups::default, NumberGroups::read)
+}
+
+pub fn set_number_groups(
+    doc: &Doc,
+    database_id: &str,
+    view_id: &str,
+    change: &NumberGroupChange,
+    values: &[f64],
+) -> Result<()> {
+    let (database, view, _) = grouped_view(doc, database_id, view_id)?;
+    let (setting, field_id, mut groups, shown) = {
+        let txn = doc.transact();
+        let setting = first_grouping(&view, &txn, view_id)?;
+        let field_id = match setting.get(&txn, "field_id") {
+            Some(Out::Any(Any::String(id))) => id.to_string(),
+            _ => return Err(not_as_expected("The grouping of this view")),
+        };
+        let (_, field) = field_of_database(&database, &txn, database_id, &field_id)?;
+        if stored_number(field.get(&txn, "ty")) != Some(FIELD_TYPE_NUMBER) {
+            return Err(Error::Validation(format!(
+                "View {view_id} is not grouped by a number field."
+            )));
+        }
+        let groups = match setting.get(&txn, "content") {
+            Some(Out::Any(Any::String(text))) => NumberGroups::read(&text),
+            _ => NumberGroups::default(),
+        };
+        let shown: Vec<(String, bool)> = match list_of(&setting, &txn, "groups")? {
+            Some(columns) => columns
+                .iter(&txn)
+                .map(|column| json_of(&column, &txn))
+                .map(|column| {
+                    (
+                        column
+                            .get("id")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                        column
+                            .get("visible")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(true),
+                    )
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+        (setting, field_id, groups, shown)
+    };
+    if let Some(range) = &change.range {
+        groups.mode = RANGES;
+        groups.range = range.clone();
+    }
+    if change.exact {
+        groups.mode = EXACT_VALUES;
+    }
+    if let Some(descending) = change.descending {
+        groups.descending = descending;
+    }
+    let mut txn = doc.transact_mut();
+    setting.insert(&mut txn, "content", groups.content());
+    let columns = setting.insert(&mut txn, "groups", ArrayPrelim::default());
+    for id in groups.group_ids(&field_id, values) {
+        let visible = shown
+            .iter()
+            .find(|(shown_id, _)| *shown_id == id)
+            .is_none_or(|(_, visible)| *visible);
+        let column = columns.push_back(&mut txn, MapPrelim::default());
+        column.insert(&mut txn, "id", id);
+        column.insert(&mut txn, "visible", visible);
     }
     stamp_view(&mut txn, &view);
     txn.commit();

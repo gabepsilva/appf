@@ -3292,3 +3292,51 @@ case(320, "appf makes a space custom, as Manage Space does, gives it a group, ch
      "members and everyone else, and makes it public again", a_space_is_made_custom_with_its_levels_and_gets_a_group)
 case(321, "appf creates a custom space as Create space does, and reads a custom space of the web app",
      a_custom_space_is_created_and_one_of_the_web_app_is_read)
+
+
+# Number groups in ranges or by exact value.
+
+
+def number_groups_of(shop, view, *change):
+    found = view_json(shop, "group", view, *change) if change else view_json(shop, "group", view)
+    return found["number_groups"], [(group["id"], group["visible"]) for group in found["groups"]]
+
+
+def numbers_are_grouped_in_ranges_and_by_exact_value(page):
+    shop = Shop(page)
+    price = next(field["id"] for field in json.loads(shop.appf.run("--json", "db", "fields", shop.id))
+                 if field["name"] == "Price")
+    shop.run("view", "group", shop.id, "--by", "Price", "--range", "-10", "50", "25")
+    settings, groups = number_groups_of(shop, shop.id)
+    same(settings, {"by": "range", "start": "-10", "end": "50", "interval": "25", "order": "ascending"})
+    same([group for group, _ in groups], [price, "number_below_-10", "number_interval_-10_15",
+                                          "number_interval_15_40", "number_interval_closed_40_50", "number_above_50"])
+    shop.run("view", "group", shop.id, "--hide", "15–<40", "--descending")
+    settings, groups = number_groups_of(shop, shop.id)
+    same(settings["order"], "descending")
+    same(groups[1:3], [("number_above_50", True), ("number_interval_closed_40_50", True)])
+    same(dict(groups)["number_interval_15_40"], False)
+    shop.run("view", "group", shop.id, "--exact-values", "--ascending")
+    settings, groups = number_groups_of(shop, shop.id)
+    same(settings, {"by": "exact value", "order": "ascending"})
+    same(groups, [(price, True), ("number_value_2", True), ("number_value_10", True)])
+    shown = shop.run("view", "group", shop.id, "--range", "0", "0.7", "0.1")
+    need("in ranges of 0.1 from 0 to 0.7" in shown and "0.6–0.7" in shown, shown)
+
+
+def number_ranges_the_web_app_refuses_are_refused(page):
+    shop = Shop(page)
+    shop.run("view", "group", shop.id, "--by", "Price")
+    shop.appf.refuses("db", "view", "group", shop.id, "--range", "10", "0", "5", because="greater than the start")
+    shop.appf.refuses("db", "view", "group", shop.id, "--range", "0", "10", "0", because="greater than zero")
+    shop.appf.refuses("db", "view", "group", shop.id, "--range", "0", "1000", "0.5", because="at most 1000")
+    same(number_groups_of(shop, shop.id)[0]["interval"], "10")
+    shop.run("view", "group", shop.id, "--by", "Paid")
+    shop.appf.refuses("db", "view", "group", shop.id, "--exact-values", because="not grouped by a number")
+
+
+case(322, "appf groups a number in ranges with a start, end and interval, sorts the groups the other way "
+     "and groups by exact value, as Group numbers by and Sort groups do",
+     numbers_are_grouped_in_ranges_and_by_exact_value)
+case(323, "appf refuses number ranges that the web app refuses, and number settings on another field",
+     number_ranges_the_web_app_refuses_are_refused)

@@ -18,6 +18,7 @@ pub mod markdown;
 pub mod md5;
 pub mod mention;
 pub mod mention_lookup;
+pub mod number_groups;
 pub mod output;
 pub mod render;
 pub mod sha256;

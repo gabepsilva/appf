@@ -367,7 +367,8 @@ the block's list of tabs in step, so the web app shows the change. Moving such a
     appf db view rm QA/Bugs/Status --yes
 
 ## appf db view group
-Usage: `appf db view group <VIEW> [--by FIELD | --none] [--date-groups CONDITION] [--hide GROUP]... [--show GROUP]...
+Usage: `appf db view group <VIEW> [--by FIELD | --none] [--date-groups CONDITION] [--range START END INTERVAL |
+--exact-values] [--descending | --ascending] [--hide GROUP]... [--show GROUP]...
 [--hide-empty | --show-empty] [--color-columns | --no-color-columns] [--color GROUP=COLOR]...
 [--collapse-hidden | --expand-hidden] [--calculate CALCULATION [--of FIELD]]`.
 Shows how a view groups its rows: the field, each group and whether it shows. The options change it, as
@@ -380,8 +381,11 @@ or `Checked` and `Unchecked` for a checkbox. Hiding `No <field>` also hides that
 `--show-empty` is given.
 
 The groups of a text, URL, date, relation or person field are the values of the cells. The web app lists them when
-it opens the view; `--hide` takes the value itself, such as the text of a cell. A number is grouped in ranges of
-10 from 0 to 100, with one group below and one above; change the ranges in the web app. `--date-groups` sets how a
+it opens the view; `--hide` takes the value itself, such as the text of a cell. A number is grouped in ranges, at
+first of 10 from 0 to 100, with one group below and one above. `--range` sets the Start, End and Interval of
+"Group numbers by > Range": the last range ends at End, and the web app allows at most 1000 ranges.
+`--exact-values` makes one group of each value, as "Exact value" does. `--descending` lists the groups of a number
+from the highest down, `--ascending` from the lowest up. Hidden groups that stay keep hidden. `--date-groups` sets how a
 grouping by a date groups the rows: `relative` (the default), `day`, `week`,
 `month` or `year`.
 
@@ -396,6 +400,7 @@ that kind of field.
     appf db view group QA/Bugs/Status --by Status --hide 'No Status' --hide Closed
     appf db view group QA/Bugs/Status --color-columns --color Open=green --calculate sum --of Points
     appf db view group QA/Bugs/Grid --by Found --date-groups month
+    appf db view group QA/Bugs/Grid --by Points --range 0 50 5 --descending
     appf db view group QA/Bugs/Grid --none
 
 ## appf db view column rename, rm
