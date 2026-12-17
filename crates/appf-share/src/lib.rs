@@ -1,0 +1,220 @@
+mod members;
+mod publish;
+mod share;
+
+use appf_core::output::{print_json, term_safe_line};
+use appf_core::{Ctx, Error, Result};
+use clap::{Args, Subcommand, ValueEnum};
+use serde_json::Value;
+
+pub use members::{
+    member_invite, member_link, member_remove, member_role, members_list, members_rows, Role,
+};
+pub use publish::{
+    page_publish, page_published, page_unpublish, publish_lines, published_pages, PublishOptions,
+};
+pub use share::{
+    access_label, general_access, share_add, share_link, share_list, share_remove, space_of, Access,
+};
+
+#[derive(Debug, Subcommand)]
+pub enum Cmd {
+    #[command(
+        subcommand,
+        about = "The members of the workspace, as Settings > People shows them: list, invite, change a role, remove"
+    )]
+    Members(MembersCmd),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum MembersCmd {
+    #[command(
+        about = "List the members of the workspace with their role, and the pending invitations"
+    )]
+    List,
+    #[command(
+        about = "Invite people to the workspace as members. The server emails each one an invitation; once they accept, they see the workspace"
+    )]
+    Invite {
+        #[arg(required = true, help = "Email addresses")]
+        emails: Vec<String>,
+    },
+    #[command(
+        about = "Change the role of a member: turn a guest into a member, or a member into a guest. A member sees every page of the public spaces"
+    )]
+    Role {
+        #[arg(help = "Email address of the member")]
+        email: String,
+        #[arg(value_enum, help = "The new role")]
+        role: Role,
+    },
+    #[command(about = "Remove people from the workspace. They lose access to all its pages")]
+    Rm {
+        #[arg(required = true, help = "Email addresses")]
+        emails: Vec<String>,
+        #[arg(long, help = "Confirm that they lose access")]
+        yes: bool,
+    },
+    #[command(
+        about = "Print the invite link of the workspace (Copy link). Anyone who has the link can join the workspace"
+    )]
+    Link {
+        #[arg(
+            long,
+            help = "Make a new link (Generate new link); the old one stops working"
+        )]
+        new: bool,
+    },
+}
+
+#[derive(Debug, Args)]
+pub struct PublishArgs {
+    #[arg(help = "Space/Page path or view id")]
+    pub path: String,
+    #[arg(
+        long,
+        value_name = "NAME",
+        allow_hyphen_values = true,
+        help = "The last part of the public address. The server picks one when left out"
+    )]
+    pub name: Option<String>,
+    #[arg(
+        long,
+        value_enum,
+        value_name = "on|off",
+        help = "Let visitors comment on the published page"
+    )]
+    pub comments: Option<Switch>,
+    #[arg(
+        long,
+        value_enum,
+        value_name = "on|off",
+        help = "Let visitors copy the published page into their own workspace (Duplicate as template)"
+    )]
+    pub duplicate: Option<Switch>,
+}
+
+impl PublishArgs {
+    pub fn options(&self) -> PublishOptions {
+        PublishOptions {
+            name: self.name.clone(),
+            comments: self.comments.map(Switch::is_on),
+            duplicate: self.duplicate.map(Switch::is_on),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum Switch {
+    On,
+    Off,
+}
+
+impl Switch {
+    pub fn is_on(self) -> bool {
+        matches!(self, Switch::On)
+    }
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ShareCmd {
+    #[command(
+        about = "List who has access to a page and their access level, and the general access of the page"
+    )]
+    List {
+        #[arg(help = "Space/Page path or view id")]
+        path: String,
+    },
+    #[command(
+        about = "Share a page with people, or change their access. They can then open it; the server emails each one, and a person outside the workspace joins it as a guest"
+    )]
+    Add {
+        #[arg(help = "Space/Page path or view id")]
+        path: String,
+        #[arg(required = true, help = "Email addresses")]
+        emails: Vec<String>,
+        #[arg(
+            long,
+            value_enum,
+            default_value = "view",
+            help = "What they can do with the page"
+        )]
+        access: Access,
+    },
+    #[command(about = "Take away the access of people to a page")]
+    Rm {
+        #[arg(help = "Space/Page path or view id")]
+        path: String,
+        #[arg(required = true, help = "Email addresses")]
+        emails: Vec<String>,
+        #[arg(long, help = "Confirm that they lose access")]
+        yes: bool,
+    },
+    #[command(
+        about = "Print the link to a page in the web app (Copy link). Only people with access can open it"
+    )]
+    Link {
+        #[arg(help = "Space/Page path or view id")]
+        path: String,
+    },
+}
+
+pub async fn run(ctx: &Ctx, cmd: Cmd) -> Result<()> {
+    match cmd {
+        Cmd::Members(cmd) => match cmd {
+            MembersCmd::List => members_list(ctx).await,
+            MembersCmd::Invite { emails } => member_invite(ctx, &emails).await,
+            MembersCmd::Role { email, role } => member_role(ctx, &email, role).await,
+            MembersCmd::Rm { emails, yes } => member_remove(ctx, &emails, yes).await,
+            MembersCmd::Link { new } => member_link(ctx, new).await,
+        },
+    }
+}
+
+pub async fn run_share(ctx: &Ctx, cmd: ShareCmd) -> Result<()> {
+    match cmd {
+        ShareCmd::List { path } => share_list(ctx, &path).await,
+        ShareCmd::Add {
+            path,
+            emails,
+            access,
+        } => share_add(ctx, &path, &emails, access).await,
+        ShareCmd::Rm { path, emails, yes } => share_remove(ctx, &path, &emails, yes).await,
+        ShareCmd::Link { path } => share_link(ctx, &path).await,
+    }
+}
+
+fn print_done(ctx: &Ctx, value: &Value, lines: &[String]) {
+    if ctx.json {
+        print_json(value);
+        return;
+    }
+    for line in lines {
+        println!("{}", term_safe_line(line));
+    }
+}
+
+fn check_emails(emails: &[String]) -> Result<Vec<String>> {
+    emails
+        .iter()
+        .map(|email| {
+            let email = email.trim();
+            let (name, domain) = email.split_once('@').unwrap_or_default();
+            if name.is_empty() || domain.is_empty() || email.contains(char::is_whitespace) {
+                return Err(Error::Validation(format!(
+                    "{email:?} is not an email address"
+                )));
+            }
+            Ok(email.to_string())
+        })
+        .collect()
+}
+
+fn needs_yes(yes: bool, what: &str) -> Result<()> {
+    if yes {
+        return Ok(());
+    }
+    Err(Error::Validation(format!(
+        "{what} Run it again with --yes to confirm."
+    )))
+}
