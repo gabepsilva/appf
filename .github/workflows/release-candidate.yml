@@ -60,9 +60,6 @@ jobs:
         include:
           - { name: Linux, runner: ubuntu-24.04, file: linux-x86_64.tar.gz }
           - { name: Linux ARM, runner: ubuntu-24.04-arm, file: linux-aarch64.tar.gz }
-          - { name: macOS, runner: macos-15, file: macos-arm64.tar.gz }
-          - { name: macOS Intel, runner: macos-15-intel, file: macos-x86_64.tar.gz }
-          - { name: Windows, runner: windows-2025, file: windows-x86_64.zip }
     env:
       APPF_BUILD: ${{ needs.tag.outputs.build }}
       FILE: appf-${{ matrix.file }}
