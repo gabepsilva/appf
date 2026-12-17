@@ -16,6 +16,7 @@ appf-doc.workspace = true
 appf-db.workspace = true
 appf-file.workspace = true
 appf-sync.workspace = true
+appf-share.workspace = true
 clap.workspace = true
 rpassword.workspace = true
 serde_json.workspace = true

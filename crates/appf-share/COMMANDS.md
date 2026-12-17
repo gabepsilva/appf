@@ -1,0 +1,81 @@
+# appf-share commands
+
+What other people can see: pages published to the web, pages shared with people, and the members of
+the workspace. These are the web app's Share button (its Share and Publish tabs) and Settings > People.
+A PATH is `Space/Page/Sub` or a view id. Add `--json` for raw JSON.
+
+## page publish
+`appf page publish <PATH> [--name NAME] [--comments on|off] [--duplicate on|off]`
+Publishes a page to the web, as the Publish tab does, and prints its public address. Anyone who has the
+address can read the page without signing in. The address is the web app's address, the publish
+namespace of the workspace and `NAME`; the server picks a name when `--name` is left out. `--comments`
+lets visitors comment, `--duplicate` lets them copy the page into their own workspace ("Duplicate as
+template"); both are on by default. The public page is a copy: run `page publish` again to update it
+with the page as it is now. Then `--name`, `--comments` and `--duplicate` change only what you give.
+Example: `appf page publish General/Notes --name notes --comments off`
+
+## page unpublish
+`appf page unpublish <PATH> --yes`
+Takes a page off the web: its public address stops working. Without `--yes` it refuses.
+Example: `appf page unpublish General/Notes --yes`
+
+## page published
+`appf page published [PATH]`
+Without PATH, lists every published page of the workspace, newest first, with its public address.
+With PATH, shows how that page is published: address, name, comments, duplicate, when and by whom.
+Example: `appf page published`
+
+## page share list
+`appf page share list <PATH>`
+Shows who can open a page: each person with their access (can view, can comment, can edit, full
+access), their role, and `pending` until they accept the invitation. The first line is the general
+access, which comes from the space of the page: in a public space, anyone in the workspace has the
+access the space gives its members; in a private space access is restricted to the people listed.
+Change it in the settings of the space.
+Example: `appf page share list General/Notes`
+
+## page share add
+`appf page share add <PATH> <EMAIL>... [--access view|comment|edit|full]`
+Shares a page with people, or changes the access they have. They can then open it. The server emails
+each one; a person who is not in the workspace joins it as a guest who sees only the pages shared with
+them. The default access is `view`, as in the web app. The server needs a working mail setup for this.
+Example: `appf page share add General/Notes user@example.com --access comment`
+
+## page share rm
+`appf page share rm <PATH> <EMAIL>... --yes`
+Takes away the access people were given to a page. Without `--yes` it refuses.
+Example: `appf page share rm General/Notes user@example.com --yes`
+
+## page share link
+`appf page share link <PATH>`
+Prints the link to the page in the web app ("Copy link"). Only people with access can open it.
+Example: `appf page share link General/Notes`
+
+## members list
+`appf members list`
+Lists the members of the workspace with their role (Owner, Member, Guest) and the day they joined, or
+`pending` for an invitation not yet accepted.
+
+## members invite
+`appf members invite <EMAIL>...`
+Invites people to the workspace as members, as Settings > People does. The server emails each one an
+invitation. A self-hosted server without a license has one seat, and refuses with "Seat limit
+reached".
+Example: `appf members invite user@example.com`
+
+## members role
+`appf members role <EMAIL> member|guest`
+Changes the role of someone in the workspace. The web app offers "Turn into member" for a guest in the
+Share tab. Making a guest a member takes a seat.
+Example: `appf members role user@example.com member`
+
+## members rm
+`appf members rm <EMAIL>... --yes`
+Removes people from the workspace; they lose access to all its pages. Without `--yes` it refuses.
+Example: `appf members rm user@example.com --yes`
+
+## members link
+`appf members link [--new]`
+Prints the invite link of the workspace ("Copy link"), and makes one when there is none. Anyone who has
+the link can join the workspace. `--new` makes a new link ("generate a new link"); the old one stops working.
+Example: `appf members link`
