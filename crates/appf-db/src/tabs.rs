@@ -215,6 +215,25 @@ pub enum ViewCmd {
         )]
         show: Option<CalendarShow>,
     },
+    #[command(
+        about = "Show the fields of a view in its order: shown or hidden, width, wrap and the calculation at the foot of a grid"
+    )]
+    Fields(ViewArg),
+    #[command(
+        about = "Set what the foot of a grid shows under a field, as its Calculate menu does"
+    )]
+    Calc {
+        #[command(flatten)]
+        view: ViewArg,
+        #[arg(help = "Field name (case does not matter) or field id")]
+        field: String,
+        #[arg(
+            help = "count, count-empty, count-filled; for a number also sum, average, min, max, median; \
+                    for a checkbox count-checked, count-unchecked; for a checklist count-completed, \
+                    count-uncompleted; none takes the calculation away"
+        )]
+        calculation: String,
+    },
     #[command(about = "Show or change the settings of a timeline")]
     Timeline {
         #[command(flatten)]
@@ -1228,6 +1247,12 @@ pub async fn run(ctx: &Ctx, ws: &str, cmd: ViewCmd) -> Result<()> {
             let (open, found) = open_view(ctx, ws, &view).await?;
             crate::view_settings::layout(ctx, open, found, layout.layout()).await
         }
+        ViewCmd::Fields(view) => crate::columns::fields(ctx, ws, &view.view).await,
+        ViewCmd::Calc {
+            view,
+            field,
+            calculation,
+        } => crate::columns::calc(ctx, ws, &view.view, &field, &calculation).await,
         ViewCmd::Calendar {
             view,
             week_starts,
@@ -1318,6 +1343,8 @@ mod tests {
             layout_settings: Value::Null,
             is_inline: inline,
             embedded: false,
+            field_settings: Value::Null,
+            calculations: vec![],
         }
     }
 

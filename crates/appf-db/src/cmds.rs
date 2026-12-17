@@ -107,6 +107,15 @@ pub async fn run(ctx: &Ctx, cmd: DbCmd) -> Result<()> {
                 field,
                 all_views,
             } => fields::set_visible(ctx, &ws, &db, &field, all_views, true).await,
+            FieldCmd::Move { db, field, place } => {
+                crate::columns::move_field(ctx, &ws, &db, &field, &place).await
+            }
+            FieldCmd::Width { db, field, pixels } => {
+                crate::columns::width(ctx, &ws, &db, &field, pixels).await
+            }
+            FieldCmd::Wrap { db, field, switch } => {
+                crate::columns::wrap(ctx, &ws, &db, &field, switch).await
+            }
             FieldCmd::Duplicate { db, field, name } => {
                 fields::duplicate(ctx, &ws, &db, &field, name.as_deref()).await
             }
