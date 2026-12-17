@@ -3,6 +3,7 @@ mod block_tabs;
 mod book;
 mod cells;
 mod cmds;
+mod columns;
 mod comments;
 mod fields;
 mod filter;
@@ -349,6 +350,46 @@ pub enum FieldCmd {
         field: String,
         #[arg(long, help = "Show it in every view of the database")]
         all_views: bool,
+    },
+    #[command(
+        about = "Move a field left or right in one view, as dragging its column header does"
+    )]
+    Move {
+        #[arg(
+            help = "PATH or view id of a database view; a database id does when the database has one view"
+        )]
+        db: String,
+        #[arg(help = "Field name (case does not matter) or field id")]
+        field: String,
+        #[command(flatten)]
+        place: columns::FieldSpot,
+    },
+    #[command(about = "Set the width of a field's column in one view, as dragging its edge does")]
+    Width {
+        #[arg(
+            help = "PATH or view id of a database view; a database id does when the database has one view"
+        )]
+        db: String,
+        #[arg(help = "Field name (case does not matter) or field id")]
+        field: String,
+        #[arg(help = "The width in pixels, at least 50; a new column is 150")]
+        pixels: u32,
+    },
+    #[command(
+        about = "Wrap the text of a field's cells in one view, or not, as \"Wrap text\" does"
+    )]
+    Wrap {
+        #[arg(
+            help = "PATH or view id of a database view; a database id does when the database has one view"
+        )]
+        db: String,
+        #[arg(help = "Field name (case does not matter) or field id")]
+        field: String,
+        #[arg(
+            value_enum,
+            help = "on wraps long text over more lines, off keeps one line"
+        )]
+        switch: columns::Switch,
     },
     #[command(about = "Make a copy of a field, with its settings and cells, next to it")]
     Duplicate {

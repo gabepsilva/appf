@@ -186,7 +186,7 @@ fn week_start(settings: &Value) -> Option<&'static str> {
     })
 }
 
-fn reread(open: &OpenDatabase<'_>, view_id: &str) -> Result<DatabaseView> {
+pub(crate) fn reread(open: &OpenDatabase<'_>, view_id: &str) -> Result<DatabaseView> {
     database_views(&open.doc, &open.id)?
         .into_iter()
         .find(|found| found.id == view_id)
