@@ -234,12 +234,70 @@ pub fn mentioned_people(content: &str) -> Vec<String> {
     people
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersonMention {
+    pub start: usize,
+    pub end: usize,
+    pub who: String,
+}
+
+pub fn mentions_by_person(content: &str) -> Vec<PersonMention> {
+    let mut found = Vec::new();
+    let mut from = 0;
+    while let Some(at) = content[from..].find("@[") {
+        let start = from + at;
+        from = start + 2;
+        let rest = &content[from..];
+        let Some(close) = rest.find(']') else {
+            break;
+        };
+        if rest[..close].contains('\n') {
+            continue;
+        }
+        let Some(target) = rest[close..].strip_prefix("](person:") else {
+            continue;
+        };
+        let Some(length) = target.find([')', '\n']) else {
+            continue;
+        };
+        if target.as_bytes()[length] != b')' {
+            continue;
+        }
+        let end = from + close + "](person:".len() + length + 1;
+        found.push(PersonMention {
+            start,
+            end,
+            who: target[..length].trim().to_string(),
+        });
+        from = end;
+    }
+    found
+}
+
+pub fn mention_label(name: &str, email: &str) -> String {
+    let shown = if name.trim().is_empty() { email } else { name };
+    shown.replace([']', '\n'], " ")
+}
+
+pub fn with_mentions_written(content: &str, people: &[(PersonMention, String, String)]) -> String {
+    let mut out = String::new();
+    let mut from = 0;
+    for (mention, label, id) in people {
+        out.push_str(&content[from..mention.start]);
+        out.push_str(&format!("@[{label}]({id})"));
+        from = mention.end;
+    }
+    out.push_str(&content[from..]);
+    out
+}
+
 pub struct NewComment<'a> {
     pub id: &'a str,
     pub parent: &'a str,
     pub content: &'a str,
     pub author: &'a str,
     pub now: i64,
+    pub attachments: &'a [Value],
 }
 
 fn number(seconds: i64) -> In {
@@ -276,7 +334,10 @@ pub fn add(doc: &Doc, new: &NewComment) -> Result<()> {
         ("resolved_by", text("")),
         ("resolved_at", number(0)),
         ("reactions", text("{}")),
-        ("attachments", text("[]")),
+        (
+            "attachments",
+            text(&Value::from(new.attachments.to_vec()).to_string()),
+        ),
     ];
     map.insert(&mut txn, new.id, MapPrelim::from_iter(entries));
     Ok(())
@@ -408,6 +469,7 @@ mod tests {
                 content,
                 author: ME,
                 now,
+                attachments: &[],
             },
         )
         .unwrap();
@@ -567,6 +629,63 @@ mod tests {
         assert!(!c.was_edited());
         assert!(c.reactions.is_empty());
         assert_eq!(c.attachments[0]["name"], "a.png");
+    }
+
+    #[test]
+    fn a_comment_keeps_its_files_as_the_web_app_stores_them() {
+        let doc = row();
+        let file = json!({"id": "f1", "name": "plan.pdf", "url": "http://x/f", "file_type": "application/pdf", "size": 3, "uploaded_at": 1000});
+        add(
+            &doc,
+            &NewComment {
+                id: "c1",
+                parent: "",
+                content: "",
+                author: ME,
+                now: 1,
+                attachments: std::slice::from_ref(&file),
+            },
+        )
+        .unwrap();
+        let c = read(&doc).unwrap().remove(0);
+        assert_eq!(c.attachments, [file]);
+        assert!(c.raw["attachments"].is_string());
+    }
+
+    #[test]
+    fn a_mention_by_person_is_found_with_its_place() {
+        let text = "Hi @[Ada](person:Ada Lovelace), @[x](person:b@example.com) and @[Bo](0f0e) a@[b](person:c";
+        let found = mentions_by_person(text);
+        let who: Vec<_> = found.iter().map(|m| m.who.as_str()).collect();
+        assert_eq!(who, ["Ada Lovelace", "b@example.com"]);
+        assert_eq!(
+            &text[found[0].start..found[0].end],
+            "@[Ada](person:Ada Lovelace)"
+        );
+        assert!(mentions_by_person("@[a\nb](person:x)").is_empty());
+        assert!(mentions_by_person("@[a](person:x\ny)").is_empty());
+    }
+
+    #[test]
+    fn a_mention_is_written_with_the_id_as_the_picker_writes_it() {
+        let text = "Ask @[Ada](person:ada@example.com) and @[me](person:Bo) now";
+        let found = mentions_by_person(text);
+        let people: Vec<_> = found
+            .into_iter()
+            .zip([("Ada L", YOU), ("Bo", ME)])
+            .map(|(m, (name, id))| (m, name.to_string(), id.to_string()))
+            .collect();
+        assert_eq!(
+            with_mentions_written(text, &people),
+            format!("Ask @[Ada L]({YOU}) and @[Bo]({ME}) now")
+        );
+    }
+
+    #[test]
+    fn the_label_is_the_name_or_else_the_email_without_brackets() {
+        assert_eq!(mention_label("Ada", "a@example.com"), "Ada");
+        assert_eq!(mention_label(" ", "a@example.com"), "a@example.com");
+        assert_eq!(mention_label("A]b\nc", ""), "A b c");
     }
 
     #[test]
