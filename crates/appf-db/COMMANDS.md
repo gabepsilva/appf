@@ -261,7 +261,9 @@ The web app then does not send a form with an empty required question. `db row a
 ## appf db view list
 Shows the views of a database in the order of the tabs above it in the web app: their number, id, layout and name.
 `<DB>` is the database page, one of its views, or the database id.
-A database that is only inside a document has no tabs here: appf lists its views without an order.
+A database inside a document (a grid, board, ... block) has its own tabs: name the block's database or one of its
+views, and appf lists the tabs of that block. Given only the id of a database that is inside documents, appf lists
+all its views without an order.
 
     appf db view list QA/Bugs
 
@@ -273,7 +275,7 @@ called by its layout, and a form "Form builder". appf prints the id of the new v
 The server sets the view up as for the web app: a board is grouped by a select field, a calendar and a timeline
 use a date field. When the database has none, the server adds a select field "Status" or a date field "Date".
 A form gets a "Responses" grid next to it and a "Respondent" person field.
-Views are added only to a database page with tabs; for a database inside a document, use `appf doc add`.
+For a database inside a document, the view becomes a tab of that block, as the "+" of the block does.
 
     appf db view add QA/Bugs --layout board --name 'By status'
 
@@ -283,7 +285,8 @@ filters and sorts; as in the web app, the copy goes just before it and is called
 copied. `move <VIEW> --after <OTHER>` or `move <VIEW> --first` puts a tab in another place.
 `rm <VIEW> --yes` deletes a view: it goes to the trash and leaves the database. The rows and the other views stay.
 Without `--yes`, appf says what it would delete. The only view of a database is not deleted: trash the page.
-`<VIEW>` is named as for `db filter`.
+`<VIEW>` is named as for `db filter`. The tabs of a database inside a document are those of its block: appf keeps
+the block's list of tabs in step, so the web app shows the change. Moving such a tab changes only the block.
 
     appf db view rename 'QA/Bugs/By status' Status
     appf db view move QA/Bugs/Status --first
