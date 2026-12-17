@@ -10,6 +10,7 @@ import os
 import time
 import urllib.error
 import urllib.request
+import uuid
 
 from client import Broken, GapClosed, need
 
@@ -2238,3 +2239,208 @@ case(257, "appf renames the workspace", the_workspace_is_renamed)
 case(258, "appf changes the account settings with the web app's values and keeps the others",
      account_settings_change_and_the_others_stay)
 case(259, "appf refuses a language or a time zone the web app does not have", wrong_account_settings_are_refused)
+
+
+def web_request(page, method, path, body=None):
+    """Sends a request with a method the web app uses, signed in as the test user. Returns the answer."""
+    server = page.appf.server
+    account = {"email": server.email, "password": server.password}
+    token = server.request("/gotrue/token?grant_type=password", account)["access_token"]
+    return server.request(path, body, token, method)
+
+
+def spaces(page):
+    return {space["name"]: space for space in json.loads(page.appf.run("--json", "space", "list"))}
+
+
+def space_visibility(page, space):
+    path = f"/api/workspace/{workspace_id(page)}/spaces/{space}/permission"
+    return web_request(page, "GET", path)["data"]["permission"]["visibility"]
+
+
+def trashed(page):
+    return [view["view_id"] for view in json.loads(page.appf.run("--json", "trash", "list"))["views"]]
+
+
+def a_space_is_created_public_or_private_with_its_icon(page):
+    team = page.appf.run("space", "create", "TC-270 team", "--icon", "map_travel/airplane", "--color", "orange")
+    alone = page.appf.run("space", "create", "TC-270 alone", "--private")
+    found = spaces(page)
+    same((found["TC-270 team"]["view_id"], found["TC-270 alone"]["view_id"]), (team, alone))
+    same(found["TC-270 team"]["extra"]["space_icon"], "map_travel/airplane")
+    same(found["TC-270 team"]["extra"]["space_icon_color"], "0xFFFF8933")
+    same((space_visibility(page, team), space_visibility(page, alone)), ("public", "private"))
+    shown = page.appf.run("space", "list")
+    need("map_travel/airplane orange" in shown and "private" in shown, f"not shown: {shown}")
+    for space in team, alone:
+        page.appf.run("space", "delete", space, "--yes")
+
+
+def a_space_is_duplicated_with_its_pages_icon_and_access(page):
+    space = page.appf.run("space", "create", "TC-271 base", "--icon", "map_travel/airplane", "--private")
+    page.appf.create(space, "TC-271 inside")
+    copy = page.appf.run("space", "duplicate", "TC-271 base")
+    found = spaces(page)
+    same(found["TC-271 base (Copy)"]["view_id"], copy)
+    same(found["TC-271 base (Copy)"]["extra"]["space_icon"], "map_travel/airplane")
+    same(space_visibility(page, copy), "private")
+    need("TC-271 inside" in page.appf.run("ls", copy), "the page was not copied")
+    for gone in space, copy:
+        page.appf.run("space", "delete", gone, "--yes")
+
+
+def a_space_goes_to_the_trash_with_its_pages_after_a_yes(page):
+    space = page.appf.run("space", "create", "TC-272 old")
+    inside = page.appf.create(space, "TC-272 inside")
+    page.appf.refuses("space", "delete", space, because="--yes")
+    same(spaces(page)["TC-272 old"]["view_id"], space)
+    page.appf.run("space", "delete", "TC-272 old", "--yes")
+    need("TC-272 old" not in spaces(page), "the space is still in the sidebar")
+    need(space in trashed(page), "the space is not in the trash")
+    page.appf.run("page", "restore", space)
+    need(inside in page.appf.run("ls", space), "the page did not come back with the space")
+    page.appf.run("space", "delete", space, "--yes")
+
+
+def a_space_is_made_private_after_a_yes_and_public_again(page):
+    space = page.appf.run("space", "create", "TC-273 room")
+    page.appf.refuses("space", "access", space, "private", because="--yes")
+    same(space_visibility(page, space), "public")
+    page.appf.run("space", "access", "TC-273 room", "private", "--yes")
+    same(space_visibility(page, space), "private")
+    same(spaces(page)["TC-273 room"]["is_private"], True)
+    page.appf.run("space", "access", space, "public")
+    same(space_visibility(page, space), "public")
+    page.appf.run("space", "delete", space, "--yes")
+
+
+def a_space_of_the_web_app_is_read_and_deleted(page):
+    permission = {"visibility": "private", "owner_access_level": 50, "member_default_access_level": 30,
+                  "everyone_else_access_level": None, "invite_policy": "owners_only",
+                  "sidebar_edit_policy": "owners_only", "invite_link_enabled": False,
+                  "security": {"disable_guests": False, "disable_public_links": False, "disable_export": False}}
+    body = {"name": "TC-274 web", "space_icon": "", "space_icon_color": "", "permission": permission}
+    space = as_the_web_app(page, f"/api/workspace/{workspace_id(page)}/spaces", body)["view_id"]
+    line = next(line for line in page.appf.run("space", "list").splitlines() if "TC-274 web" in line)
+    need(space in line and "private" in line, f"not read as the web app made it: {line}")
+    page.appf.run("space", "access", space, "public")
+    same(space_visibility(page, space), "public")
+    page.appf.run("space", "delete", "TC-274 web", "--yes")
+    need(space in trashed(page), "the space is not in the trash")
+
+
+def wrong_space_commands_are_refused(page):
+    page.appf.refuses("space", "create", " ", because="cannot be empty")
+    page.appf.refuses("space", "create", "TC-275", "--icon", "airplane", because="airplane")
+    page.appf.refuses("space", "create", "TC-275", "--color", "red", because="--icon")
+    for command in (["delete", page.id, "--yes"], ["duplicate", page.id], ["access", page.id, "public"]):
+        page.appf.refuses("space", *command, because="not a space")
+    need("TC-275" not in spaces(page), "a space was made")
+
+
+def profile(page):
+    return web_request(page, "GET", f"/api/workspace/{workspace_id(page)}/workspace-profile")["data"]
+
+
+def the_profile_changes_and_the_rest_stays(page):
+    before = profile(page)
+    try:
+        page.appf.run("profile", "set", "--name", "TC-276 person", "--about", "I *test*", "--banner", "blue")
+        page.appf.run("profile", "set", "--banner", "light-green")
+        now = profile(page)
+        same((now["name"], now["description"], now["cover_image_url"]),
+             ("TC-276 person", "I *test*", "image://color-image?color=0xffe9f5d7"))
+        shown = page.appf.run("profile")
+        for line in ("TC-276 person", "I *test*", "light-green"):
+            need(line in shown, f"{line} is not shown: {shown}")
+        page.appf.run("profile", "set", "--about", "")
+        same((profile(page)["description"], profile(page)["name"]), (None, "TC-276 person"))
+        page.appf.refuses("profile", "set", "--name", " ", because="cannot be empty")
+    finally:
+        restore = {key: before[key] for key in
+                   ("name", "avatar_url", "cover_image_url", "custom_image_url", "description")}
+        web_request(page, "PUT", f"/api/workspace/{workspace_id(page)}/update-member-profile", restore)
+
+
+def a_profile_of_the_web_app_is_read(page):
+    before = profile(page)
+    path = f"/api/workspace/{workspace_id(page)}/update-member-profile"
+    try:
+        web_request(page, "PUT", path, {"name": "TC-277 web", "description": "From the web",
+                                        "cover_image_url": "image://asset-image?path=assets/images/profile_banner/banner_pink.png"})
+        shown = page.appf.run("profile")
+        for line in ("display name: TC-277 web", "about me:     From the web", "banner:       pink"):
+            need(line in shown, f"{line} is not shown: {shown}")
+        page.appf.run("profile", "set", "--about", "Changed")
+        same((profile(page)["name"], profile(page)["cover_image_url"]),
+             ("TC-277 web", "image://asset-image?path=assets/images/profile_banner/banner_pink.png"))
+    finally:
+        restore = {key: before[key] for key in
+                   ("name", "avatar_url", "cover_image_url", "custom_image_url", "description")}
+        web_request(page, "PUT", path, restore)
+
+
+def favorites_by_id(page):
+    return {view["view_id"]: view for view in json.loads(page.appf.run("--json", "page", "favorites"))}
+
+
+def a_row_is_added_to_the_favorites_and_taken_out(page):
+    shop = page.sibling("TC-278 shop", "grid")
+    row = json.loads(page.appf.run("--json", "db", "row", "add", shop, "--cell", "Name=Lime"))["id"]
+    page.appf.run("doc", "append", f"row:{row}", "--content=sour")
+    shown = page.appf.run("--json", "db", "row", "favorite", shop, row)
+    view = json.loads(shown)["view_id"]
+    listed = favorites_by_id(page)[view]
+    same((listed["name"], listed["is_pinned"]), ("Lime", True))
+    same(listed["extra"]["row_document"]["source"]["row_id"], row)
+    need("Lime" in page.appf.run("page", "favorites"), "the row is not listed by its name")
+    same(page.appf.run("doc", "get", view), "sour")
+    page.appf.run("db", "row", "favorite", shop, row, "--remove")
+    need(view not in favorites_by_id(page), "the row is still a favorite")
+    other = json.loads(page.appf.run("--json", "db", "row", "add", shop, "--cell", "Name=Kiwi"))["id"]
+    page.appf.refuses("db", "row", "favorite", shop, other, "--remove", because="not in the favorites")
+    page.appf.refuses("db", "row", "favorite", shop, "a0000009-0000-4000-8000-000000000009",
+                      because="was not found")
+
+
+def a_row_starred_in_the_web_app_is_listed_and_taken_out(page):
+    shop = page.sibling("TC-279 shop", "grid")
+    row = json.loads(page.appf.run("--json", "db", "row", "add", shop, "--cell", "Name=Plum"))["id"]
+    workspace = workspace_id(page)
+    database = json.loads(page.appf.run("--json", "page", "info", shop))["extra"]["database_id"]
+    view = row_page_id(row)
+    as_the_web_app(page, f"/api/workspace/{workspace}/orphaned-view",
+                   {"document_id": view, "row_document_source": {
+                       "database_id": database, "database_view_id": shop, "row_id": row}})
+    as_the_web_app(page, f"/api/workspace/{workspace}/page-view/{view}/update-name", {"name": "Plum"})
+    as_the_web_app(page, f"/api/workspace/{workspace}/page-view/{view}/favorite",
+                   {"is_favorite": True, "is_pinned": True})
+    same(favorites_by_id(page)[view]["name"], "Plum")
+    page.appf.run("db", "row", "favorite", shop, row, "--remove")
+    need(view not in favorites_by_id(page), "the row is still a favorite")
+
+
+def row_page_id(row):
+    return str(uuid.uuid5(uuid.UUID(row), "document_id"))
+
+
+case(270, "appf creates a public space with an icon and colour, and a private space, as Create new space does",
+     a_space_is_created_public_or_private_with_its_icon)
+case(271, "appf duplicates a space with its pages, its icon and its access",
+     a_space_is_duplicated_with_its_pages_icon_and_access)
+case(272, "appf moves a space with its pages to the trash only after a yes, and page restore brings it back",
+     a_space_goes_to_the_trash_with_its_pages_after_a_yes)
+case(273, "appf makes a space private only after a yes, and public again",
+     a_space_is_made_private_after_a_yes_and_public_again)
+case(274, "appf reads a private space that the web app made, changes its access and deletes it",
+     a_space_of_the_web_app_is_read_and_deleted)
+case(275, "appf refuses a space without a name, a wrong icon, and a page where a space is meant",
+     wrong_space_commands_are_refused)
+case(276, "appf changes the display name, About me and banner of the profile and keeps the rest",
+     the_profile_changes_and_the_rest_stays)
+case(277, "appf reads a profile that the web app wrote and keeps it when it changes one part",
+     a_profile_of_the_web_app_is_read)
+case(278, "appf adds a row to the Favorites under its name, as the star of an open row does, and takes it out",
+     a_row_is_added_to_the_favorites_and_taken_out)
+case(279, "appf lists a row starred in the web app and takes it out of the Favorites",
+     a_row_starred_in_the_web_app_is_listed_and_taken_out)
