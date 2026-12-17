@@ -97,6 +97,25 @@ appf --json export General -o ./new-folder | jq '.losses'
 # }
 ```
 
+## export --format pdf
+
+Usage: `appf export <PATH> --format pdf -o <DEST> [--no-linked-pages] [--page-size a4|a3|letter|legal] [--landscape]`
+
+Writes one PDF of a page or a database view, as Share > Export as > Export to PDF of the web app.
+The server makes the PDF. DEST is a file (`.pdf` is added when it has another ending) or a folder,
+where the file takes the page's name. An existing file is never overwritten: a ` (2)` name is used.
+
+- A page: the PDF holds the pages its text links to, as the switch Include linked pages does when
+  it is on. `--no-linked-pages` leaves them out.
+- A database view: `--page-size` picks the paper (A4 by default) and `--landscape` lays it on its
+  side. A wide table goes on to more pages. A database page in the sidebar gives the PDF of its first
+  tab, the one the web app shows when you open it.
+
+```bash
+appf export "General/Meeting notes" --format pdf -o ./notes.pdf
+appf export General/To-dos --format pdf -o . --page-size letter --landscape
+```
+
 ## import
 
 Usage: `appf import <PATH> <LOCAL> [--no-assets] [--title T]`
