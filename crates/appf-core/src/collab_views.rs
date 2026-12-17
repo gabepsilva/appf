@@ -28,7 +28,7 @@ pub const HIDE_EMPTY_GROUPS: &str = "hide_empty_groups";
 pub const START_FIELD: &str = "field_id";
 pub const END_FIELD: &str = "end_field_id";
 
-fn view_of_database(
+pub(crate) fn view_of_database(
     database: &MapRef,
     txn: &impl ReadTxn,
     database_id: &str,
@@ -48,7 +48,7 @@ fn view_of_database(
     }
 }
 
-fn list_of(view: &MapRef, txn: &impl ReadTxn, key: &str) -> Result<Option<ArrayRef>> {
+pub(crate) fn list_of(view: &MapRef, txn: &impl ReadTxn, key: &str) -> Result<Option<ArrayRef>> {
     match view.get(txn, key) {
         Some(Out::YArray(list)) => Ok(Some(list)),
         None => Ok(None),
@@ -466,7 +466,7 @@ fn views_of(database: &MapRef, txn: &impl ReadTxn) -> Result<MapRef> {
     )
 }
 
-fn stamp_view(txn: &mut yrs::TransactionMut, view: &MapRef) {
+pub(crate) fn stamp_view(txn: &mut yrs::TransactionMut, view: &MapRef) {
     let stamp = Stamp::like(view.get(txn, "modified_at").as_ref());
     view.insert(txn, "modified_at", stamp.any());
 }
@@ -502,7 +502,7 @@ pub fn remove_view(doc: &Doc, database_id: &str, view_id: &str) -> Result<bool> 
     Ok(true)
 }
 
-fn view_with_layout(
+pub(crate) fn view_with_layout(
     doc: &Doc,
     database_id: &str,
     view_id: &str,
@@ -520,7 +520,11 @@ fn view_with_layout(
     Ok((database, view))
 }
 
-fn layout_settings(txn: &mut yrs::TransactionMut, view: &MapRef, layout: i64) -> Result<MapRef> {
+pub(crate) fn layout_settings(
+    txn: &mut yrs::TransactionMut,
+    view: &MapRef,
+    layout: i64,
+) -> Result<MapRef> {
     let all = match view.get(txn, "layout_settings") {
         Some(Out::YMap(all)) => all,
         None => view.insert(txn, "layout_settings", MapPrelim::default()),
