@@ -391,6 +391,39 @@ async fn import_file_with_no_assets_and_a_title() {
 }
 
 #[tokio::test]
+async fn a_text_file_is_read_as_markdown_and_named_after_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("Shopping.TXT");
+    write(&file, "# Week\n\n- milk\n");
+    let server = MockServer::start_async().await;
+    let page = server
+        .mock_async(|when, then| {
+            when.method(POST)
+                .path("/api/workspace/ws/page-view")
+                .body_includes("\"name\":\"Shopping\"")
+                .body_includes("\"type\":\"heading\"")
+                .body_includes("\"type\":\"bulleted_list\"");
+            then.status(200).json_body(ok(json!({"view_id": "x"})));
+        })
+        .await;
+    let ctx = ctx(&server).await;
+    let summary = cmd_import(&ctx, "ws", PARENT, file.to_str().unwrap(), false, None)
+        .await
+        .unwrap();
+    page.assert_async().await;
+    assert_eq!(summary.created_page_count, 1);
+    let other = dir.path().join("notes.rtf");
+    write(&other, "text");
+    let refused = cmd_import(&ctx, "ws", PARENT, other.to_str().unwrap(), false, None)
+        .await
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains("Markdown or text"),
+        "{refused}"
+    );
+}
+
+#[tokio::test]
 async fn import_keeps_the_link_of_an_image_that_is_not_found() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("one.md");

@@ -79,7 +79,7 @@ pub enum Cmd {
         )]
         path: String,
         #[arg(
-            help = "Local Markdown file or directory, or a .csv, .html, .htm, .doc, .docx, .pdf or .zip file"
+            help = "Local Markdown or .txt file or directory, or a .csv, .html, .htm, .doc, .docx, .pdf or .zip file"
         )]
         local: String,
         #[arg(
