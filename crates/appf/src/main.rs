@@ -1,3 +1,5 @@
+mod account;
+
 use std::io::{IsTerminal as _, Read as _, Write as _};
 use std::process::ExitCode;
 
@@ -62,6 +64,15 @@ enum Command {
     },
     #[command(about = "List the workspaces of this account")]
     Workspaces,
+    #[command(subcommand, about = "Change the workspace")]
+    Workspace(account::WorkspaceCmd),
+    #[command(
+        about = "Show the account and the settings of Settings > Account & App: date and time format, first day of the week, language, time zone"
+    )]
+    Account {
+        #[command(subcommand)]
+        cmd: Option<account::AccountCmd>,
+    },
     #[command(about = "Check that the server answers, and show its version")]
     Health,
     #[command(flatten)]
@@ -175,6 +186,13 @@ async fn dispatch(ctx: &Ctx, command: Command) -> Result<()> {
         Command::Whoami => cmd_whoami(ctx).await,
         Command::Use { name } => cmd_use(ctx, name.as_deref()).await,
         Command::Workspaces => cmd_workspaces(ctx).await,
+        Command::Workspace(account::WorkspaceCmd::Rename { name }) => {
+            account::workspace_rename(ctx, &name).await
+        }
+        Command::Account { cmd: None } => account::account_show(ctx).await,
+        Command::Account {
+            cmd: Some(account::AccountCmd::Set(args)),
+        } => account::account_set(ctx, &args).await,
         Command::Folder(cmd) => appf_folder::run(ctx, cmd).await,
         Command::Doc(cmd) => appf_doc::run(ctx, cmd).await,
         Command::Db(cmd) => appf_db::run(ctx, cmd).await,
@@ -563,6 +581,41 @@ mod tests {
             Cli::try_parse_from(["appf", "login", "--sso", "--email", "user@example.com"]).is_ok()
         );
         assert!(Cli::try_parse_from(["appf", "login", "--sso", "--token-file", "-"]).is_err());
+    }
+
+    #[test]
+    fn account_set_needs_a_setting_and_workspace_rename_a_name() {
+        assert!(Cli::try_parse_from(["appf", "account"]).is_ok());
+        assert!(Cli::try_parse_from(["appf", "account", "set"]).is_err());
+        assert!(Cli::try_parse_from(["appf", "account", "set", "--date-format", "iso"]).is_ok());
+        assert!(Cli::try_parse_from(["appf", "workspace", "rename"]).is_err());
+        assert!(Cli::try_parse_from(["appf", "workspace", "rename", "Team"]).is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_workspace_is_renamed_as_the_web_app_renames_it() {
+        use httpmock::prelude::*;
+
+        let server = MockServer::start_async().await;
+        let renamed = server
+            .mock_async(|when, then| {
+                when.method(PATCH).path("/api/workspace").json_body(json!({
+                    "workspace_id": "a0000001-0000-4000-8000-000000000001",
+                    "workspace_name": "Team Room",
+                }));
+                then.status(200).json_body(json!({"code": 0}));
+            })
+            .await;
+        let client = appf_core::AppFlowyClient::new(None, None, server.base_url());
+        client.set_access_token(Some("t".into())).await;
+        let ctx = Ctx::for_test(
+            client,
+            true,
+            Some("a0000001-0000-4000-8000-000000000001".into()),
+        );
+        account::workspace_rename(&ctx, "Team Room").await.unwrap();
+        renamed.assert();
+        assert!(account::workspace_rename(&ctx, "  ").await.is_err());
     }
 
     #[test]

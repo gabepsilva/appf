@@ -202,7 +202,21 @@ The configuration folder is `APPF_CONFIG_DIR`, else `$XDG_CONFIG_HOME/appf`, els
 appf workspaces              # * marks the default
 appf use "My Workspace"      # save the default
 appf -w Other ls             # another workspace for one command
+appf workspace rename "Team" # rename the default workspace, or the one -w names
 ```
+
+<a id="account"></a>
+
+### 👤 Account
+
+```bash
+appf account                                           # name, email and the Account & App settings
+appf account set --date-format iso --time-format 24 --start-week-on monday
+appf account set --language fr-FR --timezone Europe/Paris --name "Ada"
+```
+
+Settings left out stay as they are. `appf account set --help` lists the values. The web app's
+Profile > Display name is the name in one workspace; `--name` is the name of the account.
 
 A page is named by a PATH: `Space/Page/Sub`. Each part is a name (case does not matter) or a view
 id. A view id alone also works. When a name matches twice, the error lists the ids to pick from.
@@ -218,11 +232,13 @@ the first write.
 | Command | What it does | Details |
 |---|---|---|
 | `login`, `logout`, `whoami` | The session. | [Authentication](#sign-in) |
-| `use`, `workspaces` | The default workspace. | [Workspaces](#workspaces) |
+| `use`, `workspaces`, `workspace rename` | The default workspace; rename a workspace. | [Workspaces](#workspaces) |
+| `account`, `account set` | The name of the account and the settings of Account & App: date and time format, first day of the week, language, time zone. | [Account](#account) |
 | `health` | Checks that the server answers and shows its version. | |
 | `ls`, `tree`, `search` | Look at the page tree; full-text search. | [folder](crates/appf-folder/COMMANDS.md) |
 | `page create/info/rename/move/trash/restore/delete/duplicate` | Work on pages. | [folder](crates/appf-folder/COMMANDS.md) |
 | `page icon/cover` | Set or remove the icon of a page (an emoji, an icon, an image) and its cover (a colour, a gradient, an image). | [folder](crates/appf-folder/COMMANDS.md) |
+| `page recent` | The recent pages of the Search window. | [folder](crates/appf-folder/COMMANDS.md) |
 | `page favorite/unfavorite/favorites` | Add a page to the Favorites of the sidebar, take it out, list them. | [folder](crates/appf-folder/COMMANDS.md) |
 | `page lock/unlock/width` | Lock a page so that its text cannot change; set its Document width. | [folder](crates/appf-folder/COMMANDS.md) |
 | `page history/restore-version` | List the saved versions of a page, show one, bring the page back to one. | [folder](crates/appf-folder/COMMANDS.md) |
@@ -239,6 +255,7 @@ the first write.
 | `doc video`, `doc image` | Add a video or image block, from a link or an uploaded file. | [doc](crates/appf-doc/COMMANDS.md) |
 | `doc comment list/add/reply/resolve/delete` | Comments on a piece of text of a page, as the web app's Comments panel. | [doc](crates/appf-doc/COMMANDS.md) |
 | `doc add <KIND>` | Add a block of the kind a "/" menu item of the apps makes (50 kinds). A table takes a Markdown table or a size; columns take text per column. | [doc](crates/appf-doc/COMMANDS.md), [kinds](crates/appf-doc/SLASH.md) |
+| `note list/get/add/set/rm` | The quick notes of the pen button in the sidebar, as Markdown. | [doc](crates/appf-doc/COMMANDS.md) |
 | `save` | Make a new page from Markdown. | [doc](crates/appf-doc/COMMANDS.md) |
 | `db list/fields/rows` | Read databases. `db rows` filters, sorts and searches, and shows formulas, rollups and linked titles. | [db](crates/appf-db/COMMANDS.md) |
 | `db row get/add/upsert/set/rm/move/duplicate/icon/cover` | Change rows: their cells, their place in a view, their icon and cover; copy them. | [db](crates/appf-db/COMMANDS.md) |
@@ -250,7 +267,7 @@ the first write.
 | `db view group`, `db view dates` | The field a board is grouped by and the groups it hides; the date fields of a calendar or a timeline. | [db](crates/appf-db/COMMANDS.md) |
 | `db view layout`, `db view calendar`, `db view timeline` | The layout of a view; the first day of the week and the range of a calendar; the zoom, table, progress and dependencies of a timeline. | [db](crates/appf-db/COMMANDS.md) |
 | `file upload/ls/url/download/info/rm/usage` | File storage. `file ls <PAGE>` lists the stored files of a page with their ids. | [file](crates/appf-file/COMMANDS.md) |
-| `export`, `import` | Markdown out and in, whole trees; a CSV file in as a new grid. | [sync](crates/appf-sync/COMMANDS.md) |
+| `export`, `import` | Markdown out and in, whole trees; a CSV file in as a new grid; `export --format pdf` makes the PDF of a page or a database view. | [sync](crates/appf-sync/COMMANDS.md) |
 
 `appf <command> --help` shows the arguments of each command.
 

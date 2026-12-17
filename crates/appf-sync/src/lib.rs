@@ -1,6 +1,7 @@
 pub mod csv_import;
 pub mod export;
 pub mod importer;
+pub mod pdf;
 pub mod progress;
 
 use std::io::Write as _;
@@ -54,6 +55,15 @@ pub enum Cmd {
             help = "Where to write: a file for a leaf page, a new or empty directory for a tree"
         )]
         output: String,
+        #[arg(
+            long,
+            value_enum,
+            default_value_t = ExportFormat::Markdown,
+            help = "Markdown files, or one PDF of a page or a database view, as Share > Export as of the web app makes it"
+        )]
+        format: ExportFormat,
+        #[command(flatten)]
+        pdf: pdf::PdfOptions,
     },
     #[command(
         about = "Import a local Markdown file or directory as pages, or a CSV file as a new grid, under a space or page"
@@ -79,9 +89,24 @@ pub enum Cmd {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum ExportFormat {
+    Markdown,
+    Pdf,
+}
+
 pub async fn run(ctx: &Ctx, cmd: Cmd) -> Result<()> {
     match cmd {
-        Cmd::Export { path, output } => {
+        Cmd::Export {
+            path,
+            output,
+            format: ExportFormat::Pdf,
+            pdf,
+        } => pdf::export_pdf(ctx, path.as_deref(), &output, &pdf).await,
+        Cmd::Export {
+            path, output, pdf, ..
+        } => {
+            pdf.refuse_for_markdown()?;
             let ws = ctx.workspace_id().await?;
             let summary = cmd_export(ctx, &ws, path.as_deref(), &output).await?;
             print_export(ctx, &summary)
@@ -277,7 +302,7 @@ pub async fn cmd_export(
         std::fs::create_dir_all(parent)?;
     }
     let file = unique_path(&file);
-    write_new_file(&file, &page.markdown)?;
+    write_new_file(&file, page.markdown.as_bytes())?;
     Ok(ExportSummary {
         path: file.clone(),
         tree: false,
@@ -291,7 +316,7 @@ pub async fn cmd_export(
     })
 }
 
-fn write_new_file(file: &Path, text: &str) -> Result<()> {
+pub fn write_new_file(file: &Path, bytes: &[u8]) -> Result<()> {
     let mut created = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -302,7 +327,7 @@ fn write_new_file(file: &Path, text: &str) -> Result<()> {
                 file.display()
             ))
         })?;
-    created.write_all(text.as_bytes())?;
+    created.write_all(bytes)?;
     Ok(())
 }
 
@@ -314,26 +339,35 @@ pub fn file_inside_directory(directory: &Path, file_name: &str) -> Result<PathBu
     })
 }
 
-pub fn leaf_file_path(mut path: PathBuf, name: &str) -> Result<PathBuf> {
+pub fn leaf_file_path(path: PathBuf, name: &str) -> Result<PathBuf> {
+    file_path_with_extension(path, name, &["md", "markdown"])
+}
+
+pub fn file_path_with_extension(
+    mut path: PathBuf,
+    name: &str,
+    extensions: &[&str],
+) -> Result<PathBuf> {
+    let extension = extensions[0];
     if path.is_dir() {
         let fallback = "page";
         let file_name = format!(
-            "{}.md",
+            "{}.{extension}",
             allowed_on_windows(&appf_core::render::sanitize_filename(name, fallback))
         );
         return file_inside_directory(&path, &file_name);
     }
-    let is_markdown = path.extension().is_some_and(|ext| {
+    let has_extension = path.extension().is_some_and(|ext| {
         let ext = ext.to_string_lossy().to_lowercase();
-        ext == "md" || ext == "markdown"
+        extensions.contains(&ext.as_str())
     });
-    if !is_markdown {
+    if !has_extension {
         if let Some(file_name) = path.file_name() {
             let mut file_name = file_name.to_os_string();
-            file_name.push(".md");
+            file_name.push(format!(".{extension}"));
             path.set_file_name(file_name);
         } else {
-            path.push("page.md");
+            path.push(format!("page.{extension}"));
         }
     }
     Ok(path)

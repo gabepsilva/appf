@@ -4,6 +4,7 @@ mod dashboard_copy;
 mod database;
 pub mod edit;
 pub mod modify;
+pub mod note;
 pub mod ops;
 pub mod slash;
 
@@ -22,6 +23,11 @@ use ops::Source;
 pub enum Cmd {
     #[command(subcommand, about = "Read and edit the content of a document page")]
     Doc(DocCmd),
+    #[command(
+        subcommand,
+        about = "The quick notes of the pen button at the bottom of the web app's sidebar"
+    )]
+    Note(note::NoteCmd),
     #[command(
         about = "Make a new page from Markdown and print its view id",
         after_help = INLINE_ITEMS_HELP
@@ -281,6 +287,7 @@ pub async fn run(ctx: &Ctx, cmd: Cmd) -> Result<()> {
             Ok(())
         }
         Cmd::Doc(cmd) => run_doc(ctx, cmd).await,
+        Cmd::Note(cmd) => note::run_note(ctx, cmd).await,
     }
 }
 

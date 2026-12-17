@@ -2081,3 +2081,160 @@ case(246, "appf refuses a notification id it cannot find, and changes nothing",
      an_unknown_notification_is_refused)
 case(247, "appf takes every page out of the trash with their sub-pages (Restore All)",
      restore_all_empties_the_trash)
+
+
+# Quick notes, a PDF of a page, recent pages, the name of the workspace and the settings of the
+# account, as the sidebar, Share > Export as and Settings of the web app change them.
+
+
+def as_the_web_app(page, path, body=None):
+    """Sends what the web app sends, signed in as the test user. Returns the data of the answer."""
+    server = page.appf.server
+    account = {"email": server.email, "password": server.password}
+    token = server.request("/gotrue/token?grant_type=password", account)["access_token"]
+    return server.request(path, body, token).get("data")
+
+
+def workspace_id(page):
+    return json.loads(page.appf.run("--json", "workspaces"))[0]["workspace_id"]
+
+
+def notes(page):
+    return {note["id"]: note for note in json.loads(page.appf.run("--json", "note", "list"))}
+
+
+def a_note_is_written_listed_and_read_as_markdown(page):
+    text = "Shopping list\n\n- milk\n  - oat\n\n- [ ] call **Sam**\n"
+    note = page.appf.run("note", "add", f"--content={text}")
+    need(f"{note}" in page.appf.run("note", "list") and "Shopping list" in page.appf.run("note", "list"),
+         "the note is not listed with its title")
+    same(page.appf.run("note", "get", note), text.strip())
+    blocks = notes(page)[note]["data"]
+    same([block["type"] for block in blocks], ["paragraph", "bulleted_list", "todo_list"])
+    same(blocks[1]["children"][0]["delta"], [{"insert": "oat"}])
+    same(blocks[2]["data"], {"checked": False})
+
+
+def a_note_is_replaced_and_deleted_after_a_yes(page):
+    note = page.appf.run("note", "add", "--content=first")
+    page.appf.run("note", "set", note, "--content=# second")
+    same(notes(page)[note]["data"], [{"type": "heading", "data": {"level": 1},
+                                      "delta": [{"insert": "second"}], "children": []}])
+    page.appf.refuses("note", "rm", note, because="--yes")
+    page.appf.run("note", "rm", note, "--yes")
+    need(note not in notes(page), "the note is still there")
+    page.appf.refuses("note", "get", note, because="no quick note")
+
+
+def a_note_of_the_web_app_is_read(page):
+    workspace = workspace_id(page)
+    data = [{"type": "paragraph", "delta": [{"insert": "Call ", "attributes": {}},
+                                            {"insert": "Sam", "attributes": {"italic": True}}],
+             "children": []},
+            {"type": "numbered_list", "delta": [{"insert": "bread"}], "children": []}]
+    note = as_the_web_app(page, f"/api/workspace/{workspace}/quick-note", {"data": data})["id"]
+    same(page.appf.run("note", "get", note), "Call *Sam*\n\n1. bread")
+    need("Call Sam" in page.appf.run("note", "list"), "the title is not the first line")
+    page.appf.run("note", "rm", note, "--yes")
+
+
+def pdf_of(page, *arguments):
+    shown = page.appf.run("export", *arguments, "--format", "pdf")
+    path = shown.removeprefix("Wrote ")
+    with open(os.path.join(page.appf.folder, path), "rb") as file:
+        return path, file.read()
+
+
+def a_page_is_exported_as_a_pdf(page):
+    page.append("Hello **PDF**")
+    path, content = pdf_of(page, page.id, "-o", "tc253")
+    same(path, "tc253.pdf")
+    need(content.startswith(b"%PDF") and b"MediaBox [0 0 595" in content, "not an A4 PDF")
+    again, _ = pdf_of(page, page.id, "-o", "tc253.pdf", "--no-linked-pages")
+    same(again, "tc253 (2).pdf")
+
+
+def a_database_view_is_exported_on_the_paper_asked_for(page):
+    shop = page.sibling("TC-254 shop", "grid")
+    _, content = pdf_of(page, shop, "-o", "tc254.pdf", "--page-size", "letter", "--landscape")
+    need(b"MediaBox [0 0 792 612]" in content, "the paper is not letter on its side")
+    _, content = pdf_of(page, shop, "-o", "tc254.pdf")
+    need(b"MediaBox [0 0 595" in content, "the paper is not A4")
+
+
+def pdf_options_of_the_other_kind_of_view_are_refused(page):
+    shop = page.sibling("TC-255 shop", "grid")
+    page.appf.refuses("export", page.id, "--format", "pdf", "-o", "x", "--landscape",
+                      because="for a database view")
+    page.appf.refuses("export", shop, "--format", "pdf", "-o", "x", "--no-linked-pages",
+                      because="for a page")
+    page.appf.refuses("export", "General", "--format", "pdf", "-o", "x", because="A space has no PDF")
+    page.appf.refuses("export", page.id, "-o", "x", "--landscape", because="--format pdf")
+
+
+def recent_pages_are_the_ones_opened_in_the_web_app(page):
+    workspace = workspace_id(page)
+    other = page.sibling("TC-256 other")
+    page.appf.run("doc", "get", other)
+    recent = [view["view_id"] for view in json.loads(page.appf.run("--json", "page", "recent"))]
+    need(other not in recent, "reading a page with appf made it recent")
+    for opened in other, page.id:
+        as_the_web_app(page, f"/api/workspace/{workspace}/add-recent-pages", {"recent_view_ids": [opened]})
+        time.sleep(1.1)
+    recent = [view["view_id"] for view in json.loads(page.appf.run("--json", "page", "recent"))]
+    same(recent[:2], [page.id, other])
+    need("TC-256 other" in page.appf.run("page", "recent"), "the name is not shown")
+
+
+def the_workspace_is_renamed(page):
+    old = json.loads(page.appf.run("--json", "workspaces"))[0]["workspace_name"]
+    try:
+        page.appf.run("workspace", "rename", "TC-257 room")
+        same(json.loads(page.appf.run("--json", "workspaces"))[0]["workspace_name"], "TC-257 room")
+        page.appf.refuses("workspace", "rename", " ", because="cannot be empty")
+    finally:
+        page.appf.run("workspace", "rename", old)
+
+
+def account_settings_change_and_the_others_stay(page):
+    before = json.loads(page.appf.run("--json", "account"))
+    as_the_web_app(page, "/api/user/update", {"metadata": {"icon_url": "tc258"}})
+    page.appf.run("account", "set", "--date-format", "dmy", "--time-format", "24",
+                  "--start-week-on", "monday", "--language", "de-DE", "--timezone", "Europe/Berlin")
+    metadata = json.loads(page.appf.run("--json", "account"))["metadata"]
+    same({key: metadata.get(key) for key in ("date_format", "time_format", "start_week_on",
+                                              "language", "icon_url")},
+         {"date_format": 4, "time_format": 1, "start_week_on": 1, "language": "de-DE",
+          "icon_url": "tc258"})
+    same(metadata["timezone"]["timezone"], "Europe/Berlin")
+    shown = page.appf.run("account")
+    for line in ("Day/Month/Year", "24 hour", "Monday", "de-DE", "Europe/Berlin"):
+        need(line in shown, f"{line} is not shown: {shown}")
+    page.appf.run("account", "set", "--name", "TC-258 person")
+    same(json.loads(page.appf.run("--json", "account"))["name"], "TC-258 person")
+    same(json.loads(page.appf.run("--json", "account"))["metadata"]["language"], "de-DE")
+    page.appf.run("account", "set", "--name", before["name"], "--language", "en")
+
+
+def wrong_account_settings_are_refused(page):
+    page.appf.refuses("account", "set", "--language", "xx", because="not a language of the web app")
+    page.appf.refuses("account", "set", "--timezone", "Paris time", because="not a time zone")
+    page.appf.refuses("account", "set", because="required")
+
+
+case(250, "appf writes a quick note from Markdown, lists it with its first line, reads it back",
+     a_note_is_written_listed_and_read_as_markdown)
+case(251, "appf replaces a quick note, and deletes it only after a yes", a_note_is_replaced_and_deleted_after_a_yes)
+case(252, "appf reads a quick note that the web app wrote", a_note_of_the_web_app_is_read)
+case(253, "appf exports a page as a PDF, as Share > Export as does, without writing over a file",
+     a_page_is_exported_as_a_pdf)
+case(254, "appf exports a database view as a PDF on the paper and the side asked for",
+     a_database_view_is_exported_on_the_paper_asked_for)
+case(255, "appf refuses PDF options that the web app does not offer for that kind of view",
+     pdf_options_of_the_other_kind_of_view_are_refused)
+case(256, "appf lists the recent pages, the last opened first, and reading a page does not add it",
+     recent_pages_are_the_ones_opened_in_the_web_app)
+case(257, "appf renames the workspace", the_workspace_is_renamed)
+case(258, "appf changes the account settings with the web app's values and keeps the others",
+     account_settings_change_and_the_others_stay)
+case(259, "appf refuses a language or a time zone the web app does not have", wrong_account_settings_are_refused)

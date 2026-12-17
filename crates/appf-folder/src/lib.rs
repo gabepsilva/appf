@@ -26,7 +26,7 @@ pub use settings::{
     Width, NARROWEST_WIDTH, WIDEST_WIDTH,
 };
 pub use space::{space_look, SpaceLook};
-pub use tree::{layout_word, ls, search, space_list, tree};
+pub use tree::{layout_word, ls, recent_in_viewed_order, recent_list, search, space_list, tree};
 
 #[derive(Debug, Subcommand)]
 pub enum Cmd {
@@ -155,6 +155,10 @@ pub enum PageCmd {
     },
     #[command(about = "List the Favorites in the order the web app shows them")]
     Favorites,
+    #[command(
+        about = "List the recent pages of the Search window, the last one opened first. The web app adds a page when you open it; appf does not"
+    )]
+    Recent,
     #[command(
         about = "Lock a document page, as the web app's Lock page does: nobody can change its text until it is unlocked"
     )]
@@ -432,6 +436,7 @@ pub async fn run(ctx: &Ctx, cmd: Cmd) -> Result<()> {
             }
             PageCmd::Unfavorite { path } => page_favorite(ctx, &path, false, false).await,
             PageCmd::Favorites => favorites_list(ctx).await,
+            PageCmd::Recent => recent_list(ctx).await,
             PageCmd::Lock { path } => page_lock(ctx, &path, true).await,
             PageCmd::Unlock { path } => page_lock(ctx, &path, false).await,
             PageCmd::Width { path, width } => page_width(ctx, &path, width).await,
