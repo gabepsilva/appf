@@ -1,6 +1,19 @@
 const URL_SAFE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+const STANDARD: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 pub fn base64url_encode(input: &[u8]) -> String {
+    encode_with(input, URL_SAFE)
+}
+
+pub fn base64_encode(input: &[u8]) -> String {
+    let mut out = encode_with(input, STANDARD);
+    while !out.len().is_multiple_of(4) {
+        out.push('=');
+    }
+    out
+}
+
+fn encode_with(input: &[u8], alphabet: &[u8; 64]) -> String {
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
     for chunk in input.chunks(3) {
         let mut bytes = [0u8; 3];
@@ -10,7 +23,7 @@ pub fn base64url_encode(input: &[u8]) -> String {
         let group = u32::from_be_bytes([0, bytes[0], bytes[1], bytes[2]]);
         for index in 0..=chunk.len() {
             let sextet = (group >> (18 - 6 * index)) & 0x3f;
-            out.push(char::from(URL_SAFE[sextet as usize]));
+            out.push(char::from(alphabet[sextet as usize]));
         }
     }
     out
@@ -58,6 +71,16 @@ pub fn base64_decode(input: &str) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn standard_base64_is_padded_and_reads_back() {
+        for input in [&b""[..], b"f", b"fo", b"foo", b"\xff\xfe\xfd\xfc"] {
+            let encoded = super::base64_encode(input);
+            assert_eq!(encoded.len() % 4, 0);
+            assert_eq!(super::base64_decode(&encoded).as_deref(), Some(input));
+        }
+        assert_eq!(super::base64_encode(b"\xfb\xff"), "+/8=");
+    }
+
     use super::*;
 
     #[test]

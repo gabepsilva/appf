@@ -1,6 +1,7 @@
 use appf_core::client::path_segment;
 use appf_core::collab_edit::{self, CellField};
 use appf_core::collab_fields::row_json;
+use appf_core::collab_rows::Spot;
 use appf_core::ctx::is_uuid;
 use appf_core::output::{layout_name, print_json, print_table, str_field, term_safe_line};
 use appf_core::{Ctx, Error, Method, Result};
@@ -13,6 +14,7 @@ use crate::cells::{cell_value, display_cell, normalize_fields, parse_cell_arg, s
 use crate::fields;
 use crate::kinds::field_type_id;
 use crate::links::{self, TwoWay};
+use crate::row_actions;
 use crate::rows::{self, CELL_WIDTH};
 use crate::setup::SetupArgs;
 use crate::upsert_key::{self, UpsertKey};
@@ -44,10 +46,11 @@ pub async fn run(ctx: &Ctx, cmd: DbCmd) -> Result<()> {
                 cells,
                 doc_file,
                 doc,
+                spot,
             } => {
                 let db = resolve_database(ctx, &ws, &db).await?;
                 let doc = read_doc(doc_file, doc)?;
-                row_add(ctx, &ws, &db, &cells, doc).await
+                row_add(ctx, &ws, &db, &cells, doc, spot.spot()).await
             }
             RowCmd::Upsert {
                 db,
@@ -70,6 +73,12 @@ pub async fn run(ctx: &Ctx, cmd: DbCmd) -> Result<()> {
                 row_rm(ctx, &ws, &db, &row_ids, yes).await
             }
             RowCmd::Comment(comment) => crate::row_comments::run(ctx, comment).await,
+            RowCmd::Move(args) => row_actions::row_move(ctx, &ws, &args).await,
+            RowCmd::Duplicate { db, row_id } => {
+                row_actions::row_duplicate(ctx, &ws, &db, &row_id).await
+            }
+            RowCmd::Icon(args) => row_actions::row_icon(ctx, &ws, &args).await,
+            RowCmd::Cover(args) => row_actions::row_cover(ctx, &ws, &args).await,
         },
         DbCmd::Field(field) => match field {
             FieldCmd::Add {
@@ -505,7 +514,11 @@ async fn row_add(
     db: &str,
     args: &CellArgs,
     doc: Option<String>,
+    spot: Option<Spot>,
 ) -> Result<()> {
+    if let Some(spot) = &spot {
+        row_actions::check_anchor(ctx, ws, db, spot).await?;
+    }
     let (raw_fields, fields) = fetch_fields(ctx, ws, db).await?;
     let args = &links::with_ids(ctx, ws, &raw_fields, &fields, args).await?;
     let mut cells = new_row_cells(&fields, args)?;
@@ -531,8 +544,28 @@ async fn row_add(
             ))
         })?;
     }
+    let placed = match &spot {
+        Some(spot) => Some(
+            row_actions::place_new_row(ctx, ws, db, &id, spot)
+                .await
+                .map_err(|e| {
+                    Error::Other(format!(
+                        "Row {} was created at the end, but it was not moved next to row {}: {e}. \
+                         Do not run `appf db row add` again: it would create a second row. \
+                         Move it with `appf db row move`.",
+                        term_safe_line(&id),
+                        term_safe_line(spot.anchor())
+                    ))
+                })?,
+        ),
+        None => None,
+    };
     if ctx.json {
-        print_json(&json!({"id": id, "document_initialized": initialized}));
+        let mut answer = json!({"id": id, "document_initialized": initialized});
+        if let Some(views) = &placed {
+            answer["placed_in_views"] = json!(views);
+        }
+        print_json(&answer);
     } else {
         println!("Created row {}", term_safe_line(&id));
     }

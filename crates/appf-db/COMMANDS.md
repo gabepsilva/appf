@@ -50,6 +50,7 @@ Field names and select options do not need the same upper and lower case. A fiel
 
 ## appf db row get
 Shows one row with all cells and its document text. Formulas, rollups and names show as in `db rows`.
+It also shows the row's icon and cover; `--json` has them as `icon` and `cover`.
 
     appf db row get QA/Bugs a0000007-0000-4000-8000-000000000007
 
@@ -75,7 +76,12 @@ Formula, rollup, created and edited fields have no value to set.
 When a relation is two-way, appf changes the rows on the other side too.
 A select value must be an option the field has. If not, nothing is written; add it with `db field option add`.
 
+`--before ROW` or `--after ROW` puts the new row just above or below that row, as the row menu's
+"Insert record above" and "Insert record below" do. It goes there in every view that has that row; a view
+without it gets the new row at the end. appf makes the row at the end and then moves it.
+
     appf db row add QA/Bugs --cell 'Title=Crash on start' --cell 'Done=false' --doc-file notes.md
+    appf db row add QA/Bugs --cell 'Title=Second crash' --after a0000007-0000-4000-8000-000000000007
 
 ## appf db row upsert
 Creates or updates a row by its key. The same key twice gives one row, updated.
@@ -117,6 +123,30 @@ the id, the primary cell and up to three other filled cells of each row. An unti
 empty checklist do not count as filled.
 
     appf db row rm QA/Bugs a0000007-0000-4000-8000-000000000007 --yes
+
+## appf db row move
+Moves a row just above (`--before ROW`) or below (`--after ROW`) another row, as dragging it in the web
+app does. Only the order of the view you name changes; the other views keep theirs. A view that is
+sorted shows its rows by the sort, so the new order shows only after the sort is removed.
+
+    appf db row move QA/Bugs/Grid a0000007-0000-4000-8000-000000000007 --before a0000001-0000-4000-8000-000000000001
+
+## appf db row duplicate
+Copies a row as the row menu's Duplicate does: the cells, the icon, the cover and the document. The copy
+keeps the name, has a new id and goes just below the row in every view that has it. Created by and
+edited by are those of the copy.
+
+    appf db row duplicate QA/Bugs a0000007-0000-4000-8000-000000000007
+
+## appf db row icon, cover
+Set or remove the icon and the cover of a row, as "Add icon" and "Add cover" do when the row is open.
+An icon is one emoji. A cover is a colour, a gradient or an image, with the names of `page cover`.
+
+    appf db row icon QA/Bugs a0000007-0000-4000-8000-000000000007 🐞
+    appf db row icon QA/Bugs a0000007-0000-4000-8000-000000000007 --remove
+    appf db row cover QA/Bugs a0000007-0000-4000-8000-000000000007 aqua
+    appf db row cover QA/Bugs a0000007-0000-4000-8000-000000000007 --file shot.png
+    appf db row cover QA/Bugs a0000007-0000-4000-8000-000000000007 --remove
 
 ## appf db row comment
 The comments of a row: the ones under the fields when a row is open in the web app (the

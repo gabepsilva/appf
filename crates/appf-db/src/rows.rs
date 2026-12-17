@@ -13,6 +13,7 @@ use crate::cmds::{all_row_ids, details, fetch_fields, items, resolve_database};
 use crate::filter::{condition_in, stored_rules, Rule};
 use crate::open::OpenDatabase;
 use crate::order::{in_order, key_of, sort_in, stored_sorts, Sort};
+use crate::row_actions::{look_json, look_lines, read_look};
 use crate::RowsArgs;
 
 pub const CELL_WIDTH: usize = 40;
@@ -415,7 +416,11 @@ fn print_rows(raw_fields: &Value, columns: Option<&[String]>, rows: &[Value]) {
 
 pub async fn get(ctx: &Ctx, ws: &str, db: &str, row_id: &str) -> Result<()> {
     let ids = [row_id.to_string()];
-    let (fields, found) = tokio::join!(fetch_fields(ctx, ws, db), details(ctx, ws, db, &ids, true));
+    let (fields, found, look) = tokio::join!(
+        fetch_fields(ctx, ws, db),
+        details(ctx, ws, db, &ids, true),
+        read_look(ctx, ws, row_id)
+    );
     let Some(mut row) = found?.into_iter().next() else {
         return Err(Error::Other(format!(
             "Row {row_id} was not found in database {db}."
@@ -432,11 +437,20 @@ pub async fn get(ctx: &Ctx, ws: &str, db: &str, row_id: &str) -> Result<()> {
         as_json: ctx.json,
     }
     .put_into(&mut row);
+    let look = look.unwrap_or_default();
     if ctx.json {
+        let (icon, cover) = look_json(&look);
+        if let Some(row) = row.as_object_mut() {
+            row.insert("icon".into(), icon);
+            row.insert("cover".into(), cover);
+        }
         print_json(&row);
         return Ok(());
     }
     println!("row {}", term_safe_line(str_field(&row, "id", row_id)));
+    for line in look_lines(&look) {
+        println!("{line}");
+    }
     if let Some(cells) = row.get("cells").and_then(Value::as_object) {
         let table: Vec<Vec<String>> = cells
             .iter()
