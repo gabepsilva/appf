@@ -164,3 +164,47 @@ async fn a_note_is_changed_and_deleted_by_its_id_and_a_delete_needs_a_yes() {
     .unwrap_err();
     assert!(missing.to_string().contains("no quick note"), "{missing}");
 }
+
+#[tokio::test]
+async fn a_search_sends_the_text_as_the_quick_notes_panel_does() {
+    let server = MockServer::start_async().await;
+    let searched = server.mock(|when, then| {
+        when.method(GET)
+            .path(format!("/api/workspace/{WS}/quick-note"))
+            .query_param("offset", "0")
+            .query_param("limit", "100")
+            .query_param("search_term", "milk run");
+        then.status(200).json_body(ok(
+            json!({"quick_notes": [shopping_note()], "has_more": false}),
+        ));
+    });
+    let ctx = ctx_for(&server).await;
+    let found = appf_doc::note::notes_holding(&ctx, WS, Some("milk run"))
+        .await
+        .unwrap();
+    assert_eq!(found.len(), 1);
+    searched.assert();
+    let empty = run_note(&ctx, note_cmd(&["search", " "]))
+        .await
+        .unwrap_err();
+    assert!(empty.to_string().contains("note list"), "{empty}");
+}
+
+#[tokio::test]
+async fn a_server_without_its_search_service_is_named_as_the_cause() {
+    let server = MockServer::start_async().await;
+    server.mock(|when, then| {
+        when.method(GET)
+            .path(format!("/api/workspace/{WS}/quick-note"))
+            .query_param_exists("search_term");
+        then.status(200).json_body(json!({
+            "code": 1054,
+            "message": "Search is temporarily unavailable. Please try again later."
+        }));
+    });
+    let ctx = ctx_for(&server).await;
+    let refused = run_note(&ctx, note_cmd(&["search", "milk"]))
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains("search service"), "{refused}");
+}

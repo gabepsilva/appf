@@ -268,7 +268,7 @@ the first write.
 | `doc video`, `doc image` | Add a video or image block, from a link or an uploaded file. | [doc](crates/appf-doc/COMMANDS.md) |
 | `doc comment list/add/reply/resolve/delete` | Comments on a piece of text of a page, as the web app's Comments panel. | [doc](crates/appf-doc/COMMANDS.md) |
 | `doc add <KIND>` | Add a block of the kind a "/" menu item of the apps makes (50 kinds). A table takes a Markdown table or a size; columns take text per column. | [doc](crates/appf-doc/COMMANDS.md), [kinds](crates/appf-doc/SLASH.md) |
-| `note list/get/add/set/rm` | The quick notes of the pen button in the sidebar, as Markdown. | [doc](crates/appf-doc/COMMANDS.md) |
+| `note list/search/get/add/set/rm` | The quick notes of the pen button in the sidebar, as Markdown; search them. | [doc](crates/appf-doc/COMMANDS.md) |
 | `save` | Make a new page from Markdown. | [doc](crates/appf-doc/COMMANDS.md) |
 | `db list/fields/rows` | Read databases. `db rows` filters, sorts and searches, and shows formulas, rollups and linked titles. | [db](crates/appf-db/COMMANDS.md) |
 | `db row get/add/upsert/set/rm/move/duplicate/icon/cover/favorite` | Change rows: their cells, their place in a view, their icon and cover; copy them; add them to the Favorites. | [db](crates/appf-db/COMMANDS.md) |

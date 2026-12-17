@@ -16,11 +16,22 @@ use crate::Input;
 
 const PAGE_SIZE: usize = 100;
 const UNTITLED: &str = "Untitled";
+const SEARCH_UNAVAILABLE: i64 = 1054;
 
 #[derive(Debug, Subcommand)]
 pub enum NoteCmd {
     #[command(about = "List the quick notes, the newest first: id, last change and title")]
     List,
+    #[command(
+        about = "List the quick notes that hold a text, as Search Quick Notes of the web app does"
+    )]
+    Search {
+        #[arg(
+            allow_hyphen_values = true,
+            help = "The text to look for; the server matches it as written, capitals too"
+        )]
+        text: String,
+    },
     #[command(about = "Print a quick note as Markdown")]
     Get {
         #[arg(help = "The id of the note, from `appf note list`")]
@@ -191,17 +202,23 @@ fn note_path(ws: &str, id: &str) -> Result<String> {
 }
 
 pub async fn all_notes(ctx: &Ctx, ws: &str) -> Result<Vec<Value>> {
+    notes_holding(ctx, ws, None).await
+}
+
+pub async fn notes_holding(ctx: &Ctx, ws: &str, text: Option<&str>) -> Result<Vec<Value>> {
     let mut notes = Vec::new();
     loop {
+        let mut query = vec![
+            ("offset", notes.len().to_string()),
+            ("limit", PAGE_SIZE.to_string()),
+        ];
+        if let Some(text) = text {
+            query.push(("search_term", text.to_string()));
+        }
         let page = ctx
-            .get(
-                &notes_path(ws),
-                &[
-                    ("offset", notes.len().to_string()),
-                    ("limit", PAGE_SIZE.to_string()),
-                ],
-            )
-            .await?;
+            .get(&notes_path(ws), &query)
+            .await
+            .map_err(search_unavailable)?;
         let found = page
             .get("quick_notes")
             .and_then(Value::as_array)
@@ -213,6 +230,20 @@ pub async fn all_notes(ctx: &Ctx, ws: &str) -> Result<Vec<Value>> {
         if !more || empty {
             return Ok(notes);
         }
+    }
+}
+
+fn search_unavailable(error: Error) -> Error {
+    match error {
+        Error::Api {
+            code: Some(SEARCH_UNAVAILABLE),
+            ..
+        } => Error::Other(
+            "The server cannot search quick notes now: its search service (appflowy_search) \
+             does not answer. `appf note list` lists them all."
+                .into(),
+        ),
+        other => other,
     }
 }
 
@@ -252,7 +283,15 @@ async fn blocks_of(ctx: &Ctx, ws: &str, input: &Input) -> Result<Vec<Value>> {
 pub async fn run_note(ctx: &Ctx, cmd: NoteCmd) -> Result<()> {
     let ws = ctx.workspace_id().await?;
     match cmd {
-        NoteCmd::List => list(ctx, &ws).await,
+        NoteCmd::List => list(ctx, all_notes(ctx, &ws).await?),
+        NoteCmd::Search { text } => {
+            if text.trim().is_empty() {
+                return Err(Error::Validation(
+                    "Give a text to look for. `appf note list` lists every note.".into(),
+                ));
+            }
+            list(ctx, notes_holding(ctx, &ws, Some(&text)).await?)
+        }
         NoteCmd::Get { id } => {
             let note = find_note(ctx, &ws, &id).await?;
             if ctx.json {
@@ -315,8 +354,7 @@ fn done(ctx: &Ctx, id: &str, what: &str) -> Result<()> {
     Ok(())
 }
 
-async fn list(ctx: &Ctx, ws: &str) -> Result<()> {
-    let notes = all_notes(ctx, ws).await?;
+fn list(ctx: &Ctx, notes: Vec<Value>) -> Result<()> {
     if ctx.json {
         print_json(&Value::Array(notes));
         return Ok(());

@@ -434,7 +434,7 @@ create a page first; they do not work on a row body (`row:<ROW_ID>`).
     appf --json doc add "General/Notes/Meeting" sub-page "Action items"
 
 ## note
-`appf note list`, `appf note get <ID>`, `appf note add [--content TEXT | --file F]`,
+`appf note list`, `appf note search <TEXT>`, `appf note get <ID>`, `appf note add [--content TEXT | --file F]`,
 `appf note set <ID> [--content TEXT | --file F]`, `appf note rm <ID> --yes`
 
 The quick notes of the pen button at the bottom of the web app's sidebar. They belong to you and
@@ -443,6 +443,12 @@ the web app does. `get` prints a note as Markdown; with `--json` it prints the s
 and `set` take Markdown as `doc append` does, from `--content`, `--file` or standard input; `set`
 replaces the whole note. `rm` needs `--yes`: a deleted note does not go to the trash.
 
+`search` lists the notes that hold TEXT, as the search of the quick notes panel does. The server
+matches the text as written, capitals too: `bread` finds "banana bread", `Bread` does not. The
+server needs its search service (`appflowy_search`) for it; without that service it says that search
+is unavailable, and `appf` says so.
+
     appf note add --content $'Shopping list\n\n- milk\n- [ ] call **Sam**'
     appf note list
+    appf note search milk
     appf note rm a0000009-0000-4000-8000-000000000009 --yes
