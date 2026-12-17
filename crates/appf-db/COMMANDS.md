@@ -83,6 +83,21 @@ without it gets the new row at the end. appf makes the row at the end and then m
     appf db row add QA/Bugs --cell 'Title=Crash on start' --cell 'Done=false' --doc-file notes.md
     appf db row add QA/Bugs --cell 'Title=Second crash' --after a0000007-0000-4000-8000-000000000007
 
+`--template NAME` starts the row from a row template, as picking a template in the menu next to New
+does: the cells and the page of the template, then `--cell` and `--doc` over them. The template's page is
+copied as Markdown, so what Markdown cannot hold is lost. A text, number, URL, checkbox, select, multi select
+or date cell is copied; a template with another kind of cell is refused. `db row add` without `--template`
+makes an empty row, as "Empty row" does, also when the database has a default template.
+
+    appf db row add QA/Bugs --template 'Bug report' --cell 'Title=Crash on start'
+
+## appf db template list
+Usage: `appf db template list <DB>`.
+Lists the row templates of a database: id, name, whether it is the default, whether it has a page, and the
+fields it fills. Templates are made, changed and deleted in the web app.
+
+    appf db template list QA/Bugs
+
 ## appf db row upsert
 Creates or updates a row by its key. The same key twice gives one row, updated.
 The row is in every view, like a row made by `db row add`.

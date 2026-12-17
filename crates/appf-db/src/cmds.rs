@@ -36,6 +36,7 @@ pub async fn run(ctx: &Ctx, cmd: DbCmd) -> Result<()> {
         DbCmd::Sort(sort) => views::run_sort(ctx, &ws, sort).await,
         DbCmd::Form(form) => views::run_form(ctx, &ws, form).await,
         DbCmd::View(view) => crate::tabs::run(ctx, &ws, view).await,
+        DbCmd::Template(cmd) => crate::templates::run(ctx, &ws, cmd).await,
         DbCmd::Row(row) => match row {
             RowCmd::Get { db, row_id } => {
                 let db = resolve_database(ctx, &ws, &db).await?;
@@ -46,11 +47,20 @@ pub async fn run(ctx: &Ctx, cmd: DbCmd) -> Result<()> {
                 cells,
                 doc_file,
                 doc,
+                template,
                 spot,
             } => {
                 let db = resolve_database(ctx, &ws, &db).await?;
                 let doc = read_doc(doc_file, doc)?;
-                row_add(ctx, &ws, &db, &cells, doc, spot.spot()).await
+                match template {
+                    Some(template) => {
+                        let start =
+                            crate::templates::from_template(ctx, &ws, &db, &template, &cells, doc)
+                                .await?;
+                        row_add(ctx, &ws, &db, &start.cells, start.doc, spot.spot()).await
+                    }
+                    None => row_add(ctx, &ws, &db, &cells, doc, spot.spot()).await,
+                }
             }
             RowCmd::Upsert {
                 db,

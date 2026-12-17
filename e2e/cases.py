@@ -3394,3 +3394,20 @@ def a_timeline_sets_up_its_dependencies(page):
 
 case(325, "appf sets up the dependencies of a timeline as Set up dependencies does: two linked relation "
      "fields that draw the dependencies and show in the table", a_timeline_sets_up_its_dependencies)
+
+
+# Row templates of a database.
+
+
+def a_database_without_row_templates_refuses_one(page):
+    shop = Shop(page)
+    shown = shop.run("template", "list", shop.id)
+    need("no row templates" in shown, shown)
+    same(json.loads(shop.appf.run("--json", "db", "template", "list", shop.id))["templates"], [])
+    before = len(shop.rows())
+    shop.appf.refuses("db", "row", "add", shop.id, "--template", "Bug report", because="No row template")
+    same(len(shop.rows()), before)
+
+
+case(326, "appf lists the row templates of a database and refuses a template it does not have, adding no row",
+     a_database_without_row_templates_refuses_one)

@@ -282,6 +282,7 @@ the first write.
 | `save` | Make a new page from Markdown. | [doc](crates/appf-doc/COMMANDS.md) |
 | `db list/fields/rows` | Read databases. `db rows` filters, sorts and searches, and shows formulas, rollups and linked titles. | [db](crates/appf-db/COMMANDS.md) |
 | `db row get/add/upsert/set/rm/move/duplicate/icon/cover/favorite` | Change rows: their cells, their place in a view, their icon and cover; copy them; add them to the Favorites. | [db](crates/appf-db/COMMANDS.md) |
+| `db template list` | The row templates of a database; `db row add --template` starts a row from one. | [db](crates/appf-db/COMMANDS.md) |
 | `db row comment list/add/reply/resolve/edit/react/file/delete` | The comments of a row, with mentions and files, as the web app shows them when the row is open. | [db](crates/appf-db/COMMANDS.md) |
 | `db field add/set/type/rename/duplicate/clear/hide/show/rm`, `db field option add` | Make and change fields of every type, their formulas and formats, and the options of a select field; empty all cells of a field. | [db](crates/appf-db/COMMANDS.md) |
 | `db filter add/list/rm`, `db sort add/list/rm` | The saved filters and sorts of a view. | [db](crates/appf-db/COMMANDS.md) |
