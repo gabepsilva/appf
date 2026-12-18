@@ -22,8 +22,15 @@ to, what a rollup works out, and the formats. With `--json` the expression is al
     appf db fields QA/Bugs
 
 ## appf db rows
-Lists rows as a table, one column per field. Long values are cut at 40 characters.
+Lists rows as a table, one column per field, in the order of the view's columns (the same view and order as
+`db fields`); hidden fields are shown too, without `--as-view`. Long values are cut at 40 characters.
 A checklist shows as `[x] done task, [ ] open task`.
+A date, created-time or edited-time cell shows as the web app shows it: in the time zone of this computer, in
+the date and time format of its field, or else of your account (`appf account`), or else `MM/DD/YYYY` and a
+12-hour clock. A date shows its time when the cell includes one and a range as `start → end`; a created or
+edited time shows its time when its field includes the time. A formula that gives a date uses the format of
+your account. `--json` keeps the stored value of a date cell (`start`, `end`, `pretty_start_datetime`, ... as
+the server gives them).
 Formula and rollup fields show their value, worked out by `appf` as the web app does, with the clock and the
 time zone of this computer. A number field with a currency or percent format shows as the web app writes it,
 with at most two decimals and no trailing zeros (`$10,000`, `$1,234.5`); a plain number keeps its digits. A count
@@ -54,10 +61,11 @@ them, or one of them with `--any`. `--sort FIELD` or `--sort 'FIELD desc'` sorts
 
 Write `end` before the condition of a date to look at the end of a range: `Due end before 2026-12-24`.
 Put a value in quotes when it looks like a condition: `Title is "empty"`.
+When a field name is not known, the error lists the fields in the order of the view's columns.
 Field names and select options do not need the same upper and lower case. A field name can have spaces.
 
 ## appf db row get
-Shows one row with all cells and its document text. Formulas, rollups and names show as in `db rows`.
+Shows one row with all cells and its document text. Formulas, rollups, names and dates show as in `db rows`.
 It also shows the row's icon and cover; `--json` has them as `icon` and `cover`.
 A date cell with a reminder shows it after the date: `(reminder oneDayBefore, at 2026-12-23T09:00:00+01:00)`,
 in the time zone of this computer. With `--json` the cell has `reminder_id` and a `reminder` object with

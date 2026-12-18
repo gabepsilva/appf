@@ -274,9 +274,13 @@ pub fn display_cell(value: &Value) -> String {
             };
             let start =
                 pick("pretty_start_datetime", "pretty_start_date", "start").unwrap_or_default();
-            let dates = match pick("pretty_end_datetime", "pretty_end_date", "end") {
-                Some(end) if !start.is_empty() => format!("{start} -> {end}"),
-                _ => start,
+            let dates = match (
+                map.get("shown").and_then(Value::as_str),
+                pick("pretty_end_datetime", "pretty_end_date", "end"),
+            ) {
+                (Some(shown), _) => shown.to_string(),
+                (None, Some(end)) if !start.is_empty() => format!("{start} -> {end}"),
+                (None, _) => start,
             };
             match map.get("reminder").map(reminder_text) {
                 Some(reminder) => format!("{dates} ({reminder})"),
@@ -290,6 +294,17 @@ pub fn display_cell(value: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_date_shows_the_text_of_the_web_app_when_it_has_one_and_its_reminder_after_it() {
+        let cell = json!({"start": "2026-12-18T15:30:00+00:00",
+            "pretty_start_datetime": "2026-12-18 15:30:00 UTC", "shown": "Dec 18, 2026 15:30",
+            "reminder": {"id": "r1", "option": "atTimeOfEvent", "scheduled_at": "2026-12-18T15:30:00+00:00"}});
+        assert_eq!(
+            display_cell(&cell),
+            "Dec 18, 2026 15:30 (reminder atTimeOfEvent, at 2026-12-18T15:30:00+00:00)"
+        );
+    }
 
     #[test]
     fn a_date_with_a_reminder_shows_its_option_and_time_or_that_it_is_not_yours() {

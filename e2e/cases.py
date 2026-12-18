@@ -4482,3 +4482,43 @@ case(405, "appf doc get prints an empty paragraph as &nbsp;, and doc append read
 
 case(406, "appf takes exactly one emoji as a callout --icon and a page icon and refuses two emoji "
      "or letters", a_callout_and_a_page_icon_take_exactly_one_emoji)
+
+
+def rows_show_their_columns_in_the_order_of_the_grid(page):
+    grid = page.sibling("TC-408 grid", "grid")
+    page.appf.run("db", "field", "add", grid, "Price", "--type", "number")
+    page.appf.run("db", "field", "add", grid, "Due", "--type", "date")
+    page.appf.run("db", "field", "move", grid, "Due", "--after", "Name")
+    order = ["Name", "Due", "Type", "Done", "Price"]
+    same(page.appf.run("db", "rows", grid).splitlines()[0].split()[1:], order)
+    same(page.appf.run("db", "rows", grid, "--as-view").splitlines()[0].split()[1:], order)
+    listed = ", ".join(f'"{name}"' for name in order)
+    page.appf.refuses("db", "rows", grid, "--sort", "Nope", because=f"(fields: {listed})")
+    page.appf.refuses("db", "rows", grid, "--filter", "Nope is 1", because=f"(fields: {listed})")
+
+
+def a_date_cell_shows_in_the_format_of_its_field_and_the_local_time(page):
+    grid = page.sibling("TC-409 grid", "grid")
+    page.appf.run("db", "field", "add", grid, "Due", "--type", "date", "--date-format", "friendly",
+                  "--time-format", "24")
+    page.appf.run("db", "row", "add", grid, "--cell", "Name=A", "--cell", "Due=2026-12-18T15:30:00Z")
+    here = datetime.datetime.fromtimestamp(seconds_of("2026-12-18T15:30:00+00:00"))
+    wanted = here.strftime("%b %d, %Y %H:%M")
+    for extra in ((), ("--as-view",)):
+        shown = page.appf.run("db", "rows", grid, *extra)
+        need(wanted in shown and "UTC" not in shown, shown)
+    rows = json.loads(page.appf.run("--json", "db", "rows", grid))
+    row = next(row for row in rows if row["cells"].get("Name") == "A")
+    due = row["cells"]["Due"]
+    need(seconds_of(due["start"]) == seconds_of("2026-12-18T15:30:00+00:00") and "shown" not in due, due)
+    shown = page.appf.run("db", "row", "get", grid, row["id"])
+    need(wanted in shown and "UTC" not in shown, shown)
+
+
+case(408, "appf db rows shows the columns in the order of the grid, with and without --as-view, and an "
+     "unknown field lists the fields in that order", rows_show_their_columns_in_the_order_of_the_grid)
+
+
+case(409, "appf db rows and db row get show a date cell in the date and time format of its field and "
+     "the local time zone, and --json keeps the stored value",
+     a_date_cell_shows_in_the_format_of_its_field_and_the_local_time)
