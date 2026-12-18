@@ -104,6 +104,11 @@ Add Markdown at the end of a document. The text comes from `--file`,
 - A numbered list keeps its first number: `5. Item` starts the list at 5. Each item stores its
   number, the first one plus its place in the list, as the web app does with pasted Markdown. This
   holds for `save` and `import` too.
+- `- `, `* ` and `+ ` start a bulleted list item, as in the web app. `*italic*` and `_italic_` are
+  italic, `**bold**` and `__bold__` are bold. An underscore inside a word (`snake_case`) stays text;
+  `\_` keeps an underscore as text anywhere. `doc get` writes `\_` for an underscore that could
+  read as a mark, and `\+` for a paragraph that starts with `+ `. This holds for `save`, `import`,
+  `doc add` and `doc set-text` too.
 - An image `![alt](URL)` keeps its alt text as its caption. `![](URL)` stores no caption, as a new
   image of the web app, so the web app shows no "Write a caption..." under it.
 - `--smart-symbols` turns `->` into →, `=>` into ⇒ and `--` into —, as the web app does while you

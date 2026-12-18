@@ -3411,3 +3411,16 @@ def a_database_without_row_templates_refuses_one(page):
 
 case(326, "appf lists the row templates of a database and refuses a template it does not have, adding no row",
      a_database_without_row_templates_refuses_one)
+
+# Fixes of the group Documents: Markdown marks, dates and reminders, renaming.
+
+
+def underscores_mark_italic_and_bold(page):
+    page.append("One *star* and _under_ and __bold under__ in snake_case_name.")
+    same(page.only_block().text, "One star and under and bold under in snake_case_name.")
+    same(page.markdown().strip(), "One *star* and *under* and **bold under** in snake_case_name.")
+
+
+case(330, "appf makes _text_ italic and __text__ bold, as the web app does, and keeps an underscore "
+     "inside a word", underscores_mark_italic_and_bold)
+case(331, "appf turns a Markdown + into a bulleted list", markdown("+ Plus", "bulleted_list", "Plus"))
