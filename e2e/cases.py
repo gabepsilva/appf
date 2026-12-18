@@ -4039,3 +4039,17 @@ case(379, "appf gives an option each colour of the web app's option menu and ref
      an_option_gets_each_colour_of_the_option_menu)
 case(380, "appf deletes options only after --yes, says how many cells hold each, and the cells, the "
      "board and the filters lose them", options_are_deleted_after_a_yes_and_the_cells_lose_them)
+
+
+def a_mention_of_an_unknown_page_id_is_refused(page):
+    unknown = "0f0f0f0f-1111-4222-8333-444444444444"
+    page.appf.refuses("doc", "add", page.id, "text", f"x @[p]({unknown})", because=unknown)
+    page.appf.refuses("doc", "append", page.id, f"--content=y @[p]({unknown})", because="no page")
+    need(all(block.text == "" for block in page.blocks()), page.blocks())
+    target = page.sibling("Target")
+    page.add("text", f"z @[Target]({target})")
+    need(f"]({target})" in page.markdown(), page.markdown())
+
+
+case(396, "appf refuses a mention of a page id that is not in the workspace and writes nothing",
+     a_mention_of_an_unknown_page_id_is_refused)

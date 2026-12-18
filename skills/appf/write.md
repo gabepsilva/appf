@@ -63,6 +63,7 @@ panel). `--replace-all` drops them: use it only when the user agreed to lose tha
 user who set it: set one only when asked, and remove it by writing the date without `?reminder=`.
 A time without `Z` or an offset is taken in the time zone of this computer and stored with its
 offset: when the user is in another zone, write their offset (`date:2026-12-24T09:00-05:00`).
+A mention of a page path or id that is not in the workspace is refused before anything is written.
 Mentioning another member shows it to them; `--notify` also notifies them: pass it only when asked.
 
 ## Move a block
