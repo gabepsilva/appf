@@ -2,6 +2,7 @@ mod about;
 mod block_tabs;
 mod board_columns;
 mod book;
+mod cell_keys;
 mod cells;
 mod cmds;
 mod columns;

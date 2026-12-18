@@ -9,6 +9,7 @@ use appf_formula::{Clock, Moment};
 use serde_json::{json, Value};
 
 use crate::book::{Answer, Book, Meaning};
+use crate::cell_keys::CellKeys;
 use crate::cells::{display_cell, short};
 use crate::cmds::{all_row_ids, details, fetch_fields, items, resolve_database};
 use crate::date_reminders::{shown_reminder, YourReminders};
@@ -65,6 +66,7 @@ struct Shown<'a> {
     book: &'a Book,
     db: &'a str,
     fields: &'a [String],
+    keys: &'a CellKeys,
     as_json: bool,
 }
 
@@ -79,14 +81,14 @@ impl Shown<'_> {
             let answer = self.book.answer(self.db, &row_id, &field.id);
             let text = match answer.fault {
                 Some(fault) if self.as_json => {
-                    faults.insert(field.name.clone(), json!(fault));
+                    faults.insert(self.keys.of(&field.id, &field.name), json!(fault));
                     continue;
                 }
                 Some(fault) => format!("error: {fault}"),
                 None => answer.text,
             };
             if let Some(cells) = row.get_mut("cells").and_then(Value::as_object_mut) {
-                cells.insert(field.name.clone(), json!(text));
+                cells.insert(self.keys.of(&field.id, &field.name), json!(text));
             }
         }
         for field in &sheet.fields {
@@ -94,7 +96,7 @@ impl Shown<'_> {
                 let answer = self.book.answer(self.db, &row_id, &field.id);
                 let cell = json_of(field, &answer);
                 if let Some(cells) = row.get_mut("cells").and_then(Value::as_object_mut) {
-                    cells.insert(field.name.clone(), cell);
+                    cells.insert(self.keys.of(&field.id, &field.name), cell);
                 }
             }
         }
@@ -356,6 +358,8 @@ pub async fn list(ctx: &Ctx, ws: &str, args: &RowsArgs) -> Result<()> {
     let shown = fields_to_work_out(&raw_fields, ctx.json);
     let found = find(ctx, ws, &db, args, &shown, ids?).await?;
     let mut rows = details(ctx, ws, &db, &found.ids, false).await?;
+    let keys = CellKeys::of_fields(&raw_fields);
+    rows.iter_mut().for_each(|row| keys.settle(row));
     if found.columns.is_some() || !args.sort.is_empty() {
         rows = in_the_order_of(&found.ids, rows);
     }
@@ -364,14 +368,15 @@ pub async fn list(ctx: &Ctx, ws: &str, args: &RowsArgs) -> Result<()> {
             book,
             db: &db,
             fields: &shown,
+            keys: &keys,
             as_json: ctx.json,
         };
         rows.iter_mut().for_each(|row| shown.put_into(row));
     }
     if ctx.json {
         if let Some(columns) = &found.columns {
-            let keys = cell_keys_of(&fields_of(&raw_fields, columns), &rows);
-            rows.iter_mut().for_each(|row| keep_cells(row, &keys));
+            let kept = cell_keys_of(&fields_of(&raw_fields, columns), &keys);
+            rows.iter_mut().for_each(|row| keep_cells(row, &kept));
         }
         print_json(&Value::Array(rows));
         return Ok(());
@@ -380,7 +385,7 @@ pub async fn list(ctx: &Ctx, ws: &str, args: &RowsArgs) -> Result<()> {
         println!("No rows.");
         return Ok(());
     }
-    print_rows(&raw_fields, found.columns.as_deref(), &rows);
+    print_rows(&raw_fields, &keys, found.columns.as_deref(), &rows);
     Ok(())
 }
 
@@ -392,25 +397,10 @@ fn fields_of<'f>(raw_fields: &'f Value, columns: &[String]) -> Vec<&'f Value> {
         .collect()
 }
 
-fn cell_key_of(field: &Value, rows: &[Value]) -> String {
-    let name = str_field(field, "name", "?");
-    let with_id = format!("{name}-{}", str_field(field, "id", ""));
-    let rows_use_it = rows.iter().any(|row| {
-        row.get("cells")
-            .and_then(|cells| cells.get(&with_id))
-            .is_some()
-    });
-    if rows_use_it {
-        with_id
-    } else {
-        name.to_string()
-    }
-}
-
-fn cell_keys_of(fields: &[&Value], rows: &[Value]) -> Vec<String> {
+fn cell_keys_of(fields: &[&Value], keys: &CellKeys) -> Vec<String> {
     fields
         .iter()
-        .map(|field| cell_key_of(field, rows))
+        .map(|field| keys.of(str_field(field, "id", ""), str_field(field, "name", "?")))
         .collect()
 }
 
@@ -425,8 +415,8 @@ fn keep_cells(row: &mut Value, keys: &[String]) {
     }
 }
 
-fn print_rows(raw_fields: &Value, columns: Option<&[String]>, rows: &[Value]) {
-    let (headers, table) = rows_table(raw_fields, columns, rows);
+fn print_rows(raw_fields: &Value, keys: &CellKeys, columns: Option<&[String]>, rows: &[Value]) {
+    let (headers, table) = rows_table(raw_fields, keys, columns, rows);
     let headers: Vec<&str> = headers.iter().map(String::as_str).collect();
     print_table(&headers, &table);
     println!("{} row(s)", table.len());
@@ -434,6 +424,7 @@ fn print_rows(raw_fields: &Value, columns: Option<&[String]>, rows: &[Value]) {
 
 fn rows_table(
     raw_fields: &Value,
+    keys: &CellKeys,
     columns: Option<&[String]>,
     rows: &[Value],
 ) -> (Vec<String>, Vec<Vec<String>>) {
@@ -451,7 +442,7 @@ fn rows_table(
             sorted
         }
     };
-    let keys = cell_keys_of(&shown, rows);
+    let keys = cell_keys_of(&shown, keys);
     let mut headers = vec!["ROW".to_string()];
     headers.extend(keys.iter().cloned());
     let table = rows
@@ -514,7 +505,10 @@ pub async fn get(ctx: &Ctx, ws: &str, db: &str, row_id: &str) -> Result<()> {
             "Row {row_id} was not found in database {db}."
         )));
     };
-    let shown = fields_to_work_out(&fields?.0, ctx.json);
+    let raw_fields = fields?.0;
+    let keys = CellKeys::of_fields(&raw_fields);
+    keys.settle(&mut row);
+    let shown = fields_to_work_out(&raw_fields, ctx.json);
     let ids = [str_field(&row, "id", row_id).to_string()];
     let open = OpenDatabase::open(ctx, ws, db).await?;
     let book = Book::load(ctx, ws, open, &ids, &shown).await?;
@@ -522,6 +516,7 @@ pub async fn get(ctx: &Ctx, ws: &str, db: &str, row_id: &str) -> Result<()> {
         book: &book,
         db,
         fields: &shown,
+        keys: &keys,
         as_json: ctx.json,
     }
     .put_into(&mut row);
@@ -605,51 +600,70 @@ mod tests {
         ])
     }
 
-    fn a_row_with_two_descriptions() -> Value {
-        json!({"id": "row-1", "cells": {
-            "Description": "Poster",
-            "Description-second": "Labs 2, 5 and 6",
-            "Status": "Done"
-        }})
+    fn rows_keyed_both_ways() -> Vec<Value> {
+        let fields = two_description_fields();
+        let keys = CellKeys::of_fields(&fields);
+        let mut rows = vec![
+            json!({"id": "row-1", "cells": {
+                "Description": "Poster", "Description-second": "Labs 2, 5 and 6", "Status": "Done"
+            }}),
+            json!({"id": "row-2", "cells": {
+                "Description": "Quiz", "Description-first1": "Exam", "Status": "Open"
+            }}),
+        ];
+        rows.iter_mut().for_each(|row| keys.settle(row));
+        rows
     }
 
     #[test]
-    fn the_table_shows_each_of_two_fields_of_the_same_name_with_its_own_value() {
-        let (headers, table) = rows_table(
-            &two_description_fields(),
-            None,
-            &[a_row_with_two_descriptions()],
-        );
+    fn the_table_shows_each_of_two_fields_of_the_same_name_with_its_own_value_in_every_row() {
+        let fields = two_description_fields();
+        let keys = CellKeys::of_fields(&fields);
+        let (headers, table) = rows_table(&fields, &keys, None, &rows_keyed_both_ways());
         assert_eq!(
             headers,
             ["ROW", "Description", "Description-second", "Status"]
         );
-        assert_eq!(table, [["row-1", "Poster", "Labs 2, 5 and 6", "Done"]]);
+        assert_eq!(
+            table,
+            [
+                ["row-1", "Poster", "Labs 2, 5 and 6", "Done"],
+                ["row-2", "Exam", "Quiz", "Open"]
+            ]
+        );
     }
 
     #[test]
     fn the_table_of_chosen_columns_shows_the_second_field_of_a_shared_name() {
+        let fields = two_description_fields();
+        let keys = CellKeys::of_fields(&fields);
         let (headers, table) = rows_table(
-            &two_description_fields(),
+            &fields,
+            &keys,
             Some(&strings(&["second", "status"])),
-            &[a_row_with_two_descriptions()],
+            &rows_keyed_both_ways(),
         );
         assert_eq!(headers, ["ROW", "Description-second", "Status"]);
-        assert_eq!(table, [["row-1", "Labs 2, 5 and 6", "Done"]]);
+        assert_eq!(
+            table,
+            [
+                ["row-1", "Labs 2, 5 and 6", "Done"],
+                ["row-2", "Quiz", "Open"]
+            ]
+        );
     }
 
     #[test]
     fn chosen_columns_keep_the_cell_of_the_second_field_of_a_shared_name_in_json() {
-        let rows = [a_row_with_two_descriptions()];
-        let keys = cell_keys_of(
-            &fields_of(&two_description_fields(), &strings(&["second"])),
-            &rows,
-        );
-        let mut row = rows[0].clone();
-        keep_cells(&mut row, &keys);
+        let fields = two_description_fields();
+        let keys = CellKeys::of_fields(&fields);
+        let kept = cell_keys_of(&fields_of(&fields, &strings(&["second"])), &keys);
+        let mut rows = rows_keyed_both_ways();
+        rows.iter_mut().for_each(|row| keep_cells(row, &kept));
         assert_eq!(
-            row["cells"],
+            rows[0]["cells"],
             json!({"Description-second": "Labs 2, 5 and 6"})
         );
+        assert_eq!(rows[1]["cells"], json!({"Description-second": "Quiz"}));
     }
 }

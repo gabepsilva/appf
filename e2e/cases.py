@@ -3917,9 +3917,24 @@ def the_rows_table_shows_each_field_of_a_shared_name_with_its_own_value(page):
         line = next((line for line in shown.splitlines() if line.startswith(row)), "")
         need(line.count("Poster") == 1 and line.count("Labs two and five") == 1, shown)
 
+    page.appf.run("db", "field", "add", grid, "Score", "--type", "number")
+    page.appf.run("db", "field", "add", grid, "Name", "--type", "formula", "--formula", 'prop("Score") * 2')
+    fields = json.loads(page.appf.run("--json", "db", "fields", grid))
+    formula = next(field["id"] for field in fields if field["name"] == "Name" and field["id"] not in (first, second))
+    page.appf.run("db", "row", "set", grid, row, "--cell", "Score=21")
+    for args in (("--json", "db", "rows", grid), ("--json", "db", "rows", grid, "--as-view"),
+                 ("--json", "db", "row", "get", grid, row)):
+        answer = json.loads(page.appf.run(*args))
+        cells = answer["cells"] if isinstance(answer, dict) else next(found["cells"] for found in answer
+                                                                       if found["id"] == row)
+        same((cells.get("Name"), cells.get(f"Name-{second}"), cells.get(f"Name-{formula}")),
+             ("Poster", "Labs two and five", "42"))
+    line = next(line for line in page.appf.run("db", "rows", grid).splitlines() if line.startswith(row))
+    need(line.count("Poster") == 1 and "Labs two and five" in line and "42" in line, line)
 
-case(375, "appf db rows shows each of two fields with the same name with its own value, in the table "
-     "and as the view shows them",
+
+case(375, "appf db rows and db row get show each of several fields with the same name, a formula among "
+     "them, with its own value under a key that is the same for every row",
      the_rows_table_shows_each_field_of_a_shared_name_with_its_own_value)
 
 
