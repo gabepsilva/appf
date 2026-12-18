@@ -9,6 +9,7 @@ use crate::b64::base64_decode;
 use crate::client::{path_segment, AppFlowyClient};
 use crate::collab::{doc_from_state, on_decode_thread, plain_string, refuse_nested_value};
 use crate::error::{Error, Result};
+use crate::view_create::is_retry_later;
 
 pub const COLLAB_TYPE_DATABASE: i64 = 1;
 pub const COLLAB_TYPE_DATABASE_ROW: i64 = 4;
@@ -112,13 +113,51 @@ pub async fn push_web_update(
         path_segment(workspace_id)?,
         path_segment(object_id)?
     );
-    let update = doc.transact().encode_state_as_update_v1(since);
     let version = client.collab_version(object_id);
-    let body = web_update_body(&update, collab_type, version.as_deref())?;
-    client
-        .request_content(Method::POST, &path, &body, "application/json")
-        .await?;
-    Ok(update.len())
+    let mut update = doc.transact().encode_state_as_update_v1(since);
+    let mut waits = FENCE_RETRY_WAITS.iter();
+    loop {
+        let body = web_update_body(&update, collab_type, version.as_deref())?;
+        let error = match client
+            .request_content(Method::POST, &path, &body, "application/json")
+            .await
+        {
+            Ok(_) => return Ok(update.len()),
+            Err(error) if is_retry_later(&error) => error,
+            Err(error) => return Err(error),
+        };
+        let Some(wait) = waits.next() else {
+            return Err(changed_at_the_same_time(object_id, &error));
+        };
+        tokio::time::sleep(*wait).await;
+        let fresh = fetch_collab_doc(client, workspace_id, object_id, collab_type).await?;
+        if client.collab_version(object_id) != version {
+            return Err(changed_at_the_same_time(object_id, &error));
+        }
+        let fresh_state = fresh.transact().state_vector();
+        update = doc.transact().encode_state_as_update_v1(&fresh_state);
+        if is_empty_update(&update) {
+            return Ok(0);
+        }
+    }
+}
+
+const FENCE_RETRY_WAITS: [std::time::Duration; 3] = [
+    std::time::Duration::from_millis(100),
+    std::time::Duration::from_millis(200),
+    std::time::Duration::from_millis(400),
+];
+
+fn is_empty_update(update: &[u8]) -> bool {
+    use yrs::updates::decoder::Decode;
+    yrs::Update::decode_v1(update).is_ok_and(|decoded| decoded.is_empty())
+}
+
+fn changed_at_the_same_time(object_id: &str, error: &Error) -> Error {
+    Error::Other(format!(
+        "Someone else changed {object_id} at the same time, and the server did not take this change. \
+         Nothing was written; run the command again. The server said: {error}"
+    ))
 }
 
 pub fn collab_version_of(data: &Value) -> Option<&str> {

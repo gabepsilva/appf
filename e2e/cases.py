@@ -3465,3 +3465,24 @@ def the_access_list_is_read_right_after_each_change(page):
 
 case(342, "appf reads the access of a page right after each change of a group's access, sending a read again "
      "while the server says it is busy (code 1079)", the_access_list_is_read_right_after_each_change)
+
+
+def writers_at_the_same_time_lose_nothing(page):
+    from concurrent.futures import ThreadPoolExecutor
+    shop = Shop(page)
+    apple = shop.ids["Apple"]
+    for round_number in range(3):
+        paid = str(round_number % 2 == 0).lower()
+        cells = (f"Price={round_number + 5}", f"Name=Apple {round_number}", f"Paid={paid}")
+        with ThreadPoolExecutor(len(cells)) as pool:
+            results = list(pool.map(lambda cell: shop.appf.start(("db", "row", "set", shop.id, apple, "--cell", cell)),
+                                    cells))
+        for result in results:
+            need(result.returncode == 0, result.stderr.strip())
+        row = next(row for row in shop.rows() if row["id"] == apple)
+        same((str(row["cells"]["Price"]), row["cells"]["Name"], str(row["cells"]["Paid"]).lower()),
+             (str(round_number + 5), f"Apple {round_number}", paid))
+
+
+case(343, "appf writes three cells of one row from three commands at the same time, and keeps every change",
+     writers_at_the_same_time_lose_nothing)
