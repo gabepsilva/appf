@@ -715,11 +715,21 @@ pub(crate) async fn open_view<'a>(
     Ok((open, view))
 }
 
+async fn open_one_tab<'a>(
+    ctx: &'a Ctx,
+    ws: &'a str,
+    arg: &ViewArg,
+) -> Result<(OpenDatabase<'a>, DatabaseView)> {
+    let open = open_db(ctx, ws, &arg.view).await?;
+    let view = open.one_tab_named(&arg.view).await?.clone();
+    Ok((open, view))
+}
+
 async fn rename(ctx: &Ctx, ws: &str, arg: &ViewArg, name: &str) -> Result<()> {
     if name.trim().is_empty() {
         return Err(Error::Validation("A view name must not be empty.".into()));
     }
-    let (open, view) = open_view(ctx, ws, arg).await?;
+    let (open, view) = open_one_tab(ctx, ws, arg).await?;
     rename_view(&open.doc, &open.id, &view.id, name)?;
     open.save().await?;
     let tree = ctx.folder_tree(ws).await?;
@@ -874,7 +884,7 @@ async fn move_tab(ctx: &Ctx, ws: &str, arg: &ViewArg, after: Option<&str>) -> Re
 }
 
 async fn rm(ctx: &Ctx, ws: &str, arg: &ViewArg, yes: bool) -> Result<()> {
-    let (open, view) = open_view(ctx, ws, arg).await?;
+    let (open, view) = open_one_tab(ctx, ws, arg).await?;
     let tabs = tabs_of(&open, &[view.id.as_str()]).await?;
     let label = format!(
         "{} view {} ({})",

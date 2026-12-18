@@ -2,7 +2,7 @@
 
 `<DB>` is a database id, or the PATH or view id of a grid, board, calendar or other database view
 (for example `QA/Bugs` or a view id). The id that `appf ls` and `appf page create` show for a database
-works too: the page of a database with several tabs stands for its first tab, the one the web app opens.
+works too: the page of a database with several tabs stands for its first tab, the one the web app opens. `db view rm` and `db view rename` need the tab itself: given such a page they refuse and list the tabs.
 Add `--json` for raw JSON.
 
 ## appf db list
@@ -12,8 +12,9 @@ Lists the databases of the workspace with the names of their views.
 
 ## appf db fields
 Shows the id, name, type and settings of each field. The primary field is marked.
-The fields come in the order of a view, as its columns show them: the view that `<DB>` names, or else the
-database's first view (the one it was made with). The primary field comes first when that view does not
+The fields come in the order of a view, as its columns show them: the view that `<DB>` names (for the page of a
+database with several tabs, its first tab, as for every `db` command), or else the database's first view
+(the one it was made with). So `db fields` and `db view fields` give the same order. The primary field comes first when that view does not
 place it; a field the view does not list comes last. `--json` gives the same list in the same order.
 The settings are the expression of a formula, the options of a select field, the database a relation links
 to, what a rollup works out, and the formats. With `--json` the expression is also in `formula`, with field names.

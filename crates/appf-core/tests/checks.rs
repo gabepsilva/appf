@@ -96,6 +96,7 @@ fn two_emoji_letters_or_an_emoji_with_letters_are_not_one_emoji() {
         "\u{200d}😀",
         "\u{fe0f}",
         "🏽",
+        "\u{1fb00}",
         "1\u{20e3}x",
         "",
     ] {

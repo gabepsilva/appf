@@ -11,7 +11,7 @@ const REGIONAL_INDICATORS: std::ops::RangeInclusive<char> = '\u{1f1e6}'..='\u{1f
 const TAGS: std::ops::RangeInclusive<char> = '\u{e0020}'..='\u{e007e}';
 const CANCEL_TAG: char = '\u{e007f}';
 
-const PICTOGRAPHS: [(u32, u32); 77] = [
+const PICTOGRAPHS: [(u32, u32); 78] = [
     (0x00a9, 0x00a9),
     (0x00ae, 0x00ae),
     (0x203c, 0x203c),
@@ -88,7 +88,8 @@ const PICTOGRAPHS: [(u32, u32); 77] = [
     (0x1f8ae, 0x1f8ff),
     (0x1f90c, 0x1f93a),
     (0x1f93c, 0x1f945),
-    (0x1f947, 0x1fffd),
+    (0x1f947, 0x1faff),
+    (0x1fc00, 0x1fffd),
 ];
 
 fn is_pictograph(ch: char) -> bool {

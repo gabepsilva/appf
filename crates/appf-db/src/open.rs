@@ -66,6 +66,14 @@ impl<'a> OpenDatabase<'a> {
     }
 
     pub async fn view_named(&self, arg: &str) -> Result<&DatabaseView> {
+        self.view_by(arg, PageOfTabs::FirstTab).await
+    }
+
+    pub async fn one_tab_named(&self, arg: &str) -> Result<&DatabaseView> {
+        self.view_by(arg, PageOfTabs::Refused).await
+    }
+
+    async fn view_by(&self, arg: &str, page_of_tabs: PageOfTabs) -> Result<&DatabaseView> {
         let trimmed = arg.trim_matches('/');
         let by_id = |id: &str| self.views.iter().find(|view| view.id == id);
         if let Some(view) = by_id(trimmed) {
@@ -76,7 +84,7 @@ impl<'a> OpenDatabase<'a> {
             if let Some(view) = by_id(str_field(&node, "view_id", "")) {
                 return Ok(view);
             }
-            if let Some(view) = view_of_page(&node, &self.views) {
+            if let Some(view) = view_of_page(&node, &self.views, page_of_tabs) {
                 return Ok(view);
             }
         }
@@ -118,7 +126,17 @@ impl<'a> OpenDatabase<'a> {
     }
 }
 
-fn view_of_page<'v>(node: &Value, views: &'v [DatabaseView]) -> Option<&'v DatabaseView> {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum PageOfTabs {
+    FirstTab,
+    Refused,
+}
+
+fn view_of_page<'v>(
+    node: &Value,
+    views: &'v [DatabaseView],
+    page_of_tabs: PageOfTabs,
+) -> Option<&'v DatabaseView> {
     let inside: Vec<&DatabaseView> = node
         .get("children")
         .and_then(Value::as_array)
@@ -133,7 +151,9 @@ fn view_of_page<'v>(node: &Value, views: &'v [DatabaseView]) -> Option<&'v Datab
     let is_a_database_page = node.get("layout").and_then(Value::as_i64) != Some(DOCUMENT_LAYOUT);
     match inside.as_slice() {
         [only] => Some(only),
-        [first_tab, ..] if is_a_database_page => Some(first_tab),
+        [first_tab, ..] if is_a_database_page && page_of_tabs == PageOfTabs::FirstTab => {
+            Some(first_tab)
+        }
         _ => None,
     }
 }
@@ -206,20 +226,32 @@ mod tests {
     #[test]
     fn the_page_of_a_database_with_several_tabs_means_its_first_tab_as_the_web_app_opens_it() {
         let views = views(&["grid", "second", "elsewhere"]);
-        let found = view_of_page(&page(1, &["grid", "second"]), &views);
+        let found = view_of_page(&page(1, &["grid", "second"]), &views, PageOfTabs::FirstTab);
         assert_eq!(found.map(|view| view.id.as_str()), Some("grid"));
     }
 
     #[test]
     fn the_page_of_a_database_with_one_tab_means_that_tab() {
         let views = views(&["grid", "elsewhere"]);
-        let found = view_of_page(&page(2, &["grid"]), &views);
+        let found = view_of_page(&page(2, &["grid"]), &views, PageOfTabs::Refused);
         assert_eq!(found.map(|view| view.id.as_str()), Some("grid"));
     }
 
     #[test]
     fn a_document_page_with_several_views_of_the_database_names_none_of_them() {
         let views = views(&["grid", "second"]);
-        assert_eq!(view_of_page(&page(0, &["grid", "second"]), &views), None);
+        for page_of_tabs in [PageOfTabs::FirstTab, PageOfTabs::Refused] {
+            assert_eq!(
+                view_of_page(&page(0, &["grid", "second"]), &views, page_of_tabs),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn deleting_or_renaming_by_the_page_of_a_database_with_several_tabs_names_no_tab() {
+        let views = views(&["grid", "second"]);
+        let page = page(1, &["grid", "second"]);
+        assert_eq!(view_of_page(&page, &views, PageOfTabs::Refused), None);
     }
 }

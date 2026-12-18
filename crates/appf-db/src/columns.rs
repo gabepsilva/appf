@@ -299,10 +299,8 @@ pub(crate) async fn field_ids_in_view_order(
     view_id: &str,
 ) -> Result<Vec<String>> {
     let open = OpenDatabase::open(ctx, ws, db).await?;
-    let view = open
-        .views
-        .iter()
-        .find(|view| view.id == view_id)
+    let named = open.view_named(view_id).await.ok();
+    let view = named
         .or_else(|| open.views.iter().find(|view| view.is_inline))
         .or_else(|| open.views.first());
     Ok(view.map_or_else(Vec::new, |view| {
