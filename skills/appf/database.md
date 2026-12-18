@@ -133,6 +133,11 @@ appf db row comment resolve "QA/Bugs" <ROW_ID> <COMMENT_ID>  # --reopen to open 
 ```bash
 appf db field add "QA/Bugs" "Priority" --type select
 appf db field option add "QA/Bugs" "Priority" Low High
+appf db field option list "QA/Bugs" "Priority"                    # names, ids, colours, in order
+appf db field option move "QA/Bugs" "Priority" High --first       # also --last, --before X, --after X
+appf db field option rename "QA/Bugs" "Priority" Low Minor        # keeps id and colour: cells keep it
+appf db field option color "QA/Bugs" "Priority" High coral
+appf db field option rm "QA/Bugs" "Priority" Minor --yes          # without --yes: what goes, how many cells
 appf db field rename "QA/Bugs" "Priority" "Urgency"
 appf db field add "QA/Orders" "Total" --type formula --formula 'prop("Price") * prop("Amount")'
 appf db field set "QA/Orders" "Total" --number-format eur

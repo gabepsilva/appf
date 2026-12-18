@@ -1,11 +1,12 @@
 use appf_core::collab_fields::{database_fields, database_views, DatabaseView};
 use appf_core::collab_view_settings::{
-    change_layout, change_layout_settings, clear_view_groups, delete_option, number, plain_map,
-    rename_option, set_option_color, without_option, LAYOUT_GALLERY, LAYOUT_GRID, LAYOUT_LIST,
+    change_layout, change_layout_settings, clear_view_groups, delete_option, delete_options,
+    move_option, moved_in_list, number, plain_map, rename_option, set_option_color, without_option,
+    without_options, OptionMoved, OptionPlace, LAYOUT_GALLERY, LAYOUT_GRID, LAYOUT_LIST,
 };
 use appf_core::collab_views::{group_board_by, LAYOUT_BOARD, LAYOUT_CALENDAR, LAYOUT_TIMELINE};
 use serde_json::{json, Value};
-use yrs::{Any, Array, ArrayPrelim, Doc, In, Map, MapPrelim, Out, Transact};
+use yrs::{Any, Array, ArrayPrelim, Doc, In, Map, MapPrelim, Out, ReadTxn, Transact};
 
 const DB: &str = "a0000002-0000-4000-8000-000000000002";
 
@@ -252,4 +253,170 @@ fn an_option_id_is_taken_out_of_a_filter_only_when_the_filter_names_it() {
     assert_eq!(without_option("o1,o2", "o1").as_deref(), Some("o2"));
     assert_eq!(without_option("o1", "o1").as_deref(), Some(""));
     assert_eq!(without_option("o2,o3", "o1"), None);
+}
+
+fn option_ids(doc: &Doc) -> Vec<String> {
+    options_of_status(doc)["options"]
+        .as_array()
+        .expect("options")
+        .iter()
+        .map(|option| option["id"].as_str().expect("id").to_string())
+        .collect()
+}
+
+fn column_ids(doc: &Doc, view_id: &str) -> Vec<String> {
+    view(doc, view_id).groups[0]["groups"]
+        .as_array()
+        .expect("columns")
+        .iter()
+        .map(|column| column["id"].as_str().expect("id").to_string())
+        .collect()
+}
+
+fn three_options() -> Doc {
+    let doc = database();
+    let root = doc.get_or_insert_map("data");
+    {
+        let mut txn = doc.transact_mut();
+        let Some(Out::YMap(database)) = root.get(&txn, "database") else {
+            panic!("database")
+        };
+        let Some(Out::YMap(fields)) = database.get(&txn, "fields") else {
+            panic!("fields")
+        };
+        let Some(Out::YMap(field)) = fields.get(&txn, "F2") else {
+            panic!("F2")
+        };
+        let Some(Out::YMap(options)) = field.get(&txn, "type_option") else {
+            panic!("type option")
+        };
+        let Some(Out::YMap(stored)) = options.get(&txn, "3") else {
+            panic!("select")
+        };
+        let content = json!({"disable_color": false, "options": [
+            {"id": "o1", "name": "Open", "color": "Purple"},
+            {"id": "o2", "name": "Done", "color": "Pink"},
+            {"id": "o3", "name": "Later", "color": "Blue"}]});
+        stored.insert(&mut txn, "content", content.to_string());
+    }
+    doc
+}
+
+fn ids(list: &[&str]) -> Vec<String> {
+    list.iter().map(|id| id.to_string()).collect()
+}
+
+#[test]
+fn an_option_moves_before_after_first_or_last_in_the_list_of_the_field() {
+    for (place, wanted) in [
+        (OptionPlace::Before("o1".into()), ["o3", "o1", "o2"]),
+        (OptionPlace::After("o1".into()), ["o1", "o3", "o2"]),
+        (OptionPlace::First, ["o3", "o1", "o2"]),
+        (OptionPlace::Last, ["o1", "o2", "o3"]),
+    ] {
+        let doc = three_options();
+        move_option(&doc, DB, "F2", "o3", &place).expect("moved");
+        assert_eq!(option_ids(&doc), ids(&wanted), "{place:?}");
+        assert_eq!(
+            options_of_status(&doc)["options"][0]["name"],
+            wanted_name(wanted[0])
+        );
+    }
+}
+
+fn wanted_name(id: &str) -> &'static str {
+    match id {
+        "o1" => "Open",
+        "o2" => "Done",
+        _ => "Later",
+    }
+}
+
+#[test]
+fn a_moved_option_moves_its_column_in_a_board_grouped_by_the_field_and_the_no_status_column_stays()
+{
+    let doc = three_options();
+    group_board_by(&doc, DB, "V2", "F2", &ids(&["o1", "o2", "o3"])).expect("grouped");
+    assert_eq!(column_ids(&doc, "V2"), ids(&["F2", "o1", "o2", "o3"]));
+    let moved = move_option(&doc, DB, "F2", "o3", &OptionPlace::First).expect("moved");
+    assert_eq!(
+        moved,
+        OptionMoved {
+            option_moved: true,
+            board_columns: 1
+        }
+    );
+    assert_eq!(column_ids(&doc, "V2"), ids(&["F2", "o3", "o1", "o2"]));
+    assert_eq!(view(&doc, "V2").groups[0]["groups"][1]["visible"], true);
+    move_option(&doc, DB, "F2", "o1", &OptionPlace::After("o2".into())).expect("moved");
+    assert_eq!(option_ids(&doc), ids(&["o3", "o2", "o1"]));
+    assert_eq!(column_ids(&doc, "V2"), ids(&["F2", "o3", "o2", "o1"]));
+}
+
+#[test]
+fn moving_an_option_to_where_it_is_writes_nothing() {
+    let doc = three_options();
+    let before = doc.transact().state_vector();
+    let moved = move_option(&doc, DB, "F2", "o1", &OptionPlace::First).expect("ok");
+    assert_eq!(moved, OptionMoved::default());
+    assert_eq!(doc.transact().state_vector(), before);
+}
+
+#[test]
+fn an_option_is_not_moved_next_to_itself_or_to_an_option_the_field_lacks() {
+    let doc = three_options();
+    assert!(move_option(&doc, DB, "F2", "o1", &OptionPlace::Before("o1".into())).is_err());
+    assert!(move_option(&doc, DB, "F2", "o1", &OptionPlace::Before("o9".into())).is_err());
+    assert!(move_option(&doc, DB, "F2", "o9", &OptionPlace::Last).is_err());
+    assert!(move_option(&doc, DB, "F4", "o1", &OptionPlace::Last).is_err());
+    assert_eq!(option_ids(&doc), ids(&["o1", "o2", "o3"]));
+}
+
+#[test]
+fn first_and_last_in_a_board_count_only_the_columns_of_options() {
+    let list = ids(&["o2", "F2", "o1"]);
+    let is_option = |id: &str| id != "F2";
+    assert_eq!(
+        moved_in_list(&list, "o1", &OptionPlace::First, is_option),
+        Some((2, 0))
+    );
+    assert_eq!(
+        moved_in_list(&list, "o2", &OptionPlace::Last, is_option),
+        Some((0, 2))
+    );
+    assert_eq!(
+        moved_in_list(&ids(&["F2", "o1"]), "o1", &OptionPlace::First, is_option),
+        Some((1, 1))
+    );
+    assert_eq!(
+        moved_in_list(&list, "o1", &OptionPlace::Before("o9".into()), is_option),
+        None
+    );
+}
+
+#[test]
+fn several_options_are_deleted_at_once_with_their_columns_and_filter_entries() {
+    let doc = three_options();
+    group_board_by(&doc, DB, "V2", "F2", &ids(&["o1", "o2", "o3"])).expect("grouped");
+    add_filter(&doc, "V1", "o1,o2,o3");
+    delete_options(&doc, DB, "F2", &ids(&["o3", "o1"])).expect("deleted");
+    assert_eq!(option_ids(&doc), ids(&["o2"]));
+    assert_eq!(column_ids(&doc, "V2"), ids(&["F2", "o2"]));
+    assert_eq!(view(&doc, "V1").filters[0]["content"], "o2");
+}
+
+#[test]
+fn deleting_options_when_one_is_unknown_deletes_none() {
+    let doc = three_options();
+    assert!(delete_options(&doc, DB, "F2", &ids(&["o1", "o9"])).is_err());
+    assert_eq!(option_ids(&doc), ids(&["o1", "o2", "o3"]));
+}
+
+#[test]
+fn several_option_ids_are_taken_out_of_a_filter() {
+    assert_eq!(
+        without_options("o1,o2,o3", &ids(&["o1", "o3"])).as_deref(),
+        Some("o2")
+    );
+    assert_eq!(without_options("o2", &ids(&["o1"])), None);
 }
