@@ -4252,3 +4252,44 @@ def a_mention_of_an_unknown_page_id_is_refused(page):
 
 case(396, "appf refuses a mention of a page id that is not in the workspace and writes nothing",
      a_mention_of_an_unknown_page_id_is_refused)
+
+
+def a_new_board_is_the_page_the_sidebar_shows(page):
+    lines = page.appf.run("page", "create", page.id, "TC-403 board", "--layout", "board").splitlines()
+    board = lines[0]
+    need(len(lines) == 3 and lines[1].startswith("view ") and lines[2].startswith("database "), lines)
+    inner = lines[1].split()[1]
+    listed = {child["view_id"]: child for child in json.loads(page.appf.run("--json", "ls", page.id))}
+    need(board in listed and inner not in listed, f"the page under the parent is not {board}: {listed}")
+    same(listed[board]["name"], "TC-403 board")
+    info = json.loads(page.appf.run("--json", "page", "info", board))
+    same((info.get("name"), info.get("layout")), ("TC-403 board", 2))
+    same((info.get("extra") or {}).get("embedded"), True)
+    same([child["view_id"] for child in info.get("children") or []], [inner])
+    same(json.loads(page.appf.run("--json", "page", "info", inner)).get("name"), "Board")
+    page.appf.run("page", "icon", board, "🚀")
+    same((json.loads(page.appf.run("--json", "page", "info", board)).get("icon") or {}).get("value"), "🚀")
+    same(json.loads(page.appf.run("--json", "page", "info", inner)).get("icon"), None)
+    same(len(json.loads(page.appf.run("--json", "db", "rows", board))), 3)
+
+
+def new_pages_go_first_whatever_their_kind_or_after_the_named_page(page):
+    made = {name: page.appf.create(page.id, name, layout)
+            for name, layout in (("One", "document"), ("Two", "document"), ("Grid three", "grid"),
+                                 ("Four", "document"))}
+
+    def names():
+        return [child["name"] for child in json.loads(page.appf.run("--json", "ls", page.id))]
+
+    same(names(), ["Four", "Grid three", "Two", "One"])
+    page.appf.run("page", "create", page.id, "Five", "--layout", "board", "--after", made["Two"])
+    page.appf.run("page", "create", page.id, "Six", "--after", made["One"])
+    same(names(), ["Four", "Grid three", "Two", "Five", "One", "Six"])
+    page.appf.refuses("page", "create", page.id, "Seven", "--after", page.parent, because="not a page right under")
+    same(len(names()), 6)
+
+
+case(403, "appf page create --layout board prints the page the sidebar shows, so page icon acts on it",
+     a_new_board_is_the_page_the_sidebar_shows)
+case(404, "appf page create puts documents and databases first, as the web app does, or after --after",
+     new_pages_go_first_whatever_their_kind_or_after_the_named_page)

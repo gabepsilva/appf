@@ -1,5 +1,6 @@
 use appf_core::view_create::{
-    add_database_view, create_default, fill_dashboard, is_refusal, new_id, restore_id,
+    add_database_view, create_default, database_page_request, fill_dashboard, is_refusal, new_id,
+    restore_id, NewDatabase, NewPage, Place,
 };
 use appf_core::{Ctx, Error, Result};
 use serde_json::{json, Value};
@@ -10,7 +11,6 @@ use crate::dashboard_copy::copy_dashboard;
 use crate::slash::Made;
 
 const NEW_DATABASE_NAME: &str = "New Database";
-const NEW_DATABASE_ROWS: usize = 3;
 
 pub(crate) struct SourceDatabase {
     pub id: String,
@@ -37,34 +37,20 @@ pub(crate) async fn create_database(
     name: Option<&str>,
     made: &mut Made,
 ) -> Result<()> {
-    let rows = if layout.starts_with_rows() {
-        NEW_DATABASE_ROWS
-    } else {
-        0
+    let page = NewPage {
+        parent,
+        name: name.unwrap_or(NEW_DATABASE_NAME),
+        place: Place::Start,
     };
-    let row_ids: Vec<String> = (0..rows).map(|_| new_id()).collect();
-    let (container, view, database) = (new_id(), new_id(), new_id());
-    let body = json!({
-        "schema_version": "v1",
-        "request_id": new_id(),
-        "parent_view_id": parent,
-        "name": name.unwrap_or(NEW_DATABASE_NAME),
-        "position": {"kind": "start"},
-        "container_id": container,
-        "database": {
-            "database_id": database,
-            "view_id": view,
-            "name": layout.view_name(),
-            "layout": layout.number_in_database(),
-            "embedded": true,
-            "initial_row_ids": row_ids,
-            "timezone_id": layout.timezone(ctx).await?,
-        },
-    });
-    create_default_page(ctx, ws, "database", &body, &container).await?;
-    made.pages_to_trash.push(container);
-    made.view_id = Some(view);
-    made.database_id = Some(database);
+    let database = NewDatabase {
+        layout,
+        embedded: true,
+    };
+    let (body, page) = database_page_request(ctx, &page, &database).await?;
+    create_default_page(ctx, ws, "database", &body, &page.page_id).await?;
+    made.pages_to_trash.push(page.page_id);
+    made.view_id = page.view_id;
+    made.database_id = page.database_id;
     Ok(())
 }
 
