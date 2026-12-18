@@ -292,6 +292,23 @@ fn in_view_order<'f>(fields: &'f [DatabaseField], view: &DatabaseView) -> Vec<&'
     ordered
 }
 
+pub(crate) async fn fields_in_view_order(
+    open: &OpenDatabase<'_>,
+    view_id: &str,
+) -> Vec<DatabaseField> {
+    let named = open.view_named(view_id).await.ok();
+    let view = named
+        .or_else(|| open.views.iter().find(|view| view.is_inline))
+        .or_else(|| open.views.first());
+    match view {
+        Some(view) => in_view_order(&open.fields, view)
+            .into_iter()
+            .cloned()
+            .collect(),
+        None => open.fields.clone(),
+    }
+}
+
 pub(crate) async fn field_ids_in_view_order(
     ctx: &Ctx,
     ws: &str,
@@ -299,16 +316,11 @@ pub(crate) async fn field_ids_in_view_order(
     view_id: &str,
 ) -> Result<Vec<String>> {
     let open = OpenDatabase::open(ctx, ws, db).await?;
-    let named = open.view_named(view_id).await.ok();
-    let view = named
-        .or_else(|| open.views.iter().find(|view| view.is_inline))
-        .or_else(|| open.views.first());
-    Ok(view.map_or_else(Vec::new, |view| {
-        in_view_order(&open.fields, view)
-            .into_iter()
-            .map(|field| field.id.clone())
-            .collect()
-    }))
+    Ok(fields_in_view_order(&open, view_id)
+        .await
+        .into_iter()
+        .map(|field| field.id)
+        .collect())
 }
 
 fn setting_of<'v>(view: &'v DatabaseView, field_id: &str) -> &'v Value {

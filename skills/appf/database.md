@@ -36,7 +36,8 @@ row with no linked rows is `"0"`; a percent rollup of it is `""`.
 
 In `jq`, an empty cell can be `""`, `null` or missing, and `test` fails on `null`. For "contains", guard it:
 `select((.cells.Title // "") | test("login"; "i"))`. A date cell is an object with `start`, which is
-`null` on a cleared date.
+`null` on a cleared date. The table without `--json` shows a date as the web app does, in the format of its
+field and the time zone of this computer; read `start` from `--json`, not the table.
 
 ## Write rows
 

@@ -514,9 +514,10 @@ impl Book {
                 Answer::new(number_format(&field.option).write_text(&text), meaning)
             }
             Held::Check(flag) => Answer::new(if flag { "Yes" } else { "No" }, Meaning::Check(flag)),
-            Held::Date(date) => {
-                Answer::new(self.text_of_date(&date, &field.option), Meaning::Date(date))
-            }
+            Held::Date(date) => Answer::new(
+                self.text_of_date(&as_its_field_shows_it(field, date), &field.option),
+                Meaning::Date(date),
+            ),
             Held::Options(ids) => {
                 let options: Vec<SelectOption> = select_options(&field.option);
                 Answer::new(
@@ -753,6 +754,16 @@ impl Book {
     }
 }
 
+fn as_its_field_shows_it(field: &DatabaseField, date: DateValue) -> DateValue {
+    match field.field_type {
+        FIELD_TYPE_CREATED_TIME | FIELD_TYPE_LAST_EDITED_TIME => DateValue {
+            with_time: field.option.get("include_time") == Some(&Value::Bool(true)),
+            ..date
+        },
+        _ => date,
+    }
+}
+
 fn length_of_time(milliseconds: i64) -> String {
     let sign = if milliseconds < 0 { "-" } else { "" };
     let seconds = milliseconds.unsigned_abs() / 1000;
@@ -831,6 +842,51 @@ mod tests {
         let option =
             json!({"date_format_v2": 2, "date_format": 3, "time_format_v2": 1, "time_format": 0});
         assert_eq!(date_in(option), "2026-08-23 14:00");
+    }
+
+    #[test]
+    fn a_created_or_edited_time_shows_its_time_only_when_its_field_includes_the_time() {
+        let made = field(
+            "made",
+            FIELD_TYPE_CREATED_TIME,
+            json!({"include_time": true, "date_format_v2": 3, "time_format_v2": 1}),
+        );
+        let edited = field(
+            "edited",
+            FIELD_TYPE_LAST_EDITED_TIME,
+            json!({"date_format_v2": 3}),
+        );
+        let row = json!({"id": "r", "created_at": 1_787_493_600, "last_modified": 1_787_493_600});
+        let book = book_of(HashMap::from([(
+            "db".into(),
+            sheet(vec![made, edited], &[("r", row)]),
+        )]));
+        assert_eq!(book.answer("db", "r", "made").text, "Aug 23, 2026 14:00");
+        assert_eq!(book.answer("db", "r", "edited").text, "Aug 23, 2026");
+        assert_eq!(
+            book.answer("db", "r", "edited").meaning,
+            Meaning::Date(DateValue::single(Moment::from_seconds(1_787_493_600), true))
+        );
+    }
+
+    #[test]
+    fn a_date_range_shows_both_ends_in_the_style_of_its_field() {
+        let due = field(
+            "due",
+            FIELD_TYPE_DATE_TIME,
+            json!({"date_format_v2": 3, "time_format_v2": 0}),
+        );
+        let cell = json!({"field_type": FIELD_TYPE_DATE_TIME, "data": "1787493600",
+            "end_timestamp": "1787580000", "is_range": true, "include_time": true});
+        let row = json!({"id": "r", "cells": {"due": cell}});
+        let book = book_of(HashMap::from([(
+            "db".into(),
+            sheet(vec![due], &[("r", row)]),
+        )]));
+        assert_eq!(
+            book.answer("db", "r", "due").text,
+            "Aug 23, 2026 2:00 PM → Aug 24, 2026 2:00 PM"
+        );
     }
 
     fn rollup(id: &str, target: &str, calculation: i64, condition: &str) -> DatabaseField {
