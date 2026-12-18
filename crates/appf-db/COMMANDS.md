@@ -34,7 +34,7 @@ the server gives them).
 Formula and rollup fields show their value, worked out by `appf` as the web app does, with the clock and the
 time zone of this computer. A number field with a currency or percent format shows as the web app writes it,
 with at most two decimals and no trailing zeros (`$10,000`, `$1,234.5`); a plain number keeps its digits. A count
-rollup of a row with no linked rows is `0`; a percent, sum or date rollup of it stays empty. A relation shows the
+rollup of a row with no linked rows is `0`; a percent, sum or date rollup of it stays empty. An earliest, latest or date-range rollup shows its dates in the format of the field it rolls up, or else as `MM/DD/YYYY` with a 12-hour clock, as the web app does (not in the account's style). A relation shows the
 titles of its rows and a person field shows names. A formula that
 does not work shows as `error: ...`; with `--json` the reason is in `cell_errors` of the row.
 `--limit N` shows the first N rows. `--updated-after` keeps rows changed after an ISO time.

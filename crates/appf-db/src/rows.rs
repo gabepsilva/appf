@@ -97,7 +97,11 @@ impl Shown<'_> {
             return;
         };
         let mut faults = serde_json::Map::new();
+        let row_was_read = self.book.has_row(self.db, &row_id);
         for field in self.fields.iter().filter_map(|id| sheet.field(id)) {
+            if is_dated(field.field_type) && !row_was_read {
+                continue;
+            }
             let answer = self.book.answer(self.db, &row_id, &field.id);
             let text = match answer.fault {
                 Some(fault) if self.as_json => {
@@ -123,7 +127,7 @@ impl Shown<'_> {
                 if let Some(cells) = row.get_mut("cells").and_then(Value::as_object_mut) {
                     let key = self.keys.of(&field.id, &field.name);
                     cells.insert(key.clone(), cell);
-                    if !self.as_json {
+                    if !self.as_json && is_dated(field.field_type) {
                         put_text(cells, &key, answer.text);
                     }
                 }

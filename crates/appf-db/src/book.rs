@@ -417,11 +417,21 @@ impl Book {
     }
 
     fn text_of_date(&self, date: &DateValue, option: &Value) -> String {
+        self.text_of_date_or(date, option, self.day, self.time)
+    }
+
+    fn text_of_date_or(
+        &self,
+        date: &DateValue,
+        option: &Value,
+        day: DateStyle,
+        time: TimeStyle,
+    ) -> String {
         let first_of = |keys: [&str; 2]| keys.into_iter().find_map(|key| number_in(option, key));
-        let day = first_of(FIELD_DATE_STYLE_KEYS).and_then(DateStyle::from_id);
-        let time = first_of(FIELD_TIME_STYLE_KEYS).and_then(TimeStyle::from_id);
+        let field_day = first_of(FIELD_DATE_STYLE_KEYS).and_then(DateStyle::from_id);
+        let field_time = first_of(FIELD_TIME_STYLE_KEYS).and_then(TimeStyle::from_id);
         self.clock
-            .styled(date, day.unwrap_or(self.day), time.unwrap_or(self.time))
+            .styled(date, field_day.unwrap_or(day), field_time.unwrap_or(time))
     }
 
     fn held(&self, field: &DatabaseField, row: &Value) -> Held {
@@ -749,7 +759,7 @@ impl Book {
             target,
             linked,
             answers,
-            &|date| self.text_of_date(date, option),
+            &|date| self.text_of_date_or(date, option, DateStyle::default(), TimeStyle::default()),
         )
     }
 }
@@ -887,6 +897,23 @@ mod tests {
             book.answer("db", "r", "due").text,
             "Aug 23, 2026 2:00 PM → Aug 24, 2026 2:00 PM"
         );
+    }
+
+    #[test]
+    fn a_rollup_date_of_a_target_with_no_format_reads_as_the_web_app_default_not_the_account_style()
+    {
+        let mut book = book_of(HashMap::new());
+        book.day = DateStyle::Iso;
+        book.time = TimeStyle::TwentyFourHours;
+        let date = DateValue::single(Moment::from_seconds(1_787_493_600), true);
+        let rolled = book.text_of_date_or(
+            &date,
+            &Value::Null,
+            DateStyle::default(),
+            TimeStyle::default(),
+        );
+        assert_eq!(rolled, "08/23/2026 2:00 PM");
+        assert_eq!(book.text_of_date(&date, &Value::Null), "2026-08-23 14:00");
     }
 
     fn rollup(id: &str, target: &str, calculation: i64, condition: &str) -> DatabaseField {
