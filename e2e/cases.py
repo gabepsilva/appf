@@ -3424,3 +3424,39 @@ def underscores_mark_italic_and_bold(page):
 case(330, "appf makes _text_ italic and __text__ bold, as the web app does, and keeps an underscore "
      "inside a word", underscores_mark_italic_and_bold)
 case(331, "appf turns a Markdown + into a bulleted list", markdown("+ Plus", "bulleted_list", "Plus"))
+
+
+def a_time_is_stored_with_an_offset(page):
+    page.add("text", "A @[A](date:2026-12-15T08:00?reminder=atTimeOfEvent) end.")
+    page.add("text", "C @[C](date:2026-12-15T08:02-05:00) end.")
+    page.add("text", "D @[D](date:2026-12-15T13:03Z) end.")
+    page.add("date", "E ", "--date", "2026-12-15T08:04+01:00")
+    page.add("date", "F ", "--date", "2026-12-15T08:05")
+    page.add("text", "G @[G](date:2026-12-15) end.")
+    shown = page.markdown()
+    stored = [line.split("(date:")[1].split(")")[0].split("?")[0] for line in shown.splitlines() if "(date:" in line]
+    offset = stored[0][len("2026-12-15T08:00:00.000"):]
+    need(len(offset) == 6 and offset[0] in "+-" and offset[3] == ":", f"no offset in {stored[0]}")
+    same(stored, ["2026-12-15T08:00:00.000" + offset, "2026-12-15T08:02:00.000-05:00",
+                  "2026-12-15T13:03:00.000Z", "2026-12-15T08:04:00.000+01:00",
+                  "2026-12-15T08:05:00.000" + offset, "2026-12-15"])
+    need("?reminder=atTimeOfEvent)" in shown, shown)
+
+
+case(332, "appf stores the time of a date with the offset of the local time zone, as the web app's @ menu "
+     "does, and keeps a Z or an offset as written", a_time_is_stored_with_an_offset)
+
+
+def a_reminder_set_to_none_then_set_again(page):
+    page.add("text", "Two @[x](date:2026-12-24T10:00?reminder=oneHourBefore) appf none.")
+    block = page.only_block().id
+    need("?reminder=oneHourBefore)" in page.markdown(), page.markdown())
+    page.appf.run("doc", "set-text", page.id, block, "Two @[x](date:2026-12-24T10:00?reminder=none) appf none.")
+    shown = page.markdown()
+    need("](date:2026-12-24T10:00" in shown and "?reminder=" not in shown, shown)
+    page.appf.run("doc", "set-text", page.id, block, "Two @[x](date:2026-12-24T10:00?reminder=atTimeOfEvent) again.")
+    need("?reminder=atTimeOfEvent) again." in page.markdown(), page.markdown())
+
+
+case(333, "appf sets the reminder of a date to none, and can then set a reminder on the same date again",
+     a_reminder_set_to_none_then_set_again)
