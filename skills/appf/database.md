@@ -83,6 +83,15 @@ deleted row brings that row back with its old body and its old values in the cel
   `remove`. `db row upsert` takes this too, for a row that exists. A plain list replaces every task
   and clears the ticks.
 - **Empty a cell:** `--cell 'Due='`. A checkbox becomes `false`.
+- **Reminder on a date:** `db row set ... --reminder 'Due=oneDayBefore'` (or with `db row add` and the
+  date in `--cell`); `--reminder 'Due=none'` removes it. Options: `atTimeOfEvent`, `fiveMinsBefore`,
+  `tenMinsBefore`, `fifteenMinsBefore`, `thirtyMinsBefore`, `oneHourBefore`, `twoHoursBefore` (the date
+  needs a time), `onDayOfEvent`, `oneDayBefore`, `twoDaysBefore`, `oneWeekBefore` (at 9:00 local time, computed as
+  the desktop app computes it, so 8:00 or 10:00 when summer time starts or ends in between).
+  The reminder is the user's own: the AppFlowy desktop app notifies them, the web app only shows a clock
+  icon in the cell. A new date moves the reminder; an empty date removes it. `db row get` shows it.
+  When `db row add` made the row but not the reminder, run the `db row set ... --reminder` command
+  from the message, not `add` again.
 
 | More field types | Value |
 |---|---|
@@ -128,12 +137,17 @@ appf db field rename "QA/Bugs" "Priority" "Urgency"
 appf db field add "QA/Orders" "Total" --type formula --formula 'prop("Price") * prop("Amount")'
 appf db field set "QA/Orders" "Total" --number-format eur
 appf db field add "QA/Orders" "Items" --type relation --relation "QA/Products"
+appf db field add "QA/Orders" "Buyers" --type relation --relation "QA/Products" --two-way --reciprocal-name "Bought by"
+appf db field set "QA/Orders" "Items" --two-way
 appf db field add "QA/Orders" "Weight" --type rollup --through Items --target Grams --calculate sum
 ```
 
 A formula is checked before it is stored, and the error says what is wrong. `appf db fields` shows the formulas
 and the other settings. `db field type` converts every cell and empties what does not fit: ask the user first, or
 make a copy with `db field duplicate`. `db field hide` and `show` change one view only.
+A relation is one-way unless you give `--two-way`: then the other database gets a field that links back, and a
+link set on either side shows on the other. `db field set ... --one-way --yes` deletes that field with its links:
+ask the user first. A relation to its own database needs `--reciprocal-name`.
 
 ## Saved filters, sorts and forms
 

@@ -260,8 +260,8 @@ async fn relation_option(
     };
     if option.get("is_two_way") == Some(&json!(true)) {
         return Err(Error::Validation(
-            "This is a two-way relation. Change the database it links to in the web app, \
-             which also removes its field on the other side."
+            "This is a two-way relation. Make it one-way first with `appf db field set DB FIELD --one-way --yes`, \
+             which deletes its field on the other side, then change the database it links to."
                 .into(),
         ));
     }

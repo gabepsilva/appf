@@ -51,11 +51,20 @@ Field names and select options do not need the same upper and lower case. A fiel
 ## appf db row get
 Shows one row with all cells and its document text. Formulas, rollups and names show as in `db rows`.
 It also shows the row's icon and cover; `--json` has them as `icon` and `cover`.
+A date cell with a reminder shows it after the date: `(reminder oneDayBefore, at 2026-12-23T09:00:00+01:00)`,
+in the time zone of this computer. With `--json` the cell has `reminder_id` and a `reminder` object with
+`id`, `option`, `scheduled_at` and `in_your_reminders`. A reminder is private to the member who set it:
+when the cell links a reminder that is not in your reminders, `option` and `scheduled_at` are `null` and the
+text says `reminder, not in your reminders`. `option` is `custom` for a time that matches no option.
+When appf cannot read your reminders, it says so on standard error, `in_your_reminders` is `null` and
+the text says `reminder, unknown: your reminders could not be read`.
 
     appf db row get QA/Bugs a0000007-0000-4000-8000-000000000007
 
 ## appf db row add
 Creates a row. Give cells as `--cell 'Field name=value'` (a field id works too).
+A field id always names that field. When two fields have the same name, give the field id: a name
+names the first field that has it, as in `db row set`. The same holds for `db row upsert` and `--template`.
 Values: multi select `a,b`; checkbox `true` or `false`; date `2026-12-24` or
 `2026-12-24T10:00:00Z`; checklist `a,b`, or a JSON list to tick tasks:
 `Tasks=["a", {"name": "b", "done": true}]`. `--doc TEXT` or `--doc-file F` sets the row's document (Markdown).
@@ -90,6 +99,11 @@ or date cell is copied; a template with another kind of cell is refused. `db row
 makes an empty row, as "Empty row" does, also when the database has a default template.
 
     appf db row add QA/Bugs --template 'Bug report' --cell 'Title=Crash on start'
+
+`--reminder 'Field name=WHEN'` sets a reminder on a date cell, as the reminder menu of a date in the
+AppFlowy desktop app does; the date must be given with `--cell` too. See `db row set` below.
+
+    appf db row add QA/Bugs --cell 'Title=Release' --cell 'Due=2026-12-24T10:00:00+01:00' --reminder 'Due=oneHourBefore'
 
 ## appf db template list
 Usage: `appf db template list <DB>`.
@@ -127,9 +141,48 @@ The values are those of `db row add`. An empty value clears the cell, a date too
 A checklist list replaces the whole checklist: a task not marked as done is unticked. To change single
 tasks, give an object with one or more of `add`, `remove`, `check` and `uncheck`:
 `Tasks={"check":["a"],"add":["c"]}`.
-A date replaces the start, the end and the shown time of the cell; a reminder stays.
+A date replaces the start, the end and the shown time of the cell; its reminder stays and moves with the
+date: appf works out the option from the old date and the reminder's time, and sets the time for the new
+date. A time that matches no option keeps its distance to the date. An empty date (`Due=`) removes the
+reminder too.
 
     appf db row set QA/Bugs a0000007-0000-4000-8000-000000000007 --cell 'Done=true'
+
+`--reminder 'Field name=WHEN'` sets a reminder on a date cell, as the reminder menu of a date in the
+AppFlowy desktop app does; repeat it for more date cells. It may come alone, without `--cell`.
+WHEN is one of the desktop app's options:
+
+| WHEN | the reminder goes off |
+|---|---|
+| `atTimeOfEvent`, `fiveMinsBefore`, `tenMinsBefore`, `fifteenMinsBefore`, `thirtyMinsBefore`, `oneHourBefore`, `twoHoursBefore` | that long before the date; the date needs a time |
+| `onDayOfEvent` | at 9:00 on the day of the date |
+| `oneDayBefore`, `twoDaysBefore`, `oneWeekBefore` | at 9:00, 1, 2 or 7 days before |
+| `none` | never: the reminder is removed |
+
+9:00 and the day are those of the time zone of the computer that runs appf, as the desktop app uses its own.
+The day of a date without a time is that date. appf computes 9:00 as the desktop app computes it: a
+fixed number of hours from midnight of that day (9 hours later, or 15 hours, 1 day 15 hours or 6 days
+15 hours before). So when summer time starts or ends between the date and the reminder, the reminder
+goes off at 8:00 or 10:00, in the desktop app too.
+A cell without a date, or a timed option on a date without a time, is refused and nothing is written.
+appf does two things, as the desktop app does:
+- It writes a new reminder id into the cell (`reminder_id`). The web app then shows a clock icon in the cell.
+- It adds the reminder to your own reminders: the list in the server's `UserAwareness` collab of your
+  account in this workspace. The desktop app reads that list, shows the reminder in its notification
+  center and notifies you at that time. The web app has no reminders and does not notify.
+
+A reminder is private: other members see the clock icon but get no reminder. When the cell already links
+one of your reminders, appf moves that one; when it links someone else's, the cell gets a new one of
+yours and theirs stays in their list; appf says so in its output. `none` removes yours from your list
+and the id from the cell; on a cell without a reminder it changes nothing.
+appf removes or moves a reminder in your list before it changes the cell, and adds a new one after it.
+When your reminders cannot be changed before the cell, nothing is written; run the same command again.
+When the row and its cells are written but a new reminder is not, the error says so and gives the
+`appf db row set ... --reminder` command that sets it; `db row add` must not be run again.
+`db row upsert` moves and removes reminders with the date as `db row set` does, but has no `--reminder`.
+
+    appf db row set QA/Bugs a0000007-0000-4000-8000-000000000007 --reminder 'Due=oneDayBefore'
+    appf db row set QA/Bugs a0000007-0000-4000-8000-000000000007 --reminder 'Due=none'
 
 ## appf db row rm
 Deletes rows the way the web app does: hidden in every view.
@@ -231,7 +284,7 @@ another kind: see `appf doc comment` with `row:<ROW_ID>`.
 Adds a field. Types: text, number, date, select, multiselect, checkbox, url, checklist, formula, relation,
 rollup, person, media, time, created-time, edited-time, created-by, edited-by, summary, translate.
 A summary or translate field shows what the server wrote in it; appf does not ask the AI for a text.
-A relation made by appf is one-way. Make a two-way relation in the web app.
+A relation is one-way unless you give `--two-way`; see [Two-way relations](#two-way-relations).
 A new field goes last. `--before FIELD` or `--after FIELD` puts it next to that field in every view that
 shows both, as Insert left and Insert right of the column menu do, also left of the primary field.
 
@@ -248,6 +301,7 @@ shows both, as Insert left and Insert right of the column menu do, also left of 
 | `--date-format` | date, created-time, edited-time | `month-day-year`, `year-month-day`, `iso`, `friendly`, `day-month-year` |
 | `--time-format` | date, created-time, edited-time | `12` or `24` |
 | `--relation` | relation | The database it links to |
+| `--two-way`, `--reciprocal-name` | relation | Makes the relation two-way, with a field of that name in the other database |
 | `--through`, `--target` | rollup | A relation field here, and a field of the related database |
 | `--calculate` | rollup | `count`, `count-empty`, `count-filled`, `count-unique`, `count-value`, `count-checked`, `count-unchecked`, `percent-empty`, `percent-filled`, `percent-value`, `percent-checked`, `percent-unchecked`, `sum`, `average`, `median`, `min`, `max`, `range`, `mode`, `earliest`, `latest`, `date-range` |
 | `--option` | rollup | The option that `count-value` and `percent-value` count |
@@ -259,6 +313,34 @@ Usage: `appf db field set <DB> <FIELD> <SETTINGS>`.
 Changes the settings in the table above. A setting you leave out stays. `appf db fields` shows them.
 
     appf db field set QA/Orders Total --formula 'round(prop("Price") * 1.19, 2)' --number-format eur
+
+### Two-way relations
+`--two-way` does what the "Two-way relation" switch of a relation field does in the web app. The related
+database gets a relation field that links back: `--reciprocal-name` names it, and without it the field gets the
+name of the relation field. It shows in every view of that database. Each side names the other in its settings
+(`is_two_way`, `reciprocal_field_id`), as `appf db fields --json` shows, and from then on a link set on one side
+with `db row set` shows on the other.
+
+    appf db field add QA/Orders Items --type relation --relation QA/Products --two-way --reciprocal-name 'Ordered in'
+    appf db field set QA/Orders Items --two-way
+    appf db field set QA/Orders Items --one-way --yes
+
+- `field add ... --two-way` makes both fields. `field set ... --two-way` turns an existing one-way relation
+  two-way and copies its links: each linked row of the other database links back to the rows that link it.
+- On a relation that is two-way already, `--two-way` changes nothing. With `--reciprocal-name` it renames the
+  field on the other side.
+- A database may relate to itself. Its two fields are in the same database, so give the second one another name
+  with `--reciprocal-name`; appf refuses a name that a field of the other database has already.
+- `--one-way` does what turning the switch off does: it deletes the field on the other side, with the links it
+  holds, and the relation field keeps its own links. It needs `--yes`. Without it, appf says which field it would
+  delete and ends with an error. appf deletes that field only when it is a relation to this database that
+  links back to this field; otherwise it keeps it, makes the relation one-way and says why
+  (`kept_because` with `--json`).
+- `--two-way` and `--one-way` take no other setting. To link a two-way relation to another database, make it
+  one-way first, then give `--relation`, then `--two-way`. `db field type` refuses a two-way relation in the same
+  way.
+- appf writes the field on the other side first, then the links, then the relation field. If it stops in
+  between, the error names the field it made; delete it with `appf db field rm` and run the command again.
 
 ## appf db field type
 Usage: `appf db field type <DB> <FIELD> <NEW_TYPE> [SETTINGS]`.

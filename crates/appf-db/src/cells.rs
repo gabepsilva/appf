@@ -238,6 +238,17 @@ fn checklist_tasks_in_text(text: &str) -> Option<String> {
     checklist_tasks(&serde_json::from_str(text).ok()?)
 }
 
+fn reminder_text(reminder: &Value) -> String {
+    let text = |key: &str| reminder.get(key).and_then(Value::as_str);
+    match (text("option"), text("scheduled_at")) {
+        (Some(option), Some(at)) => format!("reminder {option}, at {at}"),
+        _ if reminder.get("in_your_reminders") == Some(&Value::Null) => {
+            "reminder, unknown: your reminders could not be read".to_string()
+        }
+        _ => "reminder, not in your reminders".to_string(),
+    }
+}
+
 pub fn display_cell(value: &Value) -> String {
     match value {
         Value::Null => String::new(),
@@ -263,9 +274,13 @@ pub fn display_cell(value: &Value) -> String {
             };
             let start =
                 pick("pretty_start_datetime", "pretty_start_date", "start").unwrap_or_default();
-            match pick("pretty_end_datetime", "pretty_end_date", "end") {
+            let dates = match pick("pretty_end_datetime", "pretty_end_date", "end") {
                 Some(end) if !start.is_empty() => format!("{start} -> {end}"),
                 _ => start,
+            };
+            match map.get("reminder").map(reminder_text) {
+                Some(reminder) => format!("{dates} ({reminder})"),
+                None => dates,
             }
         }
         Value::Object(_) => checklist_tasks(value).unwrap_or_else(|| value.to_string()),
@@ -275,6 +290,32 @@ pub fn display_cell(value: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_date_with_a_reminder_shows_its_option_and_time_or_that_it_is_not_yours() {
+        let yours = json!({"start": "2027-03-10T10:00:00+00:00", "pretty_start_datetime": "2027-03-10 10:00",
+            "reminder": {"id": "r1", "option": "oneHourBefore", "scheduled_at": "2027-03-10T09:00:00+00:00"}});
+        assert_eq!(
+            display_cell(&yours),
+            "2027-03-10 10:00 (reminder oneHourBefore, at 2027-03-10T09:00:00+00:00)"
+        );
+        let theirs = json!({"start": "2027-03-10T10:00:00+00:00", "pretty_start_datetime": "2027-03-10 10:00",
+            "reminder": {"id": "r1", "option": null, "scheduled_at": null, "in_your_reminders": false}});
+        assert_eq!(
+            display_cell(&theirs),
+            "2027-03-10 10:00 (reminder, not in your reminders)"
+        );
+    }
+
+    #[test]
+    fn a_date_whose_reminders_could_not_be_read_shows_its_reminder_as_unknown() {
+        let unknown = json!({"start": "2027-03-10T10:00:00+00:00", "pretty_start_datetime": "2027-03-10 10:00",
+            "reminder": {"id": "r1", "option": null, "scheduled_at": null, "in_your_reminders": null}});
+        assert_eq!(
+            display_cell(&unknown),
+            "2027-03-10 10:00 (reminder, unknown: your reminders could not be read)"
+        );
+    }
 
     fn number() -> CellField {
         CellField {
