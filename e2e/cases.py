@@ -4039,3 +4039,216 @@ case(379, "appf gives an option each colour of the web app's option menu and ref
      an_option_gets_each_colour_of_the_option_menu)
 case(380, "appf deletes options only after --yes, says how many cells hold each, and the cells, the "
      "board and the filters lose them", options_are_deleted_after_a_yes_and_the_cells_lose_them)
+
+
+def cell_kinds(page):
+    """The kind and text of each block inside the table cells of the page, cell by cell."""
+    blocks = page.blocks()
+    cells = []
+    for at, block in enumerate(blocks):
+        if block.kind == "simple_table_cell":
+            inside = []
+            for child in blocks[at + 1:]:
+                if child.depth <= block.depth:
+                    break
+                inside.append((child.kind, child.text))
+            cells.append(inside)
+    return cells
+
+
+def todos_in_a_table_cell(page):
+    page.append("| Day | Tasks |\n| --- | --- |\n| Mon | - [ ]<br>- [x] call<br>- [ ] write |\n")
+    cells = cell_kinds(page)
+    need(cells[3] == [("todo_list", ""), ("todo_list", "call"), ("todo_list", "write")], cells)
+    need([block.data.get("checked") for block in page.blocks() if block.kind == "todo_list"]
+         == [False, True, False], page.blocks())
+    need("| Mon | - [ ]<br>- [x] call<br>- [ ] write |" in page.markdown(), page.markdown())
+
+
+def lists_in_a_table_cell(page):
+    table = "| A |\n| --- |\n| note<br>- one<br>2. two<br>\\- dash<br>`a<br>- b` |\n"
+    page.add("table", "--file", page.appf.file("table.md", table))
+    cells = cell_kinds(page)
+    need(cells[1] == [("paragraph", "note"), ("bulleted_list", "one"), ("numbered_list", "two"),
+                      ("paragraph", "- dash\na<br>- b")], cells)
+
+
+def trailing_no_break_spaces(page):
+    page.append("#### h-nbsp: \n\n- li-space: \n- li-nbsp: \n1. new reports: \n")
+    texts = [(block.kind, block.text) for block in page.blocks()]
+    need(texts == [("heading", "h-nbsp: "), ("bulleted_list", "li-space: "),
+                   ("bulleted_list", "li-nbsp: "), ("numbered_list", "new reports: ")], texts)
+
+
+def a_no_break_space_paragraph(page):
+    page.appf.run("doc", "append", page.id, stdin="before\n\n \n\nafter\n")
+    texts = [(block.kind, block.text) for block in page.blocks()]
+    need(texts == [("paragraph", "before"), ("paragraph", " "), ("paragraph", "after")], texts)
+
+
+def lines_of_one_paragraph(page):
+    page.appf.run("doc", "append", page.id,
+                  stdin="first line\nsecond line\n\n> quote one\n> quote two\n\ntext\n- item\n")
+    texts = [(block.kind, block.text) for block in page.blocks()]
+    need(texts == [("paragraph", "first line\nsecond line"), ("quote", "quote one\nquote two"),
+                   ("paragraph", "text"), ("bulleted_list", "item")], texts)
+
+
+def markdown_of_doc_get_comes_back(page):
+    page.appf.run("doc", "append", page.id, stdin=(
+        "one\ntwo\n\n \n\n## Plan \n\n"
+        "| Day | Tasks |\n| --- | --- |\n| Mon | - [ ] call<br>- write<br>x<br>\\- y |\n"))
+    copy = page.sibling("copy")
+    page.appf.run("doc", "append", copy, stdin=page.markdown())
+    original, copied = page.markdown(), page.appf.run("doc", "get", copy)
+    need(copied == original, f"{original!r} came back as {copied!r}")
+    kinds = [(block.kind, block.text) for block in page.blocks()]
+    need(("paragraph", " ") in kinds and ("todo_list", "call") in kinds
+         and ("paragraph", "x\n- y") in kinds, kinds)
+
+
+case(381, "appf reads to-dos between line breaks in a table cell as to-dos and prints them back",
+     todos_in_a_table_cell)
+case(382, "appf reads bullets and numbered items in a table cell, and keeps an escaped dash and a "
+     "line break in code as text", lists_in_a_table_cell)
+case(383, "appf keeps the spaces and no-break spaces at the end of a heading and a list item",
+     trailing_no_break_spaces)
+case(384, "appf keeps a paragraph that holds only a no-break space", a_no_break_space_paragraph)
+case(385, "appf reads lines without a blank line between them as one paragraph, and consecutive "
+     "quote lines as one quote", lines_of_one_paragraph)
+case(386, "appf reads the Markdown of doc get back into the same blocks: line breaks, a no-break "
+     "space paragraph and lists in a table cell", markdown_of_doc_get_comes_back)
+
+
+def a_new_row(page, name, *arguments):
+    grid = page.sibling(name, "grid")
+    row = json.loads(page.appf.run("--json", "db", "row", "add", grid, "--cell", "Name=x", *arguments))["id"]
+    return grid, row
+
+
+def a_row_without_a_body_reads_as_an_empty_page(page):
+    grid, row = a_new_row(page, "TC-387 rows")
+    same(json.loads(page.appf.run("--json", "db", "row", "get", grid, row))["has_doc"], False)
+    same(page.appf.run("doc", "get", f"row:{row}"), "")
+    same(json.loads(page.appf.run("--json", "doc", "blocks", f"row:{row}"))["blocks"], [])
+    same(json.loads(page.appf.run("--json", "doc", "blocks", f"row:{row}", "--all"))["blocks"], [])
+    page.appf.refuses("doc", "get", f"row:{row}", "--format", "json", because=f"Row {row} has no body yet")
+    page.appf.refuses("doc", "get", "row:a0000009-0000-4000-8000-000000000009",
+                      because="No row a0000009-0000-4000-8000-000000000009")
+    page.appf.run("doc", "append", f"row:{row}", "--content=Now it has one")
+    same(page.appf.run("doc", "get", f"row:{row}"), "Now it has one")
+
+
+NOTES = "## Notes\n\nPick an icon such as <EMOJI> for the callout.\n"
+
+
+def top_level_texts(page, row):
+    listed = json.loads(page.appf.run("--json", "doc", "blocks", f"row:{row}", "--all"))["blocks"]
+    return [(block["depth"], block["type"], block["preview"]) for block in listed]
+
+
+def a_row_body_is_read_as_doc_append_reads_markdown(page):
+    notes = page.appf.file("tc-388/notes.md", NOTES)
+    _, row = a_new_row(page, "TC-388 rows", "--doc-file", notes)
+    same(top_level_texts(page, row), [(0, "heading", "Notes"),
+                                      (0, "paragraph", "Pick an icon such as <EMOJI> for the callout.")])
+    need("Pick an icon such as <EMOJI> for the callout." in page.appf.run("doc", "get", f"row:{row}"),
+         page.appf.run("doc", "get", f"row:{row}"))
+
+
+def a_row_upsert_with_a_body_replaces_the_whole_body(page):
+    grid = page.sibling("TC-389 rows", "grid")
+    upsert = ("--json", "db", "row", "upsert", grid, "--key", "k1", "--cell", "Name=x")
+    row = json.loads(page.appf.run(*upsert, "--doc", "First <A> text\n\nSecond paragraph"))["id"]
+    same(top_level_texts(page, row), [(0, "paragraph", "First <A> text"), (0, "paragraph", "Second paragraph")])
+    again = json.loads(page.appf.run(*upsert, "--doc", "Only <B> now"))
+    same(again["id"], row)
+    same(top_level_texts(page, row), [(0, "paragraph", "Only <B> now")])
+    page.appf.run(*upsert, "--cell", "Name=y")
+    same(top_level_texts(page, row), [(0, "paragraph", "Only <B> now")])
+
+
+case(387, "appf reads the body of a row that has none as an empty page, and names a row that does not "
+     "exist", a_row_without_a_body_reads_as_an_empty_page)
+case(388, "appf writes the body of a new row with the Markdown reader of doc append, so <WORD> stays "
+     "text", a_row_body_is_read_as_doc_append_reads_markdown)
+case(389, "appf replaces the whole body of a row with upsert --doc and keeps it without --doc",
+     a_row_upsert_with_a_body_replaces_the_whole_body)
+
+
+def a_callout_icon_that_is_not_one_emoji_is_refused(page):
+    for icon in ("not an emoji at all", "interface_essential/text-flow-rows"):
+        page.appf.refuses("doc", "add", page.id, "callout", "Remember", "--icon", icon,
+                          because="is not an emoji")
+    need(all(block.kind != "callout" for block in page.blocks()), page.blocks())
+    page.add("callout", "Remember", "--icon", "💡")
+    holds(page.block("callout"), "Remember", {"icon": "💡", "icon_type": "emoji"})
+
+
+def a_bookmark_without_a_scheme_gets_https(page):
+    page.add("bookmark", "--url", "www.example.com")
+    holds(page.block("link_preview"), None, {"url": "https://www.example.com", "preview_type": "bookmark"})
+    page.appf.refuses("doc", "add", page.id, "embed", "--url", "not a link", because="is not a web address")
+    need(len([block for block in page.blocks() if block.kind == "link_preview"]) == 1, page.blocks())
+
+
+def an_empty_first_line_stays_with_keep_empty_start(page):
+    page.add("text", "")
+    page.add("heading1", "Project Overview", "--keep-empty-start")
+    page.appf.run("doc", "image", page.id, "--url", f"{SITE}/a.png", "--keep-empty-start")
+    page.appf.run("doc", "video", page.id, "--url", f"{SITE}/v.mp4", "--keep-empty-start")
+    same([(block.kind, block.text) for block in page.blocks()],
+         [("paragraph", ""), ("heading", "Project Overview"), ("image", ""), ("video", "")])
+
+
+def an_image_width_with_decimals_is_kept(page):
+    page.appf.run("doc", "image", page.id, "--url", f"{SITE}/a.png", "--width", "347.6484375")
+    page.add("image", "--url", f"{SITE}/b.png", "--width", "320")
+    widths = [block.data.get("width") for block in page.blocks() if block.kind == "image"]
+    same(widths, [347.6484375, 320])
+    page.appf.refuses("doc", "image", page.id, "--url", f"{SITE}/c.png", "--width", "0", because="--width")
+
+
+def an_image_is_aligned_left(page):
+    page.appf.run("doc", "image", page.id, "--url", f"{SITE}/a.png")
+    image = page.block("image")
+    page.appf.run("doc", "align", page.id, "--", image.id, "left")
+    same(page.block("image").data.get("align"), "left")
+
+
+def a_video_and_a_pdf_are_aligned(page):
+    page.appf.run("doc", "video", page.id, "--url", f"{SITE}/v.mp4")
+    page.add("pdf", "--url", f"{SITE}/paper.pdf")
+    for kind, side in (("video", "right"), ("pdf", "left")):
+        page.appf.run("doc", "align", page.id, "--", page.block(kind).id, side)
+        same(page.block(kind).data.get("align"), side)
+    page.add("code", "x = 1")
+    page.appf.refuses("doc", "align", page.id, "--", page.block("code").id, "left", because="code block")
+
+
+case(390, "appf refuses a callout --icon that is not one emoji and takes one emoji",
+     a_callout_icon_that_is_not_one_emoji_is_refused)
+case(391, "appf puts https:// before a bookmark address written without a scheme and refuses text "
+     "that is no web address", a_bookmark_without_a_scheme_gets_https)
+case(392, "appf doc add, doc image and doc video keep the empty first paragraph with --keep-empty-start",
+     an_empty_first_line_stays_with_keep_empty_start)
+case(393, "appf keeps an image width with decimals, as the web app does",
+     an_image_width_with_decimals_is_kept)
+case(394, "appf doc align puts an image left, as the Align button of the image toolbar",
+     an_image_is_aligned_left)
+case(395, "appf doc align aligns a video and a PDF and still refuses a code block",
+     a_video_and_a_pdf_are_aligned)
+
+
+def a_mention_of_an_unknown_page_id_is_refused(page):
+    unknown = "0f0f0f0f-1111-4222-8333-444444444444"
+    page.appf.refuses("doc", "add", page.id, "text", f"x @[p]({unknown})", because=unknown)
+    page.appf.refuses("doc", "append", page.id, f"--content=y @[p]({unknown})", because="no page")
+    need(all(block.text == "" for block in page.blocks()), page.blocks())
+    target = page.sibling("Target")
+    page.add("text", f"z @[Target]({target})")
+    need(f"]({target})" in page.markdown(), page.markdown())
+
+
+case(396, "appf refuses a mention of a page id that is not in the workspace and writes nothing",
+     a_mention_of_an_unknown_page_id_is_refused)

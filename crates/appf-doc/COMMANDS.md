@@ -60,7 +60,10 @@ the text of `doc append`, `save`, `doc add` and `doc set-text` they are written 
 - A date that is not a date, an unknown reminder, a reminder from `atTimeOfEvent` to
   `twoHoursBefore` on a date without a time (the web app offers those only with a time), a member
   that is not in the workspace and a page that is not there are refused before anything is
-  written. This holds for every text: also the `--text` of `doc add columns` and the cells of
+  written. A page given by its path must be in the folder tree; a page given by its id is looked up
+  in the folder tree, and an id the tree does not list (it is 10 levels deep) is asked of the server,
+  once per command. An id the server does not know is refused; when the server cannot be asked, the
+  id is kept. The `#BLOCK_ID` part is not checked. This holds for every text: also the `--text` of `doc add columns` and the cells of
   `doc add table`. `import` keeps such a mention as plain text instead, with a warning.
 
 ## doc blocks
@@ -113,6 +116,25 @@ Add Markdown at the end of a document. The text comes from `--file`,
   `\_` keeps an underscore as text anywhere. `doc get` writes `\_` for an underscore that could
   read as a mark, and `\+` for a paragraph that starts with `+ `. This holds for `save`, `import`,
   `doc add` and `doc set-text` too.
+- Lines with no blank line between them are one paragraph, with a line break where the line ends,
+  as the web app reads pasted Markdown. Consecutive `> ` lines are one quote; a bare `>` line splits
+  two quotes. A heading, a list item, a to-do, a quote, a divider, a table, a formula, an image or a
+  code fence on the next line starts a block of its own. A line under a list item stays a block
+  inside that item. `doc get` writes a line break inside a block as `<br>`, and `<br>` reads back as
+  a line break.
+- Only spaces and tabs count as blank. A line that holds only a no-break space (U+00A0) is a
+  paragraph, and a heading, a list item, a to-do or a quote keeps the spaces and no-break spaces at
+  its end, as a paragraph does. A heading's `#` and a numbered item's `1.` must be followed by a space
+  or a tab; `-`, `*`, `+`, `- [ ]` and `>` by a space. A no-break space does not count.
+- In a table cell, `<br>` splits the cell into lines. A line that starts with `- [ ]` or `- [x]` is
+  a to-do in the cell, also with no text after it. A line that starts with `- `, `* ` or `+ `, or
+  with digits, a dot and a space or a tab (`1. `), and has text after that, is a bulleted or a
+  numbered item, as `doc get` writes them. A line that is only a marker, such as `-`, `*` or `1.`,
+  stays text; the other lines are one paragraph. `\- ` keeps the dash as text, and a
+  `<br>` inside inline code, a formula or a link stays text. `doc get` writes `\-`, `\+` and `1\.`
+  for a paragraph line in a cell or block that starts like a list item. This holds for `doc add table`
+  too. A block inside a list item in a cell cannot be written and is counted by `export` as "block
+  inside a table cell".
 - An image `![alt](URL)` keeps its alt text as its caption. `![](URL)` stores no caption, as a new
   image of the web app, so the web app shows no "Write a caption..." under it.
 - `--smart-symbols` turns `->` into →, `=>` into ⇒ and `--` into —, as the web app does while you
@@ -140,7 +162,7 @@ Put a video block into a document. `--url` links a video on the web.
 `--file` uploads a local file into the document's file storage first.
 `--index` sets the top-level position (0 is the top); the default is the end.
 
-    appf doc video <PATH> (--url URL | --file LOCAL) [--name NAME] [--index N]
+    appf doc video <PATH> (--url URL | --file LOCAL) [--name NAME] [--index N] [--keep-empty-start]
 
     appf doc video "General/Notes/Meeting" --file demo.mp4 --name "Demo"
 
@@ -148,14 +170,17 @@ Put a video block into a document. `--url` links a video on the web.
 
 Put an image block into a document, from a link or an uploaded file.
 
-    appf doc image <PATH> (--url URL | --file LOCAL) [--index N] [--width PIXELS]
+    appf doc image <PATH> (--url URL | --file LOCAL) [--index N] [--width PIXELS] [--keep-empty-start]
 
     appf doc image "General/Notes/Meeting" --url https://example.com/chart.png --index 0
 
     appf doc image "General/Notes/Meeting" --file logo.png --width 320
 
 The image is centred. It fills the width of the text, as in the web app, until it is resized in the
-app. `--width` sets its width in pixels, a whole number above 0; the height follows.
+app. `--width` sets its width in pixels, a number above 0; the height follows. A width with
+decimals, such as `347.6484375`, is kept as given, as the web app keeps the width left by dragging the
+image's edge; a whole width is stored as a whole number. `doc align` puts the image left or right.
+`--keep-empty-start` is described under [doc add](#doc-add).
 
 ## doc rm-block
 
@@ -320,8 +345,10 @@ web app's custom colour does; a block background takes a name only.
 ### doc align
 
 Stores `align` (`left`, `center` or `right`) in the data of the block. It works on a paragraph, a
-heading, a quote, a list item, a to-do, a toggle and a callout, as the Align button of the web app;
-not on a code block. When the block is aligned so already, nothing is sent.
+heading, a quote, a list item, a to-do, a toggle and a callout, as the Align button of the web app,
+and on an image, a video and a PDF, as the Align item of their toolbar or block menu; not on a code
+block. When the
+block is aligned so already, nothing is sent. `doc image` and `doc add image` make a centred image.
 
 ### doc duplicate
 
@@ -365,6 +392,9 @@ page you see when you open the row. `appf db rows <DATABASE>` lists the row ids.
 
 - A command that writes makes the body first when the row has none, and marks the row as having
   content.
+- A row without a body (`"has_doc": false` in `appf db row get`) reads as an empty page: `doc get`
+  prints nothing and `doc blocks` lists no block. `doc get --format json` says that the row has no
+  body yet. A row id that names no row is refused with "No row ROW_ID".
 - `doc add` refuses `sub-page` and the database kinds on a row.
 
 ```bash
@@ -388,16 +418,16 @@ code block keeps its text as written.
 | `text`, `heading1`..`heading3`, `bulleted-list`, `numbered-list`, `quote` | TEXT | A block with that text. |
 | `todo` | TEXT, `--checked` | A to-do item, ticked with `--checked`. |
 | `toggle-list`, `toggle-heading1`..`toggle-heading3` | TEXT | A line that folds what is under it. |
-| `callout` | TEXT, `--icon EMOJI` | A callout. |
+| `callout` | TEXT, `--icon EMOJI` | A callout. An `--icon` that is empty, longer than 32 characters, holds a space or a control character, or is only ASCII text (such as `:smile:`) is refused. |
 | `code` | TEXT, `--file F` or `-` for standard input; `--language LANG` | A code block. The text is kept as it is. |
 | `mermaid` | TEXT or `--file F` | A code block with the language `mermaid` (web app). |
 | `divider`, `outline` | none | A divider line; the table of contents of the page. |
 | `math` | `--formula F` or TEXT | A math equation block. |
-| `image`, `video` | `--url URL` or `--file LOCAL`; `--width PIXELS` for an image; `--name` for a video | The same blocks as `doc image` and `doc video`. |
+| `image`, `video` | `--url URL` or `--file LOCAL`; `--width PIXELS` for an image (decimals are kept); `--name` for a video | The same blocks as `doc image` and `doc video`. |
 | `file` | `--url URL` or `--file LOCAL`, `--name NAME` | A file attachment, for any file, a PDF too. `--file` uploads into the document's storage. |
 | `audio` | `--url URL` or `--file LOCAL`, `--name NAME` | An audio player, as the web app's Audio item: .mp3, .mpga, .wav, .ogg, .flac, .aac, .wma, .alac, .aiff or .m4a. |
 | `pdf` | `--url URL` or `--file LOCAL`, `--name NAME` | A PDF shown in the page, as the web app's PDF Embed item: a .pdf only. |
-| `bookmark`, `embed` | `--url URL` | A link preview card; an embedded link. |
+| `bookmark`, `embed` | `--url URL` | A link preview card; an embedded link. An address without `https://` or `http://`, such as `www.example.com`, gets `https://` in front, as a browser does; text that is no web address is refused. |
 | `gallery` | `--url URL` and `--file LOCAL`, each any number of times | A photo gallery. The database shown as a gallery is `gallery-database`. |
 | `columns` | `--count 2..4` (the same as `--cols`), `--text MARKDOWN` once per column | Columns side by side. Each `--text` is the content of one column, from left to right. A column without text holds one empty paragraph. |
 | `table` | a Markdown table as TEXT, `--file F` or `-` for standard input; or `--rows R`, `--cols C` (default 2 by 2) | A table. From Markdown: the first row is the header row, and the cells keep bold text and links. With `--rows` and `--cols`: empty cells. |
@@ -429,16 +459,22 @@ create a page first; they do not work on a row body (`row:<ROW_ID>`).
   the newer kinds (`timeline` to `chart`, and their linked forms), `appf` does not ask again, because
   that could make a second one. The message says how to look for it and how to remove it.
 - **Table.** A Markdown table has a header row, a line of dashes, then the rows. A short row is
-  filled with empty cells. The limit is 100 rows and 50 columns. Text that is not exactly one
+  filled with empty cells. `<br>` splits a cell into lines, and a line that starts as a list item or
+  a to-do is one in the cell, as in `doc append`. The limit is 100 rows and 50 columns. Text that is not exactly one
   Markdown table is refused, and so is a Markdown table together with `--rows` or `--cols`.
 - **Columns.** The default is 2 columns, or one column per `--text`. A `--text` can hold several
   Markdown blocks (a heading, a list, ...). More `--text` than columns is refused.
 - **Empty first paragraph.** A new page, and a new row body, holds one empty paragraph. When that
   is all the page holds, `doc add`, `doc append`, `doc image` and `doc video` put the new content in
   its place, as the apps' "/" menu does. `--json` then also prints `replaced_empty_paragraph`.
+  `appf` cannot tell that paragraph from an empty line added on purpose (for example by
+  `doc add <PATH> text ""`). To keep it, give `doc add`, `doc image` or `doc video`
+  `--keep-empty-start`: the new block then goes below it, or at `--index`.
 
     appf doc add "General/Notes/Meeting" heading2 "Decisions"
     appf doc add "General/Notes/Meeting" todo "Send the **minutes**" --index 0
+    appf doc add "General/Notes/Meeting" heading1 "Overview" --keep-empty-start
+    appf doc add "General/Notes/Meeting" bookmark --url www.example.com
     appf doc add "General/Notes/Meeting" code --language rust --file src/main.rs
     cargo --version | appf doc add "General/Notes/Meeting" code -
     appf doc add "General/Notes/Meeting" file --file report.pdf --name "Report"

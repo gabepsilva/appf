@@ -584,3 +584,244 @@ fn an_image_without_alt_text_stores_no_caption_as_a_new_image_of_the_web_app() {
     );
     assert_comes_back("![](https://example.com/a.png)\n");
 }
+
+fn text_of(block: &Block) -> String {
+    block.data["delta"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|op| op["insert"].as_str())
+        .collect()
+}
+
+fn kinds_of(blocks: &[Block]) -> Vec<(String, String)> {
+    blocks
+        .iter()
+        .map(|block| (block.ty.clone(), text_of(block)))
+        .collect()
+}
+
+fn kinds(markdown: &str) -> Vec<(String, String)> {
+    kinds_of(&parse_markdown_to_blocks(markdown, None))
+}
+
+fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
+    expected
+        .iter()
+        .map(|(ty, text)| (ty.to_string(), text.to_string()))
+        .collect()
+}
+
+fn first_body_cell(markdown: &str) -> Vec<Block> {
+    let blocks = parse_markdown_to_blocks(markdown, None);
+    assert_eq!(blocks[0].ty, "simple_table", "{blocks:?}");
+    blocks[0].children[1].children[0].children.clone()
+}
+
+#[test]
+fn a_table_cell_with_todos_between_line_breaks_parses_to_todo_blocks() {
+    let cell = first_body_cell("| A |\n| --- |\n| - [ ]<br>- [x] done<br>- [ ] |\n");
+    assert_eq!(
+        kinds_of(&cell),
+        pairs(&[("todo_list", ""), ("todo_list", "done"), ("todo_list", "")])
+    );
+    assert_eq!(cell[1].data["checked"], true);
+}
+
+#[test]
+fn a_table_cell_with_bullets_and_numbers_parses_to_list_blocks() {
+    let cell = first_body_cell("| A |\n| --- |\n| before<br>- one<br>2. two<br>after |\n");
+    assert_eq!(
+        kinds_of(&cell),
+        pairs(&[
+            ("paragraph", "before"),
+            ("bulleted_list", "one"),
+            ("numbered_list", "two"),
+            ("paragraph", "after"),
+        ])
+    );
+}
+
+#[test]
+fn an_escaped_dash_after_a_line_break_in_a_cell_stays_text() {
+    let cell = first_body_cell("| A |\n| --- |\n| x<br>\\- y |\n");
+    assert_eq!(kinds_of(&cell), pairs(&[("paragraph", "x\n- y")]));
+}
+
+#[test]
+fn a_line_break_inside_inline_code_in_a_cell_does_not_split_it() {
+    let cell = first_body_cell("| A |\n| --- |\n| `a<br>- b` |\n");
+    assert_eq!(cell.len(), 1);
+    assert_eq!(cell[0].ty, "paragraph");
+    assert_eq!(text_of(&cell[0]), "a<br>- b");
+}
+
+#[test]
+fn todos_in_a_table_cell_come_back() {
+    assert_comes_back("| A | B |\n| --- | --- |\n| Work | - [ ]<br>- [x] done<br>1. one |\n");
+}
+
+#[test]
+fn a_heading_keeps_a_no_break_space_at_its_end() {
+    assert_eq!(
+        kinds("#### h-nbsp:\u{a0}\n"),
+        pairs(&[("heading", "h-nbsp:\u{a0}")])
+    );
+    assert_eq!(kinds("#\u{a0}x\n"), pairs(&[("paragraph", "#\u{a0}x")]));
+}
+
+#[test]
+fn a_list_item_keeps_spaces_and_no_break_spaces_at_its_end() {
+    assert_eq!(
+        kinds("- li-space: \n- li-nbsp:\u{a0}\n- [ ] todo \n1. new reports: \n> quote \n"),
+        pairs(&[
+            ("bulleted_list", "li-space: "),
+            ("bulleted_list", "li-nbsp:\u{a0}"),
+            ("todo_list", "todo "),
+            ("numbered_list", "new reports: "),
+            ("quote", "quote "),
+        ])
+    );
+}
+
+#[test]
+fn a_line_of_only_a_no_break_space_is_a_paragraph() {
+    assert_eq!(
+        kinds("before\n\n\u{a0}\n\nafter\n"),
+        pairs(&[
+            ("paragraph", "before"),
+            ("paragraph", "\u{a0}"),
+            ("paragraph", "after"),
+        ])
+    );
+}
+
+#[test]
+fn a_line_of_spaces_and_tabs_is_still_blank() {
+    assert_eq!(
+        kinds("before\r\n \t \r\nafter\r\n"),
+        pairs(&[("paragraph", "before"), ("paragraph", "after")])
+    );
+}
+
+#[test]
+fn a_spacer_paragraph_of_a_no_break_space_comes_back() {
+    assert_comes_back("before\n\n\u{a0}\n\nafter\n");
+}
+
+#[test]
+fn a_table_cell_keeps_a_no_break_space() {
+    let cell = first_body_cell("| A |\n| --- |\n| x\u{a0} |\n");
+    assert_eq!(kinds_of(&cell), pairs(&[("paragraph", "x\u{a0}")]));
+}
+
+#[test]
+fn lines_without_a_blank_line_between_make_one_paragraph() {
+    assert_eq!(
+        kinds("first line\nsecond line\n\nthird\n"),
+        pairs(&[
+            ("paragraph", "first line\nsecond line"),
+            ("paragraph", "third")
+        ])
+    );
+    assert_comes_back("first line<br>second line\n");
+}
+
+#[test]
+fn consecutive_quote_lines_make_one_quote() {
+    assert_eq!(
+        kinds("> quote one\n> quote two\n"),
+        pairs(&[("quote", "quote one\nquote two")])
+    );
+}
+
+#[test]
+fn a_list_item_line_after_a_paragraph_starts_a_list() {
+    assert_eq!(
+        kinds("text\n- item\n- [ ] todo\n1. one\n"),
+        pairs(&[
+            ("paragraph", "text"),
+            ("bulleted_list", "item"),
+            ("todo_list", "todo"),
+            ("numbered_list", "one"),
+        ])
+    );
+}
+
+#[test]
+fn a_heading_line_after_a_paragraph_starts_a_heading() {
+    assert_eq!(
+        kinds("text\n# Title\nmore\n> quote\n---\n"),
+        pairs(&[
+            ("paragraph", "text"),
+            ("heading", "Title"),
+            ("paragraph", "more"),
+            ("quote", "quote"),
+            ("divider", ""),
+        ])
+    );
+}
+
+#[test]
+fn the_first_child_line_of_a_list_item_stays_a_child() {
+    let blocks = parse_markdown_to_blocks("- item\n  child\n  more\n- next\n", None);
+    assert_eq!(
+        kinds_of(&blocks),
+        pairs(&[("bulleted_list", "item"), ("bulleted_list", "next")])
+    );
+    assert_eq!(
+        kinds_of(&blocks[0].children),
+        pairs(&[("paragraph", "child\nmore")])
+    );
+}
+
+#[test]
+fn a_table_cell_line_of_only_a_list_marker_stays_a_paragraph() {
+    for marker in ["-", "+", "*", "1.", "2024."] {
+        let cell = first_body_cell(&format!("| A |\n| --- |\n| {marker} |\n"));
+        assert_eq!(kinds_of(&cell), pairs(&[("paragraph", marker)]), "{marker}");
+        let cell = first_body_cell(&format!("| A |\n| --- |\n| x<br>{marker} |\n"));
+        assert_eq!(
+            kinds_of(&cell),
+            pairs(&[("paragraph", &format!("x\n{marker}"))]),
+            "{marker}"
+        );
+    }
+}
+
+#[test]
+fn a_line_of_only_a_list_marker_outside_a_table_is_an_empty_item() {
+    assert_eq!(
+        kinds("-\n\n+\n\n1.\n"),
+        pairs(&[
+            ("bulleted_list", ""),
+            ("bulleted_list", ""),
+            ("numbered_list", ""),
+        ])
+    );
+}
+
+#[test]
+fn a_marker_followed_only_by_spaces_or_tabs_gives_an_empty_heading_or_item() {
+    assert_eq!(
+        kinds("#   \n\n-   \n\n- [ ] \t\n\n1.\t \n"),
+        pairs(&[
+            ("heading", ""),
+            ("bulleted_list", ""),
+            ("todo_list", ""),
+            ("numbered_list", ""),
+        ])
+    );
+}
+
+#[test]
+fn each_line_of_an_indented_paragraph_keeps_its_own_indent() {
+    assert_eq!(
+        kinds("    a = 1\n    b = 2\n"),
+        pairs(&[("paragraph", "    a = 1\n    b = 2")])
+    );
+    assert_eq!(
+        kinds("a = 1\n    b = 2\n"),
+        pairs(&[("paragraph", "a = 1\nb = 2")])
+    );
+}

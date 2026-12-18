@@ -36,12 +36,14 @@ pub fn parse_rich_text_checked(text: &str) -> Result<Vec<DeltaOp>, String> {
 
 fn heading_pattern() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^(#{1,6})\s+(.+)$").expect("HEADING_PATTERN must compile"))
+    RE.get_or_init(|| Regex::new(r"^(#{1,6})[ \t]+(.+)$").expect("HEADING_PATTERN must compile"))
 }
 
 fn ordered_list_pattern() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^(\d+)\.\s+(.+)$").expect("ORDERED_LIST_PATTERN must compile"))
+    RE.get_or_init(|| {
+        Regex::new(r"^(\d+)\.[ \t]+(.+)$").expect("ORDERED_LIST_PATTERN must compile")
+    })
 }
 
 fn image_pattern() -> &'static Regex {
@@ -972,11 +974,67 @@ pub fn table_row_block(row: &str, ncols: usize) -> Block {
 }
 
 pub fn table_cell_block(text: &str) -> Block {
-    Block::with_children(
-        "simple_table_cell",
-        json!({}),
-        vec![Block::new("paragraph", delta_data(parse_rich_text(text)))],
-    )
+    Block::with_children("simple_table_cell", json!({}), cell_blocks(text))
+}
+
+fn cell_blocks(text: &str) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    let mut paragraph: Option<(usize, usize)> = None;
+    for (start, end) in line_break_spans(text) {
+        match list_item_of(without_indent(&text[start..end])).filter(holds_more_than_a_marker) {
+            Some(item) => {
+                if let Some((from, to)) = paragraph.take() {
+                    blocks.push(paragraph_block(&text[from..to]));
+                }
+                let mut data = item.data;
+                data["delta"] = delta_data(parse_rich_text(item.text))["delta"].take();
+                blocks.push(Block::new(item.ty, data));
+            }
+            None => {
+                let from = paragraph.map_or(start, |(from, _)| from);
+                paragraph = Some((from, end));
+            }
+        }
+    }
+    if let Some((from, to)) = paragraph {
+        blocks.push(paragraph_block(&text[from..to]));
+    }
+    blocks
+}
+
+fn holds_more_than_a_marker(item: &ListItem<'_>) -> bool {
+    item.ty == "todo_list" || !item.text.is_empty()
+}
+
+fn line_break_spans(text: &str) -> Vec<(usize, usize)> {
+    let scan = InlineScan::new(text);
+    let bytes = text.as_bytes();
+    let mut spans = Vec::new();
+    let mut start = 0;
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] == b'\\' && bytes.get(at + 1).copied().is_some_and(is_escapable) {
+            at += 2;
+            continue;
+        }
+        let tag = (bytes[at] == b'<')
+            .then(|| line_break_tag(&bytes[at..]))
+            .flatten()
+            .filter(|_| {
+                let regions = scan.regions();
+                !regions.sealed[at] && !regions.in_label[at]
+            });
+        match tag {
+            Some(tag) => {
+                spans.push((start, at));
+                at += tag;
+                start = at;
+            }
+            None => at += 1,
+        }
+    }
+    spans.push((start, bytes.len()));
+    spans
 }
 
 fn split_on_unescaped_pipes(row: &str) -> Vec<String> {
@@ -996,7 +1054,7 @@ fn split_on_unescaped_pipes(row: &str) -> Vec<String> {
 }
 
 fn split_table_row(row: &str) -> Vec<String> {
-    let mut row = row.trim();
+    let mut row = trim_blank(row);
     if let Some(rest) = row.strip_prefix('|') {
         row = rest;
     }
@@ -1005,12 +1063,12 @@ fn split_table_row(row: &str) -> Vec<String> {
     }
     split_on_unescaped_pipes(row)
         .into_iter()
-        .map(|part| part.trim().replace("\\|", "|"))
+        .map(|part| trim_blank(&part).replace("\\|", "|"))
         .collect()
 }
 
 fn is_table_separator(line: &str) -> bool {
-    let stripped = line.trim();
+    let stripped = trim_blank(line);
     if !stripped.contains('|') {
         return false;
     }
@@ -1054,17 +1112,150 @@ fn looks_like_yaml(line: &str) -> bool {
     }
 }
 
-fn todo_item(stripped: &str) -> Option<(bool, &str)> {
-    let rest = stripped.strip_prefix("- [")?;
+pub fn is_blank_text(text: &str) -> bool {
+    text.chars()
+        .all(|ch| matches!(ch, ' ' | '\t' | '\r' | '\n'))
+}
+
+pub(crate) fn trim_blank(text: &str) -> &str {
+    text.trim_matches([' ', '\t', '\r'])
+}
+
+fn without_indent(line: &str) -> &str {
+    line.trim_start_matches([' ', '\t'])
+}
+
+fn todo_item(lead: &str) -> Option<(bool, &str)> {
+    let rest = lead.strip_prefix("- [")?;
     let (checked, rest) = match rest.as_bytes().first()? {
         b' ' => (false, rest.get(1..)?),
         b'x' | b'X' => (true, rest.get(1..)?),
         _ => return None,
     };
-    match rest.strip_prefix(']')? {
-        "" => Some((checked, "")),
-        text => text.strip_prefix(' ').map(|text| (checked, text)),
+    let rest = rest.strip_prefix(']')?;
+    match rest.strip_prefix(' ') {
+        Some(text) => Some((checked, text)),
+        None => trim_blank(rest).is_empty().then_some((checked, "")),
     }
+}
+
+struct ListItem<'a> {
+    ty: &'static str,
+    data: Value,
+    text: &'a str,
+}
+
+fn list_item_of(lead: &str) -> Option<ListItem<'_>> {
+    list_item_with_marker(lead).map(|item| ListItem {
+        text: text_or_nothing(item.text),
+        ..item
+    })
+}
+
+fn list_item_with_marker(lead: &str) -> Option<ListItem<'_>> {
+    let bare = trim_blank(lead);
+    if let Some((checked, text)) = todo_item(lead) {
+        let data = json!({ "checked": checked });
+        return Some(ListItem {
+            ty: "todo_list",
+            data,
+            text,
+        });
+    }
+    let bullet = ["-", "*", "+"].into_iter().any(|mark| {
+        lead.strip_prefix(mark)
+            .is_some_and(|rest| rest.starts_with(' '))
+    });
+    if bare == "-" || bare == "+" || bullet {
+        let text = if bullet { &lead[2..] } else { "" };
+        return Some(ListItem {
+            ty: "bulleted_list",
+            data: json!({}),
+            text,
+        });
+    }
+    let ordered_line = if lead.starts_with(char::is_numeric) {
+        ordered_list_pattern().captures(lead)
+    } else {
+        None
+    };
+    let (digits, text) = match ordered_line {
+        Some(ordered) => (
+            ordered.get(1).map_or("", |m| m.as_str()),
+            ordered.get(2).map_or("", |m| m.as_str()),
+        ),
+        None if empty_ordered_item(bare) => (bare.trim_end_matches('.'), ""),
+        None => return None,
+    };
+    let data = json!({ "number": list_start_number(digits) });
+    Some(ListItem {
+        ty: "numbered_list",
+        data,
+        text,
+    })
+}
+
+fn text_or_nothing(text: &str) -> &str {
+    if trim_blank(text).is_empty() {
+        ""
+    } else {
+        text
+    }
+}
+
+fn heading_of(lead: &str) -> Option<(usize, &str)> {
+    if !lead.starts_with('#') {
+        return None;
+    }
+    if let Some(heading) = heading_pattern().captures(lead) {
+        return Some((
+            heading.get(1).map_or(0, |m| m.as_str().len()),
+            heading.get(2).map_or("", |m| text_or_nothing(m.as_str())),
+        ));
+    }
+    let bare = trim_blank(lead);
+    (bare.len() <= 6 && bare.bytes().all(|b| b == b'#')).then_some((bare.len(), ""))
+}
+
+fn quote_text_of(lead: &str) -> Option<&str> {
+    match lead.strip_prefix("> ") {
+        Some(text) => Some(text),
+        None if trim_blank(lead) == ">" => Some(""),
+        None => None,
+    }
+}
+
+fn image_line(bare: &str) -> Option<regex::Captures<'_>> {
+    if bare.starts_with("![") {
+        image_pattern().captures(bare)
+    } else {
+        None
+    }
+}
+
+fn one_line_formula(bare: &str) -> Option<&str> {
+    bare.strip_prefix("$$")
+        .and_then(|rest| rest.strip_suffix("$$"))
+        .filter(|formula| !formula.is_empty())
+}
+
+fn starts_own_block(lines: &[&str], at: usize) -> bool {
+    let lead = without_indent(lines[at]);
+    let bare = trim_blank(lead);
+    bare.is_empty()
+        || bare.starts_with("```")
+        || bare == "---"
+        || bare == "***"
+        || (bare.starts_with('|')
+            && lines
+                .get(at + 1)
+                .is_some_and(|next| is_table_separator(next)))
+        || bare == "$$"
+        || one_line_formula(bare).is_some()
+        || image_line(bare).is_some()
+        || heading_of(lead).is_some()
+        || list_item_of(lead).is_some()
+        || quote_text_of(lead).is_some()
 }
 
 fn empty_ordered_item(stripped: &str) -> bool {
@@ -1159,7 +1350,8 @@ pub fn parse_markdown_to_blocks(
 
     while i < total {
         let line = lines[i];
-        let stripped = line.trim();
+        let lead = without_indent(line);
+        let stripped = trim_blank(lead);
 
         let ticks = stripped.bytes().take_while(|b| *b == b'`').count();
         if ticks >= 3 && (!in_code_block || ticks >= code_fence) {
@@ -1216,7 +1408,7 @@ pub fn parse_markdown_to_blocks(
             let header = lines[i];
             let mut body: Vec<String> = Vec::new();
             let mut j = i + 2;
-            while j < total && lines[j].trim().starts_with('|') {
+            while j < total && trim_blank(lines[j]).starts_with('|') {
                 body.push(lines[j].to_string());
                 j += 1;
             }
@@ -1236,7 +1428,7 @@ pub fn parse_markdown_to_blocks(
             let indent = &line[..line.len() - line.trim_start_matches([' ', '\t']).len()];
             let mut formula = String::new();
             let mut j = i + 1;
-            while j < total && lines[j].trim() != "$$" {
+            while j < total && trim_blank(lines[j]) != "$$" {
                 if j > i + 1 {
                     formula.push('\n');
                 }
@@ -1249,23 +1441,14 @@ pub fn parse_markdown_to_blocks(
             continue;
         }
 
-        let one_line_formula = stripped
-            .strip_prefix("$$")
-            .and_then(|rest| rest.strip_suffix("$$"))
-            .filter(|formula| !formula.is_empty());
-        if let Some(formula) = one_line_formula {
+        if let Some(formula) = one_line_formula(stripped) {
             let level = list_indent_level(line);
             push_non_list_block(&mut blocks, &mut list_stack, level, math_block(formula));
             i += 1;
             continue;
         }
 
-        let image = if stripped.starts_with("![") {
-            image_pattern().captures(stripped)
-        } else {
-            None
-        };
-        if let Some(image) = image {
+        if let Some(image) = image_line(stripped) {
             let alt = image.name("alt").map(|m| m.as_str()).unwrap_or("");
             let url = image.name("url").map(|m| m.as_str()).unwrap_or("");
             let image_url = match resolver.as_deref_mut() {
@@ -1279,22 +1462,7 @@ pub fn parse_markdown_to_blocks(
             continue;
         }
 
-        let heading_line = if stripped.starts_with('#') {
-            heading_pattern().captures(stripped)
-        } else {
-            None
-        };
-        let heading = match heading_line {
-            Some(heading) => Some((
-                heading.get(1).map(|m| m.as_str().len()).unwrap_or(0),
-                heading.get(2).map(|m| m.as_str()).unwrap_or(""),
-            )),
-            None if stripped.len() <= 6 && stripped.bytes().all(|b| b == b'#') => {
-                Some((stripped.len(), ""))
-            }
-            None => None,
-        };
-        if let Some((heading_level, text)) = heading {
+        if let Some((heading_level, text)) = heading_of(lead) {
             let data = json!({ "level": heading_level });
             let block = rich_block("heading", data, text, resolver.as_deref_mut());
             push_non_list_block(&mut blocks, &mut list_stack, list_indent_level(line), block);
@@ -1302,55 +1470,12 @@ pub fn parse_markdown_to_blocks(
             continue;
         }
 
-        if let Some((checked, text)) = todo_item(stripped) {
-            let data = json!({ "checked": checked });
+        if let Some(item) = list_item_of(lead) {
             push_list_item(
                 &mut blocks,
                 &mut list_stack,
                 list_indent_level(line),
-                rich_block("todo_list", data, text, resolver.as_deref_mut()),
-            );
-            i += 1;
-            continue;
-        }
-
-        let bullet = ["-", "*", "+"].into_iter().any(|mark| {
-            stripped
-                .strip_prefix(mark)
-                .is_some_and(|rest| rest.starts_with(' '))
-        });
-        if stripped == "-" || stripped == "+" || bullet {
-            let text = stripped.get(2..).unwrap_or("");
-            push_list_item(
-                &mut blocks,
-                &mut list_stack,
-                list_indent_level(line),
-                rich_block("bulleted_list", json!({}), text, resolver.as_deref_mut()),
-            );
-            i += 1;
-            continue;
-        }
-
-        let ordered_line = if stripped.starts_with(char::is_numeric) {
-            ordered_list_pattern().captures(stripped)
-        } else {
-            None
-        };
-        let ordered = match ordered_line {
-            Some(ordered) => Some((
-                ordered.get(1).map_or("", |m| m.as_str()),
-                ordered.get(2).map_or("", |m| m.as_str()),
-            )),
-            None if empty_ordered_item(stripped) => Some((stripped.trim_end_matches('.'), "")),
-            None => None,
-        };
-        if let Some((digits, text)) = ordered {
-            let data = json!({ "number": list_start_number(digits) });
-            push_list_item(
-                &mut blocks,
-                &mut list_stack,
-                list_indent_level(line),
-                rich_block("numbered_list", data, text, resolver.as_deref_mut()),
+                rich_block(item.ty, item.data, item.text, resolver.as_deref_mut()),
             );
             i += 1;
             continue;
@@ -1359,7 +1484,7 @@ pub fn parse_markdown_to_blocks(
         if stripped == ">" {
             let beside = |at: Option<usize>| {
                 at.and_then(|at| lines.get(at))
-                    .is_some_and(|line| line.trim().starts_with('>'))
+                    .is_some_and(|line| without_indent(line).starts_with('>'))
             };
             if beside(i.checked_sub(1)) || beside(Some(i + 1)) {
                 i += 1;
@@ -1367,15 +1492,21 @@ pub fn parse_markdown_to_blocks(
             }
         }
 
-        let quote_text = match stripped.strip_prefix("> ") {
-            Some(text) => Some(text),
-            None if stripped == ">" => Some(""),
-            None => None,
-        };
-        if let Some(quote_text) = quote_text {
-            let block = rich_block("quote", json!({}), quote_text, resolver.as_deref_mut());
-            push_non_list_block(&mut blocks, &mut list_stack, list_indent_level(line), block);
+        if let Some(quote_text) = quote_text_of(lead) {
+            let level = list_indent_level(line);
+            let mut text = quote_text.to_string();
             i += 1;
+            while let Some(more) = lines
+                .get(i)
+                .filter(|next| list_indent_level(next) == level && trim_blank(next) != ">")
+                .and_then(|next| quote_text_of(without_indent(next)))
+            {
+                text.push('\n');
+                text.push_str(more);
+                i += 1;
+            }
+            let block = rich_block("quote", json!({}), &text, resolver.as_deref_mut());
+            push_non_list_block(&mut blocks, &mut list_stack, level, block);
             continue;
         }
 
@@ -1383,15 +1514,23 @@ pub fn parse_markdown_to_blocks(
         while matches!(list_stack.last(), Some(&(top, _)) if top >= level) {
             list_stack.pop();
         }
-        let paragraph = if !list_stack.is_empty() {
-            line.trim_start_matches([' ', '\t'])
-        } else {
-            line
-        };
-        for block in parse_rich_blocks(paragraph, resolver.as_deref_mut()) {
+        let in_a_list = !list_stack.is_empty();
+        let keeps_indent = !in_a_list && lead.len() < line.len();
+        let mut paragraph = if in_a_list { lead } else { line }.to_string();
+        i += 1;
+        while i < total && list_indent_level(lines[i]) >= level && !starts_own_block(&lines, i) {
+            paragraph.truncate(paragraph.trim_end_matches([' ', '\t']).len());
+            paragraph.push('\n');
+            paragraph.push_str(if keeps_indent {
+                lines[i]
+            } else {
+                without_indent(lines[i])
+            });
+            i += 1;
+        }
+        for block in parse_rich_blocks(&paragraph, resolver.as_deref_mut()) {
             push_non_list_block(&mut blocks, &mut list_stack, level, block);
         }
-        i += 1;
     }
 
     if let Some(text) = code_text {

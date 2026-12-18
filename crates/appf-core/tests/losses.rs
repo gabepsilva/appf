@@ -279,7 +279,7 @@ fn lossy_samples() -> Vec<(&'static str, Vec<Node>)> {
         ),
         (
             "1 block inside a table cell",
-            vec![table_with(json!({}), vec![text("bulleted_list", "item")])],
+            vec![table_with(json!({}), vec![text("quote", "item")])],
         ),
         (
             "1 block inside a quote or callout",
@@ -817,4 +817,22 @@ fn plain_text_with_tabs_and_carriage_returns_comes_back_with_its_style() {
     let shown = render_with_losses(&document(vec![paragraph(delta)]), None, &HashMap::new());
     assert_eq!(shown.markdown, "a\tbc \u{a0}d\u{3000}é\n");
     assert_eq!(shown.losses.to_string(), "");
+}
+
+#[test]
+fn flat_lists_in_a_table_cell_are_not_counted_and_come_back() {
+    let document = from_markdown("| A |\n| --- |\n| before<br>- [x] a<br>- b<br>1. c |\n");
+    assert_eq!(losses_in(&document).to_string(), "");
+    assert!(comes_back(&document));
+}
+
+#[test]
+fn a_block_nested_under_a_list_item_in_a_table_cell_is_counted() {
+    assert_losses(
+        vec![table_with(
+            json!({}),
+            vec![holding("todo_list", vec![text("paragraph", "under")])],
+        )],
+        "1 block inside a table cell",
+    );
 }

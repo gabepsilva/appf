@@ -2,6 +2,7 @@ use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use appf_core::checks::{check_emoji, is_web_address, web_address_with_scheme};
 use appf_core::collab::refuse_nested_value;
 use appf_core::ctx::is_uuid;
 use appf_core::delta::DeltaOp;
@@ -285,11 +286,11 @@ pub struct AddArgs {
     #[arg(
         long,
         value_name = "PIXELS",
-        value_parser = clap::value_parser!(u32).range(1..),
+        value_parser = image_width,
         allow_negative_numbers = true,
-        help = "image: its width in the page. Default: the width of the text"
+        help = "image: its width in the page, in pixels; decimals such as 347.65 are kept, as the web app keeps them. Default: the width of the text"
     )]
-    pub width: Option<u32>,
+    pub width: Option<f64>,
     #[arg(
         long,
         allow_hyphen_values = true,
@@ -349,6 +350,15 @@ pub struct AddArgs {
     pub db: Option<String>,
     #[arg(long, help = crate::SMART_SYMBOLS_HELP)]
     pub smart_symbols: bool,
+    #[arg(long, help = crate::KEEP_EMPTY_START_HELP)]
+    pub keep_empty_start: bool,
+}
+
+pub fn image_width(text: &str) -> std::result::Result<f64, String> {
+    match text.trim().parse::<f64>() {
+        Ok(width) if width.is_finite() && width > 0.0 => Ok(width),
+        _ => Err("give the width in pixels, a number above 0 such as 320 or 347.65".into()),
+    }
 }
 
 impl AddArgs {
@@ -375,6 +385,7 @@ impl AddArgs {
             notify: false,
             db: None,
             smart_symbols: false,
+            keep_empty_start: false,
         }
     }
 
@@ -972,8 +983,13 @@ pub(crate) fn insert_in_place_of_blank_start(
     doc: &Doc,
     spec: &BlockSpec,
     index: Option<u32>,
+    keep_empty_start: bool,
 ) -> Result<(String, u32, Option<String>)> {
-    let blank = blank_start(doc)?;
+    let blank = if keep_empty_start {
+        None
+    } else {
+        blank_start(doc)?
+    };
     let (block_id, at) = insert_tree(doc, spec, index)?;
     let at = drop_blank_start(doc, blank.as_deref(), at)?;
     Ok((block_id, at, blank))
@@ -1000,7 +1016,7 @@ fn local_today() -> (i64, i64, i64) {
 }
 
 pub(crate) fn check_link(url: &str) -> Result<()> {
-    if url.starts_with("http://") || url.starts_with("https://") {
+    if is_web_address(url) {
         Ok(())
     } else {
         Err(Error::Validation(format!(
@@ -1127,7 +1143,9 @@ impl AddArgs {
                 };
             }
             Kind::Bookmark | Kind::Embed => match self.url.as_slice() {
-                [url] => check_link(url)?,
+                [url] => {
+                    web_address_with_scheme(url)?;
+                }
                 _ => {
                     return Err(Error::Validation(format!(
                         "`{}` needs one --url LINK.",
@@ -1143,6 +1161,16 @@ impl AddArgs {
                 }
                 self.url.iter().try_for_each(|u| check_link(u))?;
                 self.file.iter().try_for_each(|f| check_file(f))?;
+            }
+            Kind::Callout => {
+                if let Some(icon) = self.icon.as_deref() {
+                    check_emoji(icon).map_err(|_| {
+                        Error::Validation(format!(
+                            "'{}' is not an emoji. The --icon of a callout is one emoji, such as 💡.",
+                            term_safe_line(icon)
+                        ))
+                    })?;
+                }
             }
             Kind::Math => {
                 if self.formula.is_some() && self.text.is_some() {
@@ -1426,13 +1454,14 @@ async fn build(
             }
         }
         Kind::Bookmark | Kind::Embed => {
-            let url = args.url.first().map(String::as_str).unwrap_or_default();
+            let url =
+                web_address_with_scheme(args.url.first().map(String::as_str).unwrap_or_default())?;
             let preview = if args.kind == Kind::Embed {
                 "embed"
             } else {
                 "bookmark"
             };
-            link_preview_spec(url, preview)
+            link_preview_spec(&url, preview)
         }
         Kind::Gallery => {
             let mut images: Vec<(String, bool)> =
@@ -1560,16 +1589,13 @@ pub async fn add(ctx: &Ctx, args: &AddArgs) -> Result<Value> {
         } else {
             "image"
         };
-        let mut out = ops::insert_media(
-            ctx,
-            &args.path,
-            ty,
-            args.one_source()?,
-            args.name.as_deref(),
-            args.index,
-            args.width,
-        )
-        .await?;
+        let options = ops::MediaOptions {
+            name: args.name.as_deref(),
+            index: args.index,
+            width: args.width,
+            keep_empty_start: args.keep_empty_start,
+        };
+        let mut out = ops::insert_media(ctx, &args.path, ty, args.one_source()?, options).await?;
         if let Some(map) = out.as_object_mut() {
             map.insert("kind".into(), json!(args.kind.name()));
         }
@@ -1601,7 +1627,8 @@ pub async fn add(ctx: &Ctx, args: &AddArgs) -> Result<Value> {
     }
     let mut mentions = Mentions::new(ctx, &open.ws, Some(&open.id));
     resolve_mentions_in(&mut mentions, &mut spec).await?;
-    let (block_id, at, blank) = insert_in_place_of_blank_start(&open.doc, &spec, args.index)?;
+    let (block_id, at, blank) =
+        insert_in_place_of_blank_start(&open.doc, &spec, args.index, args.keep_empty_start)?;
     let bytes = open.push(ctx).await.map_err(|e| match &made.view_id {
         Some(view) => Error::Other(format!(
             "The {} {view} was created, but its block was not added to the document: {e}. {}, then run this again.",

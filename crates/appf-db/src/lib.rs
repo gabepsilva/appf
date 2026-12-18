@@ -160,13 +160,13 @@ pub enum RowCmd {
         #[arg(
             long,
             conflicts_with = "doc",
-            help = "Read the row's document (Markdown) from this file"
+            help = "Read the row's body (Markdown, as `appf doc append` reads it) from this file"
         )]
         doc_file: Option<std::path::PathBuf>,
         #[arg(
             long,
             allow_hyphen_values = true,
-            help = "The row's document (Markdown) as text"
+            help = "The row's body (Markdown, as `appf doc append` reads it) as text"
         )]
         doc: Option<String>,
         #[arg(
@@ -204,13 +204,13 @@ pub enum RowCmd {
         #[arg(
             long,
             conflicts_with = "doc",
-            help = "Read the row's document (Markdown) from this file"
+            help = "Replace the whole body of the row with this Markdown file, read as `appf doc append` reads it; an empty file keeps the body"
         )]
         doc_file: Option<std::path::PathBuf>,
         #[arg(
             long,
             allow_hyphen_values = true,
-            help = "The row's document (Markdown) as text"
+            help = "Replace the whole body of the row with this Markdown text, read as `appf doc append` reads it; empty text keeps the body"
         )]
         doc: Option<String>,
     },

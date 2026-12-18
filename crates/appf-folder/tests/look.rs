@@ -1,9 +1,8 @@
 use appf_core::{AppFlowyClient, Ctx};
 use appf_folder::{
-    check_emoji, check_web_address, cover_text, cover_value, emoji_at, extra_with_cover,
-    favorites_in_sidebar_order, favorites_list, icon_at, icon_text, icon_value, info_lines,
-    page_cover, page_favorite, page_icon, recent_in_viewed_order, recent_list, CoverChoice,
-    IconChoice, IconColor, RandomKind,
+    check_emoji, cover_text, cover_value, emoji_at, extra_with_cover, favorites_in_sidebar_order,
+    favorites_list, icon_at, icon_text, icon_value, info_lines, page_cover, page_favorite,
+    page_icon, recent_in_viewed_order, recent_list, CoverChoice, IconChoice, IconColor, RandomKind,
 };
 use httpmock::prelude::*;
 use serde_json::{json, Value};
@@ -62,21 +61,6 @@ fn an_icon_of_the_icon_tab_holds_its_group_name_and_colour() {
     );
     for wrong in ["chip", "/chip", "group/", "a/b/c", "a b/c", "a/<svg>"] {
         assert!(icon_value(wrong, IconColor::Purple).is_err(), "{wrong}");
-    }
-}
-
-#[test]
-fn a_linked_image_needs_a_web_address() {
-    assert!(check_web_address("https://example.com/a.png").is_ok());
-    assert!(check_web_address("HTTP://example.com").is_ok());
-    for wrong in [
-        "ftp://example.com",
-        "example.com",
-        "https://",
-        "https:///a",
-        "https://a b",
-    ] {
-        assert!(check_web_address(wrong).is_err(), "{wrong}");
     }
 }
 

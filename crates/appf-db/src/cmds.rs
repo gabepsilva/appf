@@ -6,6 +6,7 @@ use appf_core::ctx::is_uuid;
 use appf_core::output::{layout_name, print_json, print_table, str_field, term_safe_line};
 use appf_core::reminders::local_zone;
 use appf_core::{Ctx, Error, Method, Result};
+use appf_doc::ops::{AppendFailed, BodyWritten, ReadText};
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
 use yrs::{Doc, ReadTxn, Transact};
@@ -788,17 +789,22 @@ async fn row_add(
     cells.through_collab.retain(|cell| !is_empty_date(cell));
     let asked = date_reminders::asked_reminders(&fields, reminders)?;
     check_reminders_of_a_new_row(&cells.through_collab, &asked)?;
-    let doc = doc.filter(|d| !d.is_empty());
-    let initialized = doc.is_some();
+    let body = read_row_body(ctx, doc.as_deref()).await?;
+    let initialized = body.is_some();
     let by_name = Value::Object(cells.by_name);
     let answer = ctx
         .client
-        .create_database_row(ws, db, Some(by_name), doc)
+        .create_database_row(ws, db, Some(by_name), None)
         .await?;
     let id = id_text(&answer);
+    let mut failed = Vec::new();
+    if let Some(body) = body {
+        if let Err(not_written) = appf_doc::ops::write_row_body(ctx, &id, body).await {
+            failed.push(new_row_body_not_written(&id, not_written));
+        }
+    }
     let rest = cells.through_collab;
     let mut reminders_written = Vec::new();
-    let mut reminders_failed = None;
     if !rest.is_empty() {
         match write_cells(ctx, target, &id, &rest, &asked).await {
             Ok(written) => reminders_written = written.reminders,
@@ -809,37 +815,38 @@ async fn row_add(
                     row_id: &id,
                     made_by_add: true,
                 };
-                reminders_failed = Some(not_set.message(&error, &finish));
+                failed.push(not_set.message(&error, &finish));
             }
             Err(Unwritten::Cells(e)) => {
-                return Err(Error::Other(format!(
+                failed.push(format!(
                     "Row {} was created, but these cells are not set: {} ({e}). \
                      Do not run `appf db row add` again: it would create a second row. To set the cells, run:\n{}",
                     term_safe_line(&id),
                     field_names(&rest),
                     row_set_command(ws, db, &id, &rest, &asked_args(&asked))
-                )));
+                ));
+                return Err(Error::Other(failed.join("\n")));
             }
         }
     }
     let placed = match &spot {
-        Some(spot) => Some(
-            row_actions::place_new_row(ctx, ws, db, &id, spot)
-                .await
-                .map_err(|e| {
-                    Error::Other(format!(
-                        "Row {} was created at the end, but it was not moved next to row {}: {e}. \
-                         Do not run `appf db row add` again: it would create a second row. \
-                         Move it with `appf db row move`.",
-                        term_safe_line(&id),
-                        term_safe_line(spot.anchor())
-                    ))
-                })?,
-        ),
+        Some(spot) => match row_actions::place_new_row(ctx, ws, db, &id, spot).await {
+            Ok(views) => Some(views),
+            Err(e) => {
+                failed.push(format!(
+                    "Row {} was created at the end, but it was not moved next to row {}: {e}. \
+                     Do not run `appf db row add` again: it would create a second row. \
+                     Move it with `appf db row move`.",
+                    term_safe_line(&id),
+                    term_safe_line(spot.anchor())
+                ));
+                return Err(Error::Other(failed.join("\n")));
+            }
+        },
         None => None,
     };
-    if let Some(failed) = reminders_failed {
-        return Err(Error::Other(failed));
+    if !failed.is_empty() {
+        return Err(Error::Other(failed.join("\n")));
     }
     if ctx.json {
         let mut answer = json!({"id": id, "document_initialized": initialized});
@@ -855,6 +862,51 @@ async fn row_add(
         for line in date_reminders::report_lines(&reminders_written) {
             println!("{line}");
         }
+    }
+    Ok(())
+}
+
+async fn read_row_body<'c>(ctx: &'c Ctx, doc: Option<&str>) -> Result<Option<ReadText<'c>>> {
+    match doc {
+        Some(doc) => appf_doc::ops::read_row_body(ctx, doc).await,
+        None => Ok(None),
+    }
+}
+
+fn new_row_body_not_written(row_id: &str, failed: AppendFailed) -> String {
+    let row = term_safe_line(row_id);
+    let e = failed.error;
+    let once = "Do not run `appf db row add` again: it would create a second row.";
+    match failed.written {
+        BodyWritten::Nothing => format!(
+            "Row {row} was created, but its body is not written: {e}. {once} \
+             Put the Markdown in a file and write the body with:\nappf doc append row:{row} --file <FILE>"
+        ),
+        BodyWritten::Part => format!(
+            "Row {row} was created, but its body was written only in part: {e}. {once} \
+             In that command, <PATH> is row:{row}."
+        ),
+        BodyWritten::All => format!("Row {row} was created and its body was written, but: {e}. {once}"),
+    }
+}
+
+async fn replace_row_body(ctx: &Ctx, row_id: &str, body: ReadText<'_>) -> Result<()> {
+    let path = format!("{}{row_id}", appf_doc::ops::ROW_PREFIX);
+    let before = appf_doc::ops::blocks(ctx, &path).await?;
+    let written = appf_doc::ops::write_row_body(ctx, row_id, body)
+        .await
+        .map_err(|failed| failed.error)?;
+    let replaced = written
+        .get("replaced_empty_paragraph")
+        .and_then(Value::as_str);
+    let old: Vec<String> = items(&before["blocks"])
+        .iter()
+        .filter_map(|block| block.get("id").and_then(Value::as_str))
+        .filter(|id| Some(*id) != replaced)
+        .map(str::to_string)
+        .collect();
+    if !old.is_empty() {
+        appf_doc::ops::remove(ctx, &path, &old).await?;
     }
     Ok(())
 }
@@ -979,14 +1031,24 @@ async fn row_upsert(
     let args = &links::with_ids(ctx, ws, &raw_fields, &fields, args).await?;
     let mut cells = upsert_cells(ctx, ws, db, &row_id.to_string(), &fields, args).await?;
     know_the_other_side(&raw_fields, &mut cells.through_collab);
-    let doc = doc.filter(|d| !d.is_empty());
-    let initialized = doc.is_some();
+    let body = read_row_body(ctx, doc.as_deref()).await?;
+    let initialized = body.is_some();
     let by_name = Value::Object(cells.by_name);
     let answer = ctx
         .client
-        .upsert_database_row(ws, db, pre_hash, Some(by_name), doc)
+        .upsert_database_row(ws, db, pre_hash, Some(by_name), None)
         .await?;
     let id = id_text(&answer);
+    let body_unset = match body {
+        Some(body) => replace_row_body(ctx, &id, body).await.err().map(|e| {
+            format!(
+                "Row {} was written, but its body was not replaced: {e}. \
+                 Run the same command again, which replaces the body of the same row.",
+                term_safe_line(&id)
+            )
+        }),
+        None => None,
+    };
     let rest = cells.through_collab;
     let unset = if rest.is_empty() {
         None
@@ -1027,8 +1089,10 @@ async fn row_upsert(
         }
     }
     let check = show_row_in_views(ctx, ws, db, &id).await;
+    let body_unset = body_unset.map(|e| format!("{e}\n")).unwrap_or_default();
     if let Some((e, cells_unset)) = unset {
         let hidden = check.err().map(|e| format!("{e}\n")).unwrap_or_default();
+        let hidden = format!("{hidden}{body_unset}");
         if !cells_unset {
             return Err(Error::Other(format!("{hidden}{e}")));
         }
@@ -1041,6 +1105,9 @@ async fn row_upsert(
         )));
     }
     let check = check?;
+    if !body_unset.is_empty() {
+        return Err(Error::Other(body_unset.trim_end().to_string()));
+    }
     notes.extend(check.note.clone());
     if ctx.json {
         print_json(&json!({

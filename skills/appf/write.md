@@ -10,7 +10,7 @@
 | Add a block at a place | `appf doc add ... --index N`, see [blocks.md](blocks.md) |
 | Move a block | `appf doc move-block` |
 | Copy a block below itself; change its kind; get its link | `appf doc duplicate`, `doc turn-into`, `doc link` |
-| Colour text, colour a block, align a line | `appf doc text-color`, `doc text-background`, `doc block-background`, `doc align` |
+| Colour text, colour a block, align a line, an image, a video or a PDF | `appf doc text-color`, `doc text-background`, `doc block-background`, `doc align` |
 | Remove blocks | `appf doc rm-block` |
 | Make an empty page or a new database | `appf page create <PARENT> <NAME> --layout grid` |
 
@@ -18,6 +18,10 @@
 not upload local images: use `appf import` for Markdown with images, or [files.md](files.md).
 `_italic_` and `__bold__` work as `*italic*` and `**bold**`, and `+ ` starts a bulleted item as
 `- ` does. Write `\_` for an underscore that must stay text where it could read as a mark.
+Lines with no blank line between them make one paragraph (consecutive `> ` lines one quote); put a
+blank line between blocks. Only spaces and tabs are blank: a line of a no-break space is a paragraph.
+In a table cell, `<br>` splits lines, and `- [ ] task`, `- item` or `1. item` after `<br>` is a to-do
+or list item in the cell: `| Mon | - [ ] call<br>- [ ] write |`.
 
 The web app turns `->`, `=>` and `--` into →, ⇒ and — while you type, not when you paste. `appf`
 keeps them as written. Add `--smart-symbols` to `save`, `doc append` or `doc add` to get the
@@ -63,6 +67,7 @@ panel). `--replace-all` drops them: use it only when the user agreed to lose tha
 user who set it: set one only when asked, and remove it by writing the date without `?reminder=`.
 A time without `Z` or an offset is taken in the time zone of this computer and stored with its
 offset: when the user is in another zone, write their offset (`date:2026-12-24T09:00-05:00`).
+A mention of a page path or id that is not in the workspace is refused before anything is written.
 Mentioning another member shows it to them; `--notify` also notifies them: pass it only when asked.
 
 ## Move a block
@@ -100,6 +105,8 @@ appf doc link "General/Notes/Meeting" 7eecf53097
   the colours of text: it holds the text without its marks. appf cannot read text colours back;
   `appf --json export <PAGE> -o FILE` only counts them, as `colour` under `losses`. Ask the user to
   look in the AppFlowy app.
+- `doc align` also puts an image, a video or a PDF left, centre or right. `doc image` and
+  `doc add image` make a centred image; align it after.
 - `doc duplicate` gives the copy and the blocks inside it new ids: take `block_id` and `ids`.
 - `doc turn-into` keeps the id, except when a block that holds blocks becomes a heading or code:
   then the blocks inside move out after it, and all of them get new ids.
@@ -108,6 +115,11 @@ appf doc link "General/Notes/Meeting" 7eecf53097
 
 `doc add --index N` counts top-level blocks; 0 is the top. It adds one block for each call, so raise
 N by one each time. `index` in `doc blocks` gives the position.
+
+When a page holds only one empty paragraph (a new page), `doc add`, `doc image` and `doc video`
+put the new block in its place. When that empty line is content you want, for example one you added
+with `doc add <PATH> text ""` to copy a page that starts with an empty line, add
+`--keep-empty-start`: the empty paragraph stays and the new block goes below it.
 
 To put a block inside another (a list item under a list item, text under a toggle):
 

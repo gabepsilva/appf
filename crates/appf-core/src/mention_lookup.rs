@@ -6,6 +6,7 @@ use crate::output::term_safe_line;
 use crate::{Ctx, Error, Method, Result};
 use jiff::Timestamp;
 use serde_json::{json, Value};
+use std::collections::HashSet;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Person {
@@ -96,6 +97,7 @@ pub struct Mentions<'c> {
     ws: String,
     page_id: Option<String>,
     people: Option<Vec<Person>>,
+    pages_seen: HashSet<String>,
     pub mentioned: Vec<Person>,
 }
 
@@ -106,6 +108,7 @@ impl<'c> Mentions<'c> {
             ws: ws.to_string(),
             page_id: page_id.map(str::to_string),
             people: None,
+            pages_seen: HashSet::new(),
             mentioned: Vec::new(),
         }
     }
@@ -124,11 +127,42 @@ impl<'c> Mentions<'c> {
         Ok(self.people.as_deref().unwrap_or_default())
     }
 
+    async fn refuse_a_page_not_there(&mut self, page: &str) -> Result<()> {
+        if self.pages_seen.contains(page) {
+            return Ok(());
+        }
+        let in_tree = match self.ctx.folder_tree(&self.ws).await {
+            Ok(tree) => find_view(&tree, page).is_some(),
+            Err(_) => false,
+        };
+        if !in_tree {
+            let answer = self
+                .ctx
+                .get(
+                    &format!("/api/workspace/{}/view/{page}", self.ws),
+                    &[("depth", "0".to_string())],
+                )
+                .await;
+            if let Err(error) = answer.as_ref() {
+                if error.is_not_found() {
+                    return Err(Error::Validation(format!(
+                        "There is no page {page} in this workspace, so it cannot be mentioned. \
+                         Give the id or the path of a page of this workspace."
+                    )));
+                }
+            }
+        }
+        self.pages_seen.insert(page.to_string());
+        Ok(())
+    }
+
     async fn resolve_mention(&mut self, mention: &mut Value, block_id: Option<&str>) -> Result<()> {
         match mention_text(mention, "type") {
             "page" => {
                 let page = mention_text(mention, "page_id").to_string();
-                if !is_uuid(&page) {
+                if is_uuid(&page) {
+                    self.refuse_a_page_not_there(&page).await?;
+                } else {
                     mention["page_id"] = json!(self.ctx.resolve_view_id(&self.ws, &page).await?);
                 }
             }
@@ -212,6 +246,23 @@ impl<'c> Mentions<'c> {
             }
         }
         Ok(())
+    }
+
+    pub fn place_people(&mut self, page_id: &str, blocks: &mut [Value]) {
+        self.page_id = Some(page_id.to_string());
+        for block in blocks.iter_mut() {
+            let ops = block
+                .pointer_mut("/data/delta")
+                .and_then(Value::as_array_mut);
+            for op in ops.into_iter().flatten() {
+                if let Some(mention) = op.pointer_mut("/attributes/mention") {
+                    fill_person_place(mention, page_id, None);
+                }
+            }
+            if let Some(children) = block.get_mut("children").and_then(Value::as_array_mut) {
+                self.place_people(page_id, children);
+            }
+        }
     }
 
     pub fn forget_people_in(&mut self, old: &[DeltaOp]) {

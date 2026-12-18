@@ -140,8 +140,8 @@ async fn a_row_that_cannot_be_read_is_named_before_a_database_list_that_fails() 
         .mock_async(|when, then| {
             when.method(GET)
                 .path(format!("/api/workspace/v1/{WS}/collab/{ROW}/json"));
-            then.status(404)
-                .json_body(json!({"code": 1012, "message": "not found"}));
+            then.status(403)
+                .json_body(json!({"code": 1012, "message": "not allowed"}));
         })
         .await;
     server
@@ -295,4 +295,156 @@ async fn a_write_to_a_page_marks_nothing() {
     ops::mark_row_body_filled(&ctx, WS, "Space/Page")
         .await
         .unwrap();
+}
+
+async fn mock_row_body_not_found(server: &MockServer) {
+    for path in [
+        format!("/api/workspace/v1/{WS}/collab/{ROW_DOC}"),
+        format!("/api/workspace/v1/{WS}/collab/{ROW_DOC}/json"),
+    ] {
+        server
+            .mock_async(|when, then| {
+                when.method(GET).path(path).query_param("collab_type", "0");
+                then.status(200).json_body(json!({
+                    "code": -2,
+                    "message": format!("Record not found:Collab not found for object_id: {ROW_DOC}"),
+                }));
+            })
+            .await;
+    }
+}
+
+async fn mock_row(server: &MockServer) {
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/v1/{WS}/collab/{ROW}/json"))
+                .query_param("collab_type", "4");
+            then.status(200).json_body(ok(
+                json!({"collab": {"data": {"id": ROW, "database_id": DB}, "meta": {}}}),
+            ));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn reading_a_row_without_a_body_prints_an_empty_document() {
+    let server = MockServer::start_async().await;
+    mock_row_body_not_found(&server).await;
+    mock_row(&server).await;
+    let ctx = ctx_for(&server).await;
+    let out = ops::get_markdown(&ctx, &format!("row:{ROW}"))
+        .await
+        .unwrap();
+    assert_eq!(out["markdown"], "");
+    assert_eq!(out["view_id"], ROW_DOC);
+}
+
+#[tokio::test]
+async fn listing_the_blocks_of_a_row_without_a_body_lists_none() {
+    let server = MockServer::start_async().await;
+    mock_row_body_not_found(&server).await;
+    mock_row(&server).await;
+    let ctx = ctx_for(&server).await;
+    let out = ops::blocks(&ctx, &format!("row:{ROW}")).await.unwrap();
+    assert_eq!(out["blocks"], json!([]));
+    assert_eq!(out["dangling_ids"], json!([]));
+}
+
+#[tokio::test]
+async fn reading_a_row_without_a_body_as_json_says_it_has_none() {
+    let server = MockServer::start_async().await;
+    mock_row_body_not_found(&server).await;
+    mock_row(&server).await;
+    let ctx = ctx_for(&server).await;
+    let err = ops::get_json(&ctx, &format!("row:{ROW}"))
+        .await
+        .expect_err("there is no body to give")
+        .to_string();
+    assert!(err.contains(&format!("Row {ROW} has no body yet")), "{err}");
+    assert!(!err.contains(ROW_DOC), "{err}");
+}
+
+#[tokio::test]
+async fn reading_a_row_that_does_not_exist_says_so() {
+    let server = MockServer::start_async().await;
+    mock_row_body_not_found(&server).await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/v1/{WS}/collab/{ROW}/json"));
+            then.status(200).json_body(json!({
+                "code": -2,
+                "message": format!("Record not found:Collab not found for object_id: {ROW}"),
+            }));
+        })
+        .await;
+    let ctx = ctx_for(&server).await;
+    for read in [
+        ops::get_markdown(&ctx, &format!("row:{ROW}")).await,
+        ops::blocks(&ctx, &format!("row:{ROW}")).await,
+    ] {
+        let err = read.expect_err("the row is missing").to_string();
+        assert!(err.starts_with(&format!("No row {ROW}")), "{err}");
+    }
+}
+
+#[tokio::test]
+async fn writing_to_a_row_that_does_not_exist_says_so() {
+    let server = MockServer::start_async().await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path(format!(
+                "/api/workspace/{WS}/collab/{ROW_DOC}/collab-exists"
+            ));
+            then.status(200).json_body(ok(json!({"exists": false})));
+        })
+        .await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/v1/{WS}/collab/{ROW}/json"));
+            then.status(404)
+                .json_body(json!({"code": 1012, "message": "not found"}));
+        })
+        .await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/database"));
+            then.status(200).json_body(ok(json!([])));
+        })
+        .await;
+    let ctx = ctx_for(&server).await;
+    let err = ops::resolve_doc_for_write(&ctx, WS, &format!("row:{ROW}"))
+        .await
+        .expect_err("the row is missing")
+        .to_string();
+    assert!(err.starts_with(&format!("No row {ROW}")), "{err}");
+}
+
+#[tokio::test]
+async fn a_page_that_is_not_found_is_not_taken_for_a_row() {
+    let server = MockServer::start_async().await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/v1/{WS}/collab/{DOC}"));
+            then.status(200).json_body(json!({
+                "code": -2,
+                "message": "Record not found",
+            }));
+        })
+        .await;
+    let row_read = server
+        .mock_async(|when, then| {
+            when.method(GET).path_includes("/json");
+            then.status(200).json_body(ok(json!({})));
+        })
+        .await;
+    let ctx = ctx_for(&server).await;
+    ops::get_markdown(&ctx, DOC)
+        .await
+        .expect_err("a page without a document is an error");
+    row_read.assert_calls_async(0).await;
 }

@@ -157,9 +157,7 @@ async fn video_url_pushes_a_video_block_at_the_end() {
         DOC,
         "video",
         Source::Url("https://example.com/clips/demo.mp4?x=1"),
-        None,
-        None,
-        None,
+        ops::MediaOptions::default(),
     )
     .await
     .expect("video");
@@ -203,9 +201,11 @@ async fn video_file_uploads_then_links_the_raw_file_id() {
         DOC,
         "video",
         Source::File(&file),
-        Some("Clip"),
-        Some(1),
-        None,
+        ops::MediaOptions {
+            name: Some("Clip"),
+            index: Some(1),
+            ..Default::default()
+        },
     )
     .await
     .expect("video upload");
@@ -241,9 +241,10 @@ async fn image_url_pushes_an_image_block() {
         DOC,
         "image",
         Source::Url("https://example.com/a.png"),
-        None,
-        Some(0),
-        None,
+        ops::MediaOptions {
+            index: Some(0),
+            ..Default::default()
+        },
     )
     .await
     .unwrap();
@@ -265,9 +266,7 @@ async fn video_rejects_a_missing_file_before_any_request() {
         DOC,
         "video",
         Source::File(Path::new("/no/such.mp4")),
-        None,
-        None,
-        None,
+        ops::MediaOptions::default(),
     )
     .await
     .unwrap_err();
@@ -416,6 +415,14 @@ async fn append_rejects_empty_content() {
 }
 
 #[tokio::test]
+async fn append_of_a_lone_no_break_space_line_adds_a_paragraph() {
+    assert_eq!(
+        appended_texts("\u{a0}\n", false).await,
+        vec![json!([{"insert": "\u{a0}"}])]
+    );
+}
+
+#[tokio::test]
 async fn save_creates_a_page_with_blocks() {
     let server = MockServer::start_async().await;
     let parent = "33333333-3333-3333-3333-333333333333";
@@ -481,6 +488,24 @@ fn server_order_reverses_only_tables() {
         .map(text)
         .collect();
     assert_eq!(kids, vec!["y", "z"]);
+}
+
+#[test]
+fn server_order_keeps_the_blocks_inside_a_table_cell_in_order() {
+    let blocks = appf_core::markdown::parse_content_to_blocks(
+        "| A |\n|---|\n| - [ ] call<br>- write<br>x |\n",
+        "markdown",
+    )
+    .unwrap();
+    let table = ops::server_order(serde_json::to_value(&blocks[0]).unwrap());
+    let cell = &table["children"][0]["children"][0];
+    let inside: Vec<&str> = cell["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|block| block["data"]["delta"][0]["insert"].as_str().unwrap_or(""))
+        .collect();
+    assert_eq!(inside, vec!["call", "write", "x"]);
 }
 
 #[tokio::test]
