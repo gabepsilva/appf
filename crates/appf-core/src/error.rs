@@ -55,4 +55,19 @@ impl Error {
     }
 }
 
+const RECORD_NOT_FOUND: i64 = -2;
+
+impl Error {
+    pub fn is_not_found(&self) -> bool {
+        self.status() == Some(404)
+            || matches!(
+                self,
+                Self::Api {
+                    code: Some(RECORD_NOT_FOUND),
+                    ..
+                }
+            )
+    }
+}
+
 pub type Result<T> = std::result::Result<T, Error>;

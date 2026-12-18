@@ -365,6 +365,9 @@ page you see when you open the row. `appf db rows <DATABASE>` lists the row ids.
 
 - A command that writes makes the body first when the row has none, and marks the row as having
   content.
+- A row without a body (`"has_doc": false` in `appf db row get`) reads as an empty page: `doc get`
+  prints nothing and `doc blocks` lists no block. `doc get --format json` says that the row has no
+  body yet. A row id that names no row is refused with "No row ROW_ID".
 - `doc add` refuses `sub-page` and the database kinds on a row.
 
 ```bash
