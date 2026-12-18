@@ -1,9 +1,15 @@
+use std::sync::{Arc, Mutex};
+
+use appf_core::collab::{decode_document, Document};
 use appf_core::{AppFlowyClient, Ctx};
 use appf_db::{cell_value, display_cell, normalize_fields, parse_cell_arg, run, Cmd};
 use clap::Parser;
 use httpmock::prelude::*;
+use httpmock::HttpMockRequest;
 use serde_json::{json, Value};
-use yrs::{Doc, Map, MapPrelim, ReadTxn, StateVector, Transact};
+use yrs::types::text::TextPrelim;
+use yrs::updates::decoder::Decode;
+use yrs::{ArrayPrelim, Doc, In, Map, MapPrelim, ReadTxn, StateVector, Transact, Update};
 
 const WS: &str = "a0000001-0000-4000-8000-000000000001";
 const DB: &str = "a0000002-0000-4000-8000-000000000002";
@@ -239,12 +245,12 @@ async fn row_add_posts_cells_by_field_name() {
             when.method(POST)
                 .path(format!("/api/workspace/{WS}/database/{DB}/row"))
                 .json_body(json!({
-                    "cells": {"Name": "x", "Done": true, "Tags": ["red"]},
-                    "document": "# hi"
+                    "cells": {"Name": "x", "Done": true, "Tags": ["red"]}
                 }));
-            then.status(200).json_body(ok(json!("new-row")));
+            then.status(200).json_body(ok(json!(ROW)));
         })
         .await;
+    let body = mock_row_body(&server, &[]).await;
     let c = ctx(&server).await;
     exec(
         &c,
@@ -253,6 +259,250 @@ async fn row_add_posts_cells_by_field_name() {
     .await
     .unwrap();
     post.assert_async().await;
+    assert_eq!(body.appended()[0]["type"], "heading");
+}
+
+const ROW: &str = "a0000009-0000-4000-8000-000000000009";
+
+fn row_doc() -> String {
+    uuid::Uuid::new_v5(&uuid::Uuid::parse_str(ROW).unwrap(), b"document_id").to_string()
+}
+
+fn page_of(paragraphs: &[(&str, &str)]) -> Doc {
+    let empty = || MapPrelim::from_iter(Vec::<(&str, In)>::new());
+    let doc = Doc::new();
+    let root = doc.get_or_insert_map("data");
+    let mut txn = doc.transact_mut();
+    let document = root.insert(&mut txn, "document", empty());
+    document.insert(&mut txn, "page_id", "page");
+    let blocks = document.insert(&mut txn, "blocks", empty());
+    let meta = document.insert(&mut txn, "meta", empty());
+    let children = meta.insert(&mut txn, "children_map", empty());
+    let texts = meta.insert(&mut txn, "text_map", empty());
+    let block = |id: &str, ty: &str, parent: &str| {
+        MapPrelim::from_iter(vec![
+            ("id", In::from(id)),
+            ("ty", In::from(ty)),
+            ("parent", In::from(parent)),
+            ("children", In::from(id)),
+            ("data", In::from("{}")),
+            ("external_id", In::from(id)),
+            ("external_type", In::from("text")),
+        ])
+    };
+    blocks.insert(&mut txn, "page", block("page", "page", ""));
+    for (id, text) in paragraphs {
+        blocks.insert(&mut txn, *id, block(id, "paragraph", "page"));
+        texts.insert(&mut txn, *id, TextPrelim::new(*text));
+        children.insert(&mut txn, *id, ArrayPrelim::from(Vec::<In>::new()));
+    }
+    let ids: Vec<In> = paragraphs.iter().map(|(id, _)| In::from(*id)).collect();
+    children.insert(&mut txn, "page", ArrayPrelim::from(ids));
+    drop(txn);
+    doc
+}
+
+fn state_of(doc: &Doc) -> Vec<u8> {
+    doc.transact()
+        .encode_state_as_update_v1(&StateVector::default())
+}
+
+type Bodies = Arc<Mutex<Vec<Value>>>;
+
+struct RowBody {
+    page: Doc,
+    appends: Bodies,
+    pushes: Bodies,
+}
+
+impl RowBody {
+    fn appended(&self) -> Vec<Value> {
+        self.appends
+            .lock()
+            .unwrap()
+            .iter()
+            .flat_map(|body| body["blocks"].as_array().cloned().unwrap_or_default())
+            .collect()
+    }
+
+    fn after_pushes(&self) -> Document {
+        let after = Doc::new();
+        let mut txn = after.transact_mut();
+        txn.apply_update(Update::decode_v1(&state_of(&self.page)).unwrap())
+            .unwrap();
+        for push in self.pushes.lock().unwrap().iter() {
+            let bytes: Vec<u8> = serde_json::from_value(push["doc_state"].clone()).unwrap();
+            txn.apply_update(Update::decode_v1(&bytes).unwrap())
+                .unwrap();
+        }
+        drop(txn);
+        decode_document(&state_of(&after)).unwrap()
+    }
+}
+
+fn keep(bodies: &Bodies) -> impl Fn(&HttpMockRequest) -> bool + Send + Sync + 'static {
+    let bodies = bodies.clone();
+    move |req| {
+        if let Ok(body) = serde_json::from_slice::<Value>(req.body().as_ref()) {
+            bodies.lock().unwrap().push(body);
+        }
+        true
+    }
+}
+
+async fn mock_row_body(server: &MockServer, paragraphs: &[(&str, &str)]) -> RowBody {
+    let page = page_of(paragraphs);
+    let doc_id = row_doc();
+    let page_state = state_of(&page);
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/v1/{WS}/collab/{doc_id}"))
+                .query_param("collab_type", "0");
+            then.status(200)
+                .json_body(ok(json!({"doc_state": page_state, "state_vector": []})));
+        })
+        .await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/collab/{doc_id}/collab-exists"));
+            then.status(200).json_body(ok(json!({"exists": true})));
+        })
+        .await;
+    let row_state = state_of(&Doc::new());
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/v1/{WS}/collab/{ROW}"))
+                .query_param("collab_type", "4");
+            then.status(200)
+                .json_body(ok(json!({"doc_state": row_state, "state_vector": []})));
+        })
+        .await;
+    server
+        .mock_async(|when, then| {
+            when.method(POST)
+                .path(format!("/api/workspace/v1/{WS}/collab/{ROW}/web-update"));
+            then.status(200).json_body(ok(Value::Null));
+        })
+        .await;
+    let (appends, pushes) = (Bodies::default(), Bodies::default());
+    server
+        .mock_async(|when, then| {
+            when.method(POST)
+                .path(format!(
+                    "/api/workspace/{WS}/page-view/{doc_id}/append-block"
+                ))
+                .is_true(keep(&appends));
+            then.status(200).json_body(ok(Value::Null));
+        })
+        .await;
+    server
+        .mock_async(|when, then| {
+            when.method(POST)
+                .path(format!("/api/workspace/v1/{WS}/collab/{doc_id}/web-update"))
+                .is_true(keep(&pushes));
+            then.status(200).json_body(ok(Value::Null));
+        })
+        .await;
+    RowBody {
+        page,
+        appends,
+        pushes,
+    }
+}
+
+async fn mock_new_row(server: &MockServer) {
+    server
+        .mock_async(|when, then| {
+            when.method(POST)
+                .path(format!("/api/workspace/{WS}/database/{DB}/row"))
+                .json_body(json!({"cells": {"Name": "x"}}));
+            then.status(200).json_body(ok(json!(ROW)));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn row_add_writes_the_doc_through_the_markdown_of_doc_append() {
+    let server = MockServer::start_async().await;
+    mock_db_list(&server).await;
+    mock_fields(&server).await;
+    mock_new_row(&server).await;
+    let body = mock_row_body(&server, &[]).await;
+    let c = ctx(&server).await;
+    exec(
+        &c,
+        &format!("db row add {DB} --cell Name=x --doc Pick_an_icon_such_as_<EMOJI>_here."),
+    )
+    .await
+    .unwrap();
+    let appended = body.appended();
+    assert_eq!(appended.len(), 1, "{appended:?}");
+    assert_eq!(appended[0]["type"], "paragraph");
+    assert_eq!(
+        appended[0]["data"]["delta"],
+        json!([{"insert": "Pick an icon such as <EMOJI> here."}])
+    );
+    assert!(appended[0].get("children").is_none(), "{appended:?}");
+}
+
+#[tokio::test]
+async fn row_add_says_how_to_finish_when_the_body_cannot_be_written() {
+    let server = MockServer::start_async().await;
+    mock_db_list(&server).await;
+    mock_fields(&server).await;
+    mock_new_row(&server).await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path_includes("collab-exists");
+            then.status(403)
+                .json_body(json!({"code": 1012, "message": "not allowed"}));
+        })
+        .await;
+    let c = ctx(&server).await;
+    let err = exec(&c, &format!("db row add {DB} --cell Name=x --doc text"))
+        .await
+        .expect_err("the body is not written")
+        .to_string();
+    assert!(err.contains(&format!("Row {ROW} was created")), "{err}");
+    assert!(err.contains("Do not run `appf db row add` again"), "{err}");
+    assert!(
+        err.contains(&format!("appf doc append row:{ROW} --file")),
+        "{err}"
+    );
+}
+
+#[tokio::test]
+async fn row_upsert_doc_replaces_the_whole_body() {
+    let server = MockServer::start_async().await;
+    mock_db_list(&server).await;
+    mock_fields(&server).await;
+    let put = server
+        .mock_async(|when, then| {
+            when.method(PUT)
+                .path(format!("/api/workspace/{WS}/database/{DB}/row"))
+                .json_body(json!({"pre_hash": "k1", "cells": {"Name": "x"}}));
+            then.status(200).json_body(ok(json!(ROW)));
+        })
+        .await;
+    let body = mock_row_body(&server, &[("old", "Old text")]).await;
+    let c = ctx(&server).await;
+    exec(
+        &c,
+        &format!("db row upsert {DB} --raw-key --key k1 --cell Name=x --doc New_<EMOJI>_text"),
+    )
+    .await
+    .unwrap();
+    put.assert_async().await;
+    assert_eq!(
+        body.appended()[0]["data"]["delta"],
+        json!([{"insert": "New <EMOJI> text"}])
+    );
+    let after = body.after_pushes();
+    assert!(!after.children_map["page"].contains(&"old".to_string()));
+    assert!(!after.blocks.contains_key("old"));
 }
 
 #[tokio::test]

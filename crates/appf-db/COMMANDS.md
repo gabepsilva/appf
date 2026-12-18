@@ -70,7 +70,7 @@ A field id always names that field. When two fields have the same name, give the
 names the first field that has it, as in `db row set`. The same holds for `db row upsert` and `--template`.
 Values: multi select `a,b`; checkbox `true` or `false`; date `2026-12-24` or
 `2026-12-24T10:00:00Z`; checklist `a,b`, or a JSON list to tick tasks:
-`Tasks=["a", {"name": "b", "done": true}]`. `--doc TEXT` or `--doc-file F` sets the row's document (Markdown).
+`Tasks=["a", {"name": "b", "done": true}]`. `--doc TEXT` or `--doc-file F` sets the row's body (Markdown).
 A number is digits such as `42`, `-3.5` or `1.5e3`, at most 28 digits long. Text, a currency sign, a percent sign
 or a thousands separator is refused and nothing is written. appf stores the number as plain digits (`1.5e3` as `1500`).
 An empty value (`Count=`, `Due=`) means no number or no date.
@@ -87,6 +87,11 @@ A time field takes a length of time: `1h30m`, `45m` or `08:30`.
 Formula, rollup, created and edited fields have no value to set.
 When a relation is two-way, appf changes the rows on the other side too.
 A select value must be an option the field has. If not, nothing is written; add it with `db field option add`.
+
+The body is written after the row is made, with the Markdown reader of `appf doc append`, so it
+reads as it would on a page: `<WORD>` stays text, mentions and checklists work. When the body cannot be
+written, the row exists: the error gives its id and the `appf doc append row:<ROW_ID> --file <FILE>`
+command that writes it. Run that, not `db row add` again.
 
 `--before ROW` or `--after ROW` puts the new row just above or below that row, as the row menu's
 "Insert record above" and "Insert record below" do. It goes there in every view that has that row; a view
@@ -134,6 +139,9 @@ are not set and the `appf db row set` command. Running the same upsert again als
 Notes go to standard error, or into the `notes` list with `--json`.
 When an older row exists under the plain key, appf says so and names the command that deletes it.
 When the row was deleted before, the upsert shows it again in every view.
+`--doc TEXT` or `--doc-file F` replaces the whole body of the row: appf adds the new text, read as
+`appf doc append` reads it, then removes the blocks that were there. Without `--doc` the body stays.
+When that fails, running the same upsert again replaces the body again.
 
     appf db row upsert QA/Bugs --key bug-1 --cell 'Title=Crash on start'
 
