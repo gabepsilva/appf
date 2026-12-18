@@ -226,6 +226,10 @@ exactly one place:
   the page open redraws the block at its new place; the web app redraws only blocks that are added
   or removed. If the server refuses the second change, the command says so and prints the missing
   blocks; their text stays in the page.
+- If appf is stopped or loses the server between the two changes, the block is missing from the
+  page until it is put back. When appf can still answer, it prints the missing blocks as JSON (id,
+  type, parent, settings and the keys of their children and text) to add back by hand. A change to
+  a block's settings (not its text) made in the web app during the move can be lost.
 - When the same block is moved by two people at the same moment, the command checks the page
   after its move and takes the block out of every list but the one of its parent.
 - Refused, with nothing changed: the page itself; a move of a block into itself or into a block
