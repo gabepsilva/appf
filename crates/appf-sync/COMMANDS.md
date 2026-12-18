@@ -179,6 +179,15 @@ the first. `appf` uploads the file, waits for the server to finish (at most 10 m
 view id of the new page with the number of rows. A CSV file inside an imported folder is not
 imported.
 
+Now and then the server's worker gives up an import because the workspace changed while it worked
+(`Workspace changed during import; retry the import to include the latest pages`), for example when
+pages are made at the same moment. It then deletes the database it had begun and adds nothing to the
+sidebar. When the server's answer says to retry, names no database or view, and no new page appeared
+under PATH, `appf` says so on stderr and starts the import again, at most 3 tries in all, waiting a
+second longer each time. If a page did appear under PATH, `appf` does not try again: the error lists
+that page and gives the command to run once you have looked at it. After 3 failed tries the error
+gives the same command to run later.
+
 ```bash
 appf import General ./fruit.csv
 # a0000009-0000-4000-8000-000000000009  fruit
@@ -212,6 +221,12 @@ server's count of items imported, failed and skipped. The server can mark the im
 before it fills in that count: `appf` then asks again for up to 15 seconds. If no count comes, it
 prints the number of new pages and says that the server's report gave no count. When the import fails the server does not say
 why to `appf`; its import report goes by email to the account, when the server can send mail.
+An export import fails now and then for the same reason as a CSV import (see above): the server had
+imported every item, then the workspace changed, and it deleted them again. When the server marks
+the import failed after it had imported items, and no new page appeared under PATH, `appf` says so
+on stderr and tries again, at most 3 tries in all; an export the server fails before it imports an
+item is not tried again. If a page did appear under PATH, the error lists it and gives the command
+to run once you have looked at it.
 
 ```bash
 appf import General ./notion-export.zip --from notion
