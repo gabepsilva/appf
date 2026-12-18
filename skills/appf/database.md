@@ -83,7 +83,8 @@ deleted row brings that row back with its old body and its old values in the cel
 - **Change a checklist:**
   `db row set ... --cell 'Steps={"check":["first task"],"add":["third task"]}'`, also `uncheck` and
   `remove`. `db row upsert` takes this too, for a row that exists. A plain list replaces every task
-  and clears the ticks.
+  and clears the ticks. Tasks may share a name: a list keeps both, and `add` always adds a new task.
+  `check`, `uncheck` or `remove` of a name two tasks share is refused; write the whole list then.
 - **Empty a cell:** `--cell 'Due='`. A checkbox becomes `false`.
 - **Reminder on a date:** `db row set ... --reminder 'Due=oneDayBefore'` (or with `db row add` and the
   date in `--cell`); `--reminder 'Due=none'` removes it. Options: `atTimeOfEvent`, `fiveMinsBefore`,

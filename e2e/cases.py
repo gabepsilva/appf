@@ -4325,3 +4325,30 @@ case(398, "appf stores a field's date and time format where the web app reads th
      "back", a_date_field_keeps_its_format_where_the_web_app_reads_it)
 case(399, "appf shows count rollups of a row with no linked rows as 0, as the web app does",
      count_rollups_of_a_row_with_no_linked_rows_read_zero)
+
+
+def checklist_tasks(shop, row):
+    cell = stored_cells(shop, row)["Tasks"]
+    ticked = cell["selected_option_ids"]
+    return [(task["name"], task["id"] in ticked) for task in cell["options"]]
+
+
+def two_checklist_tasks_of_the_same_name_are_kept(page):
+    shop = Shop(page)
+    shop.add_field("Tasks", "checklist")
+    row = shop.ids["Apple"]
+    shop.run("row", "set", shop.id, row, "--cell",
+             'Tasks=[{"name":"CSV","done":false},{"name":"CSV","done":true}]')
+    same(checklist_tasks(shop, row), [("CSV", False), ("CSV", True)])
+    shop.run("row", "set", shop.id, row, "--cell", 'Tasks={"add":["CSV"]}')
+    same(checklist_tasks(shop, row), [("CSV", False), ("CSV", True), ("CSV", False)])
+    shop.appf.refuses("db", "row", "set", shop.id, row, "--cell", 'Tasks={"check":["CSV"]}',
+                      because="3 checklist tasks are named \"CSV\"")
+    same(checklist_tasks(shop, row), [("CSV", False), ("CSV", True), ("CSV", False)])
+    added = json.loads(shop.appf.run("--json", "db", "row", "add", shop.id, "--cell", "Name=Kiwi", "--cell",
+                                     'Tasks=["CSV",{"name":"CSV","done":true}]'))["id"]
+    same(checklist_tasks(shop, added), [("CSV", False), ("CSV", True)])
+
+
+case(402, "appf keeps two checklist tasks of the same name, as the web app does, and refuses to tick "
+     "one of them by name", two_checklist_tasks_of_the_same_name_are_kept)
