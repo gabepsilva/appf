@@ -208,7 +208,9 @@ LOCAL is a `.zip` file and `--from` says what made it: `notion` for a Notion exp
 keeping their names and the pages inside them, as the web app's Import > Notion and Confluence do.
 `--title` and `--no-assets` are refused. `appf` uploads the file (in parts when it is large; at most
 1 GB), waits for the server (at most 10 minutes), then prints the new pages under PATH and the
-server's count of items imported, failed and skipped. When the import fails the server does not say
+server's count of items imported, failed and skipped. The server can mark the import done a moment
+before it fills in that count: `appf` then asks again for up to 15 seconds. If no count comes, it
+prints the number of new pages and says that the server's report gave no count. When the import fails the server does not say
 why to `appf`; its import report goes by email to the account, when the server can send mail.
 
 ```bash

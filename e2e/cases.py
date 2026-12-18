@@ -3486,3 +3486,16 @@ def writers_at_the_same_time_lose_nothing(page):
 
 case(343, "appf writes three cells of one row from three commands at the same time, and keeps every change",
      writers_at_the_same_time_lose_nothing)
+
+
+def a_confluence_import_counts_its_items_every_time(page):
+    export = page.appf.file("tc344-confluence.zip", zipped(CONFLUENCE_EXPORT))
+    for number in range(3):
+        target = page.appf.create(page.id, f"TC-344 import {number}")
+        shown = page.appf.run("import", target, export, "--from", "confluence").splitlines()
+        need(shown[0].endswith("  Release notes"), shown)
+        same(shown[-1], "Confluence export imported: 2 of 2 items, 0 failed, 0 skipped")
+
+
+case(344, "appf prints the item count of the server's report after each Confluence import, never 0 of 0 "
+     "when pages were made", a_confluence_import_counts_its_items_every_time)
