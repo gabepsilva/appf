@@ -3749,3 +3749,75 @@ def a_cell_given_by_field_id_goes_to_that_field_when_two_fields_share_a_name(pag
 
 case(372, "appf writes a cell given by field id to that field when a new row is added and another "
      "field has the same name", a_cell_given_by_field_id_goes_to_that_field_when_two_fields_share_a_name)
+
+
+# Two-way relations between two databases: BUG-052.
+
+
+def fields_by_name(shop):
+    return {field["name"]: field for field in json.loads(shop.appf.run("--json", "db", "fields", shop.id))}
+
+
+def linked(shop, row, field):
+    cells = json.loads(shop.appf.run("--json", "db", "row", "get", shop.id, row))["cells"]
+    return sorted((cells.get(field) or {}).get("row_ids") or [])
+
+
+def database_of(shop):
+    return json.loads(shop.appf.run("--json", "page", "info", shop.id))["extra"]["database_id"]
+
+
+def a_relation_between_two_databases_is_two_way(page):
+    products, orders = Shop(page, "Products"), Shop(page, "Orders")
+    made = json.loads(orders.appf.run("--json", "db", "field", "add", orders.id, "Items", "--type", "relation",
+                                      "--relation", products.id, "--two-way", "--reciprocal-name", "Ordered in"))
+    items, ordered_in = fields_by_name(orders)["Items"], fields_by_name(products)["Ordered in"]
+    same((made["id"], made["reciprocal"]["field_id"]), (items["id"], ordered_in["id"]))
+    same({key: items["type_option"].get(key) for key in ("database_id", "is_two_way", "reciprocal_field_id",
+                                                          "reciprocal_field_name")},
+         {"database_id": database_of(products), "is_two_way": True, "reciprocal_field_id": ordered_in["id"],
+          "reciprocal_field_name": "Ordered in"})
+    same({key: ordered_in["type_option"].get(key) for key in ("database_id", "is_two_way", "reciprocal_field_id")},
+         {"database_id": database_of(orders), "is_two_way": True, "reciprocal_field_id": items["id"]})
+    orders.run("row", "set", orders.id, orders.ids["Plum"], "--cell", "Items=Apple,Pear")
+    same(linked(products, products.ids["Apple"], "Ordered in"), [orders.ids["Plum"]])
+    same(linked(products, products.ids["Pear"], "Ordered in"), [orders.ids["Plum"]])
+    products.run("row", "set", products.id, products.ids["Plum"], "--cell", "Ordered in=Apple")
+    same(linked(orders, orders.ids["Apple"], "Items"), [products.ids["Plum"]])
+    before = sorted(fields_by_name(products))
+    again = json.loads(orders.appf.run("--json", "db", "field", "set", orders.id, "Items", "--two-way"))
+    same((again["changed"], sorted(fields_by_name(products))), (False, before))
+    orders.appf.refuses("db", "field", "set", orders.id, "Items", "--one-way", because="--yes")
+    need("Ordered in" in fields_by_name(products), "the field on the other side is gone without --yes")
+    gone = json.loads(orders.appf.run("--json", "db", "field", "set", orders.id, "Items", "--one-way", "--yes"))
+    same(gone["deleted"]["field_id"], ordered_in["id"])
+    need("Ordered in" not in fields_by_name(products), "the field on the other side is still there")
+    option = fields_by_name(orders)["Items"]["type_option"]
+    same((option.get("is_two_way"), option.get("reciprocal_field_id"), option.get("reciprocal_field_name")),
+         (False, None, None))
+    same(linked(orders, orders.ids["Plum"], "Items"), sorted([products.ids["Apple"], products.ids["Pear"]]))
+
+    made = json.loads(orders.appf.run("--json", "db", "field", "set", orders.id, "Items", "--two-way"))
+    same((made["reciprocal"]["name"], made["reciprocal"]["rows_linked"]), ("Items", 3))
+    same(linked(products, products.ids["Apple"], "Items"), [orders.ids["Plum"]])
+    same(linked(products, products.ids["Pear"], "Items"), [orders.ids["Plum"]])
+    same(linked(products, products.ids["Plum"], "Items"), [orders.ids["Apple"]])
+    orders.run("row", "set", orders.id, orders.ids["Pear"], "--cell", "Items=Apple")
+    same(linked(products, products.ids["Apple"], "Items"), sorted([orders.ids["Plum"], orders.ids["Pear"]]))
+    renamed = json.loads(orders.appf.run("--json", "db", "field", "set", orders.id, "Items", "--two-way",
+                                         "--reciprocal-name", "In orders"))
+    same((renamed["changed"], renamed["reciprocal"]["field_id"]), (True, made["reciprocal"]["field_id"]))
+    same(fields_by_name(orders)["Items"]["type_option"]["reciprocal_field_name"], "In orders")
+    same(linked(products, products.ids["Pear"], "In orders"), [orders.ids["Plum"]])
+
+    orders.appf.refuses("db", "field", "add", orders.id, "Parent", "--type", "relation", "--relation", orders.id,
+                        "--two-way", because="--reciprocal-name")
+    orders.run("field", "add", orders.id, "Parent", "--type", "relation", "--relation", orders.id,
+               "--two-way", "--reciprocal-name", "Children")
+    orders.run("row", "set", orders.id, orders.ids["Pear"], "--cell", "Parent=Apple")
+    same(linked(orders, orders.ids["Apple"], "Children"), [orders.ids["Pear"]])
+
+
+case(373, "appf makes a relation two-way, as the Two-way relation switch of the web app does: a field in the "
+     "other database that links back, links copied to it, links set on either side shown on the other, a "
+     "relation to its own database, and back to one-way with --yes", a_relation_between_two_databases_is_two_way)

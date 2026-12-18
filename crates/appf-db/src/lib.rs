@@ -21,6 +21,7 @@ mod rows;
 mod setup;
 mod tabs;
 mod templates;
+mod two_way;
 mod upsert_key;
 mod values;
 mod view_settings;
@@ -295,6 +296,8 @@ pub enum FieldCmd {
         after: Option<String>,
         #[command(flatten)]
         setup: Box<SetupArgs>,
+        #[command(flatten)]
+        two_way: two_way::TwoWayArgs,
     },
     #[command(about = "Delete a field (column) for good, with its settings in every view")]
     Rm {
@@ -327,7 +330,7 @@ pub enum FieldCmd {
         new_name: String,
     },
     #[command(
-        about = "Change the settings of a field: its formula, its formats, what it links to"
+        about = "Change the settings of a field: its formula, its formats, what it links to, two-way or one-way"
     )]
     Set {
         #[arg(
@@ -338,6 +341,22 @@ pub enum FieldCmd {
         field: String,
         #[command(flatten)]
         setup: Box<SetupArgs>,
+        #[command(flatten)]
+        two_way: two_way::TwoWayArgs,
+        #[arg(
+            long,
+            conflicts_with = "two_way",
+            help = "Relation field: make a two-way relation one-way, as turning off \"Two-way relation\" in the web app \
+                    does. This deletes the field on the other side with the links it holds, so it needs --yes"
+        )]
+        one_way: bool,
+        #[arg(
+            long,
+            requires = "one_way",
+            help = "With --one-way: really delete the field on the other side; without it the command only says \
+                    what it would delete"
+        )]
+        yes: bool,
     },
     #[command(about = "Change the type of a field; the cells keep what fits the new type")]
     Type {

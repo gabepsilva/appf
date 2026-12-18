@@ -233,7 +233,7 @@ another kind: see `appf doc comment` with `row:<ROW_ID>`.
 Adds a field. Types: text, number, date, select, multiselect, checkbox, url, checklist, formula, relation,
 rollup, person, media, time, created-time, edited-time, created-by, edited-by, summary, translate.
 A summary or translate field shows what the server wrote in it; appf does not ask the AI for a text.
-A relation made by appf is one-way. Make a two-way relation in the web app.
+A relation is one-way unless you give `--two-way`; see [Two-way relations](#two-way-relations).
 A new field goes last. `--before FIELD` or `--after FIELD` puts it next to that field in every view that
 shows both, as Insert left and Insert right of the column menu do, also left of the primary field.
 
@@ -250,6 +250,7 @@ shows both, as Insert left and Insert right of the column menu do, also left of 
 | `--date-format` | date, created-time, edited-time | `month-day-year`, `year-month-day`, `iso`, `friendly`, `day-month-year` |
 | `--time-format` | date, created-time, edited-time | `12` or `24` |
 | `--relation` | relation | The database it links to |
+| `--two-way`, `--reciprocal-name` | relation | Makes the relation two-way, with a field of that name in the other database |
 | `--through`, `--target` | rollup | A relation field here, and a field of the related database |
 | `--calculate` | rollup | `count`, `count-empty`, `count-filled`, `count-unique`, `count-value`, `count-checked`, `count-unchecked`, `percent-empty`, `percent-filled`, `percent-value`, `percent-checked`, `percent-unchecked`, `sum`, `average`, `median`, `min`, `max`, `range`, `mode`, `earliest`, `latest`, `date-range` |
 | `--option` | rollup | The option that `count-value` and `percent-value` count |
@@ -261,6 +262,32 @@ Usage: `appf db field set <DB> <FIELD> <SETTINGS>`.
 Changes the settings in the table above. A setting you leave out stays. `appf db fields` shows them.
 
     appf db field set QA/Orders Total --formula 'round(prop("Price") * 1.19, 2)' --number-format eur
+
+### Two-way relations
+`--two-way` does what the "Two-way relation" switch of a relation field does in the web app. The related
+database gets a relation field that links back: `--reciprocal-name` names it, and without it the field gets the
+name of the relation field. It shows in every view of that database. Each side names the other in its settings
+(`is_two_way`, `reciprocal_field_id`), as `appf db fields --json` shows, and from then on a link set on one side
+with `db row set` shows on the other.
+
+    appf db field add QA/Orders Items --type relation --relation QA/Products --two-way --reciprocal-name 'Ordered in'
+    appf db field set QA/Orders Items --two-way
+    appf db field set QA/Orders Items --one-way --yes
+
+- `field add ... --two-way` makes both fields. `field set ... --two-way` turns an existing one-way relation
+  two-way and copies its links: each linked row of the other database links back to the rows that link it.
+- On a relation that is two-way already, `--two-way` changes nothing. With `--reciprocal-name` it renames the
+  field on the other side.
+- A database may relate to itself. Its two fields are in the same database, so give the second one another name
+  with `--reciprocal-name`; appf refuses a name that a field of the other database has already.
+- `--one-way` does what turning the switch off does: it deletes the field on the other side, with the links it
+  holds, and the relation field keeps its own links. It needs `--yes`. Without it, appf says which field it would
+  delete and ends with an error.
+- `--two-way` and `--one-way` take no other setting. To link a two-way relation to another database, make it
+  one-way first, then give `--relation`, then `--two-way`. `db field type` refuses a two-way relation in the same
+  way.
+- appf writes the field on the other side first, then the links, then the relation field. If it stops in
+  between, the error names the field it made; delete it with `appf db field rm` and run the command again.
 
 ## appf db field type
 Usage: `appf db field type <DB> <FIELD> <NEW_TYPE> [SETTINGS]`.

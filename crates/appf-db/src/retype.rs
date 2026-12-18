@@ -48,8 +48,8 @@ pub fn check(field: &DatabaseField, new_type: i64) -> Result<()> {
     let two_way = field.option.get("is_two_way") == Some(&json!(true));
     if field.field_type == FIELD_TYPE_RELATION && two_way {
         return Err(Error::Validation(format!(
-            "Field {:?} is one side of a two-way relation. Its type change also deletes the field on the other side, \
-             so do it in the web app.",
+            "Field {:?} is one side of a two-way relation. Make it one-way first with \
+             `appf db field set DB FIELD --one-way --yes`, which deletes the field on the other side.",
             field.name
         )));
     }
