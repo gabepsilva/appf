@@ -51,6 +51,7 @@ struct FoundDoc {
     id: String,
     name: Option<String>,
     tree: Option<Arc<Value>>,
+    row: Option<String>,
 }
 
 impl FoundDoc {
@@ -59,7 +60,15 @@ impl FoundDoc {
             id,
             name: None,
             tree: None,
+            row: None,
         }
+    }
+
+    fn of_row(row: &str) -> Result<Self> {
+        Ok(Self {
+            row: Some(row.to_string()),
+            ..Self::by_id(row_document_id(row)?)
+        })
     }
 }
 
@@ -71,7 +80,7 @@ pub async fn resolve_doc(ctx: &Ctx, ws: &str, path: &str) -> Result<(String, Opt
 
 async fn find_doc(ctx: &Ctx, ws: &str, path: &str) -> Result<FoundDoc> {
     if let Some(row) = row_id_of(path)? {
-        return Ok(FoundDoc::by_id(row_document_id(row)?));
+        return FoundDoc::of_row(row);
     }
     let trimmed = path.trim_matches('/');
     if is_uuid(trimmed) {
@@ -93,6 +102,7 @@ async fn find_doc(ctx: &Ctx, ws: &str, path: &str) -> Result<FoundDoc> {
         id: id.to_string(),
         name,
         tree: Some(tree),
+        row: None,
     })
 }
 
@@ -118,16 +128,9 @@ async fn ensure_row_document(ctx: &Ctx, ws: &str, row_id: &str, doc_id: &str) ->
     if exists.get("exists").and_then(Value::as_bool) == Some(true) {
         return Ok(());
     }
-    let row_path = format!("/api/workspace/v1/{ws}/collab/{row_id}/json");
-    let row_type = [("collab_type", COLLAB_TYPE_DATABASE_ROW.to_string())];
     let databases_path = format!("/api/workspace/{ws}/database");
-    let (row, databases) =
-        tokio::join!(ctx.get(&row_path, &row_type), ctx.get(&databases_path, &[]));
-    let row = row.map_err(|e| {
-        Error::Other(format!(
-            "Could not read row {row_id}. `appf db rows <DATABASE>` lists the row ids. ({e})"
-        ))
-    })?;
+    let (row, databases) = tokio::join!(read_row(ctx, ws, row_id), ctx.get(&databases_path, &[]));
+    let row = row?;
     let database_id = row
         .pointer("/collab/data/database_id")
         .and_then(Value::as_str)
@@ -166,6 +169,42 @@ async fn ensure_row_document(ctx: &Ctx, ws: &str, row_id: &str, doc_id: &str) ->
         ))
     })?;
     Ok(())
+}
+
+async fn read_row(ctx: &Ctx, ws: &str, row_id: &str) -> Result<Value> {
+    ctx.get(
+        &format!("/api/workspace/v1/{ws}/collab/{row_id}/json"),
+        &[("collab_type", COLLAB_TYPE_DATABASE_ROW.to_string())],
+    )
+    .await
+    .map_err(|e| {
+        let read = if e.is_not_found() {
+            format!("No row {row_id} in this workspace.")
+        } else {
+            format!("Could not read row {row_id}.")
+        };
+        Error::Other(format!(
+            "{read} `appf db rows <DATABASE>` lists the row ids. ({e})"
+        ))
+    })
+}
+
+async fn a_row_without_a_body(ctx: &Ctx, ws: &str, found: &FoundDoc, e: Error) -> Result<()> {
+    match &found.row {
+        Some(row) if e.is_not_found() => read_row(ctx, ws, row).await.map(|_| ()),
+        _ => Err(e),
+    }
+}
+
+async fn fetch_found_document(ctx: &Ctx, ws: &str, found: &FoundDoc) -> Result<Option<Document>> {
+    let id = &found.id;
+    match fetch_document_state(ctx, ws, id).await {
+        Ok(data) => decode_fetched_document(id, data).map(Some),
+        Err(e) => a_row_without_a_body(ctx, ws, found, e)
+            .await
+            .map(|()| None)
+            .map_err(|e| read_as_json_instead(id, not_a_doc(id, e))),
+    }
 }
 
 pub async fn mark_row_body_filled(ctx: &Ctx, ws: &str, path: &str) -> Result<()> {
@@ -236,13 +275,21 @@ fn refuse_unknown_form(found: &Out, txn: &impl ReadTxn, what: &str) -> Result<()
 }
 
 pub async fn fetch_document(ctx: &Ctx, ws: &str, id: &str) -> Result<Document> {
-    let data = ctx
-        .get(
-            &format!("/api/workspace/v1/{ws}/collab/{id}"),
-            &[("collab_type", COLLAB_TYPE_DOCUMENT.to_string())],
-        )
+    let data = fetch_document_state(ctx, ws, id)
         .await
         .map_err(|e| read_as_json_instead(id, not_a_doc(id, e)))?;
+    decode_fetched_document(id, data)
+}
+
+async fn fetch_document_state(ctx: &Ctx, ws: &str, id: &str) -> Result<Value> {
+    ctx.get(
+        &format!("/api/workspace/v1/{ws}/collab/{id}"),
+        &[("collab_type", COLLAB_TYPE_DOCUMENT.to_string())],
+    )
+    .await
+}
+
+fn decode_fetched_document(id: &str, data: Value) -> Result<Document> {
     let bytes = decode_doc_state(&data)?;
     drop(data);
     decode_document(&bytes).map_err(|e| read_as_json_instead(id, e))
@@ -378,8 +425,11 @@ pub async fn get_markdown_with_limit(
     name_lookup: Duration,
 ) -> Result<Value> {
     let ws = ctx.workspace_id().await?;
-    let FoundDoc { id, name, tree } = find_doc(ctx, &ws, path).await?;
-    let document = fetch_document(ctx, &ws, &id).await?;
+    let found = find_doc(ctx, &ws, path).await?;
+    let Some(document) = fetch_found_document(ctx, &ws, &found).await? else {
+        return Ok(json!({"view_id": found.id, "name": found.name, "markdown": ""}));
+    };
+    let FoundDoc { id, name, tree, .. } = found;
     let names = match tree {
         _ if !names_other_views(&document) => HashMap::new(),
         Some(tree) => view_names(&tree),
@@ -394,13 +444,26 @@ pub async fn get_markdown_with_limit(
 
 pub async fn get_json(ctx: &Ctx, path: &str) -> Result<Value> {
     let ws = ctx.workspace_id().await?;
-    let (id, _) = resolve_doc(ctx, &ws, path).await?;
-    ctx.get(
-        &format!("/api/workspace/v1/{ws}/collab/{id}/json"),
-        &[("collab_type", COLLAB_TYPE_DOCUMENT.to_string())],
-    )
-    .await
-    .map_err(|e| not_a_doc(&id, e))
+    let found = find_doc(ctx, &ws, path).await?;
+    let id = &found.id;
+    let read = ctx
+        .get(
+            &format!("/api/workspace/v1/{ws}/collab/{id}/json"),
+            &[("collab_type", COLLAB_TYPE_DOCUMENT.to_string())],
+        )
+        .await;
+    match read {
+        Ok(json) => Ok(json),
+        Err(e) => {
+            a_row_without_a_body(ctx, &ws, &found, e)
+                .await
+                .map_err(|e| not_a_doc(id, e))?;
+            let row = found.row.as_deref().unwrap_or_default();
+            Err(Error::Other(format!(
+                "Row {row} has no body yet, so there is no JSON to give. `appf doc get row:{row}` prints it as an empty page; `appf doc append row:{row}` writes one."
+            )))
+        }
+    }
 }
 
 pub(crate) async fn block_listing(
@@ -409,8 +472,11 @@ pub(crate) async fn block_listing(
     rows: fn(&Document) -> Vec<Value>,
 ) -> Result<Value> {
     let ws = ctx.workspace_id().await?;
-    let (id, _) = resolve_doc(ctx, &ws, path).await?;
-    let document = fetch_document(ctx, &ws, &id).await?;
+    let found = find_doc(ctx, &ws, path).await?;
+    let id = &found.id;
+    let Some(document) = fetch_found_document(ctx, &ws, &found).await? else {
+        return Ok(json!({"view_id": id, "page_id": null, "blocks": [], "dangling_ids": []}));
+    };
     Ok(json!({
         "view_id": id,
         "page_id": document.page_id,

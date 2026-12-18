@@ -108,8 +108,10 @@ an option when the user wants a new one: `appf db field option add "QA/Bugs" Sta
 
 ## The body of a row
 
-`--doc TEXT` or `--doc-file F` sets it when the row is made. On a row that exists,
-`db row upsert --doc` **replaces the whole body**; without `--doc` the body stays. To change a part
+`--doc TEXT` or `--doc-file F` sets it when the row is made, read as `doc append` reads Markdown. On a
+row that exists, `db row upsert --doc` **replaces the whole body**; without `--doc` the body stays.
+If `db row add` says the row was created but its body is not written, run the `doc append` command it
+gives; do not add the row again. A row without a body reads as an empty page with `doc get row:<ROW_ID>`. To change a part
 of it, use the `doc` commands with `row:<ROW_ID>`, as on any page:
 `appf doc append row:<ROW_ID> --file more.md`. See [write.md](write.md).
 
