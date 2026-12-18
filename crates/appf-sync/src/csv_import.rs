@@ -143,9 +143,9 @@ pub async fn import_csv(
     let title_options: Vec<&str> = title
         .map(|title| vec!["--title", title])
         .unwrap_or_default();
+    let before = child_ids(ctx, workspace_id, parent_view_id).await?;
     let mut try_number = 1;
     loop {
-        let before = child_ids(ctx, workspace_id, parent_view_id).await?;
         let why = match import_once(ctx, workspace_id, parent_view_id, &content, &name).await? {
             Ending::Imported(mut done) => {
                 if let Some(page) = sidebar_page(ctx, workspace_id, &done.view_id).await {
@@ -171,6 +171,11 @@ pub async fn import_csv(
         }
         eprintln!("{}", failed.trying_again_note());
         tokio::time::sleep(wait_after_failed_try(try_number)).await;
+        let now = child_ids(ctx, workspace_id, parent_view_id).await?;
+        let appeared = new_children(&before, &now);
+        if !appeared.is_empty() {
+            return Err(failed.may_have_left(parent_view_id, &appeared, &command));
+        }
         try_number += 1;
     }
 }

@@ -406,13 +406,14 @@ pub async fn import_zip(
 ) -> Result<ZipImport> {
     let content = read_local(local)?;
     let from = ["--from", source.wire()];
+    let before = child_ids(ctx, workspace_id, parent_view_id).await?;
+    let mut this_try_began = before.clone();
     let mut try_number = 1;
     loop {
-        let before = child_ids(ctx, workspace_id, parent_view_id).await?;
         let made = import_zip_once(ctx, workspace_id, parent_view_id, &content, source).await?;
         let after = child_ids(ctx, workspace_id, parent_view_id).await?;
-        let pages = new_children(&before, &after);
         if let Some((task_id, report)) = made {
+            let pages = new_children(&this_try_began, &after);
             let report = wait_for_report(ctx, &task_id, source, report, !pages.is_empty()).await;
             return Ok(ZipImport {
                 task_id,
@@ -428,6 +429,7 @@ pub async fn import_zip(
             try_number,
         };
         let command = import_command(workspace_id, parent_view_id, local, &from);
+        let pages = new_children(&before, &after);
         if !pages.is_empty() {
             return Err(failed.may_have_left(parent_view_id, &pages, &command));
         }
@@ -436,6 +438,11 @@ pub async fn import_zip(
         }
         eprintln!("{}", failed.trying_again_note());
         tokio::time::sleep(wait_after_failed_try(try_number)).await;
+        this_try_began = child_ids(ctx, workspace_id, parent_view_id).await?;
+        let pages = new_children(&before, &this_try_began);
+        if !pages.is_empty() {
+            return Err(failed.may_have_left(parent_view_id, &pages, &command));
+        }
         try_number += 1;
     }
 }

@@ -613,3 +613,24 @@ async fn an_export_the_server_fails_before_it_imports_an_item_is_not_tried_again
     assert_eq!(create.calls(), 1);
     assert!(error.contains("Confluence export: it failed."), "{error}");
 }
+
+#[tokio::test]
+async fn a_page_of_a_failed_export_import_that_appears_during_the_wait_stops_the_next_try() {
+    let server = MockServer::start_async().await;
+    parent_lookup(&server);
+    let create = confluence_tasks(&server, &[TASK, SECOND_TASK]);
+    let none = json!({"view_id": PARENT, "children": []});
+    let late = json!({"view_id": PARENT, "children": [{"view_id": PAGE, "name": "Release notes"}]});
+    children_of_the_parent(&server, vec![none.clone(), none, late]);
+    listed_tasks(
+        &server,
+        json!([
+            {"task_id": TASK, "status": 2, "import_report": imported_then_undone()},
+            {"task_id": SECOND_TASK, "status": 1, "import_report": imported_then_undone()}
+        ]),
+    );
+    let error = import_confluence(&server).await.unwrap_err().to_string();
+    assert_eq!(create.calls(), 1);
+    assert!(error.contains(&format!("{PAGE}  Release notes")), "{error}");
+    assert!(error.contains("appf did not try again"), "{error}");
+}

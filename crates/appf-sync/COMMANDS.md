@@ -184,8 +184,9 @@ Now and then the server's worker gives up an import because the workspace change
 pages are made at the same moment. It then deletes the database it had begun and adds nothing to the
 sidebar. When the server's answer says to retry, names no database or view, and no new page appeared
 under PATH, `appf` says so on stderr and starts the import again, at most 3 tries in all, waiting a
-second longer each time. If a page did appear under PATH, `appf` does not try again: the error lists
-that page and gives the command to run once you have looked at it. After 3 failed tries the error
+second longer each time. If a page did appear under PATH since the first try began, also one that
+appears during the wait before a new try, `appf` does not try again: the error lists that page and
+gives the command to run once you have looked at it. After 3 failed tries the error
 gives the same command to run later.
 
 ```bash
