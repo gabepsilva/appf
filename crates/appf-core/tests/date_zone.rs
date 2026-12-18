@@ -117,3 +117,19 @@ fn a_date_that_never_had_a_reminder_gets_no_reminder_keys() {
     assert_eq!(found.get("reminder_id"), None);
     assert_eq!(found.get("reminder_option"), None);
 }
+
+#[test]
+fn a_time_skipped_when_the_clocks_go_forward_is_stored_as_the_moment_it_names() {
+    assert_eq!(
+        stored("2026-03-08T02:30", &toronto()),
+        "2026-03-08T03:30:00.000-04:00"
+    );
+    assert_eq!(
+        stored("2026-03-08T02:30:15.250", &toronto()),
+        "2026-03-08T03:30:15.250-04:00"
+    );
+    assert_eq!(
+        stored("2026-03-08T01:59", &toronto()),
+        "2026-03-08T01:59:00.000-05:00"
+    );
+}
