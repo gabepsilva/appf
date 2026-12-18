@@ -24,6 +24,20 @@ pub fn warnings_about_the_files(summary: &ImportSummary) -> Vec<&str> {
         .collect()
 }
 
+pub fn counted_answers(
+    answers: Vec<serde_json::Value>,
+) -> impl Fn(&httpmock::HttpMockRequest) -> httpmock::HttpMockResponse {
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    move |_| {
+        let call = calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        httpmock::HttpMockResponse::builder()
+            .status(200)
+            .header("content-type", "application/json")
+            .body(ok(answers[call.min(answers.len() - 1)].clone()).to_string())
+            .build()
+    }
+}
+
 pub fn ok(data: Value) -> Value {
     json!({"code": 0, "message": "", "data": data})
 }

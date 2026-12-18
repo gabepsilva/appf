@@ -34,6 +34,9 @@ appf import "General" export.zip --from notion         # a Notion or Confluence 
 - Local images inside the folder are uploaded. An image outside it is a warning and is not uploaded.
 - **Import always makes new pages.** Running it again makes a second set. To change a page that
   exists, see [write.md](write.md).
+- A CSV, Notion or Confluence import that the server gives up because the workspace changed while
+  it worked is tried again by `appf` (at most 3 tries; a note on stderr says so). If the error says
+  pages appeared under PATH, look at them before you run the command it gives.
 - Exit code 0 can come with errors. Read the last line, or `error_count`, `errors` and `warnings`
   with `--json`.
 

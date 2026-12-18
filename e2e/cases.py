@@ -3641,3 +3641,63 @@ def dependencies_set_up_twice_make_one_pair(page):
 
 case(353, "appf sets up the dependencies of a timeline a second time with the Blocked by and Blocking "
      "fields it made before, and adds no second pair", dependencies_set_up_twice_make_one_pair)
+
+
+# CSV and export imports while the workspace changes: fix of BUG-050.
+
+
+def imports_while_pages_are_made(page, command, count):
+    """Runs `appf import` into `count` new pages, one after another, while another `appf` makes
+    pages beside them. Returns, for each import, its page, its result and the pages under it."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    targets = [page.appf.create(page.id, f"target {number}") for number in range(count)]
+    stop = threading.Event()
+
+    def make_pages():
+        number = 0
+        while not stop.is_set():
+            page.appf.start(("page", "create", page.id, f"beside {number}"))
+            number += 1
+
+    with ThreadPoolExecutor(1) as pool:
+        maker = pool.submit(make_pages)
+        try:
+            results = [page.appf.start(("--json", "import", target, *command)) for target in targets]
+        finally:
+            stop.set()
+        maker.result()
+    return [(target, result, json.loads(page.appf.run("--json", "ls", target)))
+            for target, result in zip(targets, results)]
+
+
+def a_csv_import_the_server_undoes_is_tried_again(page):
+    fruit = page.appf.file("tc370.csv", FRUIT)
+    for target, result, children in imports_while_pages_are_made(page, (fruit,), 6):
+        need(result.returncode == 0, f"import into {target}: {result.stderr.strip()}")
+        need("tries again" in result.stderr or not result.stderr.strip(), result.stderr)
+        answer = json.loads(result.stdout)
+        same([(child["view_id"], child["name"]) for child in children],
+             [(answer["page_view_id"], "tc370")])
+        same(len(json.loads(page.appf.run("--json", "db", "rows", answer["view_id"]))), 2)
+
+
+case(370, "appf imports a CSV file while pages are made beside it, trying again when the server undoes "
+     "the import because the workspace changed, and makes one grid each time",
+     a_csv_import_the_server_undoes_is_tried_again)
+
+
+def a_confluence_import_the_server_undoes_is_tried_again(page):
+    export = page.appf.file("tc371-confluence.zip", zipped(CONFLUENCE_EXPORT))
+    command = (export, "--from", "confluence")
+    for target, result, children in imports_while_pages_are_made(page, command, 4):
+        need(result.returncode == 0, f"import into {target}: {result.stderr.strip()}")
+        need("tries again" in result.stderr or not result.stderr.strip(), result.stderr)
+        answer = json.loads(result.stdout)
+        same([child["name"] for child in children], ["Release notes"])
+        same([made["view_id"] for made in answer["pages"]], [children[0]["view_id"]])
+
+
+case(371, "appf imports a Confluence export while pages are made beside it, trying again when the server "
+     "undoes the import because the workspace changed, and makes its pages once",
+     a_confluence_import_the_server_undoes_is_tried_again)
