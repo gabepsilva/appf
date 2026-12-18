@@ -1,10 +1,12 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use appf_core::collab::Document;
 use appf_core::delta::DeltaOp;
 use appf_doc::edit::{all_blocks, dangling_ids};
 use appf_doc::modify::{
-    self, move_block, plan_move, put_back, take_out, untangle, MovePlan, Moved, Place, Planned,
+    self, move_block, plan_move, put_back, take_out, untangle, untangle_move, MovePlan, Moved,
+    Place, Planned,
 };
 use httpmock::prelude::*;
 use serde_json::{json, Map as JsonMap, Value};
@@ -14,8 +16,8 @@ use yrs::types::Attrs;
 use yrs::types::EntryChange;
 use yrs::updates::decoder::Decode;
 use yrs::{
-    Any, ArrayPrelim, Doc, In, Map, MapPrelim, MapRef, Observable, Out, ReadTxn, StateVector, Text,
-    Transact, Update,
+    Any, Array, ArrayPrelim, Doc, In, Map, MapPrelim, MapRef, Observable, Out, ReadTxn,
+    StateVector, Text, Transact, Update,
 };
 
 mod common;
@@ -725,4 +727,190 @@ async fn a_refused_move_and_a_move_to_the_same_place_send_no_update() {
     assert_eq!(out["moved"], false);
     assert_eq!(out["block_id"], "head");
     assert!(bodies.lock().unwrap().is_empty());
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Answer {
+    Fine,
+    FailsButKeeps,
+    FailsAndDrops,
+}
+
+fn answer(body: Value) -> httpmock::HttpMockResponse {
+    httpmock::HttpMockResponse::builder()
+        .status(200)
+        .header("content-type", "application/json")
+        .body(body.to_string())
+        .build()
+}
+
+fn made_up_failure() -> httpmock::HttpMockResponse {
+    answer(json!({"code": 1, "message": "made-up connection failure"}))
+}
+
+struct PageServer {
+    page: Arc<Mutex<Doc>>,
+    writes: Arc<AtomicUsize>,
+}
+
+async fn page_server(
+    server: &MockServer,
+    page: Doc,
+    writes: Vec<Answer>,
+    good_reads: usize,
+) -> PageServer {
+    let page = Arc::new(Mutex::new(page));
+    let reads = AtomicUsize::new(0);
+    let shown = page.clone();
+    server
+        .mock_async(move |when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/v1/{WS}/collab/{DOC}"))
+                .query_param("collab_type", "0");
+            then.respond_with(move |_| {
+                if reads.fetch_add(1, Ordering::SeqCst) >= good_reads {
+                    return made_up_failure();
+                }
+                let bytes = full_state(&shown.lock().unwrap());
+                answer(ok(json!({"doc_state": bytes, "state_vector": []})))
+            });
+        })
+        .await;
+    let written = Arc::new(AtomicUsize::new(0));
+    let (count, kept) = (written.clone(), page.clone());
+    server
+        .mock_async(move |when, then| {
+            when.method(POST)
+                .path(format!("/api/workspace/v1/{WS}/collab/{DOC}/web-update"));
+            then.respond_with(move |req| {
+                let n = count.fetch_add(1, Ordering::SeqCst);
+                let how = writes.get(n).copied().unwrap_or(Answer::Fine);
+                if how != Answer::FailsAndDrops {
+                    let body: Value = serde_json::from_slice(req.body().as_ref()).unwrap();
+                    let bytes: Vec<u8> = body["doc_state"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|b| b.as_u64().unwrap() as u8)
+                        .collect();
+                    kept.lock()
+                        .unwrap()
+                        .transact_mut()
+                        .apply_update(Update::decode_v1(&bytes).unwrap())
+                        .unwrap();
+                }
+                match how {
+                    Answer::Fine => answer(ok(Value::Null)),
+                    _ => made_up_failure(),
+                }
+            });
+        })
+        .await;
+    PageServer {
+        page,
+        writes: written,
+    }
+}
+
+impl PageServer {
+    fn now(&self) -> Doc {
+        let copy = Doc::new();
+        copy.transact_mut()
+            .apply_update(Update::decode_v1(&full_state(&self.page.lock().unwrap())).unwrap())
+            .unwrap();
+        copy
+    }
+}
+
+#[tokio::test]
+async fn a_take_out_the_server_kept_although_appf_saw_an_error_is_put_back_at_the_new_place() {
+    let server = MockServer::start_async().await;
+    let page = page_server(&server, sample_doc(), vec![Answer::FailsButKeeps], 9).await;
+    let ctx = ctx_for(&server).await;
+    let out = modify::move_to(&ctx, DOC, "apple", &Place::Into("veg".into()))
+        .await
+        .unwrap();
+    assert_eq!(out["moved"], true);
+    let now = page.now();
+    let after = decoded(&now);
+    assert_whole(&now, &after);
+    assert_eq!(kids(&after, "veg"), ["carrot", "apple"]);
+    assert_eq!(kids(&after, "apple"), ["seed"]);
+    assert_eq!(kids(&after, "fruit"), ["pear"]);
+    assert_eq!(text_of(&after, "seed"), vec![DeltaOp::plain("Seed")]);
+}
+
+#[tokio::test]
+async fn a_take_out_the_server_did_not_keep_gives_the_error_and_the_page_is_as_it_was() {
+    let server = MockServer::start_async().await;
+    let original = sample_doc();
+    let before = decoded(&original);
+    let page = page_server(&server, original, vec![Answer::FailsAndDrops], 9).await;
+    let ctx = ctx_for(&server).await;
+    let err = modify::move_to(&ctx, DOC, "apple", &Place::Into("veg".into()))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("made-up connection failure"), "{err}");
+    assert!(!err.contains("missing from the page"), "{err}");
+    assert_eq!(page.writes.load(Ordering::SeqCst), 1);
+    let after = decoded(&page.now());
+    assert_eq!(after.blocks.len(), before.blocks.len());
+    assert_eq!(kids(&after, "fruit"), ["apple", "pear"]);
+}
+
+#[tokio::test]
+async fn a_move_that_worked_succeeds_when_the_check_read_after_it_fails() {
+    let server = MockServer::start_async().await;
+    let page = page_server(&server, sample_doc(), vec![], 1).await;
+    let ctx = ctx_for(&server).await;
+    let out = modify::move_to(&ctx, DOC, "apple", &Place::Into("veg".into()))
+        .await
+        .unwrap();
+    assert_eq!(out["moved"], true);
+    assert_eq!(page.writes.load(Ordering::SeqCst), 2);
+    assert_eq!(kids(&decoded(&page.now()), "veg"), ["carrot", "apple"]);
+}
+
+fn list_again(doc: &Doc, list: &str, at: u32, id: &str) {
+    let meta = document_part(doc, "meta");
+    let mut txn = doc.transact_mut();
+    let Some(Out::YMap(children)) = meta.get(&txn, "children_map") else {
+        panic!("children_map")
+    };
+    let Some(Out::YArray(kids)) = children.get(&txn, list) else {
+        panic!("{list}")
+    };
+    kids.insert(&mut txn, at, id);
+}
+
+#[test]
+fn a_block_put_twice_into_one_list_keeps_the_copy_at_the_place_it_was_moved_to() {
+    let doc = sample_doc();
+    let plan = go(&doc, "p1", Place::After("p2".into()));
+    move_block(&doc, "p1", &Place::After("p2".into())).unwrap();
+    list_again(&doc, "k-page", 0, "p1");
+    assert_eq!(listed_in(&doc, "p1"), 2);
+    assert!(untangle_move(&doc, &plan).unwrap());
+    let after = decoded(&doc);
+    assert_whole(&doc, &after);
+    assert_eq!(
+        kids(&after, "page"),
+        ["head", "p2", "p1", "todo", "fruit", "veg", "pic", "cols"]
+    );
+    assert!(!untangle_move(&doc, &plan).unwrap());
+}
+
+#[tokio::test]
+async fn a_failed_take_out_that_cannot_be_checked_gives_the_blocks_to_add_back() {
+    let server = MockServer::start_async().await;
+    page_server(&server, sample_doc(), vec![Answer::FailsButKeeps], 1).await;
+    let ctx = ctx_for(&server).await;
+    let err = modify::move_to(&ctx, DOC, "apple", &Place::Into("veg".into()))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("may have been taken out"), "{err}");
+    assert!(err.contains("\"id\":\"seed\""), "{err}");
+    assert!(err.contains("made-up connection failure"), "{err}");
 }

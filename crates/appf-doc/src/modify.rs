@@ -866,7 +866,30 @@ pub fn put_back(doc: &Doc, plan: &MovePlan) -> Result<()> {
     Ok(())
 }
 
+pub fn untangle_move(doc: &Doc, plan: &MovePlan) -> Result<bool> {
+    untangle_keeping(doc, &plan.ids(), Some((&plan.root, plan.index)))
+}
+
 pub fn untangle(doc: &Doc, ids: &[String]) -> Result<bool> {
+    untangle_keeping(doc, ids, None)
+}
+
+fn copy_to_keep(list: &ArrayRef, txn: &TransactionMut, id: &str, wanted: Option<u32>) -> usize {
+    let places: Vec<u32> = list
+        .iter(txn)
+        .enumerate()
+        .filter(|(_, o)| plain_id(o.clone()).as_deref() == Some(id))
+        .map(|(at, _)| at as u32)
+        .collect();
+    let Some(wanted) = wanted else {
+        return 0;
+    };
+    (0..places.len())
+        .min_by_key(|&copy| (places[copy] - copy as u32).abs_diff(wanted))
+        .unwrap_or(0)
+}
+
+fn untangle_keeping(doc: &Doc, ids: &[String], root_at: Option<(&str, u32)>) -> Result<bool> {
     let p = parts(doc)?;
     let mut txn = doc.transact_mut();
     let mut changed = false;
@@ -901,23 +924,24 @@ pub fn untangle(doc: &Doc, ids: &[String]) -> Result<bool> {
             .iter()
             .position(|(key, _, _)| Some(key) == own_list.as_ref())
             .unwrap_or(0);
+        let wanted = root_at
+            .filter(|(root, _)| *root == id.as_str())
+            .map(|(_, index)| index);
         for (i, (_, list, _)) in holders.iter().enumerate() {
-            let mut first = i == keep;
-            let mut at = 0;
+            let keep_copy = (i == keep).then(|| copy_to_keep(list, &txn, id, wanted));
+            let (mut at, mut copy) = (0, 0);
             while at < list.len(&txn) {
                 let is_it = list
                     .get(&txn, at)
                     .and_then(plain_id)
                     .is_some_and(|o| o == *id);
-                if is_it && first {
-                    first = false;
-                    at += 1;
-                } else if is_it {
+                if is_it && keep_copy != Some(copy) {
                     list.remove(&mut txn, at);
                     changed = true;
                 } else {
                     at += 1;
                 }
+                copy += usize::from(is_it);
             }
         }
     }
@@ -1008,10 +1032,20 @@ pub async fn move_to(ctx: &Ctx, path: &str, block_id: &str, place: &Place) -> Re
         Planned::AlreadyThere(moved) => (moved, 0),
         Planned::Go(plan) => {
             take_out(&open.doc, &plan)?;
-            let out = open.push_step(ctx).await?;
-            let back = put_back_and_push(ctx, &mut open, &plan).await?;
-            untangle_after_push(ctx, &open, &plan).await?;
-            (plan.moved(), out + back)
+            let bytes = match open.push_step(ctx).await {
+                Ok(out) => out + put_back_and_push(ctx, &mut open, &plan).await?,
+                Err(error) => put_back_after_unsure_take_out(ctx, &mut open, &plan, error).await?,
+            };
+            if let Err(error) = untangle_after_push(ctx, &open, &plan).await {
+                eprintln!(
+                    "warning: {}",
+                    term_safe_line(&format!(
+                        "Block {} was moved, but appf could not read the page again to check that it is listed once: {error}",
+                        plan.root
+                    ))
+                );
+            }
+            (plan.moved(), bytes)
         }
     };
     let ids: serde_json::Map<String, Value> = moved
@@ -1046,11 +1080,44 @@ async fn put_back_and_push(ctx: &Ctx, open: &mut ops::OpenDoc, plan: &MovePlan) 
         .map_err(|_| not_put_back(plan, &first))
 }
 
+async fn put_back_after_unsure_take_out(
+    ctx: &Ctx,
+    open: &mut ops::OpenDoc,
+    plan: &MovePlan,
+    error: Error,
+) -> Result<usize> {
+    let fresh = open
+        .again(ctx)
+        .await
+        .map_err(|_| maybe_not_put_back(plan, &error))?;
+    if is_in_document(&fresh.doc, &plan.root) {
+        return Err(error);
+    }
+    *open = fresh;
+    put_back_and_push(ctx, open, plan).await
+}
+
 fn is_in_document(doc: &Doc, id: &str) -> bool {
     parts(doc).is_ok_and(|p| matches!(p.blocks.get(&doc.transact(), id), Some(Out::YMap(_))))
 }
 
 fn not_put_back(plan: &MovePlan, error: &Error) -> Error {
+    Error::Other(format!(
+        "Block {} was taken out of its old place, but the server did not take it at the new place, so it is missing from the page now. The text of each block is still stored in the page. These are the blocks that are missing, to add back by hand: {}. The server said: {error}",
+        plan.root,
+        missing_blocks(plan)
+    ))
+}
+
+fn maybe_not_put_back(plan: &MovePlan, error: &Error) -> Error {
+    Error::Other(format!(
+        "Block {} may have been taken out of its old place: the server answered with an error, and appf could not read the page again to see. Look with `appf doc blocks <PATH> --all`. If the block is missing, the text of each block is still stored in the page, and these are the blocks to add back by hand: {}. The server said: {error}",
+        plan.root,
+        missing_blocks(plan)
+    ))
+}
+
+fn missing_blocks(plan: &MovePlan) -> Value {
     let blocks: Vec<Value> = plan
         .blocks
         .iter()
@@ -1070,16 +1137,12 @@ fn not_put_back(plan: &MovePlan, error: &Error) -> Error {
             )
         })
         .collect();
-    Error::Other(format!(
-        "Block {} was taken out of its old place, but the server did not take it at the new place, so it is missing from the page now. The text of each block is still stored in the page. These are the blocks that are missing, to add back by hand: {}. The server said: {error}",
-        plan.root,
-        Value::Array(blocks)
-    ))
+    Value::Array(blocks)
 }
 
 async fn untangle_after_push(ctx: &Ctx, open: &ops::OpenDoc, plan: &MovePlan) -> Result<()> {
     let fresh = open.again(ctx).await?;
-    if untangle(&fresh.doc, &plan.ids())? {
+    if untangle_move(&fresh.doc, plan)? {
         fresh.push(ctx).await?;
     }
     Ok(())
