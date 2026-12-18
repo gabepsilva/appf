@@ -3641,3 +3641,32 @@ def dependencies_set_up_twice_make_one_pair(page):
 
 case(353, "appf sets up the dependencies of a timeline a second time with the Blocked by and Blocking "
      "fields it made before, and adds no second pair", dependencies_set_up_twice_make_one_pair)
+
+
+def a_moved_block_keeps_its_id(page):
+    page.append("One\n\nTwo\n\nThree\n\n- Parent\n  - Child A\n  - Child B")
+    one, two, three, parent, child_a, child_b = page.blocks()
+    page.appf.run("doc", "comment", "add", page.id, one.id, "Note on One")
+    page.appf.run("doc", "set-text", page.id, three.id, f"Three, see @[One]({page.id}#{one.id})")
+    link = page.appf.run("doc", "link", page.id, "--", one.id)
+    ids = {block.id for block in page.blocks()}
+    page.appf.run("doc", "move-block", page.id, "--after", three.id, "--", one.id)
+    page.appf.run("doc", "move-block", page.id, "--into", two.id, "--", parent.id)
+    moved = json.loads(page.appf.run("--json", "doc", "move-block", page.id, "--top", "--", one.id))
+    same((moved["block_id"], moved["ids"]), (one.id, {one.id: one.id}))
+    page.appf.run("doc", "move-block", page.id, "--bottom", "--", parent.id)
+    page.appf.run("doc", "move-block", page.id, "--before", parent.id, "--", three.id)
+    found = [(block.id, block.depth) for block in page.blocks()]
+    same(found, [(one.id, 0), (two.id, 0), (three.id, 0), (parent.id, 0), (child_a.id, 1), (child_b.id, 1)])
+    same({block.id for block in page.blocks()}, ids)
+    same(page.appf.run("doc", "link", page.id, "--", one.id), link)
+    need(f"({page.id}#{one.id})" in page.markdown(), page.markdown())
+    threads = json.loads(page.appf.run("--json", "doc", "comment", "list", page.id))["threads"]
+    same([(thread["block_id"], thread["quoted_text"]) for thread in threads], [(one.id, "One")])
+    page.appf.run("doc", "set-text", page.id, child_a.id, "Child A again")
+    same(page.blocks()[4].text, "Child A again")
+
+
+case(360, "appf doc move-block keeps the ids of the moved block and the blocks inside it, so a link, a "
+     "block mention and a comment still find it after --after, --into, --top, --bottom and --before",
+     a_moved_block_keeps_its_id)

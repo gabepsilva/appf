@@ -71,8 +71,8 @@ Mentioning another member shows it to them; `--notify` also notifies them: pass 
 appf --json doc move-block "General/Notes/Meeting" 7eecf53097 --after MjMt60s-4r
 ```
 
-**The moved block and the blocks inside it get new ids.** Take the next ids from the answer
-(`block_id`, and `ids` from old to new), or run `doc blocks` again.
+The moved block and the blocks inside it keep their ids, so links, block mentions and comments
+still find them. (The web app gives them new ids when it drags a block; appf does not.)
 
 ## Style, copy and link a block
 
