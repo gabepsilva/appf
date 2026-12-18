@@ -981,7 +981,7 @@ fn cell_blocks(text: &str) -> Vec<Block> {
     let mut blocks = Vec::new();
     let mut paragraph: Option<(usize, usize)> = None;
     for (start, end) in line_break_spans(text) {
-        match list_item_of(without_indent(&text[start..end])) {
+        match list_item_of(without_indent(&text[start..end])).filter(holds_more_than_a_marker) {
             Some(item) => {
                 if let Some((from, to)) = paragraph.take() {
                     blocks.push(paragraph_block(&text[from..to]));
@@ -1000,6 +1000,10 @@ fn cell_blocks(text: &str) -> Vec<Block> {
         blocks.push(paragraph_block(&text[from..to]));
     }
     blocks
+}
+
+fn holds_more_than_a_marker(item: &ListItem<'_>) -> bool {
+    item.ty == "todo_list" || !item.text.is_empty()
 }
 
 fn line_break_spans(text: &str) -> Vec<(usize, usize)> {
@@ -1108,6 +1112,11 @@ fn looks_like_yaml(line: &str) -> bool {
     }
 }
 
+pub fn is_blank_text(text: &str) -> bool {
+    text.chars()
+        .all(|ch| matches!(ch, ' ' | '\t' | '\r' | '\n'))
+}
+
 pub(crate) fn trim_blank(text: &str) -> &str {
     text.trim_matches([' ', '\t', '\r'])
 }
@@ -1137,6 +1146,13 @@ struct ListItem<'a> {
 }
 
 fn list_item_of(lead: &str) -> Option<ListItem<'_>> {
+    list_item_with_marker(lead).map(|item| ListItem {
+        text: text_or_nothing(item.text),
+        ..item
+    })
+}
+
+fn list_item_with_marker(lead: &str) -> Option<ListItem<'_>> {
     let bare = trim_blank(lead);
     if let Some((checked, text)) = todo_item(lead) {
         let data = json!({ "checked": checked });
@@ -1179,6 +1195,14 @@ fn list_item_of(lead: &str) -> Option<ListItem<'_>> {
     })
 }
 
+fn text_or_nothing(text: &str) -> &str {
+    if trim_blank(text).is_empty() {
+        ""
+    } else {
+        text
+    }
+}
+
 fn heading_of(lead: &str) -> Option<(usize, &str)> {
     if !lead.starts_with('#') {
         return None;
@@ -1186,7 +1210,7 @@ fn heading_of(lead: &str) -> Option<(usize, &str)> {
     if let Some(heading) = heading_pattern().captures(lead) {
         return Some((
             heading.get(1).map_or(0, |m| m.as_str().len()),
-            heading.get(2).map_or("", |m| m.as_str()),
+            heading.get(2).map_or("", |m| text_or_nothing(m.as_str())),
         ));
     }
     let bare = trim_blank(lead);
@@ -1490,12 +1514,18 @@ pub fn parse_markdown_to_blocks(
         while matches!(list_stack.last(), Some(&(top, _)) if top >= level) {
             list_stack.pop();
         }
-        let mut paragraph = if !list_stack.is_empty() { lead } else { line }.to_string();
+        let in_a_list = !list_stack.is_empty();
+        let keeps_indent = !in_a_list && lead.len() < line.len();
+        let mut paragraph = if in_a_list { lead } else { line }.to_string();
         i += 1;
         while i < total && list_indent_level(lines[i]) >= level && !starts_own_block(&lines, i) {
             paragraph.truncate(paragraph.trim_end_matches([' ', '\t']).len());
             paragraph.push('\n');
-            paragraph.push_str(without_indent(lines[i]));
+            paragraph.push_str(if keeps_indent {
+                lines[i]
+            } else {
+                without_indent(lines[i])
+            });
             i += 1;
         }
         for block in parse_rich_blocks(&paragraph, resolver.as_deref_mut()) {

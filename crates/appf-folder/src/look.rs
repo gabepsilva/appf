@@ -1,6 +1,6 @@
 use std::path::Path;
 
-pub use appf_core::checks::{check_emoji, check_web_address, web_address_with_scheme};
+pub use appf_core::checks::{check_emoji, check_web_address};
 use appf_core::client::MULTIPART_CHUNK_SIZE_BYTES;
 use appf_core::output::{print_json, print_table, str_field, term_safe_line};
 use appf_core::{Ctx, Error, Method, Result};

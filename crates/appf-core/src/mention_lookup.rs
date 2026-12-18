@@ -248,6 +248,23 @@ impl<'c> Mentions<'c> {
         Ok(())
     }
 
+    pub fn place_people(&mut self, page_id: &str, blocks: &mut [Value]) {
+        self.page_id = Some(page_id.to_string());
+        for block in blocks.iter_mut() {
+            let ops = block
+                .pointer_mut("/data/delta")
+                .and_then(Value::as_array_mut);
+            for op in ops.into_iter().flatten() {
+                if let Some(mention) = op.pointer_mut("/attributes/mention") {
+                    fill_person_place(mention, page_id, None);
+                }
+            }
+            if let Some(children) = block.get_mut("children").and_then(Value::as_array_mut) {
+                self.place_people(page_id, children);
+            }
+        }
+    }
+
     pub fn forget_people_in(&mut self, old: &[DeltaOp]) {
         let known: Vec<&str> = old
             .iter()

@@ -774,3 +774,54 @@ fn the_first_child_line_of_a_list_item_stays_a_child() {
         pairs(&[("paragraph", "child\nmore")])
     );
 }
+
+#[test]
+fn a_table_cell_line_of_only_a_list_marker_stays_a_paragraph() {
+    for marker in ["-", "+", "*", "1.", "2024."] {
+        let cell = first_body_cell(&format!("| A |\n| --- |\n| {marker} |\n"));
+        assert_eq!(kinds_of(&cell), pairs(&[("paragraph", marker)]), "{marker}");
+        let cell = first_body_cell(&format!("| A |\n| --- |\n| x<br>{marker} |\n"));
+        assert_eq!(
+            kinds_of(&cell),
+            pairs(&[("paragraph", &format!("x\n{marker}"))]),
+            "{marker}"
+        );
+    }
+}
+
+#[test]
+fn a_line_of_only_a_list_marker_outside_a_table_is_an_empty_item() {
+    assert_eq!(
+        kinds("-\n\n+\n\n1.\n"),
+        pairs(&[
+            ("bulleted_list", ""),
+            ("bulleted_list", ""),
+            ("numbered_list", ""),
+        ])
+    );
+}
+
+#[test]
+fn a_marker_followed_only_by_spaces_or_tabs_gives_an_empty_heading_or_item() {
+    assert_eq!(
+        kinds("#   \n\n-   \n\n- [ ] \t\n\n1.\t \n"),
+        pairs(&[
+            ("heading", ""),
+            ("bulleted_list", ""),
+            ("todo_list", ""),
+            ("numbered_list", ""),
+        ])
+    );
+}
+
+#[test]
+fn each_line_of_an_indented_paragraph_keeps_its_own_indent() {
+    assert_eq!(
+        kinds("    a = 1\n    b = 2\n"),
+        pairs(&[("paragraph", "    a = 1\n    b = 2")])
+    );
+    assert_eq!(
+        kinds("a = 1\n    b = 2\n"),
+        pairs(&[("paragraph", "a = 1\nb = 2")])
+    );
+}

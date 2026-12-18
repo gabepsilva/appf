@@ -19,25 +19,35 @@ pub fn check_emoji(emoji: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn check_web_address(url: &str) -> Result<()> {
+pub fn is_web_address(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
     let has_host = |rest: &str| !rest.is_empty() && !rest.starts_with('/');
-    match lower
+    lower
         .strip_prefix("https://")
         .or_else(|| lower.strip_prefix("http://"))
-    {
-        Some(rest) if has_host(rest) && !url.chars().any(char::is_whitespace) => Ok(()),
-        _ => Err(Error::Validation(format!(
-            "'{}' is not a web address. Give one that starts with https:// or http://.",
-            term_safe_line(url)
-        ))),
+        .is_some_and(|rest| has_host(rest) && !url.chars().any(char::is_whitespace))
+}
+
+pub fn check_web_address(url: &str) -> Result<()> {
+    if is_web_address(url) {
+        return Ok(());
     }
+    Err(Error::Validation(format!(
+        "'{}' is not a web address. Give one that starts with https:// or http://.",
+        term_safe_line(url)
+    )))
 }
 
 fn is_bare_host_address(url: &str) -> bool {
     let host = url.split(['/', '?', '#']).next().unwrap_or_default();
     let named = host.split('.').filter(|part| !part.is_empty()).count() >= 2;
-    !url.contains("://") && named && !host.starts_with('.') && !host.ends_with('.')
+    let before_first_dot = host.split('.').next().unwrap_or_default();
+    !url.contains("://")
+        && named
+        && !host.starts_with('.')
+        && !host.ends_with('.')
+        && !host.contains('@')
+        && !before_first_dot.contains(':')
 }
 
 pub fn web_address_with_scheme(url: &str) -> Result<String> {
