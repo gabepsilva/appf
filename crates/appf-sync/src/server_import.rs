@@ -427,9 +427,14 @@ pub async fn import_zip(
     let completed = Instant::now();
     while !report_is_ready(&report, !pages.is_empty()) && completed.elapsed() < REPORT_GRACE {
         tokio::time::sleep(POLL_EVERY).await;
-        let tasks = ctx.get("/api/import", &[]).await?;
-        if let ZipProgress::Done(later) = read_zip_status(&tasks, &task_id, source)? {
-            report = later;
+        let later = ctx
+            .get("/api/import", &[])
+            .await
+            .and_then(|tasks| read_zip_status(&tasks, &task_id, source));
+        match later {
+            Ok(ZipProgress::Done(later)) => report = later,
+            Ok(ZipProgress::Waiting) => {}
+            Err(_) => break,
         }
     }
     Ok(ZipImport {

@@ -426,3 +426,59 @@ async fn a_report_the_server_fills_in_after_the_task_is_done_is_waited_for() {
     assert_eq!(done.report["total_collabs"], 2);
     assert_eq!(done.report["imported_collabs"], 2);
 }
+
+#[tokio::test]
+async fn a_failed_read_while_waiting_for_the_report_keeps_the_finished_import() {
+    let server = MockServer::start_async().await;
+    parent_lookup(&server);
+    server.mock(|when, then| {
+        when.method(GET)
+            .path("/api/workspace/ws/folder")
+            .query_param("root_view_id", PARENT);
+        then.respond_with(counted_answers(vec![
+            json!({"view_id": PARENT, "children": []}),
+            json!({"view_id": PARENT, "children": [{"view_id": PAGE, "name": "Wiki"}]}),
+        ]));
+    });
+    server.mock(|when, then| {
+        when.method(POST).path("/api/import/ws/notion");
+        then.status(200).json_body(ok(json!({
+            "task_id": TASK, "presigned_url": server.url("/storage/zip")
+        })));
+    });
+    server.mock(|when, then| {
+        when.method(PUT).path("/storage/zip");
+        then.status(200);
+    });
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    let listed = server.mock(|when, then| {
+        when.method(GET).path("/api/import");
+        then.respond_with(move |_: &httpmock::HttpMockRequest| {
+            if calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                httpmock::HttpMockResponse::builder()
+                    .status(200)
+                    .header("content-type", "application/json")
+                    .body(
+                        ok(json!({"tasks": [{"task_id": TASK, "status": 1, "import_report": null}]}))
+                            .to_string(),
+                    )
+                    .build()
+            } else {
+                httpmock::HttpMockResponse::builder()
+                    .status(404)
+                    .header("content-type", "application/json")
+                    .body(json!({"code": 1, "message": "gone"}).to_string())
+                    .build()
+            }
+        });
+    });
+    let folder = tempfile::tempdir().unwrap();
+    let local = file(folder.path(), "notion.zip", b"zip bytes");
+    let c = ctx(&server).await;
+    let done = cmd_import_zip(&c, "ws", "General", &local, ZipSource::Notion, false, None)
+        .await
+        .unwrap();
+    assert_eq!(listed.calls(), 2);
+    assert_eq!(done.pages, [(PAGE.to_string(), "Wiki".to_string())]);
+    assert!(done.report.is_null());
+}
