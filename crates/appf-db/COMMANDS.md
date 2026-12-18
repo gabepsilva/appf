@@ -61,6 +61,9 @@ the text says `reminder, unknown: your reminders could not be read`.
 
     appf db row get QA/Bugs a0000007-0000-4000-8000-000000000007
 
+When two or more fields have the same name, `db row get` and `db rows` show the primary field (or
+the first one) under its name and each other one as `NAME-FIELD_ID`, the same in every row.
+
 ## appf db row add
 Creates a row. Give cells as `--cell 'Field name=value'` (a field id works too).
 A field id always names that field. When two fields have the same name, give the field id: a name
