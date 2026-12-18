@@ -407,6 +407,36 @@ A board grouped by the field gets a column for each new option.
 
     appf db field option add QA/Bugs Status Blocked 'Needs review'
 
+## appf db field option list, move, rename, color, rm
+Usage: `appf db field option list <DB> <FIELD>`,
+`appf db field option move <DB> <FIELD> <OPTION> (--before OPTION | --after OPTION | --first | --last)`,
+`appf db field option rename <DB> <FIELD> <OPTION> <NEW_NAME>`,
+`appf db field option color <DB> <FIELD> <OPTION> <COLOR>`,
+`appf db field option rm <DB> <FIELD> <OPTION>... [--yes]`.
+What the option menu of a select or multi select field does in the web app. An OPTION is its id, or its name in
+any case; an id wins over a name. Two options of one name need the id.
+
+`list` shows each option in its order, with its id and colour.
+`move` changes the order of the options. A board grouped by the field moves the column of the option too, next to
+the same column, so the board shows the new order. (The web app 0.22.6 moves only one of the two: the option menu
+the list, a drag on the board the column.) `--first` and `--last` go past the other columns of options; the column
+of rows without a value stays where it is.
+`rename` keeps the id and the colour, so every cell, column and filter keeps the option. A name another option of
+the field has is refused.
+`color` sets one of the twenty colours of the option menu: `purple`, `pink`, `light-pink`, `orange`, `yellow`,
+`lime`, `green`, `aqua`, `blue`, `cream`, and the ten the menu shows on a paid plan, `mint`, `sky`, `lilac`, `pearl`,
+`sunset`, `coral`, `sapphire`, `moss`, `sand`, `charcoal`.
+`rm` deletes options, as Delete in the option menu does: the field, every board grouped by it and the filters that
+name it lose them, in one change. A cell that held one no longer shows it: the id stays in the stored row, as with
+the web app, but names no option, and a new option gets a new id. The rows stay. Needs `--yes`; without it, appf
+lists the options and how many cells hold each, and ends with an error.
+
+    appf db field option list QA/Bugs Status
+    appf db field option move QA/Bugs Status Blocked --after Open
+    appf db field option rename QA/Bugs Status 'Needs review' Review
+    appf db field option color QA/Bugs Status Blocked coral
+    appf db field option rm QA/Bugs Status Wontfix Duplicate --yes
+
 ## appf db filter add, list, rm
 Saves a filter in one view, for everyone who opens it. `<VIEW>` is the PATH or id of a view.
 A filter is written as for `db rows --filter`. A saved view shows the rows that fit all its filters.

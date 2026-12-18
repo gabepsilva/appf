@@ -2,10 +2,12 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 use yrs::types::ToJson;
-use yrs::{Any, Array, ArrayRef, Doc, Map, MapRef, Out, ReadTxn, Transact, TransactionMut};
+use yrs::{
+    Any, Array, ArrayRef, Doc, In, Map, MapPrelim, MapRef, Out, ReadTxn, Transact, TransactionMut,
+};
 
 use crate::collab_edit::{
-    database_map, field_of_database, not_as_expected, stored_number, view_maps,
+    database_map, field_of_database, not_as_expected, stored_number, value_to_in, view_maps,
     FIELD_TYPE_MULTI_SELECT, FIELD_TYPE_SINGLE_SELECT,
 };
 use crate::collab_views::{
@@ -251,73 +253,116 @@ pub fn rename_option(
 }
 
 pub fn without_option(content: &str, option_id: &str) -> Option<String> {
+    without_options(content, &[option_id.to_string()])
+}
+
+pub fn without_options(content: &str, option_ids: &[String]) -> Option<String> {
     let ids: Vec<&str> = content
         .split(',')
         .map(str::trim)
         .filter(|id| !id.is_empty())
         .collect();
-    ids.contains(&option_id).then(|| {
+    let named = |id: &str| option_ids.iter().any(|gone| gone == id);
+    ids.iter().any(|id| named(id)).then(|| {
         ids.into_iter()
-            .filter(|id| *id != option_id)
+            .filter(|id| !named(id))
             .collect::<Vec<_>>()
             .join(",")
     })
 }
 
-fn filters_naming_option(
+fn filters_naming_options(
     list: &ArrayRef,
     txn: &impl ReadTxn,
     field_id: &str,
-    option_id: &str,
+    option_ids: &[String],
     found: &mut Vec<(MapRef, String)>,
 ) {
     for out in list.iter(txn) {
         let Out::YMap(filter) = out else { continue };
         if let Some(Out::YArray(children)) = filter.get(txn, "children") {
-            filters_naming_option(&children, txn, field_id, option_id, found);
+            filters_naming_options(&children, txn, field_id, option_ids, found);
         }
         let of_field = matches!(filter.get(txn, "field_id"), Some(Out::Any(Any::String(id))) if &*id == field_id);
         if let (true, Some(Out::Any(Any::String(content)))) = (of_field, filter.get(txn, "content"))
         {
-            if let Some(rest) = without_option(&content, option_id) {
+            if let Some(rest) = without_options(&content, option_ids) {
                 found.push((filter.clone(), rest));
             }
         }
     }
 }
 
-fn columns_of_option(
-    view: &MapRef,
-    txn: &impl ReadTxn,
-    field_id: &str,
-    option_id: &str,
-) -> Vec<(ArrayRef, u32)> {
+fn column_lists_of_field(view: &MapRef, txn: &impl ReadTxn, field_id: &str) -> Vec<ArrayRef> {
     let Ok(Some(settings)) = list_of(view, txn, "groups") else {
         return Vec::new();
     };
-    let mut found = Vec::new();
-    for setting in settings.iter(txn) {
-        let Out::YMap(setting) = setting else {
-            continue;
-        };
-        let of_field = matches!(setting.get(txn, "field_id"), Some(Out::Any(Any::String(id))) if &*id == field_id);
-        let Some(Out::YArray(columns)) = setting.get(txn, "groups").filter(|_| of_field) else {
-            continue;
-        };
-        let at = columns.iter(txn).zip(0u32..).find_map(|(column, index)| {
-            let id = serde_json::to_value(column.to_json(txn))
-                .ok()
-                .and_then(|value| value.get("id").and_then(Value::as_str).map(str::to_string));
-            (id.as_deref() == Some(option_id)).then_some(index)
-        });
-        if let Some(index) = at {
-            found.push((columns, index));
-        }
-    }
-    found
+    settings
+        .iter(txn)
+        .filter_map(|setting| {
+            let Out::YMap(setting) = setting else {
+                return None;
+            };
+            let of_field = matches!(setting.get(txn, "field_id"), Some(Out::Any(Any::String(id))) if &*id == field_id);
+            match setting.get(txn, "groups") {
+                Some(Out::YArray(columns)) if of_field => Some(columns),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+fn column_values(columns: &ArrayRef, txn: &impl ReadTxn) -> Vec<Value> {
+    columns
+        .iter(txn)
+        .map(|column| serde_json::to_value(column.to_json(txn)).unwrap_or(Value::Null))
+        .collect()
+}
+
+fn column_id(column: &Value) -> &str {
+    column.get("id").and_then(Value::as_str).unwrap_or_default()
+}
+
+fn columns_of_options(
+    view: &MapRef,
+    txn: &impl ReadTxn,
+    field_id: &str,
+    option_ids: &[String],
+) -> Vec<(ArrayRef, Vec<u32>)> {
+    column_lists_of_field(view, txn, field_id)
+        .into_iter()
+        .filter_map(|columns| {
+            let mut at: Vec<u32> = column_values(&columns, txn)
+                .iter()
+                .zip(0u32..)
+                .filter(|(column, _)| option_ids.iter().any(|id| id == column_id(column)))
+                .map(|(_, index)| index)
+                .collect();
+            at.sort_unstable_by(|a, b| b.cmp(a));
+            (!at.is_empty()).then_some((columns, at))
+        })
+        .collect()
+}
+
+fn option_ids_of(content: &Value) -> Vec<String> {
+    content["options"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|option| column_id(option).to_string())
+        .collect()
 }
 
 pub fn delete_option(doc: &Doc, database_id: &str, field_id: &str, option_id: &str) -> Result<()> {
+    delete_options(doc, database_id, field_id, &[option_id.to_string()])
+}
+
+pub fn delete_options(
+    doc: &Doc,
+    database_id: &str,
+    field_id: &str,
+    option_ids: &[String],
+) -> Result<()> {
     let root = doc.get_or_insert_map("data");
     let (options, mut content, views) = {
         let txn = doc.transact();
@@ -326,17 +371,14 @@ pub fn delete_option(doc: &Doc, database_id: &str, field_id: &str, option_id: &s
         let (options, content) = option_list(&field, &txn, field_id)?;
         (options, content, view_maps(&database, &txn, database_id)?)
     };
-    let list = content["options"].as_array_mut().into_iter().flatten();
-    if !list
-        .into_iter()
-        .any(|option| option.get("id").and_then(Value::as_str) == Some(option_id))
-    {
+    let known = option_ids_of(&content);
+    if let Some(missing) = option_ids.iter().find(|id| !known.contains(id)) {
         return Err(Error::Validation(format!(
-            "Field {field_id} has no option {option_id}."
+            "Field {field_id} has no option {missing}."
         )));
     }
     if let Some(list) = content["options"].as_array_mut() {
-        list.retain(|option| option.get("id").and_then(Value::as_str) != Some(option_id));
+        list.retain(|option| !option_ids.iter().any(|id| id == column_id(option)));
     }
     let (columns, filters) = {
         let txn = doc.transact();
@@ -345,10 +387,10 @@ pub fn delete_option(doc: &Doc, database_id: &str, field_id: &str, option_id: &s
         for view in &views {
             columns.push((
                 view.clone(),
-                columns_of_option(view, &txn, field_id, option_id),
+                columns_of_options(view, &txn, field_id, option_ids),
             ));
             if let Ok(Some(list)) = list_of(view, &txn, "filters") {
-                filters_naming_option(&list, &txn, field_id, option_id, &mut filters);
+                filters_naming_options(&list, &txn, field_id, option_ids, &mut filters);
             }
         }
         (columns, filters)
@@ -359,8 +401,10 @@ pub fn delete_option(doc: &Doc, database_id: &str, field_id: &str, option_id: &s
         if found.is_empty() {
             continue;
         }
-        for (list, index) in found {
-            list.remove(&mut txn, index);
+        for (list, indexes) in found {
+            for index in indexes {
+                list.remove(&mut txn, index);
+            }
         }
         stamp_view(&mut txn, &view);
     }
@@ -369,6 +413,128 @@ pub fn delete_option(doc: &Doc, database_id: &str, field_id: &str, option_id: &s
     }
     txn.commit();
     Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OptionPlace {
+    First,
+    Last,
+    Before(String),
+    After(String),
+}
+
+pub fn moved_in_list(
+    ids: &[String],
+    moving: &str,
+    place: &OptionPlace,
+    is_an_option: impl Fn(&str) -> bool,
+) -> Option<(usize, usize)> {
+    let from = ids.iter().position(|id| id == moving)?;
+    let rest: Vec<&String> = ids.iter().filter(|id| *id != moving).collect();
+    let to = match place {
+        OptionPlace::First => rest.iter().position(|id| is_an_option(id)).unwrap_or(from),
+        OptionPlace::Last => rest
+            .iter()
+            .rposition(|id| is_an_option(id))
+            .map_or(from, |at| at + 1),
+        OptionPlace::Before(anchor) => rest.iter().position(|id| *id == anchor)?,
+        OptionPlace::After(anchor) => rest.iter().position(|id| *id == anchor)? + 1,
+    };
+    Some((from, to))
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct OptionMoved {
+    pub option_moved: bool,
+    pub board_columns: usize,
+}
+
+fn column_prelim(column: &Value) -> Result<MapPrelim> {
+    let entries = column
+        .as_object()
+        .ok_or_else(|| not_as_expected("A column of a board"))?
+        .iter()
+        .map(|(key, value)| Ok((key.clone(), value_to_in(value)?)))
+        .collect::<Result<Vec<(String, In)>>>()?;
+    Ok(MapPrelim::from_iter(entries))
+}
+
+pub fn move_option(
+    doc: &Doc,
+    database_id: &str,
+    field_id: &str,
+    option_id: &str,
+    place: &OptionPlace,
+) -> Result<OptionMoved> {
+    let root = doc.get_or_insert_map("data");
+    let (options, mut content, views) = {
+        let txn = doc.transact();
+        let database = database_map(&root, &txn, database_id)?;
+        let (_, field) = field_of_database(&database, &txn, database_id, field_id)?;
+        let (options, content) = option_list(&field, &txn, field_id)?;
+        (options, content, view_maps(&database, &txn, database_id)?)
+    };
+    let ids = option_ids_of(&content);
+    let anchor = match place {
+        OptionPlace::Before(anchor) | OptionPlace::After(anchor) => Some(anchor),
+        _ => None,
+    };
+    if let Some(anchor) = anchor {
+        if anchor == option_id {
+            return Err(Error::Validation(
+                "An option cannot be placed next to itself; name another option.".into(),
+            ));
+        }
+        if !ids.contains(anchor) {
+            return Err(Error::Validation(format!(
+                "Field {field_id} has no option {anchor}."
+            )));
+        }
+    }
+    let (from, to) = moved_in_list(&ids, option_id, place, |_| true)
+        .ok_or_else(|| Error::Validation(format!("Field {field_id} has no option {option_id}.")))?;
+    if let Some(list) = content["options"].as_array_mut() {
+        let option = list.remove(from);
+        list.insert(to, option);
+    }
+    let is_an_option = |id: &str| ids.iter().any(|known| known == id);
+    let mut moves = Vec::new();
+    {
+        let txn = doc.transact();
+        for view in &views {
+            for columns in column_lists_of_field(view, &txn, field_id) {
+                let values = column_values(&columns, &txn);
+                let column_ids: Vec<String> = values
+                    .iter()
+                    .map(|value| column_id(value).to_string())
+                    .collect();
+                if let Some((at, goes)) = moved_in_list(&column_ids, option_id, place, is_an_option)
+                {
+                    if at != goes {
+                        moves.push((view.clone(), columns, at, goes, values[at].clone()));
+                    }
+                }
+            }
+        }
+    }
+    let result = OptionMoved {
+        option_moved: from != to,
+        board_columns: moves.len(),
+    };
+    if !result.option_moved && moves.is_empty() {
+        return Ok(result);
+    }
+    let mut txn = doc.transact_mut();
+    if result.option_moved {
+        options.insert(&mut txn, "content", content.to_string());
+    }
+    for (view, columns, at, goes, column) in moves {
+        columns.remove(&mut txn, at as u32);
+        columns.insert(&mut txn, goes as u32, column_prelim(&column)?);
+        stamp_view(&mut txn, &view);
+    }
+    txn.commit();
+    Ok(result)
 }
 
 pub fn clear_view_groups(doc: &Doc, database_id: &str, view_id: &str) -> Result<()> {

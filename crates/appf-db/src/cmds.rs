@@ -209,6 +209,33 @@ pub async fn run(ctx: &Ctx, cmd: DbCmd) -> Result<()> {
                 let db = resolve_database(ctx, &ws, &db).await?;
                 option_add(ctx, &ws, &db, &field, &names).await
             }
+            FieldCmd::Option(OptionCmd::List { db, field }) => {
+                crate::options::list(ctx, &ws, &db, &field).await
+            }
+            FieldCmd::Option(OptionCmd::Move {
+                db,
+                field,
+                option,
+                place,
+            }) => crate::options::move_to(ctx, &ws, &db, &field, &option, &place).await,
+            FieldCmd::Option(OptionCmd::Rename {
+                db,
+                field,
+                option,
+                new_name,
+            }) => crate::options::rename(ctx, &ws, &db, &field, &option, &new_name).await,
+            FieldCmd::Option(OptionCmd::Color {
+                db,
+                field,
+                option,
+                color,
+            }) => crate::options::color(ctx, &ws, &db, &field, &option, &color).await,
+            FieldCmd::Option(OptionCmd::Rm {
+                db,
+                field,
+                options,
+                yes,
+            }) => crate::options::rm(ctx, &ws, &db, &field, &options, yes).await,
             FieldCmd::Rename {
                 db,
                 field,

@@ -3921,3 +3921,106 @@ def the_rows_table_shows_each_field_of_a_shared_name_with_its_own_value(page):
 case(375, "appf db rows shows each of two fields with the same name with its own value, in the table "
      "and as the view shows them",
      the_rows_table_shows_each_field_of_a_shared_name_with_its_own_value)
+
+
+def options_of(shop, field):
+    found = json.loads(shop.appf.run("--json", "db", "field", "option", "list", shop.id, field))
+    return [(option["name"], option["color"]) for option in found["options"]]
+
+
+def a_shop_with_three_kinds(page):
+    shop = Shop(page)
+    board = a_shop_board_by_kind(shop)
+    shop.run("field", "option", "add", shop.id, "Kind", "Seed")
+    shop.run("row", "set", shop.id, shop.ids["Plum"], "--cell", "Kind=Seed")
+    return shop, board
+
+
+def kinds_and_columns(shop, board):
+    return [name for name, _ in options_of(shop, "Kind")], [name for name, _ in grouping(shop, board)[1]]
+
+
+def options_are_listed_in_order_with_their_colours(page):
+    shop = Shop(page)
+    shop.add_field("Kind", "select")
+    same(options_of(shop, "Kind"), [])
+    shop.run("field", "option", "add", shop.id, "Kind", "Fruit", "Nut", "Seed")
+    found = json.loads(shop.appf.run("--json", "db", "field", "option", "list", shop.id, "kind"))
+    same([option["name"] for option in found["options"]], ["Fruit", "Nut", "Seed"])
+    need(all(option["id"] and option["color"] for option in found["options"]), found)
+    table = shop.run("field", "option", "list", shop.id, "Kind")
+    need(all(word in table for word in ("OPTION", "ID", "COLOR", "Fruit", found["options"][0]["id"])), table)
+    shop.appf.refuses("db", "field", "option", "list", shop.id, "Price", because="not a select")
+
+
+def an_option_moves_and_the_board_column_moves_with_it(page):
+    shop, board = a_shop_with_three_kinds(page)
+    same(kinds_and_columns(shop, board), (["Fruit", "Nut", "Seed"], ["No Kind", "Fruit", "Nut", "Seed"]))
+    shop.run("field", "option", "move", shop.id, "Kind", "seed", "--first")
+    same(kinds_and_columns(shop, board), (["Seed", "Fruit", "Nut"], ["No Kind", "Seed", "Fruit", "Nut"]))
+    shop.run("field", "option", "move", shop.id, "Kind", "Seed", "--after", "Nut")
+    same(kinds_and_columns(shop, board), (["Fruit", "Nut", "Seed"], ["No Kind", "Fruit", "Nut", "Seed"]))
+    shop.run("field", "option", "move", shop.id, "Kind", "Fruit", "--before", "Seed")
+    same(kinds_and_columns(shop, board), (["Nut", "Fruit", "Seed"], ["No Kind", "Nut", "Fruit", "Seed"]))
+    shop.run("field", "option", "move", shop.id, "Kind", "Nut", "--last")
+    same(kinds_and_columns(shop, board), (["Fruit", "Seed", "Nut"], ["No Kind", "Fruit", "Seed", "Nut"]))
+    same(shop.values("Kind"), {"Apple": "Fruit", "Pear": "Nut", "Plum": "Seed"})
+    shop.appf.refuses("db", "field", "option", "move", shop.id, "Kind", "Nut", "--before", "Nut",
+                      because="next to itself")
+    shop.appf.refuses("db", "field", "option", "move", shop.id, "Kind", "Nut", "--before", "Stone",
+                      because="no option")
+
+
+def an_option_is_renamed_and_the_cells_keep_it(page):
+    shop, board = a_shop_with_three_kinds(page)
+    before = json.loads(shop.appf.run("--json", "db", "field", "option", "list", shop.id, "Kind"))["options"]
+    shop.run("field", "option", "rename", shop.id, "Kind", "nut", "Berry")
+    after = json.loads(shop.appf.run("--json", "db", "field", "option", "list", shop.id, "Kind"))["options"]
+    same([(o["id"], o["color"]) for o in after], [(o["id"], o["color"]) for o in before])
+    same([o["name"] for o in after], ["Fruit", "Berry", "Seed"])
+    same(shop.values("Kind"), {"Apple": "Fruit", "Pear": "Berry", "Plum": "Seed"})
+    same(grouping(shop, board)[1][2], ("Berry", True))
+    shop.appf.refuses("db", "field", "option", "rename", shop.id, "Kind", "Berry", "seed",
+                      because="already has an option named")
+
+
+def an_option_gets_each_colour_of_the_option_menu(page):
+    shop, _ = a_shop_with_three_kinds(page)
+    for colour in ("light-pink", "cream", "charcoal", "sapphire"):
+        shop.run("field", "option", "color", shop.id, "Kind", "Fruit", colour)
+        same(options_of(shop, "Kind")[0], ("Fruit", colour))
+    same(options_of(shop, "Kind")[1][0], "Nut")
+    shop.appf.refuses("db", "field", "option", "color", shop.id, "Kind", "Fruit", "teal",
+                      because="purple, pink, light-pink")
+
+
+def options_are_deleted_after_a_yes_and_the_cells_lose_them(page):
+    shop, board = a_shop_with_three_kinds(page)
+    second = second_tab(shop)
+    shop.run("filter", "add", second, "Kind is Fruit, Nut")
+    asked = shop.appf.start(["db", "field", "option", "rm", shop.id, "Kind", "Nut", "Seed"])
+    need(asked.returncode != 0 and "--yes" in asked.stderr, asked.stderr)
+    need("Would delete 2 option(s)" in asked.stdout, asked.stdout)
+    counted = json.loads(shop.appf.start(["--json", "db", "field", "option", "rm", shop.id, "Kind", "Nut"]).stdout)
+    same([(o["name"], o["cells"]) for o in counted["would_delete"]], [("Nut", 1)])
+    same([name for name, _ in options_of(shop, "Kind")], ["Fruit", "Nut", "Seed"])
+    shop.run("field", "option", "rm", shop.id, "Kind", "Nut", "Seed", "--yes")
+    same([name for name, _ in options_of(shop, "Kind")], ["Fruit"])
+    same(grouping(shop, board)[1], [("No Kind", True), ("Fruit", True)])
+    same(sorted(shop.names()), ["Apple", "Pear", "Plum"])
+    same(shop.values("Kind"), {"Apple": "Fruit", "Pear": "", "Plum": ""})
+    need("Kind is Fruit" in shop.run("filter", "list", second), shop.run("filter", "list", second))
+    shop.appf.refuses("db", "field", "option", "rm", shop.id, "Kind", "Nut", "--yes", because="no option")
+
+
+case(376, "appf lists the options of a select field in their order, with their ids and colours",
+     options_are_listed_in_order_with_their_colours)
+case(377, "appf moves an option of a select field first, last, before or after another, and a board "
+     "grouped by the field shows its columns in the new order",
+     an_option_moves_and_the_board_column_moves_with_it)
+case(378, "appf renames an option in place: it keeps its id and colour, so the cells keep it",
+     an_option_is_renamed_and_the_cells_keep_it)
+case(379, "appf gives an option each colour of the web app's option menu and refuses an unknown one",
+     an_option_gets_each_colour_of_the_option_menu)
+case(380, "appf deletes options only after --yes, says how many cells hold each, and the cells, the "
+     "board and the filters lose them", options_are_deleted_after_a_yes_and_the_cells_lose_them)
