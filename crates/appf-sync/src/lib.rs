@@ -72,7 +72,8 @@ pub enum Cmd {
         pdf: pdf::PdfOptions,
     },
     #[command(
-        about = "Import local Markdown, a CSV file as a grid, an HTML, Word or PDF file as a page, or a Notion or Confluence export, under a space or page"
+        about = "Import local Markdown, a CSV file as a grid, an HTML, Word or PDF file as a page, or a Notion or Confluence export, under a space or page",
+        after_help = "A CSV, Notion or Confluence import that the server gives up because the workspace changed while it worked is tried again, at most 3 tries in all, with a note on stderr. When a new page appeared under PATH since the first try, appf does not try again: the error lists that page and gives the command to run once you have looked at it."
     )]
     Import {
         #[arg(

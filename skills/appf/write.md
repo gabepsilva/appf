@@ -74,6 +74,11 @@ appf --json doc move-block "General/Notes/Meeting" 7eecf53097 --after MjMt60s-4r
 The moved block and the blocks inside it keep their ids, so links, block mentions and comments
 still find them. (The web app gives them new ids when it drags a block; appf does not.)
 
+The move is two changes: take out, then put back. If the command fails saying the block is missing
+from the page, the error prints the missing blocks as JSON; their text is still in the page. Tell
+the user, and add the blocks back at the new place (`doc add`, then `doc move-block --into` for
+children) before you go on. Do not run the move again: the block is no longer at its old place.
+
 ## Style, copy and link a block
 
 ```bash
