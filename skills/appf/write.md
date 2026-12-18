@@ -16,6 +16,8 @@
 
 `save` and `doc append` read Markdown from `--file F`, `--content TEXT` or standard input. They do
 not upload local images: use `appf import` for Markdown with images, or [files.md](files.md).
+`_italic_` and `__bold__` work as `*italic*` and `**bold**`, and `+ ` starts a bulleted item as
+`- ` does. Write `\_` for an underscore that must stay text where it could read as a mark.
 
 The web app turns `->`, `=>` and `--` into →, ⇒ and — while you type, not when you paste. `appf`
 keeps them as written. Add `--smart-symbols` to `save`, `doc append` or `doc add` to get the
@@ -59,6 +61,8 @@ holds is refused; so is a block with one that set-text cannot write (a database 
 a block whose text has comments on it (the comments would lose their text and leave the Comments
 panel). `--replace-all` drops them: use it only when the user agreed to lose that. A reminder notifies the
 user who set it: set one only when asked, and remove it by writing the date without `?reminder=`.
+A time without `Z` or an offset is taken in the time zone of this computer and stored with its
+offset: when the user is in another zone, write their offset (`date:2026-12-24T09:00-05:00`).
 Mentioning another member shows it to them; `--notify` also notifies them: pass it only when asked.
 
 ## Move a block

@@ -32,7 +32,7 @@ Example: `appf page info General/Notes`
 
 ## page rename
 `appf page rename <PATH> <NEW_NAME>`
-Renames a page, or a space.
+Renames a page, or a space. The page keeps its icon and cover, as when you change the title in the web app.
 Example: `appf page rename General/Notes Journal`
 
 ## page move

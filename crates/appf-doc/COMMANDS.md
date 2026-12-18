@@ -43,6 +43,10 @@ the text of `doc append`, `save`, `doc add` and `doc set-text` they are written 
   in the mention, with an id and the option, as the web app stores it; the server reads it from the
   document. To remove one, write the date without `?reminder=` (or with `?reminder=none`) in
   `doc set-text`: the reminder keeps its id and is set to `none`, as the web app's "None" does.
+- A time without a zone (`date:2026-12-24T09:00`) is the time of this computer's time zone on that
+  day: it is stored with that offset (`2026-12-24T09:00:00.000-05:00`), as the web app's `@` menu
+  does, so readers in other time zones see the same moment. A time with `Z` or an offset
+  (`-05:00`) is kept as written. A date without a time has no zone: every reader sees that day.
 - A mention of a member is stored with the member's id and name, the page and the block, as the web
   app stores it. When the member is someone else, `appf` tells the server, as the web app does, so the
   member sees the mention; `--notify` also sends a notification, as the web app's switch "Send
@@ -104,6 +108,11 @@ Add Markdown at the end of a document. The text comes from `--file`,
 - A numbered list keeps its first number: `5. Item` starts the list at 5. Each item stores its
   number, the first one plus its place in the list, as the web app does with pasted Markdown. This
   holds for `save` and `import` too.
+- `- `, `* ` and `+ ` start a bulleted list item, as in the web app. `*italic*` and `_italic_` are
+  italic, `**bold**` and `__bold__` are bold. An underscore inside a word (`snake_case`) stays text;
+  `\_` keeps an underscore as text anywhere. `doc get` writes `\_` for an underscore that could
+  read as a mark, and `\+` for a paragraph that starts with `+ `. This holds for `save`, `import`,
+  `doc add` and `doc set-text` too.
 - An image `![alt](URL)` keeps its alt text as its caption. `![](URL)` stores no caption, as a new
   image of the web app, so the web app shows no "Write a caption..." under it.
 - `--smart-symbols` turns `->` into →, `=>` into ⇒ and `--` into —, as the web app does while you
@@ -381,7 +390,7 @@ code block keeps its text as written.
 | `table` | a Markdown table as TEXT, `--file F` or `-` for standard input; or `--rows R`, `--cols C` (default 2 by 2) | A table. From Markdown: the first row is the header row, and the cells keep bold text and links. With `--rows` and `--cols`: empty cells. |
 | `sub-page` | TEXT or `--name NAME` | A new page under this one, and the block that shows it. |
 | `page-link` | `--page PATH`, TEXT before it | A paragraph with a link to a page. |
-| `date` | `--date YYYY-MM-DD[THH:MM]` (default today), `--reminder WHEN`, TEXT before it | A paragraph with a date, and a reminder if asked; the reminders that need a time need `THH:MM`. |
+| `date` | `--date YYYY-MM-DD[THH:MM]` (default today), `--reminder WHEN`, TEXT before it | A paragraph with a date, and a reminder if asked; the reminders that need a time need `THH:MM`. A time takes `Z` or an offset such as `-05:00`; without one it is stored with the offset of this computer's time zone. |
 | `inline-math` | `--formula F`, TEXT before it | A paragraph with an inline formula. |
 | `grid`, `board`, `calendar`, `timeline`, `dashboard`, `list`, `gallery-database`, `feed`, `chart` | TEXT or `--name NAME` | A new database inside the page. The server puts the view in it and names that view after its kind, for example `Grid`: `created_view_id` is the view, and the name is on the database above it in `appf ls`. |
 | `linked-grid`, `linked-board`, `linked-calendar`, `linked-timeline`, `linked-dashboard`, `linked-list`, `linked-gallery`, `linked-feed`, `linked-chart` | `--db PATH`, `--name NAME` | A new view of an existing database, shown inside the page. |

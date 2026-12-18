@@ -330,7 +330,7 @@ pub struct AddArgs {
     pub page: Option<String>,
     #[arg(
         long,
-        help = "date: YYYY-MM-DD, or YYYY-MM-DDTHH:MM to show a time too. Default: today"
+        help = "date: YYYY-MM-DD, or YYYY-MM-DDTHH:MM to show a time too, in the time zone of this computer unless it ends with Z or an offset such as -05:00. Default: today"
     )]
     pub date: Option<Box<str>>,
     #[arg(
@@ -734,56 +734,12 @@ pub fn utc_date(unix_secs: i64) -> (i64, i64, i64) {
     (year, month, day)
 }
 
-fn number(text: &str, len: usize, min: u32, max: u32) -> Option<u32> {
-    if text.len() != len || !text.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    text.parse().ok().filter(|n| (min..=max).contains(n))
-}
-
 pub fn date_value(input: Option<&str>, today: (i64, i64, i64)) -> Result<(String, bool)> {
-    let Some(input) = input.map(str::trim) else {
+    let Some(input) = input else {
         let (y, m, d) = today;
         return Ok((format!("{y:04}-{m:02}-{d:02}T00:00:00.000"), false));
     };
-    let bad = || {
-        Error::Validation(format!(
-            "'{input}' is not a date. Write YYYY-MM-DD, or YYYY-MM-DDTHH:MM to show a time too."
-        ))
-    };
-    let (date, time) = match input.split_once(['T', ' ']) {
-        Some((date, time)) => (date, Some(time)),
-        None => (input, None),
-    };
-    let mut parts = date.split('-');
-    let (year, month, day) = (parts.next(), parts.next(), parts.next());
-    let valid = parts.next().is_none()
-        && year.and_then(|y| number(y, 4, 0, 9999)).is_some()
-        && month.and_then(|m| number(m, 2, 1, 12)).is_some()
-        && day.and_then(|d| number(d, 2, 1, 31)).is_some();
-    if !valid {
-        return Err(bad());
-    }
-    let Some(time) = time else {
-        return Ok((format!("{date}T00:00:00.000"), false));
-    };
-    let (time, zone) = match time.strip_suffix('Z') {
-        Some(rest) => (rest, "Z"),
-        None => (time, ""),
-    };
-    let fields: Vec<&str> = time.split(':').collect();
-    let (hour, minute, second) = match fields.as_slice() {
-        [h, m] => (*h, *m, "00"),
-        [h, m, s] => (*h, *m, *s),
-        _ => return Err(bad()),
-    };
-    if number(hour, 2, 0, 23).is_none()
-        || number(minute, 2, 0, 59).is_none()
-        || number(second, 2, 0, 59).is_none()
-    {
-        return Err(bad());
-    }
-    Ok((format!("{date}T{hour}:{minute}:{second}.000{zone}"), true))
+    appf_core::mention::date_value(input).map_err(Error::Validation)
 }
 
 fn json_to_any(value: &Value) -> Result<Any> {

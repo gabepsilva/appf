@@ -4,6 +4,7 @@ use crate::markdown::Block;
 use crate::mention::{date_value, fill_person_place, is_uuid, target_of_mention};
 use crate::output::term_safe_line;
 use crate::{Ctx, Error, Method, Result};
+use jiff::Timestamp;
 use serde_json::{json, Value};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -286,7 +287,10 @@ impl<'c> Mentions<'c> {
 
 fn same_date(a: &str, b: &str) -> bool {
     match (date_value(a), date_value(b)) {
-        (Ok((a, _)), Ok((b, _))) => a == b,
+        (Ok((a, _)), Ok((b, _))) => match (a.parse::<Timestamp>(), b.parse::<Timestamp>()) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => a == b,
+        },
         _ => a == b,
     }
 }

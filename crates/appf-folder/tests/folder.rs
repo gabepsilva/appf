@@ -114,8 +114,8 @@ async fn rename_move_trash_restore_duplicate_shapes() {
     folder(&server);
     let base = format!("/api/workspace/{WS}/page-view/{PAGE}");
     let rename = server.mock(|when, then| {
-        when.method(PATCH)
-            .path(&base)
+        when.method(POST)
+            .path(format!("{base}/update-name"))
             .json_body(json!({"name": "Renamed"}));
         then.status(200).json_body(ok(json!(null)));
     });
@@ -148,6 +148,28 @@ async fn rename_move_trash_restore_duplicate_shapes() {
     for m in [rename, mv, trash, restore, dup] {
         m.assert();
     }
+}
+
+#[tokio::test]
+async fn rename_sends_only_the_name_to_the_name_endpoint_so_the_icon_and_cover_stay() {
+    let server = MockServer::start_async().await;
+    folder(&server);
+    let base = format!("/api/workspace/{WS}/page-view/{PAGE}");
+    let whole_page = server.mock(|when, then| {
+        when.method(PATCH).path(&base);
+        then.status(200).json_body(ok(json!(null)));
+    });
+    let name_only = server.mock(|when, then| {
+        when.method(POST)
+            .path(format!("{base}/update-name"))
+            .json_body(json!({"name": "Renamed"}));
+        then.status(200).json_body(ok(json!(null)));
+    });
+    page_rename(&ctx(&server).await, PAGE, "Renamed")
+        .await
+        .unwrap();
+    name_only.assert();
+    whole_page.assert_calls(0);
 }
 
 #[tokio::test]

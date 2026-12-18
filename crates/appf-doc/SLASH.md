@@ -129,9 +129,11 @@ new `paragraph` (`data` `{}`): the given TEXT, then that one character.
   app's `@` menu does, and `$formula$` an inline formula (see COMMANDS.md). `--reminder` on `date`
   adds `reminder_id` (a new UUID) and `reminder_option`, as the web app's reminders do.
 - **Date.** The desktop app stores the local time without a zone (`2026-01-02T15:30:00.000`); the
-  web app stores UTC with a `Z`. `appf` stores the date as given: `YYYY-MM-DD` gives midnight and
-  `include_time: false`; `YYYY-MM-DDTHH:MM` gives `include_time: true`; a final `Z` is kept. With
-  no `--date`, it is today's local date.
+  web app stores a fixed moment: its date picker UTC with a `Z`, its `@` menu the local offset
+  (`2026-01-02T15:30:00-05:00`). `appf` stores a fixed moment too: `YYYY-MM-DD` gives midnight
+  without a zone and `include_time: false`; `YYYY-MM-DDTHH:MM` gives `include_time: true` and the
+  offset of this computer's time zone on that day (`2026-01-02T15:30:00.000-05:00`); a final `Z` or
+  an offset such as `-05:00` is kept. With no `--date`, it is today's local date.
 - **Reminder.** `--reminder` adds `reminder_id` (a new UUID) and `reminder_option` to the date
   mention, and nothing else: the web app's date picker writes only these two keys into the
   document and sends no other request (AppFlowy-Web 0.22.6, `MentionDate.tsx` and

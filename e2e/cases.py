@@ -980,12 +980,10 @@ def wrong_looks_are_refused(page):
     same(cover(page), (None, None))
 
 
-def a_new_name_drops_the_icon(page):
+def a_new_name_keeps_the_icon(page):
     page.appf.run("page", "icon", page.id, "🚀")
     page.appf.run("page", "rename", page.id, "Renamed")
-    if icon(page) == (0, "🚀"):
-        raise GapClosed("the page keeps its icon when appf renames it")
-    same(icon(page), (None, ""))
+    same(icon(page), (0, "🚀"))
 
 
 case(150, "appf sets an emoji as the icon of a page and removes it", an_emoji_icon)
@@ -1000,8 +998,7 @@ case(156, "appf adds a favorite that is not pinned: the web app shows it under M
 case(157, "appf changes the cover of a favorite and the page stays pinned", a_cover_keeps_the_pin)
 case(158, "appf refuses an icon that is not an emoji, a colour it does not know and a file that is "
      "not an image", wrong_looks_are_refused)
-case(159, "appf renames a page and the page keeps its icon", a_new_name_drops_the_icon, FAIL,
-     gap="page rename sends only the name, and the server then drops the icon")
+case(159, "appf renames a page and the page keeps its icon", a_new_name_keeps_the_icon)
 
 
 def tabs(shop):
@@ -3409,6 +3406,79 @@ def a_database_without_row_templates_refuses_one(page):
 
 case(326, "appf lists the row templates of a database and refuses a template it does not have, adding no row",
      a_database_without_row_templates_refuses_one)
+
+
+# Fixes of the group Documents: Markdown marks, dates and reminders, renaming.
+
+
+def underscores_mark_italic_and_bold(page):
+    page.append("One *star* and _under_ and __bold under__ in snake_case_name.")
+    same(page.only_block().text, "One star and under and bold under in snake_case_name.")
+    same(page.markdown().strip(), "One *star* and *under* and **bold under** in snake_case_name.")
+
+
+case(330, "appf makes _text_ italic and __text__ bold, as the web app does, and keeps an underscore "
+     "inside a word", underscores_mark_italic_and_bold)
+case(331, "appf turns a Markdown + into a bulleted list", markdown("+ Plus", "bulleted_list", "Plus"))
+
+
+def a_time_is_stored_with_an_offset(page):
+    page.add("text", "A @[A](date:2026-12-15T08:00?reminder=atTimeOfEvent) end.")
+    page.add("text", "C @[C](date:2026-12-15T08:02-05:00) end.")
+    page.add("text", "D @[D](date:2026-12-15T13:03Z) end.")
+    page.add("date", "E ", "--date", "2026-12-15T08:04+01:00")
+    page.add("date", "F ", "--date", "2026-12-15T08:05")
+    page.add("text", "G @[G](date:2026-12-15) end.")
+    shown = page.markdown()
+    stored = [line.split("(date:")[1].split(")")[0].split("?")[0] for line in shown.splitlines() if "(date:" in line]
+    offset = stored[0][len("2026-12-15T08:00:00.000"):]
+    need(len(offset) == 6 and offset[0] in "+-" and offset[3] == ":", f"no offset in {stored[0]}")
+    same(stored, ["2026-12-15T08:00:00.000" + offset, "2026-12-15T08:02:00.000-05:00",
+                  "2026-12-15T13:03:00.000Z", "2026-12-15T08:04:00.000+01:00",
+                  "2026-12-15T08:05:00.000" + offset, "2026-12-15"])
+    need("?reminder=atTimeOfEvent)" in shown, shown)
+
+
+case(332, "appf stores the time of a date with the offset of the local time zone, as the web app's @ menu "
+     "does, and keeps a Z or an offset as written", a_time_is_stored_with_an_offset)
+
+
+def a_reminder_set_to_none_then_set_again(page):
+    page.add("text", "Two @[x](date:2026-12-24T10:00?reminder=oneHourBefore) appf none.")
+    block = page.only_block().id
+    need("?reminder=oneHourBefore)" in page.markdown(), page.markdown())
+    page.appf.run("doc", "set-text", page.id, block, "Two @[x](date:2026-12-24T10:00?reminder=none) appf none.")
+    shown = page.markdown()
+    need("](date:2026-12-24T10:00" in shown and "?reminder=" not in shown, shown)
+    page.appf.run("doc", "set-text", page.id, block, "Two @[x](date:2026-12-24T10:00?reminder=atTimeOfEvent) again.")
+    need("?reminder=atTimeOfEvent) again." in page.markdown(), page.markdown())
+
+
+case(333, "appf sets the reminder of a date to none, and can then set a reminder on the same date again",
+     a_reminder_set_to_none_then_set_again)
+
+
+def a_rename_keeps_the_look(page):
+    page.appf.run("page", "icon", page.id, "🚀")
+    page.appf.run("page", "cover", page.id, "green")
+    look_before = cover(page)
+    page.appf.run("page", "rename", page.id, "Renamed once")
+    page.appf.run("page", "rename", page.id, "Renamed twice")
+    same((icon(page), cover(page)), ((0, "🚀"), look_before))
+    same(json.loads(page.appf.run("--json", "page", "info", page.id))["name"], "Renamed twice")
+    before = space_look(page)
+    try:
+        page.appf.run("page", "rename", SPACE, "TC-334 room")
+        spaces = json.loads(page.appf.run("--json", "space", "list"))
+        found = next(space["extra"] for space in spaces if space["name"] == "TC-334 room")
+        same((found.get("space_icon"), found.get("space_icon_color")), before)
+    finally:
+        page.appf.run("page", "rename", "TC-334 room", SPACE)
+    same(space_look(page), before)
+
+
+case(334, "appf renames a page and a space and they keep their icon and cover, as the web app's title does",
+     a_rename_keeps_the_look)
 
 
 # Import, export and the network.

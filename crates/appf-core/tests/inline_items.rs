@@ -73,7 +73,7 @@ fn a_date_mention_is_a_day_or_a_day_with_a_time() {
     );
     assert_eq!(
         mention(&parsed[3]),
-        &json!({"type": "date", "date": "2026-12-24T09:30:00.000", "include_time": true})
+        &json!({"type": "date", "date": appf_core::mention::date_value("2026-12-24T09:30").unwrap().0, "include_time": true})
     );
 }
 
