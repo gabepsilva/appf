@@ -206,3 +206,71 @@ fn a_paragraph_that_starts_with_a_plus_is_escaped_on_export_and_stays_a_paragrap
     assert_eq!(blocks[0].ty, "paragraph", "markdown: {markdown}");
     assert_eq!(blocks[0].data["delta"], json!([{"insert": "+ Plus"}]));
 }
+
+#[test]
+fn an_underscore_inside_a_code_span_does_not_close_an_italic() {
+    assert_eq!(
+        parse_rich_text("_a `b_` c_"),
+        vec![
+            op("a ", &["italic"]),
+            op("b_", &["italic", "code"]),
+            op(" c", &["italic"]),
+        ]
+    );
+    assert_eq!(
+        parse_rich_text("__a `b__` c__"),
+        vec![
+            op("a ", &["bold"]),
+            op("b__", &["bold", "code"]),
+            op(" c", &["bold"]),
+        ]
+    );
+    assert_eq!(
+        parse_rich_text("_a `b_` c"),
+        vec![op("_a ", &[]), op("b_", &["code"]), op(" c", &[])]
+    );
+}
+
+#[test]
+fn an_underscore_inside_a_link_does_not_close_an_italic() {
+    let mut href = Map::new();
+    href.insert("href".to_string(), json!("http://a/b_"));
+    assert_eq!(
+        parse_rich_text("_x [l](http://a/b_) y"),
+        vec![
+            op("_x ", &[]),
+            DeltaOp::with_attributes("l", href.clone()),
+            op(" y", &[])
+        ]
+    );
+    let mut labelled = Map::new();
+    labelled.insert("href".to_string(), json!("http://a"));
+    assert_eq!(
+        parse_rich_text("_x [l_ m](http://a) y"),
+        vec![
+            op("_x ", &[]),
+            DeltaOp::with_attributes("l_ m", labelled.clone()),
+            op(" y", &[])
+        ]
+    );
+    let mut italic_link = labelled.clone();
+    italic_link.insert("italic".to_string(), json!(true));
+    assert_eq!(
+        parse_rich_text("[_l_](http://a)"),
+        vec![DeltaOp::with_attributes("l", italic_link)]
+    );
+}
+
+#[test]
+fn many_underscores_before_code_spans_parse_in_linear_time() {
+    for piece in ["_a `b_` ", "_a [b_](c_) ", "__a `b__` "] {
+        let text = piece.repeat(50_000);
+        let started = Instant::now();
+        parse_rich_text(&text);
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{piece:?} took {:?}",
+            started.elapsed()
+        );
+    }
+}

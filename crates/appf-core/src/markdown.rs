@@ -159,13 +159,22 @@ enum RichEvent {
 
 const NO_MATCH: usize = usize::MAX;
 
+struct Regions {
+    sealed: Vec<bool>,
+    in_label: Vec<bool>,
+}
+
+fn mark(flags: &mut [bool], from: usize, to: usize) {
+    flags[from..to].iter_mut().for_each(|flag| *flag = true);
+}
+
 struct InlineScan<'a> {
     text: &'a str,
     bracket: OnceCell<Vec<usize>>,
     star: OnceCell<Vec<usize>>,
     star_pair: OnceCell<Vec<usize>>,
-    underscore_close: OnceCell<Vec<usize>>,
-    double_underscore_close: OnceCell<Vec<usize>>,
+    underscore_closes: [OnceCell<Vec<usize>>; 4],
+    regions: OnceCell<Regions>,
     tilde_pair: OnceCell<Vec<usize>>,
     escaped_bracket: OnceCell<Vec<usize>>,
     paren: OnceCell<Vec<usize>>,
@@ -276,8 +285,8 @@ impl<'a> InlineScan<'a> {
             bracket: OnceCell::new(),
             star: OnceCell::new(),
             star_pair: OnceCell::new(),
-            underscore_close: OnceCell::new(),
-            double_underscore_close: OnceCell::new(),
+            underscore_closes: Default::default(),
+            regions: OnceCell::new(),
             tilde_pair: OnceCell::new(),
             escaped_bracket: OnceCell::new(),
             paren: OnceCell::new(),
@@ -335,16 +344,84 @@ impl<'a> InlineScan<'a> {
         before(table[from], end.saturating_sub(1))
     }
 
-    fn underscore_close(&self, from: usize, end: usize, width: usize) -> Option<usize> {
-        let (cell, marker): (_, &[u8]) = if width == 2 {
-            (&self.double_underscore_close, b"__")
-        } else {
-            (&self.underscore_close, b"_")
-        };
+    fn regions(&self) -> &Regions {
+        self.regions.get_or_init(|| {
+            let text = self.text;
+            let bytes = text.as_bytes();
+            let len = bytes.len();
+            let mut regions = Regions {
+                sealed: vec![false; len + 1],
+                in_label: vec![false; len + 1],
+            };
+            let mut link_end: Option<(usize, usize)> = None;
+            let mut at = 0;
+            while at < len {
+                if let Some((close, url_end)) = link_end.filter(|(close, _)| at >= *close) {
+                    mark(&mut regions.sealed, close, url_end + 1);
+                    link_end = None;
+                    at = url_end + 1;
+                    continue;
+                }
+                let inside_label = link_end.is_some();
+                let next = match bytes[at] {
+                    b'\\' if at + 1 < len && is_escapable(bytes[at + 1]) => at + 2,
+                    b'`' => try_code(self, at, len).map_or(at + 1, |close| {
+                        mark(&mut regions.sealed, at, close + 1);
+                        close + 1
+                    }),
+                    b'$' => try_formula(self, at, len).map_or(at + 1, |close| {
+                        mark(&mut regions.sealed, at, close + 1);
+                        close + 1
+                    }),
+                    b'!' if !inside_label && bytes.get(at + 1) == Some(&b'[') => {
+                        try_image(self, at, len).map_or(at + 1, |(_, url_end)| {
+                            mark(&mut regions.sealed, at, url_end + 1);
+                            url_end + 1
+                        })
+                    }
+                    b'@' if !inside_label && bytes.get(at + 1) == Some(&b'[') => {
+                        try_link(self, at + 1, len).map_or(at + 1, |(_, url_end)| {
+                            mark(&mut regions.sealed, at, url_end + 1);
+                            url_end + 1
+                        })
+                    }
+                    b'[' if !inside_label => match try_link(self, at, len) {
+                        Some((close, url_end)) => {
+                            mark(&mut regions.in_label, at, close + 1);
+                            link_end = Some((close, url_end));
+                            at + 1
+                        }
+                        None => at + 1,
+                    },
+                    _ => at + 1,
+                };
+                at = next;
+            }
+            if let Some((close, url_end)) = link_end {
+                mark(&mut regions.sealed, close, url_end + 1);
+            }
+            regions
+        })
+    }
+
+    fn underscore_close(
+        &self,
+        opener: usize,
+        from: usize,
+        end: usize,
+        width: usize,
+    ) -> Option<usize> {
+        let regions = self.regions();
+        let in_label = regions.in_label[opener];
+        let slot = usize::from(width == 2) * 2 + usize::from(in_label);
+        let marker: &[u8] = if width == 2 { b"__" } else { b"_" };
         let bytes = self.text.as_bytes();
-        let table = cell.get_or_init(|| {
+        let table = self.underscore_closes[slot].get_or_init(|| {
             unescaped_table(bytes, |at| {
-                bytes[at..].starts_with(marker) && closes_underscore_run(self.text, at, width)
+                bytes[at..].starts_with(marker)
+                    && !regions.sealed[at]
+                    && (in_label || !regions.in_label[at])
+                    && closes_underscore_run(self.text, at, width)
             })
         });
         before(table[from], (end + 1).saturating_sub(width))
@@ -733,7 +810,7 @@ fn try_double_underscore(scan: &InlineScan<'_>, start: usize, end: usize) -> Opt
         return None;
     }
     let content_start = start + 2;
-    let close = scan.underscore_close(content_start + 1, end, 2)?;
+    let close = scan.underscore_close(start, content_start + 1, end, 2)?;
     let both = bytes[content_start] == b'_'
         && bytes.get(close + 2) == Some(&b'_')
         && close > content_start + 1;
@@ -745,7 +822,7 @@ fn try_single_underscore(scan: &InlineScan<'_>, start: usize, end: usize) -> Opt
     if text.as_bytes().get(start + 1) == Some(&b'_') || !opens_underscore_run(text, start, 1) {
         return None;
     }
-    scan.underscore_close(start + 2, end, 1)
+    scan.underscore_close(start, start + 2, end, 1)
 }
 
 fn star_run(bytes: &[u8], start: usize) -> usize {
