@@ -6,6 +6,7 @@ use appf_core::ctx::is_uuid;
 use appf_core::output::{layout_name, print_json, print_table, str_field, term_safe_line};
 use appf_core::reminders::local_zone;
 use appf_core::{Ctx, Error, Method, Result};
+use appf_doc::ops::{AppendFailed, BodyWritten, ReadText};
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
 use yrs::{Doc, ReadTxn, Transact};
@@ -788,8 +789,8 @@ async fn row_add(
     cells.through_collab.retain(|cell| !is_empty_date(cell));
     let asked = date_reminders::asked_reminders(&fields, reminders)?;
     check_reminders_of_a_new_row(&cells.through_collab, &asked)?;
-    let doc = doc.filter(|d| !d.is_empty());
-    let initialized = doc.is_some();
+    let body = read_row_body(ctx, doc.as_deref()).await?;
+    let initialized = body.is_some();
     let by_name = Value::Object(cells.by_name);
     let answer = ctx
         .client
@@ -797,14 +798,9 @@ async fn row_add(
         .await?;
     let id = id_text(&answer);
     let mut failed = Vec::new();
-    if let Some(doc) = &doc {
-        if let Err(e) = write_row_body(ctx, &id, doc).await {
-            failed.push(format!(
-                "Row {row} was created, but its body is not written: {e}. \
-                 Do not run `appf db row add` again: it would create a second row. \
-                 Put the Markdown in a file and write the body with:\nappf doc append row:{row} --file <FILE>",
-                row = term_safe_line(&id)
-            ));
+    if let Some(body) = body {
+        if let Err(not_written) = appf_doc::ops::write_row_body(ctx, &id, body).await {
+            failed.push(new_row_body_not_written(&id, not_written));
         }
     }
     let rest = cells.through_collab;
@@ -870,18 +866,36 @@ async fn row_add(
     Ok(())
 }
 
-fn row_path(row_id: &str) -> String {
-    format!("{}{row_id}", appf_doc::ops::ROW_PREFIX)
+async fn read_row_body<'c>(ctx: &'c Ctx, doc: Option<&str>) -> Result<Option<ReadText<'c>>> {
+    match doc {
+        Some(doc) => appf_doc::ops::read_row_body(ctx, doc).await,
+        None => Ok(None),
+    }
 }
 
-async fn write_row_body(ctx: &Ctx, row_id: &str, markdown: &str) -> Result<Value> {
-    appf_doc::ops::append_with(ctx, &row_path(row_id), markdown, false, false).await
+fn new_row_body_not_written(row_id: &str, failed: AppendFailed) -> String {
+    let row = term_safe_line(row_id);
+    let e = failed.error;
+    let once = "Do not run `appf db row add` again: it would create a second row.";
+    match failed.written {
+        BodyWritten::Nothing => format!(
+            "Row {row} was created, but its body is not written: {e}. {once} \
+             Put the Markdown in a file and write the body with:\nappf doc append row:{row} --file <FILE>"
+        ),
+        BodyWritten::Part => format!(
+            "Row {row} was created, but its body was written only in part: {e}. {once} \
+             In that command, <PATH> is row:{row}."
+        ),
+        BodyWritten::All => format!("Row {row} was created and its body was written, but: {e}. {once}"),
+    }
 }
 
-async fn replace_row_body(ctx: &Ctx, row_id: &str, markdown: &str) -> Result<()> {
-    let path = row_path(row_id);
+async fn replace_row_body(ctx: &Ctx, row_id: &str, body: ReadText<'_>) -> Result<()> {
+    let path = format!("{}{row_id}", appf_doc::ops::ROW_PREFIX);
     let before = appf_doc::ops::blocks(ctx, &path).await?;
-    let written = write_row_body(ctx, row_id, markdown).await?;
+    let written = appf_doc::ops::write_row_body(ctx, row_id, body)
+        .await
+        .map_err(|failed| failed.error)?;
     let replaced = written
         .get("replaced_empty_paragraph")
         .and_then(Value::as_str);
@@ -1017,16 +1031,16 @@ async fn row_upsert(
     let args = &links::with_ids(ctx, ws, &raw_fields, &fields, args).await?;
     let mut cells = upsert_cells(ctx, ws, db, &row_id.to_string(), &fields, args).await?;
     know_the_other_side(&raw_fields, &mut cells.through_collab);
-    let doc = doc.filter(|d| !d.is_empty());
-    let initialized = doc.is_some();
+    let body = read_row_body(ctx, doc.as_deref()).await?;
+    let initialized = body.is_some();
     let by_name = Value::Object(cells.by_name);
     let answer = ctx
         .client
         .upsert_database_row(ws, db, pre_hash, Some(by_name), None)
         .await?;
     let id = id_text(&answer);
-    let body_unset = match &doc {
-        Some(doc) => replace_row_body(ctx, &id, doc).await.err().map(|e| {
+    let body_unset = match body {
+        Some(body) => replace_row_body(ctx, &id, body).await.err().map(|e| {
             format!(
                 "Row {} was written, but its body was not replaced: {e}. \
                  Run the same command again, which replaces the body of the same row.",

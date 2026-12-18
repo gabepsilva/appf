@@ -88,10 +88,14 @@ Formula, rollup, created and edited fields have no value to set.
 When a relation is two-way, appf changes the rows on the other side too.
 A select value must be an option the field has. If not, nothing is written; add it with `db field option add`.
 
-The body is written after the row is made, with the Markdown reader of `appf doc append`, so it
-reads as it would on a page: `<WORD>` stays text, mentions and checklists work. When the body cannot be
-written, the row exists: the error gives its id and the `appf doc append row:<ROW_ID> --file <FILE>`
-command that writes it. Run that, not `db row add` again.
+The body is read with the Markdown reader of `appf doc append`, so it reads as it would on a page:
+`<WORD>` stays text, mentions and checklists work. appf reads it and looks up its mentions before it
+makes the row, so a mention of a member or a page that is not there is refused and no row is made.
+A body that holds only spaces, tabs and line breaks is no body. The body is written after the row is
+made. When none of it could be written, the row exists: the error gives its id and the
+`appf doc append row:<ROW_ID> --file <FILE>` command that writes it. Run that, not `db row add` again.
+When only part of it, or all of it, was written, the error says so and does not give that command:
+look at the body with `appf doc get row:<ROW_ID>` first.
 
 `--before ROW` or `--after ROW` puts the new row just above or below that row, as the row menu's
 "Insert record above" and "Insert record below" do. It goes there in every view that has that row; a view
@@ -140,7 +144,9 @@ Notes go to standard error, or into the `notes` list with `--json`.
 When an older row exists under the plain key, appf says so and names the command that deletes it.
 When the row was deleted before, the upsert shows it again in every view.
 `--doc TEXT` or `--doc-file F` replaces the whole body of the row: appf adds the new text, read as
-`appf doc append` reads it, then removes the blocks that were there. Without `--doc` the body stays.
+`appf doc append` reads it, then removes the blocks that were there. The text and its mentions are
+read before the row is written, so a refused mention changes no row. Without `--doc`, or with a `--doc`
+that is empty or holds only spaces, tabs and line breaks, the body stays.
 When that fails, running the same upsert again replaces the body again.
 
     appf db row upsert QA/Bugs --key bug-1 --cell 'Title=Crash on start'

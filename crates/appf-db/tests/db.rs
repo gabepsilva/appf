@@ -474,6 +474,182 @@ async fn row_add_says_how_to_finish_when_the_body_cannot_be_written() {
     );
 }
 
+async fn exec_with_doc_file(ctx: &Ctx, line: &str, markdown: &str) -> appf_core::Result<()> {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), markdown).unwrap();
+    let mut args: Vec<String> = std::iter::once("appf")
+        .chain(line.split_whitespace())
+        .map(str::to_string)
+        .collect();
+    args.push("--doc-file".into());
+    args.push(file.path().display().to_string());
+    let cli = Cli::try_parse_from(args).expect("parse");
+    run(ctx, cli.cmd).await
+}
+
+const ADA: &str = "a000000a-0000-4000-8000-00000000000a";
+
+async fn mock_people(server: &MockServer) {
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/mentionable-person"));
+            then.status(200).json_body(ok(json!({"persons": [
+                {"person_id": ADA, "name": "Ada", "email": "ada@example.com"}
+            ]})));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn row_add_with_a_body_written_in_part_does_not_say_to_append_the_body_again() {
+    let server = MockServer::start_async().await;
+    mock_db_list(&server).await;
+    mock_fields(&server).await;
+    mock_new_row(&server).await;
+    server
+        .mock_async(|when, then| {
+            when.method(POST)
+                .path(format!(
+                    "/api/workspace/{WS}/page-view/{}/append-block",
+                    row_doc()
+                ))
+                .body_includes("Second");
+            then.status(500)
+                .json_body(json!({"code": 1, "message": "broken"}));
+        })
+        .await;
+    let body = mock_row_body(&server, &[]).await;
+    let c = ctx(&server).await;
+    let err = exec_with_doc_file(
+        &c,
+        &format!("db row add {DB} --cell Name=x"),
+        "First\n\nSecond\n",
+    )
+    .await
+    .expect_err("the second block is refused")
+    .to_string();
+    assert_eq!(body.appended().len(), 1);
+    assert!(err.contains(&format!("Row {ROW} was created")), "{err}");
+    assert!(err.contains("written only in part"), "{err}");
+    assert!(err.contains("append only the rest"), "{err}");
+    assert!(!err.contains("appf doc append row:"), "{err}");
+}
+
+#[tokio::test]
+async fn row_add_whose_body_is_written_but_not_marked_does_not_say_to_append_it() {
+    let server = MockServer::start_async().await;
+    mock_db_list(&server).await;
+    mock_fields(&server).await;
+    mock_new_row(&server).await;
+    server
+        .mock_async(|when, then| {
+            when.method(POST)
+                .path(format!("/api/workspace/v1/{WS}/collab/{ROW}/web-update"));
+            then.status(500)
+                .json_body(json!({"code": 1, "message": "broken"}));
+        })
+        .await;
+    let body = mock_row_body(&server, &[]).await;
+    let c = ctx(&server).await;
+    let err = exec(&c, &format!("db row add {DB} --cell Name=x --doc text"))
+        .await
+        .expect_err("the row is not marked")
+        .to_string();
+    assert_eq!(body.appended().len(), 1);
+    assert!(err.contains("its body was written"), "{err}");
+    assert!(err.contains("Do not run the command again"), "{err}");
+    assert!(!err.contains("appf doc append row:"), "{err}");
+}
+
+#[tokio::test]
+async fn row_add_with_a_mention_of_no_member_in_the_doc_creates_no_row() {
+    let server = MockServer::start_async().await;
+    mock_db_list(&server).await;
+    mock_fields(&server).await;
+    mock_people(&server).await;
+    let create = server
+        .mock_async(|when, then| {
+            when.method(POST)
+                .path(format!("/api/workspace/{WS}/database/{DB}/row"));
+            then.status(200).json_body(ok(json!(ROW)));
+        })
+        .await;
+    let c = ctx(&server).await;
+    let err = exec(
+        &c,
+        &format!("db row add {DB} --cell Name=x --doc Ask_@[x](person:nobody@example.com)"),
+    )
+    .await
+    .expect_err("the mention is refused")
+    .to_string();
+    assert!(err.contains("No member"), "{err}");
+    assert!(!err.contains("--content"), "{err}");
+    create.assert_calls_async(0).await;
+}
+
+#[tokio::test]
+async fn row_add_puts_the_row_body_as_the_page_of_a_person_it_mentions() {
+    let server = MockServer::start_async().await;
+    mock_db_list(&server).await;
+    mock_fields(&server).await;
+    mock_people(&server).await;
+    mock_new_row(&server).await;
+    let body = mock_row_body(&server, &[]).await;
+    let c = ctx(&server).await;
+    exec(
+        &c,
+        &format!("db row add {DB} --cell Name=x --doc Ask_@[x](person:ada@example.com)"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        body.appended()[0]["data"]["delta"][1]["attributes"]["mention"],
+        json!({"type": "person", "person_id": ADA, "person_name": "Ada", "page_id": row_doc()})
+    );
+}
+
+#[tokio::test]
+async fn row_add_with_a_doc_file_of_only_blank_lines_writes_no_body() {
+    let server = MockServer::start_async().await;
+    mock_db_list(&server).await;
+    mock_fields(&server).await;
+    mock_new_row(&server).await;
+    let body = mock_row_body(&server, &[]).await;
+    let c = ctx(&server).await;
+    exec_with_doc_file(&c, &format!("db row add {DB} --cell Name=x"), " \n\t\n")
+        .await
+        .unwrap();
+    assert!(body.appended().is_empty());
+}
+
+#[tokio::test]
+async fn row_upsert_with_a_mention_of_no_member_in_the_doc_changes_no_row() {
+    let server = MockServer::start_async().await;
+    mock_db_list(&server).await;
+    mock_fields(&server).await;
+    mock_people(&server).await;
+    let put = server
+        .mock_async(|when, then| {
+            when.method(PUT)
+                .path(format!("/api/workspace/{WS}/database/{DB}/row"));
+            then.status(200).json_body(ok(json!(ROW)));
+        })
+        .await;
+    let c = ctx(&server).await;
+    let err = exec(
+        &c,
+        &format!(
+            "db row upsert {DB} --raw-key --key k1 --cell Name=x --doc Ask_@[x](person:nobody@example.com)"
+        ),
+    )
+    .await
+    .expect_err("the mention is refused")
+    .to_string();
+    assert!(err.contains("No member"), "{err}");
+    put.assert_calls_async(0).await;
+}
+
 #[tokio::test]
 async fn row_upsert_doc_replaces_the_whole_body() {
     let server = MockServer::start_async().await;
@@ -714,4 +890,26 @@ async fn field_rm_and_option_add_name_an_unknown_field_before_an_unreadable_data
         .await
         .unwrap_err();
     assert!(err.to_string().contains("no collab today"), "{err}");
+}
+
+#[tokio::test]
+async fn row_favorite_remove_of_a_row_the_server_does_not_find_says_it_is_not_in_the_favorites() {
+    let server = MockServer::start_async().await;
+    mock_db_list(&server).await;
+    server
+        .mock_async(|when, then| {
+            when.method(POST).path(format!(
+                "/api/workspace/{WS}/page-view/{}/favorite",
+                row_doc()
+            ));
+            then.status(404)
+                .json_body(json!({"code": 1, "message": "not found"}));
+        })
+        .await;
+    let c = ctx(&server).await;
+    let err = exec(&c, &format!("db row favorite {DB} {ROW} --remove"))
+        .await
+        .expect_err("the row is not a favorite")
+        .to_string();
+    assert!(err.contains("is not in the favorites"), "{err}");
 }

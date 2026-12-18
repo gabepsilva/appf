@@ -204,13 +204,13 @@ pub enum RowCmd {
         #[arg(
             long,
             conflicts_with = "doc",
-            help = "Replace the whole body of the row with this Markdown file, read as `appf doc append` reads it"
+            help = "Replace the whole body of the row with this Markdown file, read as `appf doc append` reads it; an empty file keeps the body"
         )]
         doc_file: Option<std::path::PathBuf>,
         #[arg(
             long,
             allow_hyphen_values = true,
-            help = "Replace the whole body of the row with this Markdown text, read as `appf doc append` reads it"
+            help = "Replace the whole body of the row with this Markdown text, read as `appf doc append` reads it; empty text keeps the body"
         )]
         doc: Option<String>,
     },

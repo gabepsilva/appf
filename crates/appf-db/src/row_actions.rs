@@ -347,7 +347,7 @@ pub async fn row_favorite(ctx: &Ctx, ws: &str, args: &RowFavoriteArgs) -> Result
                 Some(json!({"is_favorite": false, "is_pinned": false})),
             )
             .await;
-        if let Err(Error::Api { code: Some(-2), .. }) = sent {
+        if sent.as_ref().is_err_and(Error::is_not_found) {
             return Err(Error::Validation(format!(
                 "Row {} is not in the favorites.",
                 term_safe_line(row)
