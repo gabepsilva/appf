@@ -450,12 +450,29 @@ fn encode_checklist(value: &Value, current: Option<&str>) -> std::result::Result
             .collect::<Vec<_>>()
             .join(", ")
     };
-    let ensure = |name: &str, options: &mut Vec<Value>| -> usize {
-        if let Some(idx) = options.iter().position(|opt| name_of(opt) == name) {
-            idx
-        } else {
-            options.push(json!({"id": new_short_id(), "name": name, "color": "Purple"}));
-            options.len() - 1
+    let new_task = |name: &str| json!({"id": new_short_id(), "name": name, "color": "Purple"});
+    let only_task = |name: &str,
+                     change: &str,
+                     options: &[Value]|
+     -> std::result::Result<usize, String> {
+        let matches: Vec<usize> = options
+            .iter()
+            .enumerate()
+            .filter(|(_, opt)| name_of(opt) == name)
+            .map(|(idx, _)| idx)
+            .collect();
+        match matches.as_slice() {
+            [idx] => Ok(*idx),
+            [] => Err(format!(
+                "no checklist task {name:?} (tasks: {})",
+                describe(options)
+            )),
+            many => Err(format!(
+                "{} checklist tasks are named {name:?}, so {change:?} by name cannot tell them apart; \
+                 give the whole checklist as a list in order instead, such as \
+                 [{{\"name\":{name:?},\"done\":true}},{{\"name\":{name:?},\"done\":false}}]",
+                many.len()
+            )),
         }
     };
 
@@ -469,40 +486,22 @@ fn encode_checklist(value: &Value, current: Option<&str>) -> std::result::Result
                 );
             }
             for name in value_as_names(map.get("add").unwrap_or(&Value::Null))? {
-                ensure(&name, &mut options);
+                options.push(new_task(&name));
             }
             for name in value_as_names(map.get("remove").unwrap_or(&Value::Null))? {
-                let Some(idx) = options.iter().position(|opt| name_of(opt) == name) else {
-                    return Err(format!(
-                        "no checklist task {name:?} (tasks: {})",
-                        describe(&options)
-                    ));
-                };
-                let removed = options.remove(idx);
+                let removed = options.remove(only_task(&name, "remove", &options)?);
                 let removed_id = id_of(&removed);
                 selected.retain(|sel| sel.as_str() != Some(removed_id));
             }
             for name in value_as_names(map.get("check").unwrap_or(&Value::Null))? {
-                let Some(opt) = options.iter().find(|opt| name_of(opt) == name) else {
-                    return Err(format!(
-                        "no checklist task {name:?} (tasks: {})",
-                        describe(&options)
-                    ));
-                };
-                let id = id_of(opt).to_string();
+                let id = id_of(&options[only_task(&name, "check", &options)?]).to_string();
                 if !selected.iter().any(|sel| sel.as_str() == Some(&id)) {
                     selected.push(json!(id));
                 }
             }
             for name in value_as_names(map.get("uncheck").unwrap_or(&Value::Null))? {
-                let Some(opt) = options.iter().find(|opt| name_of(opt) == name) else {
-                    return Err(format!(
-                        "no checklist task {name:?} (tasks: {})",
-                        describe(&options)
-                    ));
-                };
-                let id = id_of(opt);
-                selected.retain(|sel| sel.as_str() != Some(id));
+                let id = id_of(&options[only_task(&name, "uncheck", &options)?]).to_string();
+                selected.retain(|sel| sel.as_str() != Some(id.as_str()));
             }
         }
         Value::Array(items) => {
@@ -527,11 +526,10 @@ fn encode_checklist(value: &Value, current: Option<&str>) -> std::result::Result
                     }
                     other => return Err(format!("checklist item must be a name or an object, got {other}")),
                 };
-                if kept.iter().any(|opt| name_of(opt) == name.as_str()) {
-                    continue;
-                }
-                let idx = ensure(&name, &mut options);
-                let opt = options[idx].clone();
+                let opt = match options.iter().position(|opt| name_of(opt) == name.as_str()) {
+                    Some(idx) => options.remove(idx),
+                    None => new_task(&name),
+                };
                 if is_done {
                     done.push(json!(id_of(&opt)));
                 }
@@ -1886,31 +1884,94 @@ mod tests {
         assert_eq!(out["selected_option_ids"], json!([options[1]["id"]]));
     }
 
+    fn checklist_of(entries: &JsonMap<String, Value>) -> (Vec<(String, String)>, Value) {
+        let out: Value = serde_json::from_str(entries["data"].as_str().unwrap()).unwrap();
+        let tasks = out["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|o| {
+                (
+                    o["id"].as_str().unwrap().to_string(),
+                    o["name"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect();
+        (tasks, out["selected_option_ids"].clone())
+    }
+
+    fn two_tasks_named_x() -> String {
+        json!({
+            "options": [{"id": "a1", "name": "x", "color": "Purple"},
+                        {"id": "b2", "name": "y", "color": "Purple"},
+                        {"id": "c3", "name": "x", "color": "Purple"}],
+            "selected_option_ids": ["c3"],
+        })
+        .to_string()
+    }
+
     #[test]
-    fn checklist_replace_dedupes_repeated_names() {
+    fn a_checklist_list_keeps_two_tasks_of_the_same_name() {
         let tasks = field("C", "Tasks", FIELD_TYPE_CHECKLIST, json!({}));
         let entries = encode_cell(&tasks, &json!(["x", "x"]), None).unwrap();
-        let out: Value = serde_json::from_str(entries["data"].as_str().unwrap()).unwrap();
-        let options = out["options"].as_array().unwrap();
-        assert_eq!(options.len(), 1);
-        assert_eq!(out["selected_option_ids"], json!([]));
+        let (options, selected) = checklist_of(&entries);
+        assert_eq!(options.len(), 2);
+        assert_ne!(options[0].0, options[1].0);
+        assert_eq!(selected, json!([]));
 
         let entries =
             encode_cell(&tasks, &json!(["x", {"name": "x", "done": true}]), None).unwrap();
-        let out: Value = serde_json::from_str(entries["data"].as_str().unwrap()).unwrap();
-        assert_eq!(out["options"].as_array().unwrap().len(), 1);
-        assert_eq!(out["selected_option_ids"], json!([]));
+        let (options, selected) = checklist_of(&entries);
+        assert_eq!(options.len(), 2);
+        assert_eq!(selected, json!([options[1].0]));
+    }
 
+    #[test]
+    fn a_rewritten_checklist_keeps_the_ids_of_tasks_of_the_same_name_in_order() {
+        let tasks = field("C", "Tasks", FIELD_TYPE_CHECKLIST, json!({}));
+        let current = two_tasks_named_x();
         let entries = encode_cell(
             &tasks,
-            &json!([{"name": "x", "done": true}, {"name": "x", "done": true}]),
-            None,
+            &json!([{"name": "x", "done": true}, "x", "x", "y"]),
+            Some(&current),
         )
         .unwrap();
-        let out: Value = serde_json::from_str(entries["data"].as_str().unwrap()).unwrap();
-        let options = out["options"].as_array().unwrap();
-        assert_eq!(options.len(), 1);
-        assert_eq!(out["selected_option_ids"], json!([options[0]["id"]]));
+        let (options, selected) = checklist_of(&entries);
+        let ids: Vec<&str> = options.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(&ids[..2], ["a1", "c3"]);
+        assert!(!["a1", "b2", "c3"].contains(&ids[2]));
+        assert_eq!(ids[3], "b2");
+        assert_eq!(selected, json!(["a1"]));
+    }
+
+    #[test]
+    fn checklist_add_appends_a_task_even_when_the_name_is_there() {
+        let tasks = field("C", "Tasks", FIELD_TYPE_CHECKLIST, json!({}));
+        let current = two_tasks_named_x();
+        let entries = encode_cell(&tasks, &json!({"add": ["y"]}), Some(&current)).unwrap();
+        let (options, selected) = checklist_of(&entries);
+        let names: Vec<&str> = options.iter().map(|(_, name)| name.as_str()).collect();
+        assert_eq!(names, ["x", "y", "x", "y"]);
+        assert!(!["a1", "b2", "c3"].contains(&options[3].0.as_str()));
+        assert_eq!(selected, json!(["c3"]));
+    }
+
+    #[test]
+    fn checklist_check_of_a_name_two_tasks_share_is_refused_and_says_so() {
+        let tasks = field("C", "Tasks", FIELD_TYPE_CHECKLIST, json!({}));
+        let current = two_tasks_named_x();
+        for change in [
+            json!({"check": ["x"]}),
+            json!({"uncheck": ["x"]}),
+            json!({"remove": ["x"]}),
+        ] {
+            let err = encode_cell(&tasks, &change, Some(&current)).unwrap_err();
+            assert!(err.contains("2 checklist tasks are named \"x\""), "{err}");
+            assert!(err.contains("list"), "{err}");
+        }
+        let entries = encode_cell(&tasks, &json!({"check": ["y"]}), Some(&current)).unwrap();
+        let (_, selected) = checklist_of(&entries);
+        assert_eq!(selected, json!(["c3", "b2"]));
     }
 
     #[test]

@@ -158,6 +158,9 @@ The values are those of `db row add`. An empty value clears the cell, a date too
 A checklist list replaces the whole checklist: a task not marked as done is unticked. To change single
 tasks, give an object with one or more of `add`, `remove`, `check` and `uncheck`:
 `Tasks={"check":["a"],"add":["c"]}`.
+Tasks may share a name, as in the web app: a list keeps every task, and `add` always adds a new task.
+A list given again keeps the tasks of each name in order, with their ids. `check`, `uncheck` and
+`remove` of a name two or more tasks share are refused, and nothing is written: give the whole list instead.
 A date replaces the start, the end and the shown time of the cell; its reminder stays and moves with the
 date: appf works out the option from the old date and the reminder's time, and sets the time for the new
 date. A time that matches no option keeps its distance to the date. An empty date (`Due=`) removes the

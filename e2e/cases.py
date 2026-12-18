@@ -4252,3 +4252,30 @@ def a_mention_of_an_unknown_page_id_is_refused(page):
 
 case(396, "appf refuses a mention of a page id that is not in the workspace and writes nothing",
      a_mention_of_an_unknown_page_id_is_refused)
+
+
+def checklist_tasks(shop, row):
+    cell = stored_cells(shop, row)["Tasks"]
+    ticked = cell["selected_option_ids"]
+    return [(task["name"], task["id"] in ticked) for task in cell["options"]]
+
+
+def two_checklist_tasks_of_the_same_name_are_kept(page):
+    shop = Shop(page)
+    shop.add_field("Tasks", "checklist")
+    row = shop.ids["Apple"]
+    shop.run("row", "set", shop.id, row, "--cell",
+             'Tasks=[{"name":"CSV","done":false},{"name":"CSV","done":true}]')
+    same(checklist_tasks(shop, row), [("CSV", False), ("CSV", True)])
+    shop.run("row", "set", shop.id, row, "--cell", 'Tasks={"add":["CSV"]}')
+    same(checklist_tasks(shop, row), [("CSV", False), ("CSV", True), ("CSV", False)])
+    shop.appf.refuses("db", "row", "set", shop.id, row, "--cell", 'Tasks={"check":["CSV"]}',
+                      because="3 checklist tasks are named \"CSV\"")
+    same(checklist_tasks(shop, row), [("CSV", False), ("CSV", True), ("CSV", False)])
+    added = json.loads(shop.appf.run("--json", "db", "row", "add", shop.id, "--cell", "Name=Kiwi", "--cell",
+                                     'Tasks=["CSV",{"name":"CSV","done":true}]'))["id"]
+    same(checklist_tasks(shop, added), [("CSV", False), ("CSV", True)])
+
+
+case(402, "appf keeps two checklist tasks of the same name, as the web app does, and refuses to tick "
+     "one of them by name", two_checklist_tasks_of_the_same_name_are_kept)
