@@ -304,17 +304,11 @@ pub async fn run_note(ctx: &Ctx, cmd: NoteCmd) -> Result<()> {
         }
         NoteCmd::Add { input } => {
             let blocks = blocks_of(ctx, &ws, &input).await?;
-            let note = ctx
-                .send(
-                    Method::POST,
-                    &notes_path(&ws),
-                    Some(json!({"data": blocks})),
-                )
-                .await?;
+            let id = add_note(ctx, &ws, blocks).await?;
             if ctx.json {
-                print_json(&note);
+                print_json(&find_note(ctx, &ws, &id).await?);
             } else {
-                println!("{}", term_safe_line(str_field(&note, "id", "?")));
+                println!("{}", term_safe_line(&id));
             }
             Ok(())
         }
@@ -343,6 +337,35 @@ pub async fn run_note(ctx: &Ctx, cmd: NoteCmd) -> Result<()> {
             done(ctx, &id, "Deleted")
         }
     }
+}
+
+fn empty_note() -> Value {
+    json!([{"type": "paragraph", "delta": [{"insert": ""}], "children": []}])
+}
+
+async fn add_note(ctx: &Ctx, ws: &str, blocks: Vec<Value>) -> Result<String> {
+    let note = ctx
+        .send(
+            Method::POST,
+            &notes_path(ws),
+            Some(json!({"data": empty_note()})),
+        )
+        .await?;
+    let id = str_field(&note, "id", "").to_string();
+    if id.is_empty() {
+        return Err(Error::Other(
+            "The server made the quick note but sent back no id.".into(),
+        ));
+    }
+    let path = note_path(ws, &id)?;
+    if let Err(error) = ctx
+        .send(Method::PUT, &path, Some(json!({"data": blocks})))
+        .await
+    {
+        let _ = ctx.send(Method::DELETE, &path, None).await;
+        return Err(error);
+    }
+    Ok(id)
 }
 
 fn done(ctx: &Ctx, id: &str, what: &str) -> Result<()> {
