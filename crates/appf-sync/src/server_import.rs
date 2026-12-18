@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use appf_core::b64::base64_encode;
 use appf_core::client::path_segment;
@@ -11,6 +11,8 @@ use appf_core::{Ctx, Error, Method, Result};
 use serde_json::{json, Value};
 
 use crate::csv_import::{GIVE_UP_AFTER, POLL_EVERY};
+
+const REPORT_GRACE: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum ZipSource {
@@ -419,14 +421,31 @@ pub async fn import_zip(
         .await
     }
     .await;
-    let report = cancel_on_error(ctx, &task_id, outcome).await?;
+    let mut report = cancel_on_error(ctx, &task_id, outcome).await?;
     let after = child_ids(ctx, workspace_id, parent_view_id).await?;
+    let pages = new_children(&before, &after);
+    let completed = Instant::now();
+    while !report_is_ready(&report, !pages.is_empty()) && completed.elapsed() < REPORT_GRACE {
+        tokio::time::sleep(POLL_EVERY).await;
+        let tasks = ctx.get("/api/import", &[]).await?;
+        if let ZipProgress::Done(later) = read_zip_status(&tasks, &task_id, source)? {
+            report = later;
+        }
+    }
     Ok(ZipImport {
         task_id,
         source,
-        pages: new_children(&before, &after),
+        pages,
         report,
     })
+}
+
+pub fn report_is_ready(report: &Value, made_pages: bool) -> bool {
+    match report.get("total_collabs").and_then(Value::as_u64) {
+        None => false,
+        Some(0) => !made_pages,
+        Some(_) => true,
+    }
 }
 
 async fn upload_zip(ctx: &Ctx, task: &Value, content: &[u8]) -> Result<()> {
@@ -560,6 +579,19 @@ pub fn print_zip_import(ctx: &Ctx, done: &ZipImport) {
     }
     for (view_id, name) in &done.pages {
         println!("{}  {}", term_safe_line(view_id), term_safe_line(name));
+    }
+    if !report_is_ready(&done.report, !done.pages.is_empty()) {
+        println!(
+            "{} export imported: {} {}; the server's report gave no count of the items",
+            done.source.label(),
+            done.pages.len(),
+            if done.pages.len() == 1 {
+                "page"
+            } else {
+                "pages"
+            }
+        );
+        return;
     }
     let count = |key: &str| done.report.get(key).and_then(Value::as_u64).unwrap_or(0);
     println!(

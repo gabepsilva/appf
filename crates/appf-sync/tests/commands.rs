@@ -96,6 +96,65 @@ async fn export_leaf_page_writes_one_markdown_file() {
     assert_eq!(summary.to_json()["written"], 1);
 }
 
+async fn note_server() -> MockServer {
+    let server = MockServer::start_async().await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path("/api/workspace/ws/folder");
+            then.status(200).json_body(folder(json!([
+                {"view_id": "space", "name": "General", "is_space": true, "layout": 0, "children": [
+                    {"view_id": "00000000-0000-4000-8000-0000000000a1", "name": "Note", "layout": 0, "children": []}
+                ]}
+            ])));
+        })
+        .await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path("/api/workspace/ws/page-view/00000000-0000-4000-8000-0000000000a1");
+            then.status(200).json_body(page_view(&["Hello there"]));
+        })
+        .await;
+    server
+}
+
+#[tokio::test]
+async fn export_of_a_leaf_page_to_a_destination_with_a_trailing_slash_makes_that_folder() {
+    let server = note_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx(&server).await;
+    for (dest, wanted) in [("out/", "out/Note.md"), ("a/b/", "a/b/Note.md")] {
+        let dest = format!("{}/{dest}", dir.path().display());
+        let summary = cmd_export(&ctx, "ws", Some("general/note"), &dest)
+            .await
+            .unwrap();
+        assert_eq!(summary.path, dir.path().join(wanted));
+        let text = std::fs::read_to_string(&summary.path).unwrap();
+        assert!(text.contains("Hello there"), "{text}");
+    }
+    assert!(!dir.path().join("out.md").exists());
+    assert!(!dir.path().join("a/b.md").exists());
+}
+
+#[tokio::test]
+async fn export_of_a_leaf_page_refuses_a_trailing_slash_after_a_plain_file() {
+    let server = note_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("out"), "old").unwrap();
+    let ctx = ctx(&server).await;
+    let dest = format!("{}/out/", dir.path().display());
+    let error = cmd_export(&ctx, "ws", Some("general/note"), &dest)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("not a folder"), "{error}");
+    assert!(!dir.path().join("out.md").exists());
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("out")).unwrap(),
+        "old"
+    );
+}
+
 #[tokio::test]
 async fn export_tree_skips_non_documents_and_reports_failures() {
     let server = MockServer::start_async().await;
@@ -325,6 +384,12 @@ async fn import_directory_creates_pages_and_uploads_images() {
             then.status(200).json_body(ok(json!({"file_id": "f1.png"})));
         })
         .await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path("/api/workspace/ws/folder");
+            then.status(200).json_body(folder(json!([])));
+        })
+        .await;
 
     let ctx = ctx(&server).await;
     let summary = cmd_import(&ctx, "ws", PARENT, root.to_str().unwrap(), false, None)
@@ -520,4 +585,111 @@ async fn import_looks_up_mentions_and_keeps_the_ones_it_cannot_find_as_plain_tex
         "{warnings:?}"
     );
     assert!(warnings[1].contains("@Bob"), "{warnings:?}");
+}
+
+#[derive(Clone, Default)]
+struct FakeFolder {
+    children: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, Vec<String>>>>,
+    names: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>,
+}
+
+impl FakeFolder {
+    fn answer(&self, request: &httpmock::HttpMockRequest) -> httpmock::HttpMockResponse {
+        let path = request.uri().path().to_string();
+        let mut children = self.children.lock().unwrap();
+        let data = if request.method_str() == "GET" && path.ends_with("/folder") {
+            let parent = request.query_params_map()["root_view_id"].clone();
+            let kids: Vec<Value> = children
+                .get(&parent)
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|id| json!({"view_id": id, "children": []}))
+                .collect();
+            json!({"view_id": parent, "children": kids})
+        } else if path.ends_with("/move") {
+            let body: Value = serde_json::from_slice(request.body_ref()).unwrap();
+            let id = path.split('/').rev().nth(1).unwrap().to_string();
+            let parent = body["new_parent_view_id"].as_str().unwrap().to_string();
+            let list = children.entry(parent).or_default();
+            list.retain(|x| *x != id);
+            let at = match body["prev_view_id"].as_str() {
+                Some(prev) => list.iter().position(|x| x == prev).unwrap() + 1,
+                None => 0,
+            };
+            list.insert(at, id);
+            json!(null)
+        } else {
+            let body: Value = serde_json::from_slice(request.body_ref()).unwrap();
+            let id = body["view_id"].as_str().unwrap().to_string();
+            let parent = body["parent_view_id"].as_str().unwrap().to_string();
+            self.names
+                .lock()
+                .unwrap()
+                .insert(id.clone(), body["name"].as_str().unwrap().to_string());
+            children.entry(parent).or_default().insert(0, id.clone());
+            json!({"view_id": id})
+        };
+        httpmock::HttpMockResponse::builder()
+            .status(200)
+            .header("content-type", "application/json")
+            .body(ok(data).to_string())
+            .build()
+    }
+
+    fn tree(&self, parent: &str, depth: usize, out: &mut Vec<String>) {
+        let kids = self
+            .children
+            .lock()
+            .unwrap()
+            .get(parent)
+            .cloned()
+            .unwrap_or_default();
+        for id in kids {
+            let name = self.names.lock().unwrap()[&id].clone();
+            out.push(format!("{}{name}", "  ".repeat(depth)));
+            self.tree(&id, depth + 1, out);
+        }
+    }
+}
+
+#[tokio::test]
+async fn import_of_a_folder_keeps_the_files_in_name_order_and_the_folders_after_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("tree");
+    for file in ["a", "b", "c"] {
+        write(&root.join(format!("{file}.md")), "# Text\n\nOne line.\n");
+    }
+    for folder in ["sub-a", "sub-b", "sub-c"] {
+        for file in ["x", "y", "z"] {
+            write(
+                &root.join(folder).join(format!("{file}.md")),
+                "# Text\n\nOne line.\n",
+            );
+        }
+    }
+
+    let server = MockServer::start_async().await;
+    let fake = FakeFolder::default();
+    let responder = fake.clone();
+    server
+        .mock_async(move |when, then| {
+            when.path_includes("/api/workspace/ws/");
+            then.respond_with(move |request| responder.answer(request));
+        })
+        .await;
+
+    let ctx = ctx(&server).await;
+    let summary = cmd_import(&ctx, "ws", PARENT, root.to_str().unwrap(), false, None)
+        .await
+        .unwrap();
+    assert_eq!(summary.error_count, 0, "{:?}", summary.errors);
+
+    let mut tree = Vec::new();
+    fake.tree(PARENT, 0, &mut tree);
+    let expected = [
+        "tree", "  a", "  b", "  c", "  sub-a", "    x", "    y", "    z", "  sub-b", "    x",
+        "    y", "    z", "  sub-c", "    x", "    y", "    z",
+    ];
+    assert_eq!(tree, expected);
 }

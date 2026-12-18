@@ -3411,6 +3411,94 @@ case(326, "appf lists the row templates of a database and refuses a template it 
      a_database_without_row_templates_refuses_one)
 
 
+# Import, export and the network.
+
+
+def a_folder_comes_in_name_order(page):
+    for name in ("a", "b", "c"):
+        page.appf.file(f"tc340-tree/{name}.md", "# Text\n\nOne line.\n")
+    for folder in ("sub-a", "sub-b", "sub-c"):
+        for name in ("x", "y", "z"):
+            page.appf.file(f"tc340-tree/{folder}/{name}.md", "# Text\n\nOne line.\n")
+    page.appf.run("import", page.id, "tc340-tree")
+    shown = [line.strip().removeprefix("[page] ").rsplit("  (", 1)[0]
+             for line in page.appf.run("tree", page.id).splitlines()[1:]]
+    same(shown, ["tc340-tree", "a", "b", "c", "sub-a", "x", "y", "z", "sub-b", "x", "y", "z", "sub-c", "x", "y", "z"])
+
+
+case(340, "appf imports a folder with its files in name order and the sub-folders after them, each in name "
+     "order", a_folder_comes_in_name_order)
+
+
+def a_leaf_page_goes_into_the_folder_a_slash_names(page):
+    page.append("Leaf text.")
+    folder = page.appf.folder
+    shown = page.appf.run("export", page.id, "-o", "tc341-out/")
+    need(os.path.isdir(os.path.join(folder, "tc341-out")), shown)
+    need(not os.path.exists(os.path.join(folder, "tc341-out.md")), shown)
+    written = os.listdir(os.path.join(folder, "tc341-out"))
+    same(len(written), 1)
+    with open(os.path.join(folder, "tc341-out", written[0]), encoding="utf-8") as file:
+        need("Leaf text." in file.read(), written)
+    with open(os.path.join(folder, "tc341-plain"), "w", encoding="utf-8") as file:
+        file.write("old")
+    page.appf.refuses("export", page.id, "-o", "tc341-plain/", because="not a folder")
+
+
+case(341, "appf exports a page without sub-pages to -o out/ into the new folder out, and refuses out/ when "
+     "out is a file", a_leaf_page_goes_into_the_folder_a_slash_names)
+
+
+def the_access_list_is_read_right_after_each_change(page):
+    page.appf.run("groups", "create", "TC-342 Team")
+    try:
+        page.appf.run("groups", "add", "TC-342 Team", page.appf.server.email)
+        for access, shown in (("comment", "can comment"), ("edit", "can edit"), ("view", "can view")) * 2:
+            page.appf.run("page", "share", "add", page.id, "--group", "TC-342 Team", "--access", access)
+            listed = page.appf.run("page", "share", "list", page.id)
+            need("TC-342 Team" in listed and shown in listed.split("GROUP", 1)[-1], listed)
+    finally:
+        page.appf.run("groups", "delete", "TC-342 Team", "--yes")
+
+
+case(342, "appf reads the access of a page right after each change of a group's access, sending a read again "
+     "while the server says it is busy (code 1079)", the_access_list_is_read_right_after_each_change)
+
+
+def writers_at_the_same_time_lose_nothing(page):
+    from concurrent.futures import ThreadPoolExecutor
+    shop = Shop(page)
+    apple = shop.ids["Apple"]
+    for round_number in range(3):
+        paid = str(round_number % 2 == 0).lower()
+        cells = (f"Price={round_number + 5}", f"Name=Apple {round_number}", f"Paid={paid}")
+        with ThreadPoolExecutor(len(cells)) as pool:
+            results = list(pool.map(lambda cell: shop.appf.start(("db", "row", "set", shop.id, apple, "--cell", cell)),
+                                    cells))
+        for result in results:
+            need(result.returncode == 0, result.stderr.strip())
+        row = next(row for row in shop.rows() if row["id"] == apple)
+        same((str(row["cells"]["Price"]), row["cells"]["Name"], str(row["cells"]["Paid"]).lower()),
+             (str(round_number + 5), f"Apple {round_number}", paid))
+
+
+case(343, "appf writes three cells of one row from three commands at the same time, and keeps every change",
+     writers_at_the_same_time_lose_nothing)
+
+
+def a_confluence_import_counts_its_items_every_time(page):
+    export = page.appf.file("tc344-confluence.zip", zipped(CONFLUENCE_EXPORT))
+    for number in range(3):
+        target = page.appf.create(page.id, f"TC-344 import {number}")
+        shown = page.appf.run("import", target, export, "--from", "confluence").splitlines()
+        need(shown[0].endswith("  Release notes"), shown)
+        same(shown[-1], "Confluence export imported: 2 of 2 items, 0 failed, 0 skipped")
+
+
+case(344, "appf prints the item count of the server's report after each Confluence import, never 0 of 0 "
+     "when pages were made", a_confluence_import_counts_its_items_every_time)
+
+
 # Databases, quick notes and account: fixes of BUG-043, BUG-044, BUG-045 and BUG-049.
 
 

@@ -4,6 +4,7 @@
 
 ```bash
 appf export "General/Notes/Meeting" -o meeting.md      # a page without children: one file
+appf export "General/Notes/Meeting" -o notes/          # ... into the folder notes, made if missing
 appf export "General" -o ./general-2026-12-24          # a space, or a page with children: a folder
 ```
 
