@@ -58,14 +58,20 @@ When a command says `No workspace selected`, list them with `appf workspaces` an
 ## Text that starts with `-`
 
 A text, a name, a formula or Markdown may start with `-`: give it as it is, as an argument or as the
-value of an option. A Markdown list works without `=`, and so does a block id that starts with `-`:
+value of an option. A Markdown list works without `=`, and so does a block id or a field id that
+starts with `-`:
 
 ```bash
 appf doc append "General/Notes" --content '- one more point'
 appf doc add "General/Notes" paragraph '- text with a dash'
 appf doc add "General/Notes" math --formula '-x^2'
 appf doc rm-block "General/Notes" -abcdefghi
+appf db field width "QA/Bugs" -a1B2c 200
 ```
+
+A list of fields or options at the end of a `db` command (`db sort add`, `db sort rm`, `db form
+require`, `db form optional`, `db field option rm`) is the exception: put `--` before it when an id
+in it starts with `-`.
 
 The one exception is an argument spelled like an option of `appf`, such as `-w`, `-h` or `--json`.
 Put `--` before it (`--` ends the options, so every option goes before it), or join the value to

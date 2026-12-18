@@ -6,7 +6,7 @@
 ## Look first
 
 ```bash
-appf db fields "QA/Bugs"                       # names and types
+appf db fields "QA/Bugs"                       # names and types, in the order of the view's columns
 appf --json db rows "QA/Bugs" --limit 20       # [{"id": ..., "cells": {"Field": value}}]
 appf --json db row get "QA/Bugs" <ROW_ID>      # every cell and the row's body, in "doc"
 ```
@@ -31,6 +31,8 @@ All filters must fit; `--any` keeps a row that fits one. `--search TEXT` looks i
 filters and sorts saved in the view. An error names the conditions that the field takes.
 
 Formula and rollup fields are worked out in `cells`. One that does not work is in `cell_errors` of the row.
+A currency or percent number cell reads as the web app shows it (`$10,000`, not `$10,000.00`). A count rollup of a
+row with no linked rows is `"0"`; a percent rollup of it is `""`.
 
 In `jq`, an empty cell can be `""`, `null` or missing, and `test` fails on `null`. For "contains", guard it:
 `select((.cells.Title // "") | test("login"; "i"))`. A date cell is an object with `start`, which is
@@ -81,7 +83,8 @@ deleted row brings that row back with its old body and its old values in the cel
 - **Change a checklist:**
   `db row set ... --cell 'Steps={"check":["first task"],"add":["third task"]}'`, also `uncheck` and
   `remove`. `db row upsert` takes this too, for a row that exists. A plain list replaces every task
-  and clears the ticks.
+  and clears the ticks. Tasks may share a name: a list keeps both, and `add` always adds a new task.
+  `check`, `uncheck` or `remove` of a name two tasks share is refused; write the whole list then.
 - **Empty a cell:** `--cell 'Due='`. A checkbox becomes `false`.
 - **Reminder on a date:** `db row set ... --reminder 'Due=oneDayBefore'` (or with `db row add` and the
   date in `--cell`); `--reminder 'Due=none'` removes it. Options: `atTimeOfEvent`, `fiveMinsBefore`,
@@ -196,5 +199,7 @@ values in every row.
 
 ## A new database
 
-`appf page create "QA" "Bugs" --layout grid` prints the view id and the database id. It starts with
-default fields and three empty rows.
+`appf page create "QA" "Bugs" --layout grid` prints the page id first (the page the sidebar shows;
+use it for `page icon`, `page rename` and the `db` commands), then `view <ID>` (its first tab) and
+`database <ID>`. It starts with default fields and three empty rows, first under its parent unless
+you give `--after <PAGE>`.

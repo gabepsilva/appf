@@ -18,6 +18,7 @@ use crate::links::titles;
 use crate::open::OpenDatabase;
 use crate::order::{sort_in, stored_sorts};
 use crate::values::text_in;
+use crate::FIELDS_HELP;
 
 #[derive(Debug, Args)]
 pub struct ViewArg {
@@ -52,7 +53,12 @@ pub enum FilterCmd {
             help = "Ids of filters, as `db filter list` shows them"
         )]
         ids: Vec<String>,
-        #[arg(long, conflicts_with_all = ["ids", "all"], help = "Every filter on this field")]
+        #[arg(
+            long,
+            allow_hyphen_values = true,
+            conflicts_with_all = ["ids", "all"],
+            help = "Every filter on this field"
+        )]
         field: Option<String>,
         #[arg(long, conflicts_with = "ids", help = "Every filter of the view")]
         all: bool,
@@ -71,7 +77,8 @@ pub enum SortCmd {
             required = true,
             value_name = "FIELD [desc]",
             help = "A field and its direction, for example 'Price' or 'Price desc'. \
-                    A field that is sorted already gets the new direction"
+                    A field that is sorted already gets the new direction. \
+                    When a field id starts with -, put -- before the list"
         )]
         sorts: Vec<String>,
     },
@@ -79,7 +86,7 @@ pub enum SortCmd {
     Rm {
         #[command(flatten)]
         view: ViewArg,
-        #[arg(required_unless_present = "all", help = "Field names or field ids")]
+        #[arg(required_unless_present = "all", help = FIELDS_HELP)]
         fields: Vec<String>,
         #[arg(long, conflicts_with = "fields", help = "Every sort of the view")]
         all: bool,
@@ -94,14 +101,14 @@ pub enum FormCmd {
     Require {
         #[command(flatten)]
         view: ViewArg,
-        #[arg(required = true, help = "Field names or field ids")]
+        #[arg(required = true, help = FIELDS_HELP)]
         fields: Vec<String>,
     },
     #[command(about = "Let people leave questions of a form without an answer")]
     Optional {
         #[command(flatten)]
         view: ViewArg,
-        #[arg(required = true, help = "Field names or field ids")]
+        #[arg(required = true, help = FIELDS_HELP)]
         fields: Vec<String>,
     },
 }

@@ -19,6 +19,8 @@ pub const SHOWN: i64 = 0;
 pub const HIDDEN: i64 = 2;
 pub const DEFAULT_WIDTH: i64 = 150;
 pub const COUNT_OF_A_ROLLUP: i64 = 5;
+pub const FIELD_DATE_STYLE_KEYS: [&str; 2] = ["date_format_v2", "date_format"];
+pub const FIELD_TIME_STYLE_KEYS: [&str; 2] = ["time_format_v2", "time_format"];
 
 const RECIPROCAL_ENTRIES: [&str; 2] = ["reciprocal_field_id", "reciprocal_field_name"];
 
@@ -49,6 +51,23 @@ pub struct DatabaseView {
     pub embedded: bool,
     pub field_settings: Value,
     pub calculations: Vec<Value>,
+}
+
+pub fn put_date_and_time_styles(
+    option: &mut JsonMap<String, Value>,
+    date_style: Option<i64>,
+    time_style: Option<i64>,
+) {
+    for (keys, style) in [
+        (FIELD_DATE_STYLE_KEYS, date_style),
+        (FIELD_TIME_STYLE_KEYS, time_style),
+    ] {
+        if let Some(style) = style {
+            for key in keys {
+                option.insert(key.into(), json!(style));
+            }
+        }
+    }
 }
 
 pub fn default_type_option(field_type: i64) -> Value {

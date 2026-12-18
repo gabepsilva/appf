@@ -592,6 +592,11 @@ def same(found, wanted):
     need(found == wanted, f"expected {wanted}, found {found}")
 
 
+def first_tab(appf, database_page):
+    """The id of the first view inside the page of a database, the tab the web app opens."""
+    return json.loads(appf.run("--json", "ls", database_page))[0]["view_id"]
+
+
 def with_a_formula(check):
     def on_page(page):
         shop = Shop(page)
@@ -690,7 +695,7 @@ def a_field_is_copied_and_hidden(page):
 
 def a_question_is_required(page):
     shop = Shop(page)
-    form = page.appf.server.database_view(page.id, shop.id, "Signup", FORM_LAYOUT)
+    form = page.appf.server.database_view(page.id, first_tab(page.appf, shop.id), "Signup", FORM_LAYOUT)
     shop.run("form", "require", form, "Name", "Price")
     need(shop.run("form", "list", form).count("required") == 2, shop.run("form", "list", form))
     shop.run("form", "optional", form, "Price")
@@ -3872,7 +3877,8 @@ def a_date_cell_gets_a_reminder_that_moves_with_its_date_and_goes_with_none(page
     record = your_reminders(page).get(reminder["id"])
     need(record is not None, "the reminder is not in the user's reminders")
     same({key: record.get(key) for key in ("object_id", "scheduled_at", "is_ack", "is_read", "ty", "title")},
-         {"object_id": grid, "scheduled_at": seconds_of("2027-03-10T09:00:00+00:00"), "is_ack": False,
+         {"object_id": first_tab(page.appf, grid), "scheduled_at": seconds_of("2027-03-10T09:00:00+00:00"),
+          "is_ack": False,
           "is_read": False, "ty": 1, "title": "Reminder"})
     same((record["meta"]["row_id"], record["meta"]["include_time"]), (row, "true"))
 
@@ -4252,3 +4258,227 @@ def a_mention_of_an_unknown_page_id_is_refused(page):
 
 case(396, "appf refuses a mention of a page id that is not in the workspace and writes nothing",
      a_mention_of_an_unknown_page_id_is_refused)
+
+
+# Database fixes of BUG-061, BUG-062 and BUG-085.
+
+
+def cells_by_name(page, grid):
+    rows = json.loads(page.appf.run("--json", "db", "rows", grid))
+    return {row["cells"]["Name"]: row["cells"] for row in rows if row["cells"].get("Name")}
+
+
+def a_usd_number_cell_reads_as_the_web_app_writes_it(page):
+    grid = page.sibling("TC-397 costs", "grid")
+    page.appf.run("db", "field", "add", grid, "Budget", "--type", "number", "--number-format", "usd")
+    page.appf.run("db", "field", "add", grid, "Half", "--type", "formula", "--formula", 'prop("Budget") / 2',
+                  "--number-format", "usd")
+    page.appf.run("db", "field", "add", grid, "Plain", "--type", "number")
+    for name, budget in ("Big", "10000"), ("None", "0"), ("Odd", "1234.5"):
+        page.appf.run("db", "row", "add", grid, "--cell", f"Name={name}", "--cell", f"Budget={budget}",
+                      "--cell", "Plain=42.50")
+    cells = cells_by_name(page, grid)
+    same({name: (cells[name]["Budget"], cells[name]["Half"]) for name in ("Big", "None", "Odd")},
+         {"Big": ("$10,000", "$5,000"), "None": ("$0", "$0"), "Odd": ("$1,234.5", "$617.25")})
+    same(cells["Big"]["Plain"], "42.50")
+    big = next(row["id"] for row in json.loads(page.appf.run("--json", "db", "rows", grid))
+               if row["cells"].get("Name") == "Big")
+    row = json.loads(page.appf.run("--json", "db", "row", "get", grid, big))
+    same(row["cells"]["Budget"], "$10,000")
+    need("$10,000.00" not in page.appf.run("db", "rows", grid), page.appf.run("db", "rows", grid))
+
+
+def a_date_field_keeps_its_format_where_the_web_app_reads_it(page):
+    calls = page.sibling("TC-398 calls", "grid")
+    page.appf.run("db", "field", "add", calls, "Reported", "--type", "date", "--date-format", "friendly",
+                  "--time-format", "24")
+    database = json.loads(page.appf.run("--json", "page", "info", calls))["extra"]["database_id"]
+    fields = {field["name"]: field for field in json.loads(page.appf.run("--json", "db", "fields", calls))}
+    stored = as_the_web_app(page, f"/api/workspace/v1/{workspace_id(page)}/collab/{database}/json?collab_type=1")
+    option = stored["collab"]["database"]["fields"][fields["Reported"]["id"]]["type_option"]["2"]
+    same((option.get("date_format_v2"), option.get("time_format_v2")), (3, 1))
+    same((option.get("date_format"), option.get("time_format")), (3, 1))
+    page.appf.run("db", "row", "add", calls, "--cell", "Name=Call", "--cell", "Reported=2026-08-23T14:00:00Z")
+    log = page.sibling("TC-398 log", "grid")
+    page.appf.run("db", "field", "add", log, "Calls", "--type", "relation", "--relation", calls)
+    page.appf.run("db", "field", "add", log, "First", "--type", "rollup", "--through", "Calls",
+                  "--target", "Reported", "--calculate", "earliest")
+    page.appf.run("db", "row", "add", log, "--cell", "Name=Week", "--cell", "Calls=Call")
+    here = datetime.datetime.fromtimestamp(seconds_of("2026-08-23T14:00:00+00:00"))
+    same(cells_by_name(page, log)["Week"]["First"], here.strftime("%b %d, %Y %H:%M"))
+
+
+def count_rollups_of_a_row_with_no_linked_rows_read_zero(page):
+    tasks = page.sibling("TC-399 tasks", "grid")
+    page.appf.run("db", "field", "add", tasks, "Done2", "--type", "checkbox")
+    page.appf.run("db", "field", "add", tasks, "State", "--type", "select")
+    page.appf.run("db", "field", "option", "add", tasks, "State", "Done", "Open")
+    projects = page.sibling("TC-399 projects", "grid")
+    page.appf.run("db", "field", "add", projects, "Tasks", "--type", "relation", "--relation", tasks)
+    for name, settings in (("Completed", ("--target", "Done2", "--calculate", "count-checked")),
+                           ("Total", ("--target", "Name", "--calculate", "count")),
+                           ("Finished", ("--target", "State", "--calculate", "count-value", "--option", "Done")),
+                           ("Share", ("--target", "Done2", "--calculate", "percent-checked"))):
+        page.appf.run("db", "field", "add", projects, name, "--type", "rollup", "--through", "Tasks", *settings)
+    page.appf.run("db", "row", "add", projects, "--cell", "Name=Empty project")
+    cells = cells_by_name(page, projects)["Empty project"]
+    same([cells.get(name) for name in ("Completed", "Total", "Finished", "Share")], ["0", "0", "0", ""])
+
+
+case(397, "appf db rows shows a USD number cell as the web app does, without trailing zeros",
+     a_usd_number_cell_reads_as_the_web_app_writes_it)
+
+
+case(398, "appf stores a field's date and time format where the web app reads them, and reads them "
+     "back", a_date_field_keeps_its_format_where_the_web_app_reads_it)
+
+
+case(399, "appf shows count rollups of a row with no linked rows as 0, as the web app does",
+     count_rollups_of_a_row_with_no_linked_rows_read_zero)
+
+
+def field_commands_take_a_field_id_that_starts_with_a_dash(page):
+    grid = page.sibling("Ids", "grid")
+    dashed = None
+    for number in range(300):
+        page.appf.run("db", "field", "add", grid, f"S{number}", "--type", "select")
+        dashed = next((field for field in json.loads(page.appf.run("--json", "db", "fields", grid))
+                       if field["id"].startswith("-")), None)
+        if dashed:
+            break
+    need(dashed, "no field id started with - in 300 new fields")
+    page.appf.run("db", "field", "option", "add", grid, dashed["id"], "Open")
+    need("Open" in page.appf.run("db", "field", "option", "list", grid, dashed["id"]), dashed)
+    page.appf.run("db", "field", "width", grid, dashed["id"], "200")
+    page.appf.run("db", "field", "move", grid, "Name", "--after", dashed["id"])
+    page.appf.run("db", "field", "rm", grid, dashed["id"], "--yes")
+    ids = [field["id"] for field in json.loads(page.appf.run("--json", "db", "fields", grid))]
+    need(dashed["id"] not in ids, ids)
+
+
+def db_fields_lists_the_fields_in_the_grids_order(page):
+    shop = Shop(page)
+    for field, kind in ("Kickoff", "date"), ("Budget", "number"), ("Lead", "text"):
+        shop.add_field(field, kind)
+    shop.run("field", "move", shop.id, "Budget", "--after", "Name")
+    _, in_the_grid = view_columns(shop)
+    for _ in range(3):
+        same(field_names(shop), in_the_grid)
+    same(in_the_grid[:2], ["Name", "Budget"])
+
+
+case(400, "appf db field commands take a field id that starts with a dash",
+     field_commands_take_a_field_id_that_starts_with_a_dash)
+
+
+case(401, "appf db fields lists the fields in the grid's order every time",
+     db_fields_lists_the_fields_in_the_grids_order)
+
+
+def checklist_tasks(shop, row):
+    cell = stored_cells(shop, row)["Tasks"]
+    ticked = cell["selected_option_ids"]
+    return [(task["name"], task["id"] in ticked) for task in cell["options"]]
+
+
+def two_checklist_tasks_of_the_same_name_are_kept(page):
+    shop = Shop(page)
+    shop.add_field("Tasks", "checklist")
+    row = shop.ids["Apple"]
+    shop.run("row", "set", shop.id, row, "--cell",
+             'Tasks=[{"name":"CSV","done":false},{"name":"CSV","done":true}]')
+    same(checklist_tasks(shop, row), [("CSV", False), ("CSV", True)])
+    shop.run("row", "set", shop.id, row, "--cell", 'Tasks={"add":["CSV"]}')
+    same(checklist_tasks(shop, row), [("CSV", False), ("CSV", True), ("CSV", False)])
+    shop.appf.refuses("db", "row", "set", shop.id, row, "--cell", 'Tasks={"check":["CSV"]}',
+                      because="3 checklist tasks are named \"CSV\"")
+    same(checklist_tasks(shop, row), [("CSV", False), ("CSV", True), ("CSV", False)])
+    added = json.loads(shop.appf.run("--json", "db", "row", "add", shop.id, "--cell", "Name=Kiwi", "--cell",
+                                     'Tasks=["CSV",{"name":"CSV","done":true}]'))["id"]
+    same(checklist_tasks(shop, added), [("CSV", False), ("CSV", True)])
+
+
+case(402, "appf keeps two checklist tasks of the same name, as the web app does, and refuses to tick "
+     "one of them by name", two_checklist_tasks_of_the_same_name_are_kept)
+
+
+def a_new_board_is_the_page_the_sidebar_shows(page):
+    lines = page.appf.run("page", "create", page.id, "TC-403 board", "--layout", "board").splitlines()
+    board = lines[0]
+    need(len(lines) == 3 and lines[1].startswith("view ") and lines[2].startswith("database "), lines)
+    inner = lines[1].split()[1]
+    listed = {child["view_id"]: child for child in json.loads(page.appf.run("--json", "ls", page.id))}
+    need(board in listed and inner not in listed, f"the page under the parent is not {board}: {listed}")
+    same(listed[board]["name"], "TC-403 board")
+    info = json.loads(page.appf.run("--json", "page", "info", board))
+    same((info.get("name"), info.get("layout")), ("TC-403 board", 2))
+    same((info.get("extra") or {}).get("embedded"), True)
+    same([child["view_id"] for child in info.get("children") or []], [inner])
+    same(json.loads(page.appf.run("--json", "page", "info", inner)).get("name"), "Board")
+    page.appf.run("page", "icon", board, "🚀")
+    same((json.loads(page.appf.run("--json", "page", "info", board)).get("icon") or {}).get("value"), "🚀")
+    same(json.loads(page.appf.run("--json", "page", "info", inner)).get("icon"), None)
+    same(len(json.loads(page.appf.run("--json", "db", "rows", board))), 3)
+
+
+def new_pages_go_first_whatever_their_kind_or_after_the_named_page(page):
+    made = {name: page.appf.create(page.id, name, layout)
+            for name, layout in (("One", "document"), ("Two", "document"), ("Grid three", "grid"),
+                                 ("Four", "document"))}
+
+    def names():
+        return [child["name"] for child in json.loads(page.appf.run("--json", "ls", page.id))]
+
+    same(names(), ["Four", "Grid three", "Two", "One"])
+    page.appf.run("page", "create", page.id, "Five", "--layout", "board", "--after", made["Two"])
+    page.appf.run("page", "create", page.id, "Six", "--after", made["One"])
+    same(names(), ["Four", "Grid three", "Two", "Five", "One", "Six"])
+    page.appf.refuses("page", "create", page.id, "Seven", "--after", page.parent, because="not a page right under")
+    same(len(names()), 6)
+
+
+case(403, "appf page create --layout board prints the page the sidebar shows, so page icon acts on it",
+     a_new_board_is_the_page_the_sidebar_shows)
+
+
+case(404, "appf page create puts documents and databases first, as the web app does, or after --after",
+     new_pages_go_first_whatever_their_kind_or_after_the_named_page)
+
+
+def empty_paragraphs_come_back_through_doc_get_and_append(page):
+    page.add("text", "one", "--keep-empty-start")
+    page.add("text", "")
+    page.add("text", "two")
+    shape = [("paragraph", ""), ("paragraph", "one"), ("paragraph", ""), ("paragraph", "two")]
+    same([(block.kind, block.text) for block in page.blocks()], shape)
+    markdown = page.markdown()
+    same(markdown, "&nbsp;\n\none\n\n&nbsp;\n\ntwo")
+    copy = page.sibling("copy")
+    page.appf.run("doc", "append", copy, stdin=markdown + "\n")
+    same(page.appf.run("doc", "get", copy), markdown)
+    same(page.appf.run("doc", "get", page.sibling("empty")), "")
+
+
+def a_callout_and_a_page_icon_take_exactly_one_emoji(page):
+    for text in ("💡💡", "日本", "café", "a💡"):
+        for command in (("doc", "add", page.id, "callout", "Note", "--icon", text),
+                        ("page", "icon", page.id, text)):
+            result = page.appf.start(command)
+            need(result.returncode == 1 and "is not an emoji" in result.stderr,
+                 f"appf {' '.join(command)}: exit {result.returncode} {result.stderr.strip()}")
+    need(all(block.kind != "callout" for block in page.blocks()), page.blocks())
+    same(icon(page)[1], "")
+    emoji = ["👨‍👩‍👧", "🇧🇷", "1️⃣", "👍🏽"]
+    for one in emoji:
+        page.add("callout", "Note", "--icon", one)
+    same([block.data.get("icon") for block in page.blocks() if block.kind == "callout"], emoji)
+    page.appf.run("page", "icon", page.id, "🏳️‍🌈")
+    same(icon(page), (0, "🏳️‍🌈"))
+
+
+case(405, "appf doc get prints an empty paragraph as &nbsp;, and doc append reads it back as one "
+     "empty paragraph", empty_paragraphs_come_back_through_doc_get_and_append)
+
+
+case(406, "appf takes exactly one emoji as a callout --icon and a page icon and refuses two emoji "
+     "or letters", a_callout_and_a_page_icon_take_exactly_one_emoji)

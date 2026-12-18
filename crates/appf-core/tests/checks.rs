@@ -1,4 +1,4 @@
-use appf_core::checks::{check_web_address, web_address_with_scheme};
+use appf_core::checks::{check_emoji, check_web_address, web_address_with_scheme};
 
 #[test]
 fn a_linked_image_needs_a_web_address() {
@@ -53,5 +53,53 @@ fn a_mail_address_or_a_scheme_before_the_first_dot_gets_no_https_in_front() {
         let err = web_address_with_scheme(wrong).expect_err(wrong).to_string();
         assert!(!err.contains("https://mailto"), "{err}");
         assert!(err.contains("is not a web address"), "{wrong}: {err}");
+    }
+}
+
+#[test]
+fn one_emoji_of_any_shape_is_one_emoji() {
+    for emoji in [
+        "💡",
+        "😀",
+        "🫠",
+        "❤️",
+        "☺️",
+        "©️",
+        "👍🏽",
+        "👩🏽‍💻",
+        "👨‍👩‍👧",
+        "🏳️‍🌈",
+        "🇧🇷",
+        "1️⃣",
+        "#️⃣",
+        "*️⃣",
+        "🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}",
+    ] {
+        assert!(check_emoji(emoji).is_ok(), "{emoji:?}");
+    }
+}
+
+#[test]
+fn two_emoji_letters_or_an_emoji_with_letters_are_not_one_emoji() {
+    for text in [
+        "💡💡",
+        "日本",
+        "café",
+        "a💡",
+        "💡a",
+        "é",
+        "1",
+        "🇧",
+        "🇧🇷🇧",
+        "😀 😀",
+        "😀\u{200d}",
+        "\u{200d}😀",
+        "\u{fe0f}",
+        "🏽",
+        "\u{1fb00}",
+        "1\u{20e3}x",
+        "",
+    ] {
+        assert!(check_emoji(text).is_err(), "{text:?}");
     }
 }

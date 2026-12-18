@@ -1,5 +1,5 @@
 use appf_core::collab_edit::*;
-use appf_core::collab_fields::{default_type_option, DatabaseField};
+use appf_core::collab_fields::{default_type_option, put_date_and_time_styles, DatabaseField};
 use appf_core::output::term_safe_line;
 use appf_core::{Error, Result};
 use appf_formula::{Column, Content, NumberFormat, Table};
@@ -48,12 +48,14 @@ pub struct SetupArgs {
     #[arg(
         long,
         value_name = "FIELD",
+        allow_hyphen_values = true,
         help = "Rollup field: the relation field of this database that it follows"
     )]
     pub through: Option<String>,
     #[arg(
         long,
         value_name = "FIELD",
+        allow_hyphen_values = true,
         help = "Rollup field: the field of the related database that it reads"
     )]
     pub target: Option<String>,
@@ -66,6 +68,7 @@ pub struct SetupArgs {
     #[arg(
         long = "option",
         value_name = "OPTION",
+        allow_hyphen_values = true,
         help = "Rollup field with count-value or percent-value: an option to count; repeat for more"
     )]
     pub options: Vec<String>,
@@ -149,6 +152,20 @@ pub struct Wanted<'a> {
     pub current: Option<&'a Value>,
 }
 
+fn put_styles_given(option: &mut Map<String, Value>, setup: &SetupArgs) -> Result<()> {
+    let date_style = setup
+        .date_format
+        .as_ref()
+        .map(|style| choice(&DATE_STYLES, "date format", style))
+        .transpose()?;
+    let time_style = setup
+        .time_format
+        .as_ref()
+        .map(|hours| i64::from(hours == "24"));
+    put_date_and_time_styles(option, date_style, time_style);
+    Ok(())
+}
+
 pub async fn type_option(
     open: &OpenDatabase<'_>,
     wanted: &Wanted<'_>,
@@ -171,13 +188,7 @@ pub async fn type_option(
         })?;
         option.insert("format".into(), json!(format.id()));
     }
-    if let Some(style) = &setup.date_format {
-        let style = choice(&DATE_STYLES, "date format", style)?;
-        option.insert("date_format".into(), json!(style));
-    }
-    if let Some(hours) = &setup.time_format {
-        option.insert("time_format".into(), json!(i64::from(hours == "24")));
-    }
+    put_styles_given(&mut option, setup)?;
     if let Some(language) = &setup.language {
         option.insert(
             "language".into(),
@@ -382,4 +393,39 @@ async fn rollup_option(
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stored(setup: SetupArgs) -> Map<String, Value> {
+        let mut option = Map::new();
+        put_styles_given(&mut option, &setup).expect("stored");
+        option
+    }
+
+    #[test]
+    fn a_date_format_is_stored_under_the_key_the_web_app_reads() {
+        let option = stored(SetupArgs {
+            date_format: Some("friendly".into()),
+            ..SetupArgs::default()
+        });
+        assert_eq!(option.get("date_format_v2"), Some(&json!(3)));
+        assert_eq!(option.get("date_format"), Some(&json!(3)));
+        assert_eq!(option.get("time_format_v2"), None);
+    }
+
+    #[test]
+    fn a_time_format_is_stored_under_the_key_the_web_app_reads() {
+        for (hours, id) in [("24", 1), ("12", 0)] {
+            let option = stored(SetupArgs {
+                time_format: Some(hours.into()),
+                ..SetupArgs::default()
+            });
+            assert_eq!(option.get("time_format_v2"), Some(&json!(id)));
+            assert_eq!(option.get("time_format"), Some(&json!(id)));
+            assert_eq!(option.get("date_format_v2"), None);
+        }
+    }
 }

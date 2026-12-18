@@ -1,11 +1,14 @@
 use appf_core::{AppFlowyClient, Ctx};
+use std::sync::{Arc, Mutex};
+
 use appf_folder::{
-    info_lines, layout_word, ls, page_create, page_delete, page_duplicate, page_info_value,
-    page_move, page_rename, page_restore, page_restore_all, page_trash, search, space_list,
-    trash_list, tree, Layout,
+    create_page, created_lines, info_lines, layout_word, ls, page_create, page_delete,
+    page_duplicate, page_info_value, page_move, page_rename, page_restore, page_restore_all,
+    page_trash, search, space_list, trash_list, tree, Layout,
 };
 use httpmock::prelude::*;
-use serde_json::json;
+use httpmock::HttpMockResponse;
+use serde_json::{json, Value};
 
 const WS: &str = "a0000001-0000-4000-8000-000000000001";
 const SPACE: &str = "a0000004-0000-4000-8000-000000000004";
@@ -84,27 +87,203 @@ async fn search_sends_query_and_limit() {
     m.assert();
 }
 
+type Bodies = Arc<Mutex<Vec<Value>>>;
+
+fn answer(body: Value) -> HttpMockResponse {
+    HttpMockResponse::builder()
+        .status(200)
+        .header("content-type", "application/json")
+        .body(body.to_string())
+        .build()
+}
+
+async fn mock_parent(server: &MockServer, parent: &'static str, layout: i64, space: bool) {
+    server
+        .mock_async(move |when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/view/{parent}"));
+            then.status(200).json_body(ok(json!({
+                "view_id": parent, "name": "Parent", "layout": layout, "is_space": space,
+                "children": [
+                    {"view_id": PAGE, "name": "Notes", "layout": 0},
+                    {"view_id": OTHER, "name": "Deep", "layout": 1},
+                ],
+            })));
+        })
+        .await;
+}
+
+async fn mock_creation(server: &MockServer, what: &str) -> Bodies {
+    let bodies = Bodies::default();
+    let keep = bodies.clone();
+    server
+        .mock_async(move |when, then| {
+            when.method(POST)
+                .path(format!("/api/workspace/{WS}/v2/page-view/{what}/default"));
+            then.respond_with(move |request| {
+                let body: Value = serde_json::from_slice(request.body_ref()).expect("json");
+                keep.lock().unwrap().push(body.clone());
+                let page = body.get("container_id").unwrap_or(&body["view_id"]);
+                answer(ok(json!({
+                    "request_id": body["request_id"], "outcome": "applied",
+                    "result": {"view_id": page},
+                })))
+            });
+        })
+        .await;
+    bodies
+}
+
+fn only(bodies: &Bodies) -> Value {
+    let sent = bodies.lock().unwrap();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    sent[0].clone()
+}
+
 #[tokio::test]
-async fn create_sends_parent_name_layout() {
+async fn create_of_a_grid_prints_the_page_id_the_sidebar_shows_then_its_view_and_database() {
     let server = MockServer::start_async().await;
     folder(&server);
-    let m = server.mock(|when, then| {
-        when.method(POST)
-            .path(format!("/api/workspace/{WS}/page-view"))
-            .json_body(json!({"parent_view_id": SPACE, "name": "New", "layout": 1}));
-        then.status(200)
-            .json_body(ok(json!({"view_id": PAGE, "database_id": OTHER})));
-    });
-    page_create(&ctx(&server).await, "General", "New", Layout::Grid)
+    mock_parent(&server, SPACE, 0, true).await;
+    let sent = mock_creation(&server, "database").await;
+    let made = create_page(&ctx(&server).await, "General", "New", Layout::Grid, None)
         .await
         .unwrap();
-    m.assert();
+    let body = only(&sent);
+    let (page, view, database) = (
+        body["container_id"].as_str().unwrap(),
+        body["database"]["view_id"].as_str().unwrap(),
+        body["database"]["database_id"].as_str().unwrap(),
+    );
+    assert_eq!(made["view_id"], page);
+    assert_eq!(made["database_view_id"], view);
+    assert_eq!(made["database_id"], database);
+    assert_eq!(
+        created_lines(&made),
+        [
+            page.to_string(),
+            format!("view {view}"),
+            format!("database {database}")
+        ]
+    );
+    assert_eq!(body["parent_view_id"], SPACE);
+    assert_eq!(body["name"], "New");
+    assert_eq!(body["database"]["name"], "Grid");
+    assert_eq!(body["database"]["layout"], 0);
+    assert_eq!(
+        body["database"]["initial_row_ids"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+}
+
+#[tokio::test]
+async fn create_of_a_grid_under_a_space_sends_a_container_that_is_not_embedded() {
+    let server = MockServer::start_async().await;
+    folder(&server);
+    mock_parent(&server, SPACE, 0, true).await;
+    let sent = mock_creation(&server, "database").await;
+    create_page(&ctx(&server).await, SPACE, "New", Layout::Board, None)
+        .await
+        .unwrap();
+    assert_eq!(only(&sent)["database"]["embedded"], false);
+}
+
+#[tokio::test]
+async fn create_of_a_board_under_a_document_page_is_embedded_as_the_web_app_makes_it() {
+    let server = MockServer::start_async().await;
+    folder(&server);
+    mock_parent(&server, PAGE, 0, false).await;
+    let sent = mock_creation(&server, "database").await;
+    create_page(&ctx(&server).await, PAGE, "New", Layout::Board, None)
+        .await
+        .unwrap();
+    let body = only(&sent);
+    assert_eq!(body["database"]["embedded"], true);
+    assert_eq!(body["database"]["layout"], 1);
+}
+
+#[tokio::test]
+async fn create_of_a_grid_asks_for_the_first_place() {
+    let server = MockServer::start_async().await;
+    folder(&server);
+    mock_parent(&server, SPACE, 0, true).await;
+    let sent = mock_creation(&server, "database").await;
+    create_page(&ctx(&server).await, SPACE, "New", Layout::Grid, None)
+        .await
+        .unwrap();
+    assert_eq!(only(&sent)["position"], json!({"kind": "start"}));
+}
+
+#[tokio::test]
+async fn create_of_a_document_asks_for_the_first_place_and_prints_its_id() {
+    let server = MockServer::start_async().await;
+    folder(&server);
+    mock_parent(&server, SPACE, 0, true).await;
+    let sent = mock_creation(&server, "document").await;
+    let made = create_page(
+        &ctx(&server).await,
+        "General",
+        "New",
+        Layout::Document,
+        None,
+    )
+    .await
+    .unwrap();
+    let body = only(&sent);
+    assert_eq!(body["position"], json!({"kind": "start"}));
+    assert_eq!(body["parent_view_id"], SPACE);
+    assert_eq!(body["name"], "New");
+    assert_eq!(made["view_id"], body["view_id"]);
+    assert_eq!(
+        created_lines(&made),
+        [body["view_id"].as_str().unwrap().to_string()]
+    );
+}
+
+#[tokio::test]
+async fn create_with_after_asks_for_the_place_after_that_sibling() {
+    for (layout, what) in [(Layout::Document, "document"), (Layout::Grid, "database")] {
+        let server = MockServer::start_async().await;
+        folder(&server);
+        mock_parent(&server, SPACE, 0, true).await;
+        let sent = mock_creation(&server, what).await;
+        create_page(&ctx(&server).await, SPACE, "New", layout, Some(PAGE))
+            .await
+            .unwrap();
+        assert_eq!(
+            only(&sent)["position"],
+            json!({"kind": "after", "view_id": PAGE})
+        );
+    }
+}
+
+#[tokio::test]
+async fn create_with_after_a_page_that_is_not_right_under_the_parent_is_refused() {
+    let server = MockServer::start_async().await;
+    folder(&server);
+    mock_parent(&server, PAGE, 0, false).await;
+    let sent = mock_creation(&server, "document").await;
+    let error = create_page(
+        &ctx(&server).await,
+        PAGE,
+        "New",
+        Layout::Document,
+        Some(SPACE),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("not a page right under"), "{error}");
+    assert!(sent.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
 async fn create_under_workspace_root_is_refused() {
     let server = MockServer::start_async().await;
-    let err = page_create(&ctx(&server).await, WS, "New", Layout::Document).await;
+    let err = page_create(&ctx(&server).await, WS, "New", Layout::Document, None).await;
     assert!(err.is_err());
 }
 

@@ -18,9 +18,15 @@ Full-text search. Prints the view id and a preview for each hit. The limit is 10
 Example: `appf search "release notes" --limit 5`
 
 ## page create
-`appf page create <PARENT_PATH> <NAME> [--layout document|grid|board|calendar]`
-Creates a page and prints its view id, and the database id when there is one. The parent cannot be the workspace root.
-Example: `appf page create General/Notes "Weekly" --layout grid`
+`appf page create <PARENT_PATH> <NAME> [--layout document|grid|board|calendar] [--after <PAGE>]`
+Creates a page with the request the web app uses and prints its view id: the page the sidebar shows,
+which `page icon`, `page rename` and the `db` commands take. For a grid, board or calendar it then
+prints `view <ID>`, the database's first view (the tab inside the page), and `database <ID>`; with
+`--json` these are `view_id`, `database_view_id` and `database_id`. The new page goes first under
+its parent, whatever its kind, as the web app puts it; with `--after` it goes right after that page,
+which must be right under the same parent. A database made under a document page is marked embedded,
+as the web app marks it; it still shows in the sidebar. The parent cannot be the workspace root.
+Example: `appf page create General/Notes "Weekly" --layout grid --after General/Notes/Daily`
 
 ## page info
 `appf page info <PATH>`
@@ -65,7 +71,8 @@ Example: `appf page duplicate General/Notes`
 `appf page icon <PATH> <EMOJI | --icon GROUP/NAME [--color COLOUR] | --random [icon] | --file FILE | --url URL | --remove>`
 Sets the icon of a page, as the web app's "Add icon" does. The sidebar, the breadcrumb, the page header
 and every mention of the page show it. Give one of:
-- an emoji, such as `🚀` (the Emoji tab);
+- an emoji, such as `🚀` (the Emoji tab): exactly one, as the picker sets it. A joined emoji, a flag,
+  a keycap or an emoji with a skin tone counts as one; two emoji or letters are refused;
 - `--icon GROUP/NAME`, an icon of the Icon tab, such as `artificial_intelligence/ai-chip-spark`, with
   `--color`: purple (the default), rose, cyan, yellow, pink, green, lime, indigo, gray, red, blue or
   orange, the twelve colours of the web app in its order. The web app serves its list of icons at

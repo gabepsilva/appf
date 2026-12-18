@@ -2,8 +2,9 @@ use appf_core::collab_edit::{
     FIELD_TYPE_CHECKBOX, FIELD_TYPE_DATE_TIME, FIELD_TYPE_NUMBER, FIELD_TYPE_RELATION,
 };
 use appf_core::collab_fields::{
-    add_database_field, change_type_option, database_fields, database_views, set_field_visibility,
-    DatabaseField, DatabaseView, TypeOptionChange, HIDDEN,
+    add_database_field, change_type_option, database_fields, database_views,
+    put_date_and_time_styles, set_field_visibility, DatabaseField, DatabaseView, TypeOptionChange,
+    HIDDEN,
 };
 use appf_core::collab_view_settings::{
     change_layout, change_layout_settings, clear_view_groups, number, plain_map, set_option_color,
@@ -16,7 +17,7 @@ use appf_core::output::{print_json, term_safe_line};
 use appf_core::view_create::Layout;
 use appf_core::{Ctx, Error, Result};
 use clap::ValueEnum;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use yrs::Any;
 
 use crate::held::select_options;
@@ -250,7 +251,9 @@ fn first_groupable<'f>(
 }
 
 fn add_date_field(open: &OpenDatabase<'_>) -> Result<String> {
-    let option = json!({"date_format_v2": 3, "include_time": true, "time_format_v2": 1});
+    let mut option = Map::from_iter([("include_time".to_string(), json!(true))]);
+    put_date_and_time_styles(&mut option, Some(3), Some(1));
+    let option = Value::Object(option);
     add_database_field(
         &open.doc,
         &open.id,

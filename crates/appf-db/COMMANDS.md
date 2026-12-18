@@ -1,7 +1,8 @@
 # appf db
 
 `<DB>` is a database id, or the PATH or view id of a grid, board, calendar or other database view
-(for example `QA/Bugs` or a view id). The id that `appf ls` shows for a database works too.
+(for example `QA/Bugs` or a view id). The id that `appf ls` and `appf page create` show for a database
+works too: the page of a database with several tabs stands for its first tab, the one the web app opens. `db view rm` and `db view rename` need the tab itself: given such a page they refuse and list the tabs.
 Add `--json` for raw JSON.
 
 ## appf db list
@@ -11,6 +12,10 @@ Lists the databases of the workspace with the names of their views.
 
 ## appf db fields
 Shows the id, name, type and settings of each field. The primary field is marked.
+The fields come in the order of a view, as its columns show them: the view that `<DB>` names (for the page of a
+database with several tabs, its first tab, as for every `db` command), or else the database's first view
+(the one it was made with). So `db fields` and `db view fields` give the same order. The primary field comes first when that view does not
+place it; a field the view does not list comes last. `--json` gives the same list in the same order.
 The settings are the expression of a formula, the options of a select field, the database a relation links
 to, what a rollup works out, and the formats. With `--json` the expression is also in `formula`, with field names.
 
@@ -20,7 +25,10 @@ to, what a rollup works out, and the formats. With `--json` the expression is al
 Lists rows as a table, one column per field. Long values are cut at 40 characters.
 A checklist shows as `[x] done task, [ ] open task`.
 Formula and rollup fields show their value, worked out by `appf` as the web app does, with the clock and the
-time zone of this computer. A relation shows the titles of its rows and a person field shows names. A formula that
+time zone of this computer. A number field with a currency or percent format shows as the web app writes it,
+with at most two decimals and no trailing zeros (`$10,000`, `$1,234.5`); a plain number keeps its digits. A count
+rollup of a row with no linked rows is `0`; a percent, sum or date rollup of it stays empty. A relation shows the
+titles of its rows and a person field shows names. A formula that
 does not work shows as `error: ...`; with `--json` the reason is in `cell_errors` of the row.
 `--limit N` shows the first N rows. `--updated-after` keeps rows changed after an ISO time.
 
@@ -158,6 +166,9 @@ The values are those of `db row add`. An empty value clears the cell, a date too
 A checklist list replaces the whole checklist: a task not marked as done is unticked. To change single
 tasks, give an object with one or more of `add`, `remove`, `check` and `uncheck`:
 `Tasks={"check":["a"],"add":["c"]}`.
+Tasks may share a name, as in the web app: a list keeps every task, and `add` always adds a new task.
+A list given again keeps the tasks of each name in order, with their ids. `check`, `uncheck` and
+`remove` of a name two or more tasks share are refused, and nothing is written: give the whole list instead.
 A date replaces the start, the end and the shown time of the cell; its reminder stays and moves with the
 date: appf works out the option from the old date and the reminder's time, and sets the time for the new
 date. A time that matches no option keeps its distance to the date. An empty date (`Due=`) removes the
@@ -297,6 +308,12 @@ another kind: see `appf doc comment` with `row:<ROW_ID>`.
   name or id when the comment holds more than one. It refuses to overwrite a local file unless
   `--force`. The web app downloads a file when you click it.
 
+A field id may start with `-`, as about one id in 64 does. Give it as it is wherever a field goes, `--` is
+not needed: `appf db field rm QA/Bugs -a1B2c --yes`, `appf db field move QA/Bugs Note --before -a1B2c`.
+A list of fields or options at the end of a command (`db sort add`, `db sort rm`, `db form require`,
+`db form optional`, `db field option rm`) is the exception: put `--` before the list when an id in it
+starts with `-`, and the options before `--`: `appf db field option rm QA/Bugs Status --yes -- -x1Fa`.
+
 ## appf db field add
 Adds a field. Types: text, number, date, select, multiselect, checkbox, url, checklist, formula, relation,
 rollup, person, media, time, created-time, edited-time, created-by, edited-by, summary, translate.
@@ -324,6 +341,9 @@ shows both, as Insert left and Insert right of the column menu do, also left of 
 | `--option` | rollup | The option that `count-value` and `percent-value` count |
 | `--show-as` | rollup | `value`, `list` or `unique` |
 | `--language` | translate | `english`, `german`, `french`, `spanish`, `portuguese`, `hindi`, `arabic`, `simplified-chinese`, `traditional-chinese` |
+
+`--date-format` and `--time-format` are stored under the keys the web app reads (`date_format_v2`,
+`time_format_v2`) and under the older keys (`date_format`, `time_format`) that the server and the desktop app read.
 
 ## appf db field set
 Usage: `appf db field set <DB> <FIELD> <SETTINGS>`.

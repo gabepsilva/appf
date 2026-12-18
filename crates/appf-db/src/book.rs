@@ -3,7 +3,9 @@ use std::collections::{HashMap, HashSet};
 
 use appf_core::collab::{doc_from_state, on_decode_thread};
 use appf_core::collab_edit::*;
-use appf_core::collab_fields::{row_json, DatabaseField};
+use appf_core::collab_fields::{
+    row_json, DatabaseField, FIELD_DATE_STYLE_KEYS, FIELD_TIME_STYLE_KEYS,
+};
 use appf_core::{Ctx, Error, Method, Result};
 use appf_formula::{
     plain_number, Clock, Column, Content, DateStyle, DateValue, Table, TimeStyle,
@@ -420,8 +422,9 @@ impl Book {
     }
 
     fn text_of_date(&self, date: &DateValue, option: &Value) -> String {
-        let day = number_in(option, "date_format").and_then(DateStyle::from_id);
-        let time = number_in(option, "time_format").and_then(TimeStyle::from_id);
+        let first_of = |keys: [&str; 2]| keys.into_iter().find_map(|key| number_in(option, key));
+        let day = first_of(FIELD_DATE_STYLE_KEYS).and_then(DateStyle::from_id);
+        let time = first_of(FIELD_TIME_STYLE_KEYS).and_then(TimeStyle::from_id);
         self.clock
             .styled(date, day.unwrap_or(self.day), time.unwrap_or(self.time))
     }
@@ -698,8 +701,9 @@ impl Book {
         else {
             return Answer::nothing();
         };
-        let Held::Rows(ids) = self.held(relation, row) else {
-            return self.rolled(field, None, 0, &[]);
+        let ids = match self.held(relation, row) {
+            Held::Rows(ids) => ids,
+            _ => Vec::new(),
         };
         let target = self
             .sheets
@@ -776,6 +780,138 @@ fn length_of_time(milliseconds: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use appf_formula::Moment;
+
+    fn field(id: &str, field_type: i64, option: Value) -> DatabaseField {
+        DatabaseField {
+            id: id.into(),
+            name: id.into(),
+            field_type,
+            primary: id == "name",
+            option,
+            options_by_type: Value::Null,
+        }
+    }
+
+    fn sheet(fields: Vec<DatabaseField>, rows: &[(&str, Value)]) -> Sheet {
+        Sheet {
+            table: table_of(&fields),
+            fields,
+            rows: rows
+                .iter()
+                .map(|(id, row)| (id.to_string(), row.clone()))
+                .collect(),
+        }
+    }
+
+    fn book_of(sheets: HashMap<String, Sheet>) -> Book {
+        Book {
+            clock: Clock::at(Moment::from_seconds(0), "UTC").expect("a zone"),
+            sheets,
+            members: Vec::new(),
+            day: DateStyle::default(),
+            time: TimeStyle::default(),
+        }
+    }
+
+    fn date_in(option: Value) -> String {
+        let date = DateValue::single(Moment::from_seconds(1_787_493_600), true);
+        book_of(HashMap::new()).text_of_date(&date, &option)
+    }
+
+    #[test]
+    fn a_date_field_made_in_the_web_app_reads_in_its_own_friendly_style() {
+        let option = json!({"date_format_v2": 3, "time_format_v2": 1, "include_time": true});
+        assert_eq!(date_in(option), "Aug 23, 2026 14:00");
+    }
+
+    #[test]
+    fn a_field_with_only_the_old_date_key_still_reads_in_that_style() {
+        let option = json!({"date_format": 3, "time_format": 1});
+        assert_eq!(date_in(option), "Aug 23, 2026 14:00");
+    }
+
+    #[test]
+    fn the_web_app_key_wins_over_the_old_key_of_the_same_field() {
+        let option =
+            json!({"date_format_v2": 2, "date_format": 3, "time_format_v2": 1, "time_format": 0});
+        assert_eq!(date_in(option), "2026-08-23 14:00");
+    }
+
+    fn rollup(id: &str, target: &str, calculation: i64, condition: &str) -> DatabaseField {
+        let option = json!({"relation_field_id": "tasks", "target_field_id": target,
+            "calculation_type": calculation, "condition_value": condition});
+        field(id, FIELD_TYPE_ROLLUP, option)
+    }
+
+    fn rolled_over_no_links(rollup: DatabaseField) -> String {
+        let id = rollup.id.clone();
+        let projects = sheet(
+            vec![
+                field("name", FIELD_TYPE_RICH_TEXT, Value::Null),
+                field(
+                    "tasks",
+                    FIELD_TYPE_RELATION,
+                    json!({"database_id": "tasks-db"}),
+                ),
+                rollup,
+            ],
+            &[("idle", json!({"id": "idle", "cells": {}}))],
+        );
+        let state =
+            json!({"content": json!({"options": [{"id": "done", "name": "Done"}]}).to_string()});
+        let tasks = sheet(
+            vec![
+                field("name", FIELD_TYPE_RICH_TEXT, Value::Null),
+                field("finished", FIELD_TYPE_CHECKBOX, Value::Null),
+                field("state", FIELD_TYPE_SINGLE_SELECT, state),
+            ],
+            &[],
+        );
+        let book = book_of(HashMap::from([
+            ("projects".into(), projects),
+            ("tasks-db".into(), tasks),
+        ]));
+        let answer = book.answer("projects", "idle", &id);
+        assert_eq!(answer.fault, None);
+        answer.text
+    }
+
+    #[test]
+    fn a_count_checked_rollup_of_a_row_with_no_links_reads_zero() {
+        assert_eq!(rolled_over_no_links(rollup("r", "finished", 13, "")), "0");
+        assert_eq!(rolled_over_no_links(rollup("r", "finished", 14, "")), "0");
+    }
+
+    #[test]
+    fn a_count_value_rollup_of_a_row_with_no_links_reads_zero_when_it_has_options() {
+        let counted = rollup("r", "state", 18, "[\"done\"]");
+        assert_eq!(rolled_over_no_links(counted), "0");
+        assert_eq!(rolled_over_no_links(rollup("r", "state", 18, "")), "");
+    }
+
+    #[test]
+    fn the_counts_of_a_row_with_no_links_read_zero_as_in_the_web_app() {
+        for calculation in [5, 6, 7, 17] {
+            let counted = rollup("r", "name", calculation, "");
+            assert_eq!(rolled_over_no_links(counted), "0", "{calculation}");
+        }
+    }
+
+    #[test]
+    fn a_percent_rollup_of_a_row_with_no_links_stays_empty() {
+        for (target, calculation) in [
+            ("finished", 19),
+            ("finished", 20),
+            ("name", 15),
+            ("name", 16),
+        ] {
+            let shown = rolled_over_no_links(rollup("r", target, calculation, ""));
+            assert_eq!(shown, "", "{calculation}");
+        }
+        assert_eq!(rolled_over_no_links(rollup("r", "name", 4, "")), "");
+        assert_eq!(rolled_over_no_links(rollup("r", "gone", 13, "")), "");
+    }
 
     #[test]
     fn a_length_of_time_is_short() {

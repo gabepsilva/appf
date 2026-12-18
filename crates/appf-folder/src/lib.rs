@@ -7,6 +7,7 @@ mod tree;
 
 use std::path::PathBuf;
 
+use appf_core::view_create::Layout as DatabaseLayout;
 use appf_core::{Ctx, Result};
 use clap::{ArgGroup, Args, Subcommand};
 
@@ -19,8 +20,9 @@ pub use look::{
 
 pub use history::{page_history, page_restore_version, shown_versions, version_rows};
 pub use pages::{
-    info_lines, page_create, page_delete, page_duplicate, page_info, page_info_value, page_move,
-    page_rename, page_restore, page_restore_all, page_trash, trash_list,
+    create_page, created_lines, info_lines, page_create, page_delete, page_duplicate, page_info,
+    page_info_value, page_move, page_rename, page_restore, page_restore_all, page_trash,
+    trash_list,
 };
 pub use settings::{
     extra_with, lock_body, page_lock, page_width, parse_width, width_of, width_text, width_value,
@@ -75,7 +77,9 @@ pub enum Cmd {
 
 #[derive(Debug, Subcommand)]
 pub enum PageCmd {
-    #[command(about = "Create a page under a space or page and print its view id")]
+    #[command(
+        about = "Create a page first under a space or page, or after --after, as the web app does; print its view id, and for a database the id of its first view and of the database"
+    )]
     Create(CreateArgs),
     #[command(about = "Show the details of a page")]
     Info {
@@ -345,6 +349,12 @@ pub struct CreateArgs {
     pub name: String,
     #[arg(long, value_enum, default_value_t = Layout::Document, help = "Kind of page to create")]
     pub layout: Layout,
+    #[arg(
+        long,
+        value_name = "PAGE",
+        help = "Put the page right after this page under the same parent (path or view id). Without it the page goes first, as the web app puts a new page"
+    )]
+    pub after: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -356,12 +366,12 @@ pub enum Layout {
 }
 
 impl Layout {
-    pub fn number(self) -> i64 {
+    pub fn of_database(self) -> Option<DatabaseLayout> {
         match self {
-            Layout::Document => 0,
-            Layout::Grid => 1,
-            Layout::Board => 2,
-            Layout::Calendar => 3,
+            Layout::Document => None,
+            Layout::Grid => Some(DatabaseLayout::Grid),
+            Layout::Board => Some(DatabaseLayout::Board),
+            Layout::Calendar => Some(DatabaseLayout::Calendar),
         }
     }
 }
@@ -528,7 +538,9 @@ pub async fn run(ctx: &Ctx, cmd: Cmd) -> Result<()> {
         Cmd::Tree { path, depth } => tree(ctx, path.as_deref(), depth).await,
         Cmd::Search { query, limit } => search(ctx, &query, limit).await,
         Cmd::Page(p) => match p {
-            PageCmd::Create(a) => page_create(ctx, &a.parent_path, &a.name, a.layout).await,
+            PageCmd::Create(a) => {
+                page_create(ctx, &a.parent_path, &a.name, a.layout, a.after.as_deref()).await
+            }
             PageCmd::Info { path } => page_info(ctx, &path).await,
             PageCmd::Rename { path, new_name } => page_rename(ctx, &path, &new_name).await,
             PageCmd::Move {

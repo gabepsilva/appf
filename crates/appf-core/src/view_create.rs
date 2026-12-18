@@ -15,6 +15,7 @@ const MAX_ATTEMPTS: u32 = 16;
 const RETRY_WINDOW: Duration = Duration::from_secs(30);
 const FIRST_DELAY: Duration = Duration::from_millis(100);
 const LONGEST_DELAY: Duration = Duration::from_secs(2);
+const NEW_DATABASE_ROWS: usize = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Layout {
@@ -146,9 +147,95 @@ pub async fn restore_id(ctx: &Ctx, ws: &str, database_id: &str) -> Result<String
         .to_string())
 }
 
-pub enum Place {
+pub enum Place<'a> {
+    Start,
     End,
+    After(&'a str),
     Index(usize),
+}
+
+impl Place<'_> {
+    pub fn request(&self) -> Value {
+        match self {
+            Place::Start => json!({"kind": "start"}),
+            Place::End => json!({"kind": "end"}),
+            Place::After(sibling) => json!({"kind": "after", "view_id": sibling}),
+            Place::Index(index) => json!({"kind": "index", "index": index}),
+        }
+    }
+}
+
+pub struct NewPage<'a> {
+    pub parent: &'a str,
+    pub name: &'a str,
+    pub place: Place<'a>,
+}
+
+pub struct NewDatabase {
+    pub layout: Layout,
+    pub embedded: bool,
+}
+
+pub struct MadePage {
+    pub page_id: String,
+    pub view_id: Option<String>,
+    pub database_id: Option<String>,
+}
+
+pub fn document_page_request(page: &NewPage<'_>) -> (Value, MadePage) {
+    let page_id = new_id();
+    let body = json!({
+        "schema_version": "v1",
+        "request_id": new_id(),
+        "parent_view_id": page.parent,
+        "name": page.name,
+        "position": page.place.request(),
+        "view_id": page_id,
+    });
+    let made = MadePage {
+        page_id,
+        view_id: None,
+        database_id: None,
+    };
+    (body, made)
+}
+
+pub async fn database_page_request(
+    ctx: &Ctx,
+    page: &NewPage<'_>,
+    database: &NewDatabase,
+) -> Result<(Value, MadePage)> {
+    let layout = database.layout;
+    let rows = if layout.starts_with_rows() {
+        NEW_DATABASE_ROWS
+    } else {
+        0
+    };
+    let row_ids: Vec<String> = (0..rows).map(|_| new_id()).collect();
+    let (page_id, view_id, database_id) = (new_id(), new_id(), new_id());
+    let body = json!({
+        "schema_version": "v1",
+        "request_id": new_id(),
+        "parent_view_id": page.parent,
+        "name": page.name,
+        "position": page.place.request(),
+        "container_id": page_id,
+        "database": {
+            "database_id": database_id,
+            "view_id": view_id,
+            "name": layout.view_name(),
+            "layout": layout.number_in_database(),
+            "embedded": database.embedded,
+            "initial_row_ids": row_ids,
+            "timezone_id": layout.timezone(ctx).await?,
+        },
+    });
+    let made = MadePage {
+        page_id,
+        view_id: Some(view_id),
+        database_id: Some(database_id),
+    };
+    Ok((body, made))
 }
 
 pub struct NewTab<'a> {
@@ -157,17 +244,14 @@ pub struct NewTab<'a> {
     pub layout: Layout,
     pub name: &'a str,
     pub copy_of: Option<&'a str>,
-    pub place: Place,
+    pub place: Place<'a>,
     pub embedded: bool,
 }
 
 pub async fn create_database_view(ctx: &Ctx, ws: &str, tab: &NewTab<'_>) -> Result<String> {
     let view = new_id();
     let responses = (tab.layout == Layout::Form && tab.copy_of.is_none()).then(new_id);
-    let position = match tab.place {
-        Place::End => json!({"kind": "end"}),
-        Place::Index(index) => json!({"kind": "index", "index": index}),
-    };
+    let position = tab.place.request();
     let body = json!({
         "schema_version": "v1",
         "request_id": new_id(),

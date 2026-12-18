@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use appf_core::collab::{BlockEntry, Document};
 use appf_core::delta::DeltaOp;
-use appf_core::markdown::{parse_markdown_to_blocks, parse_rich_text, Block};
+use appf_core::markdown::{paragraph_block, parse_markdown_to_blocks, parse_rich_text, Block};
 use appf_core::render::{delta_to_markdown, document_to_markdown};
 use serde_json::{json, Map, Value};
 
@@ -824,4 +824,70 @@ fn each_line_of_an_indented_paragraph_keeps_its_own_indent() {
         kinds("a = 1\n    b = 2\n"),
         pairs(&[("paragraph", "a = 1\nb = 2")])
     );
+}
+
+fn page_of_paragraphs(texts: &[&str]) -> Document {
+    to_document(texts.iter().map(|text| paragraph_block(text)).collect())
+}
+
+#[test]
+fn an_empty_paragraph_prints_as_a_no_break_space_entity_line() {
+    assert_eq!(
+        document_to_markdown(&page_of_paragraphs(&["", "one", "", "two"]), None),
+        "&nbsp;\n\none\n\n&nbsp;\n\ntwo\n"
+    );
+}
+
+#[test]
+fn a_no_break_space_entity_line_is_one_empty_paragraph() {
+    assert_eq!(
+        kinds("&nbsp;\n\none\n\n&nbsp;\n\ntwo\n"),
+        pairs(&[
+            ("paragraph", ""),
+            ("paragraph", "one"),
+            ("paragraph", ""),
+            ("paragraph", "two"),
+        ])
+    );
+    assert_eq!(
+        kinds("one\n&nbsp;\ntwo\n"),
+        pairs(&[
+            ("paragraph", "one"),
+            ("paragraph", ""),
+            ("paragraph", "two")
+        ])
+    );
+}
+
+#[test]
+fn empty_paragraphs_at_the_start_between_and_at_the_end_come_back() {
+    assert_comes_back("&nbsp;\n\none\n\n&nbsp;\n\n&nbsp;\n\ntwo\n\n&nbsp;\n");
+}
+
+#[test]
+fn an_empty_paragraph_under_a_list_item_comes_back_as_its_child() {
+    let markdown = "- a\n  &nbsp;\n- b\n";
+    let blocks = parse_markdown_to_blocks(markdown, None);
+    assert_eq!(kinds_of(&blocks[0].children), pairs(&[("paragraph", "")]));
+    assert_comes_back(markdown);
+}
+
+#[test]
+fn a_paragraph_that_reads_nbsp_as_text_comes_back_as_that_text() {
+    let markdown = document_to_markdown(&page_of_paragraphs(&["&nbsp;", "x"]), None);
+    assert_eq!(markdown, "\\&nbsp;\n\nx\n");
+    assert_eq!(
+        kinds(&markdown),
+        pairs(&[("paragraph", "&nbsp;"), ("paragraph", "x")])
+    );
+}
+
+#[test]
+fn a_page_of_only_its_empty_first_paragraph_prints_as_an_empty_page() {
+    assert_eq!(document_to_markdown(&page_of_paragraphs(&[""]), None), "\n");
+}
+
+#[test]
+fn an_empty_table_cell_still_prints_as_an_empty_cell() {
+    assert_comes_back("| A | B |\n| --- | --- |\n| x |  |\n");
 }

@@ -20,6 +20,7 @@ not upload local images: use `appf import` for Markdown with images, or [files.m
 `- ` does. Write `\_` for an underscore that must stay text where it could read as a mark.
 Lines with no blank line between them make one paragraph (consecutive `> ` lines one quote); put a
 blank line between blocks. Only spaces and tabs are blank: a line of a no-break space is a paragraph.
+A line of only `&nbsp;` is an empty paragraph; `doc get` writes empty paragraphs so.
 In a table cell, `<br>` splits lines, and `- [ ] task`, `- item` or `1. item` after `<br>` is a to-do
 or list item in the cell: `| Mon | - [ ] call<br>- [ ] write |`.
 
@@ -169,7 +170,8 @@ appf page trash "General/Notes"
 appf page restore <VIEW_ID>
 ```
 
-- `page move` puts the page first under its new parent unless you give `--after`.
+- `page move` puts the page first under its new parent unless you give `--after`. `page create`
+  does the same for a new page of any kind, and takes `--after` too.
 - `page duplicate` does not print the new id. Find it with `appf ls` on the parent.
 - `page restore` and `page delete` take the view id: a page in the trash has no PATH. `page trash`
   prints it, and `appf trash list` shows it later.

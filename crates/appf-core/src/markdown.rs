@@ -708,6 +708,7 @@ fn is_escapable(b: u8) -> bool {
             | b'$'
             | b'<'
             | b'@'
+            | b'&'
     )
 }
 
@@ -1112,6 +1113,8 @@ fn looks_like_yaml(line: &str) -> bool {
     }
 }
 
+pub const EMPTY_PARAGRAPH_LINE: &str = "&nbsp;";
+
 pub fn is_blank_text(text: &str) -> bool {
     text.chars()
         .all(|ch| matches!(ch, ' ' | '\t' | '\r' | '\n'))
@@ -1243,6 +1246,7 @@ fn starts_own_block(lines: &[&str], at: usize) -> bool {
     let lead = without_indent(lines[at]);
     let bare = trim_blank(lead);
     bare.is_empty()
+        || bare == EMPTY_PARAGRAPH_LINE
         || bare.starts_with("```")
         || bare == "---"
         || bare == "***"
@@ -1388,6 +1392,14 @@ pub fn parse_markdown_to_blocks(
         }
 
         if stripped.is_empty() {
+            i += 1;
+            continue;
+        }
+
+        if stripped == EMPTY_PARAGRAPH_LINE {
+            let level = list_indent_level(line);
+            let block = rich_block("paragraph", json!({}), "", resolver.as_deref_mut());
+            push_non_list_block(&mut blocks, &mut list_stack, level, block);
             i += 1;
             continue;
         }
