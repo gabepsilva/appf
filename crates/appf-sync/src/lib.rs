@@ -57,7 +57,7 @@ pub enum Cmd {
         #[arg(
             short = 'o',
             long = "output",
-            help = "Where to write: a file for a leaf page, a new or empty directory for a tree"
+            help = "Where to write: a file or a folder for a leaf page (a name ending in / is a folder, made when missing), a new or empty directory for a tree"
         )]
         output: String,
         #[arg(
@@ -385,7 +385,19 @@ pub fn file_path_with_extension(
     extensions: &[&str],
 ) -> Result<PathBuf> {
     let extension = extensions[0];
-    if path.is_dir() {
+    let names_a_folder = path
+        .as_os_str()
+        .to_string_lossy()
+        .ends_with(std::path::is_separator);
+    let without_slash: PathBuf = path.components().collect();
+    if names_a_folder && without_slash.exists() && !without_slash.is_dir() {
+        return Err(Error::Validation(format!(
+            "{} ends with a slash, so it names a folder, but {} is not a folder.",
+            path.display(),
+            without_slash.display()
+        )));
+    }
+    if path.is_dir() || names_a_folder {
         let fallback = "page";
         let file_name = format!(
             "{}.{extension}",

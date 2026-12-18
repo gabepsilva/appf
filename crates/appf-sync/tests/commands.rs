@@ -96,6 +96,65 @@ async fn export_leaf_page_writes_one_markdown_file() {
     assert_eq!(summary.to_json()["written"], 1);
 }
 
+async fn note_server() -> MockServer {
+    let server = MockServer::start_async().await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path("/api/workspace/ws/folder");
+            then.status(200).json_body(folder(json!([
+                {"view_id": "space", "name": "General", "is_space": true, "layout": 0, "children": [
+                    {"view_id": "00000000-0000-4000-8000-0000000000a1", "name": "Note", "layout": 0, "children": []}
+                ]}
+            ])));
+        })
+        .await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path("/api/workspace/ws/page-view/00000000-0000-4000-8000-0000000000a1");
+            then.status(200).json_body(page_view(&["Hello there"]));
+        })
+        .await;
+    server
+}
+
+#[tokio::test]
+async fn export_of_a_leaf_page_to_a_destination_with_a_trailing_slash_makes_that_folder() {
+    let server = note_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx(&server).await;
+    for (dest, wanted) in [("out/", "out/Note.md"), ("a/b/", "a/b/Note.md")] {
+        let dest = format!("{}/{dest}", dir.path().display());
+        let summary = cmd_export(&ctx, "ws", Some("general/note"), &dest)
+            .await
+            .unwrap();
+        assert_eq!(summary.path, dir.path().join(wanted));
+        let text = std::fs::read_to_string(&summary.path).unwrap();
+        assert!(text.contains("Hello there"), "{text}");
+    }
+    assert!(!dir.path().join("out.md").exists());
+    assert!(!dir.path().join("a/b.md").exists());
+}
+
+#[tokio::test]
+async fn export_of_a_leaf_page_refuses_a_trailing_slash_after_a_plain_file() {
+    let server = note_server().await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("out"), "old").unwrap();
+    let ctx = ctx(&server).await;
+    let dest = format!("{}/out/", dir.path().display());
+    let error = cmd_export(&ctx, "ws", Some("general/note"), &dest)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("not a folder"), "{error}");
+    assert!(!dir.path().join("out.md").exists());
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("out")).unwrap(),
+        "old"
+    );
+}
+
 #[tokio::test]
 async fn export_tree_skips_non_documents_and_reports_failures() {
     let server = MockServer::start_async().await;

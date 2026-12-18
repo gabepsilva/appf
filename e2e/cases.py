@@ -3430,3 +3430,22 @@ def a_folder_comes_in_name_order(page):
 
 case(340, "appf imports a folder with its files in name order and the sub-folders after them, each in name "
      "order", a_folder_comes_in_name_order)
+
+
+def a_leaf_page_goes_into_the_folder_a_slash_names(page):
+    page.append("Leaf text.")
+    folder = page.appf.folder
+    shown = page.appf.run("export", page.id, "-o", "tc341-out/")
+    need(os.path.isdir(os.path.join(folder, "tc341-out")), shown)
+    need(not os.path.exists(os.path.join(folder, "tc341-out.md")), shown)
+    written = os.listdir(os.path.join(folder, "tc341-out"))
+    same(len(written), 1)
+    with open(os.path.join(folder, "tc341-out", written[0]), encoding="utf-8") as file:
+        need("Leaf text." in file.read(), written)
+    with open(os.path.join(folder, "tc341-plain"), "w", encoding="utf-8") as file:
+        file.write("old")
+    page.appf.refuses("export", page.id, "-o", "tc341-plain/", because="not a folder")
+
+
+case(341, "appf exports a page without sub-pages to -o out/ into the new folder out, and refuses out/ when "
+     "out is a file", a_leaf_page_goes_into_the_folder_a_slash_names)

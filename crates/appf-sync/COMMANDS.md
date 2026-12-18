@@ -11,7 +11,9 @@ Writes pages as Markdown files.
 - No PATH: the whole workspace goes into the folder DEST.
 - A space, or a page with children: that part goes into the folder DEST. A page with children
   becomes a folder, and its own text goes into `README.md` inside it.
-- A page without children: one `.md` file. If DEST is a folder, the file goes inside it.
+- A page without children: one `.md` file. If DEST is a folder, the file goes inside it. A DEST
+  that ends with `/` is a folder: `-o out/` makes the folder `out` when it is missing and writes
+  `out/Page.md`. When `out` is a file, `-o out/` is refused.
   `.md` is added to DEST when it has no `.md` or `.markdown` ending. An existing file is never
   overwritten: a ` (2)` name is used instead. The file is always a new file: appf does not write
   through a symbolic link that waits at that name, and it stops with an error instead.
@@ -103,7 +105,8 @@ Usage: `appf export <PATH> --format pdf -o <DEST> [--no-linked-pages] [--page-si
 
 Writes one PDF of a page or a database view, as Share > Export as > Export to PDF of the web app.
 The server makes the PDF. DEST is a file (`.pdf` is added when it has another ending) or a folder,
-where the file takes the page's name. An existing file is never overwritten: a ` (2)` name is used.
+where the file takes the page's name; a DEST that ends with `/` is a folder, made when it is
+missing. An existing file is never overwritten: a ` (2)` name is used.
 
 - A page: the PDF holds the pages its text links to, as the switch Include linked pages does when
   it is on. `--no-linked-pages` leaves them out.
