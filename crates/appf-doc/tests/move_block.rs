@@ -1,15 +1,22 @@
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use appf_core::collab::Document;
 use appf_core::delta::DeltaOp;
 use appf_doc::edit::{all_blocks, dangling_ids};
-use appf_doc::modify::{self, move_block, Moved, Place};
+use appf_doc::modify::{
+    self, move_block, plan_move, put_back, take_out, untangle, MovePlan, Moved, Place, Planned,
+};
 use httpmock::prelude::*;
 use serde_json::{json, Map as JsonMap, Value};
+use yrs::types::map::MapEvent;
 use yrs::types::text::TextPrelim;
 use yrs::types::Attrs;
-use yrs::{Any, ArrayPrelim, Doc, In, Map, MapPrelim, MapRef, Out, Text, Transact};
+use yrs::types::EntryChange;
+use yrs::updates::decoder::Decode;
+use yrs::{
+    Any, ArrayPrelim, Doc, In, Map, MapPrelim, MapRef, Observable, Out, ReadTxn, StateVector, Text,
+    Transact, Update,
+};
 
 mod common;
 use common::*;
@@ -132,10 +139,6 @@ fn text_of(document: &Document, id: &str) -> Vec<DeltaOp> {
     document.text_map[key].clone()
 }
 
-fn new_ids(moved: &Moved) -> HashMap<String, String> {
-    moved.ids.iter().cloned().collect()
-}
-
 fn assert_whole(doc: &Doc, document: &Document) {
     assert!(dangling_ids(document).is_empty());
     let listed = all_blocks(document);
@@ -165,12 +168,6 @@ fn assert_whole(doc: &Doc, document: &Document) {
     }
 }
 
-fn swapped(list: &[&str], ids: &HashMap<String, String>) -> Vec<String> {
-    list.iter()
-        .map(|id| ids.get(*id).cloned().unwrap_or_else(|| id.to_string()))
-        .collect()
-}
-
 fn refused(doc: &Doc, id: &str, place: Place) -> String {
     let before = full_state(doc);
     let message = move_block(doc, id, &place).unwrap_err().to_string();
@@ -183,81 +180,56 @@ fn refused(doc: &Doc, id: &str, place: Place) -> String {
     message
 }
 
+fn same_ids(moved: &Moved, ids: &[&str]) {
+    let expected: Vec<(String, String)> = ids
+        .iter()
+        .map(|id| (id.to_string(), id.to_string()))
+        .collect();
+    assert_eq!(moved.ids, expected);
+}
+
 #[test]
-fn top_puts_the_block_first_on_the_page_under_a_new_id() {
+fn top_puts_the_block_first_on_the_page_and_it_keeps_its_id() {
     let doc = sample_doc();
     let before = decoded(&doc);
     let moved = move_block(&doc, "p2", &Place::Top).unwrap();
     assert!(moved.changed);
     assert_eq!((moved.parent.as_str(), moved.index), ("page", 0));
-    assert_eq!(moved.ids, vec![("p2".to_string(), moved.block_id.clone())]);
-    assert_ne!(moved.block_id, "p2");
+    assert_eq!(moved.block_id, "p2");
+    same_ids(&moved, &["p2"]);
     let after = decoded(&doc);
     assert_whole(&doc, &after);
-    let ids = new_ids(&moved);
     assert_eq!(
         kids(&after, "page"),
-        swapped(
-            &["p2", "head", "p1", "todo", "fruit", "veg", "pic", "cols"],
-            &ids
-        )
+        ["p2", "head", "p1", "todo", "fruit", "veg", "pic", "cols"]
     );
-    assert!(!after.blocks.contains_key("p2"));
-    assert!(!after.text_map.contains_key("t-p2"));
-    assert!(!after.children_map.contains_key("k-p2"));
-    let copy = &after.blocks[moved.block_id.as_str()];
-    assert_eq!(copy.ty, "paragraph");
-    assert_eq!(copy.external_id.as_deref(), Some(moved.block_id.as_str()));
-    assert_eq!(copy.children, moved.block_id);
-    assert_eq!(
-        field(&doc, &moved.block_id, "external_type").as_deref(),
-        Some("text")
-    );
-    assert_eq!(
-        text_of(&after, &moved.block_id),
-        vec![DeltaOp::plain("Second")]
-    );
+    assert_eq!(after.blocks["p2"], before.blocks["p2"]);
+    assert_eq!(field(&doc, "p2", "external_type").as_deref(), Some("text"));
+    assert_eq!(text_of(&after, "p2"), vec![DeltaOp::plain("Second")]);
     for (id, entry) in &before.blocks {
-        if id != "p2" {
-            assert_eq!(&after.blocks[id], entry, "block {id} must not change");
-        }
+        assert_eq!(&after.blocks[id], entry, "block {id} must not change");
     }
+    assert_eq!(after.text_map, before.text_map);
 }
 
 #[test]
-fn bottom_moves_a_block_with_everything_inside_it() {
+fn bottom_moves_a_block_with_everything_inside_it_and_every_id_stays() {
     let doc = sample_doc();
     let moved = move_block(&doc, "fruit", &Place::Bottom).unwrap();
     assert_eq!((moved.parent.as_str(), moved.index), ("page", 7));
-    let ids = new_ids(&moved);
-    assert_eq!(ids.len(), 4);
+    same_ids(&moved, &["fruit", "apple", "seed", "pear"]);
     let after = decoded(&doc);
     assert_whole(&doc, &after);
     assert_eq!(
         kids(&after, "page"),
-        swapped(
-            &["head", "p1", "p2", "todo", "veg", "pic", "cols", "fruit"],
-            &ids
-        )
+        ["head", "p1", "p2", "todo", "veg", "pic", "cols", "fruit"]
     );
-    assert_eq!(
-        kids(&after, &ids["fruit"]),
-        swapped(&["apple", "pear"], &ids)
-    );
-    assert_eq!(kids(&after, &ids["apple"]), swapped(&["seed"], &ids));
-    assert_eq!(
-        text_of(&after, &ids["fruit"]),
-        vec![DeltaOp::plain("Fruit")]
-    );
-    assert_eq!(text_of(&after, &ids["seed"]), vec![DeltaOp::plain("Seed")]);
-    assert_eq!(
-        field(&doc, &ids["seed"], "parent"),
-        Some(ids["apple"].clone())
-    );
-    for old in ["fruit", "apple", "seed", "pear"] {
-        assert!(!after.blocks.contains_key(old), "{old} must be gone");
-        assert!(!after.text_map.contains_key(format!("t-{old}").as_str()));
-    }
+    assert_eq!(kids(&after, "fruit"), ["apple", "pear"]);
+    assert_eq!(kids(&after, "apple"), ["seed"]);
+    assert_eq!(text_of(&after, "fruit"), vec![DeltaOp::plain("Fruit")]);
+    assert_eq!(text_of(&after, "seed"), vec![DeltaOp::plain("Seed")]);
+    assert_eq!(field(&doc, "seed", "parent").as_deref(), Some("apple"));
+    assert_eq!(field(&doc, "fruit", "parent").as_deref(), Some("page"));
 }
 
 #[test]
@@ -265,21 +237,13 @@ fn into_makes_the_block_the_last_child_of_the_target() {
     let doc = sample_doc();
     let moved = move_block(&doc, "pear", &Place::Into("veg".into())).unwrap();
     assert_eq!((moved.parent.as_str(), moved.index), ("veg", 1));
+    assert_eq!(moved.block_id, "pear");
     let after = decoded(&doc);
     assert_whole(&doc, &after);
-    assert_eq!(
-        kids(&after, "veg"),
-        vec!["carrot".to_string(), moved.block_id.clone()]
-    );
-    assert_eq!(kids(&after, "fruit"), vec!["apple".to_string()]);
-    assert_eq!(
-        field(&doc, &moved.block_id, "parent").as_deref(),
-        Some("veg")
-    );
-    assert_eq!(
-        text_of(&after, &moved.block_id),
-        vec![DeltaOp::plain("Pear")]
-    );
+    assert_eq!(kids(&after, "veg"), ["carrot", "pear"]);
+    assert_eq!(kids(&after, "fruit"), ["apple"]);
+    assert_eq!(field(&doc, "pear", "parent").as_deref(), Some("veg"));
+    assert_eq!(text_of(&after, "pear"), vec![DeltaOp::plain("Pear")]);
 }
 
 #[test]
@@ -287,14 +251,10 @@ fn before_and_after_place_the_block_beside_the_named_block() {
     let doc = sample_doc();
     let moved = move_block(&doc, "todo", &Place::Before("p1".into())).unwrap();
     assert_eq!((moved.parent.as_str(), moved.index), ("page", 1));
-    let todo = moved.block_id;
     let after = decoded(&doc);
-    assert_eq!(after.blocks[todo.as_str()].data, json!({"checked": true}));
-    assert_eq!(after.blocks[todo.as_str()].ty, "todo_list");
-    assert_eq!(
-        kids(&after, "page")[..4],
-        ["head".into(), todo.clone(), "p1".into(), "p2".into()]
-    );
+    assert_eq!(after.blocks["todo"].data, json!({"checked": true}));
+    assert_eq!(after.blocks["todo"].ty, "todo_list");
+    assert_eq!(kids(&after, "page")[..4], ["head", "todo", "p1", "p2"]);
 
     let moved = move_block(&doc, "head", &Place::After("p2".into())).unwrap();
     assert_eq!(
@@ -302,23 +262,16 @@ fn before_and_after_place_the_block_beside_the_named_block() {
         ("page", 3),
         "the index counts the block as gone from its old place"
     );
-    let head = moved.block_id;
     let after = decoded(&doc);
     assert_whole(&doc, &after);
-    assert_eq!(
-        kids(&after, "page")[..4],
-        [todo.clone(), "p1".into(), "p2".into(), head.clone()]
-    );
-    assert_eq!(after.blocks[head.as_str()].data, json!({"level": 2}));
+    assert_eq!(kids(&after, "page")[..4], ["todo", "p1", "p2", "head"]);
+    assert_eq!(after.blocks["head"].data, json!({"level": 2}));
 
     let moved = move_block(&doc, "p1", &Place::After("carrot".into())).unwrap();
     assert_eq!((moved.parent.as_str(), moved.index), ("veg", 1));
     let after = decoded(&doc);
     assert_whole(&doc, &after);
-    assert_eq!(
-        kids(&after, "veg"),
-        vec!["carrot".to_string(), moved.block_id]
-    );
+    assert_eq!(kids(&after, "veg"), ["carrot", "p1"]);
 }
 
 #[test]
@@ -326,17 +279,18 @@ fn a_block_without_text_moves_and_gets_no_text_entry() {
     let doc = sample_doc();
     let texts = decoded(&doc).text_map.len();
     let moved = move_block(&doc, "pic", &Place::Top).unwrap();
+    assert_eq!(moved.block_id, "pic");
     let after = decoded(&doc);
     assert_whole(&doc, &after);
-    let copy = &after.blocks[moved.block_id.as_str()];
-    assert_eq!(copy.ty, "image");
-    assert_eq!(copy.external_id, None);
-    assert_eq!(copy.data, json!({"url": "https://example.com/a.png"}));
+    let pic = &after.blocks["pic"];
+    assert_eq!(pic.ty, "image");
+    assert_eq!(pic.external_id, None);
+    assert_eq!(pic.data, json!({"url": "https://example.com/a.png"}));
     assert_eq!(after.text_map.len(), texts);
 }
 
 #[test]
-fn formatting_and_fields_appf_does_not_know_are_copied() {
+fn formatting_comments_references_and_fields_appf_does_not_know_stay_as_they_were() {
     let doc = sample_doc();
     {
         let blocks = document_part(&doc, "blocks");
@@ -362,39 +316,166 @@ fn formatting_and_fields_appf_does_not_know_are_copied() {
             3,
             Attrs::from([(Arc::from("bold"), Any::Bool(true))]),
         );
+        text.format(
+            &mut txn,
+            3,
+            2,
+            Attrs::from([(Arc::from("comment-ids"), Any::from(r#"["c-1"]"#))]),
+        );
         let reference = Attrs::from([(
             Arc::from("reference"),
             Any::from(r#"{"blockIds":["p1","head"],"number":1}"#),
         )]);
         text.insert_with_attributes(&mut txn, 5, "[1]", reference);
     }
+    let before = decoded(&doc);
     let moved = move_block(&doc, "p1", &Place::Bottom).unwrap();
+    assert_eq!(moved.block_id, "p1");
     let after = decoded(&doc);
     assert_whole(&doc, &after);
+    assert_eq!(text_of(&after, "p1"), text_of(&before, "p1"));
     let bold: JsonMap<String, Value> = [("bold".to_string(), json!(true))].into_iter().collect();
-    let text = text_of(&after, &moved.block_id);
+    let text = text_of(&after, "p1");
     assert_eq!(text[0], DeltaOp::with_attributes("Fir", bold));
-    assert_eq!(text[1], DeltaOp::plain("st"));
-    assert_eq!(text[2].insert, "[1]");
+    assert_eq!(text[1].insert, "st");
+    assert!(text[1]
+        .attributes
+        .as_ref()
+        .is_some_and(|a| a.contains_key("comment-ids")));
     let reference = text[2]
         .attributes
         .as_ref()
         .and_then(|a| a.get("reference"))
         .and_then(Value::as_str);
     let reference: Value = serde_json::from_str(reference.expect("a reference")).unwrap();
-    assert_eq!(
-        reference,
-        json!({"blockIds": [moved.block_id, "head"], "number": 1})
-    );
+    assert_eq!(reference, json!({"blockIds": ["p1", "head"], "number": 1}));
     let blocks = document_part(&doc, "blocks");
     let txn = doc.transact();
-    let Some(Out::YMap(copy)) = blocks.get(&txn, moved.block_id.as_str()) else {
-        panic!("copy")
+    let Some(Out::YMap(block)) = blocks.get(&txn, "p1") else {
+        panic!("p1")
     };
-    let stamp = copy
+    let stamp = block
         .get(&txn, "last_modified")
         .map(|value| value.to_string(&txn));
     assert_eq!(stamp.as_deref(), Some("1700000000"));
+}
+
+fn go(doc: &Doc, id: &str, place: Place) -> MovePlan {
+    match plan_move(doc, id, &place).unwrap() {
+        Planned::Go(plan) => plan,
+        Planned::AlreadyThere(_) => panic!("{id} is already there"),
+    }
+}
+
+fn listed_in(doc: &Doc, id: &str) -> usize {
+    let document = decoded(doc);
+    document
+        .children_map
+        .values()
+        .map(|list| list.iter().filter(|kid| *kid == id).count())
+        .sum()
+}
+
+fn update_since(doc: &Doc, since: &StateVector) -> Vec<u8> {
+    doc.transact().encode_state_as_update_v1(since)
+}
+
+#[test]
+fn between_the_two_steps_the_block_is_in_no_list_and_its_text_and_children_wait() {
+    let doc = sample_doc();
+    let plan = go(&doc, "fruit", Place::Into("veg".into()));
+    take_out(&doc, &plan).unwrap();
+    let half = decoded(&doc);
+    for id in ["fruit", "apple", "seed", "pear"] {
+        assert!(!half.blocks.contains_key(id), "{id} is out");
+        assert_eq!(listed_in(&doc, id), usize::from(id != "fruit"));
+    }
+    assert!(half.text_map.contains_key("t-fruit"));
+    assert_eq!(half.children_map["k-fruit"], ["apple", "pear"]);
+    assert_eq!(
+        kids(&half, "page"),
+        ["head", "p1", "p2", "todo", "veg", "pic", "cols"]
+    );
+    put_back(&doc, &plan).unwrap();
+    let after = decoded(&doc);
+    assert_whole(&doc, &after);
+    assert_eq!(kids(&after, "veg"), ["carrot", "fruit"]);
+    assert_eq!(listed_in(&doc, "fruit"), 1);
+}
+
+#[test]
+fn a_reader_sees_the_moved_blocks_go_and_come_back_so_the_web_app_redraws_them() {
+    let doc = sample_doc();
+    let reader = Doc::new();
+    reader
+        .transact_mut()
+        .apply_update(Update::decode_v1(&full_state(&doc)).unwrap())
+        .unwrap();
+    let events: Arc<Mutex<Vec<(String, &'static str)>>> = Arc::default();
+    let seen = events.clone();
+    let blocks = document_part(&reader, "blocks");
+    blocks.observe("reader", move |txn, event: &MapEvent| {
+        for (key, change) in event.keys(txn) {
+            let what = match change {
+                EntryChange::Inserted(_) => "added",
+                EntryChange::Removed(_) => "removed",
+                EntryChange::Updated(_, _) => "updated",
+            };
+            seen.lock().unwrap().push((key.to_string(), what));
+        }
+    });
+    let plan = go(&doc, "fruit", Place::Into("veg".into()));
+    let start = doc.transact().state_vector();
+    take_out(&doc, &plan).unwrap();
+    let out = update_since(&doc, &start);
+    let half = doc.transact().state_vector();
+    put_back(&doc, &plan).unwrap();
+    for update in [out, update_since(&doc, &half)] {
+        reader
+            .transact_mut()
+            .apply_update(Update::decode_v1(&update).unwrap())
+            .unwrap();
+    }
+    let mut got = events.lock().unwrap().clone();
+    got.sort();
+    let mut want: Vec<(String, &str)> = ["fruit", "apple", "seed", "pear"]
+        .into_iter()
+        .flat_map(|id| [(id.to_string(), "added"), (id.to_string(), "removed")])
+        .collect();
+    want.sort();
+    assert_eq!(got, want);
+    let after = decoded(&reader);
+    assert_whole(&reader, &after);
+    assert_eq!(kids(&after, "veg"), ["carrot", "fruit"]);
+}
+
+#[test]
+fn two_moves_of_the_same_block_at_once_leave_it_in_one_list_after_untangle() {
+    let doc = sample_doc();
+    let other = Doc::new();
+    other
+        .transact_mut()
+        .apply_update(Update::decode_v1(&full_state(&doc)).unwrap())
+        .unwrap();
+    let start = doc.transact().state_vector();
+    move_block(&doc, "p1", &Place::Into("veg".into())).unwrap();
+    move_block(&other, "p1", &Place::Bottom).unwrap();
+    let mine = update_since(&doc, &start);
+    let theirs = update_since(&other, &start);
+    for (target, update) in [(&doc, &theirs), (&other, &mine)] {
+        target
+            .transact_mut()
+            .apply_update(Update::decode_v1(update).unwrap())
+            .unwrap();
+    }
+    assert_eq!(listed_in(&doc, "p1"), 2, "the race lists it twice");
+    assert!(untangle(&doc, &["p1".to_string()]).unwrap());
+    assert_eq!(listed_in(&doc, "p1"), 1);
+    let after = decoded(&doc);
+    assert_whole(&doc, &after);
+    let parent = field(&doc, "p1", "parent").unwrap();
+    assert!(kids(&after, &parent).contains(&"p1".to_string()));
+    assert!(!untangle(&doc, &["p1".to_string()]).unwrap());
 }
 
 #[test]
@@ -597,7 +678,7 @@ fn all_blocks_lists_nested_blocks_with_depth_parent_and_place() {
 }
 
 #[tokio::test]
-async fn move_block_pushes_one_update_and_reports_the_new_ids() {
+async fn move_block_pushes_the_take_out_then_the_put_back_and_the_ids_stay() {
     let server = MockServer::start_async().await;
     let original = sample_doc();
     mock_collab_get(&server, &original).await;
@@ -608,24 +689,23 @@ async fn move_block_pushes_one_update_and_reports_the_new_ids() {
         .unwrap();
     assert_eq!(out["moved"], true);
     assert_eq!(out["old_block_id"], "apple");
+    assert_eq!(out["block_id"], "apple");
     assert_eq!(out["parent"], "veg");
     assert_eq!(out["index"], 1);
-    let apple = out["ids"]["apple"].as_str().unwrap().to_string();
-    let seed = out["ids"]["seed"].as_str().unwrap().to_string();
-    assert_eq!(out["block_id"], apple.as_str());
+    assert_eq!(out["ids"], json!({"apple": "apple", "seed": "seed"}));
     let bodies = bodies.lock().unwrap();
-    assert_eq!(bodies.len(), 1);
-    let pushed = apply_pushed(&original, &bodies[0]);
+    assert_eq!(bodies.len(), 2, "one update takes it out, one puts it back");
+    let half = apply_pushed(&original, &bodies[0]);
+    let first = decoded(&half);
+    assert!(!first.blocks.contains_key("apple") && !first.blocks.contains_key("seed"));
+    assert_eq!(listed_in(&half, "apple"), 0);
+    let pushed = apply_pushed(&half, &bodies[1]);
     let after = decoded(&pushed);
     assert_whole(&pushed, &after);
-    assert_eq!(
-        kids(&after, "veg"),
-        vec!["carrot".to_string(), apple.clone()]
-    );
-    assert_eq!(kids(&after, &apple), vec![seed.clone()]);
-    assert_eq!(kids(&after, "fruit"), vec!["pear".to_string()]);
-    assert_eq!(text_of(&after, &seed), vec![DeltaOp::plain("Seed")]);
-    assert!(!after.blocks.contains_key("apple") && !after.blocks.contains_key("seed"));
+    assert_eq!(kids(&after, "veg"), ["carrot", "apple"]);
+    assert_eq!(kids(&after, "apple"), ["seed"]);
+    assert_eq!(kids(&after, "fruit"), ["pear"]);
+    assert_eq!(text_of(&after, "seed"), vec![DeltaOp::plain("Seed")]);
 }
 
 #[tokio::test]

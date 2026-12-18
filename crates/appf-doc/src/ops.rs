@@ -354,6 +354,16 @@ impl OpenDoc {
         )
         .await
     }
+
+    pub(crate) async fn push_step(&mut self, ctx: &Ctx) -> Result<usize> {
+        let bytes = self.push(ctx).await?;
+        self.before = self.doc.transact().state_vector();
+        Ok(bytes)
+    }
+
+    pub(crate) async fn again(&self, ctx: &Ctx) -> Result<Self> {
+        Self::fetch(ctx, self.ws.clone(), self.id.clone()).await
+    }
 }
 
 const NAME_LOOKUP_LIMIT: Duration = Duration::from_secs(5);

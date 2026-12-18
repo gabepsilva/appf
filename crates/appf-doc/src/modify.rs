@@ -635,133 +635,294 @@ pub(crate) fn write_copy(
     }
 }
 
+pub struct MovePlan {
+    root: String,
+    parent: String,
+    index: u32,
+    blocks: Vec<(String, Vec<(String, Any)>)>,
+}
+
+impl MovePlan {
+    pub fn moved(&self) -> Moved {
+        Moved {
+            block_id: self.root.clone(),
+            parent: self.parent.clone(),
+            index: self.index,
+            ids: self
+                .blocks
+                .iter()
+                .map(|(id, _)| (id.clone(), id.clone()))
+                .collect(),
+            changed: true,
+        }
+    }
+
+    pub fn ids(&self) -> Vec<String> {
+        self.blocks.iter().map(|(id, _)| id.clone()).collect()
+    }
+}
+
+pub enum Planned {
+    AlreadyThere(Moved),
+    Go(MovePlan),
+}
+
 pub fn move_block(doc: &Doc, id: &str, place: &Place) -> Result<Moved> {
+    match plan_move(doc, id, place)? {
+        Planned::AlreadyThere(moved) => Ok(moved),
+        Planned::Go(plan) => {
+            take_out(doc, &plan)?;
+            put_back(doc, &plan)?;
+            Ok(plan.moved())
+        }
+    }
+}
+
+pub fn plan_move(doc: &Doc, id: &str, place: &Place) -> Result<Planned> {
     let p = parts(doc)?;
     if id == p.page_id {
         return Err(Error::Validation(format!(
             "Block {id} is the page itself; it cannot be moved. To move the page in the page tree, use `appf page move <PATH> <NEW_PARENT_PATH>`. {UNCHANGED}"
         )));
     }
-    let (sources, target, parent_id, at, final_index) = {
-        let txn = doc.transact();
-        let block = block_map(&p, &txn, id)?;
-        let ty = type_of(&block, &txn);
-        if FIXED_TYPES.contains(&ty.as_str()) {
-            return Err(Error::Validation(format!(
-                "Block {id} is a {ty} block, a fixed part of a table or of columns; it does not move on its own. {}{UNCHANGED}",
-                move_the_whole(&p, &txn, id)
-            )));
-        }
-        let Some((from_parent, from_list, from_index)) = holder_of(&p, &txn, id) else {
-            return Err(Error::Validation(format!(
-                "Block {id} is in no child list, so it has no place in the document to move from. {UNCHANGED}"
-            )));
-        };
-        let (parent_id, beside) = match place {
-            Place::Top | Place::Bottom => (p.page_id.clone(), None),
-            Place::Into(target) => {
-                block_map(&p, &txn, target)?;
-                (target.clone(), None)
-            }
-            Place::Before(target) | Place::After(target) => {
-                block_map(&p, &txn, target)?;
-                if target == id {
-                    return Err(Error::Validation(format!(
-                        "A block cannot go before or after itself. {UNCHANGED}"
-                    )));
-                }
-                if *target == p.page_id {
-                    return Err(Error::Validation(format!(
-                        "Block {target} is the page itself; nothing goes before or after it. Use --top or --bottom. {UNCHANGED}"
-                    )));
-                }
-                let Some((parent, _, index)) = holder_of(&p, &txn, target) else {
-                    return Err(Error::Validation(format!(
-                        "Block {target} is in no child list, so nothing can go beside it. {UNCHANGED}"
-                    )));
-                };
-                (parent, Some((target, index)))
-            }
-        };
-        let sources = read_subtree(&p, &txn, id)?;
-        if sources.iter().any(|s| s.old_id == parent_id) {
-            return Err(Error::Validation(format!(
-                "Block {id} cannot move into itself or into a block inside it. Pick a block outside it; `appf doc blocks <PATH> --all` shows what is inside what. {UNCHANGED}"
-            )));
-        }
-        let parent = block_map(&p, &txn, &parent_id)?;
-        let parent_ty = type_of(&parent, &txn);
-        if !HOLDER_TYPES.contains(&parent_ty.as_str()) {
-            return Err(Error::Validation(match beside {
-                Some((target, _)) => format!(
-                    "Block {target} sits inside a {parent_ty} block; other blocks do not go beside it. {} {UNCHANGED}",
-                    beside_instead(&p, &txn, target)
-                ),
-                None => format!(
-                    "Block {parent_id} is a {parent_ty} block; blocks do not go inside it. {} {UNCHANGED}",
-                    beside_instead(&p, &txn, &parent_id)
-                ),
-            }));
-        }
-        let Some(target) = child_list(&p, &txn, &parent) else {
-            return Err(Error::Validation(format!(
-                "Block {parent_id} has no child list in this document. {UNCHANGED}"
-            )));
-        };
-        let len = target.len(&txn);
-        let at = match (place, beside) {
-            (Place::Top, _) => 0,
-            (Place::Before(_), Some((_, index))) => index,
-            (Place::After(_), Some((_, index))) => index + 1,
-            _ => len,
-        };
-        let same_parent = from_parent == parent_id;
-        if same_parent && (at == from_index || at == from_index + 1) {
-            return Ok(Moved {
-                block_id: id.to_string(),
-                parent: parent_id,
-                index: from_index,
-                ids: Vec::new(),
-                changed: false,
-            });
-        }
-        let from_ty = block_map(&p, &txn, &from_parent).map(|b| type_of(&b, &txn))?;
-        if from_ty == "simple_column" && from_list.len(&txn) == 1 {
-            return Err(Error::Validation(format!(
-                "Block {id} is the only block of its column, and a column needs one block. Move another block in first with `appf doc move-block <PATH> <OTHER_ID> --into {}`, then move this one. {UNCHANGED}",
-                from_parent
-            )));
-        }
-        let final_index = if same_parent && from_index < at {
-            at - 1
-        } else {
-            at
-        };
-        (sources, target, parent_id, at, final_index)
-    };
-
-    let new_root = sources[0].new_id.clone();
-    {
-        let mut txn = doc.transact_mut();
-        write_copy(
-            &mut txn,
-            &p,
-            &sources,
-            &parent_id,
-            &target,
-            at,
-            CommentIds::Keep,
-        );
-        txn.commit();
+    let txn = doc.transact();
+    let block = block_map(&p, &txn, id)?;
+    let ty = type_of(&block, &txn);
+    if FIXED_TYPES.contains(&ty.as_str()) {
+        return Err(Error::Validation(format!(
+            "Block {id} is a {ty} block, a fixed part of a table or of columns; it does not move on its own. {}{UNCHANGED}",
+            move_the_whole(&p, &txn, id)
+        )));
     }
-    edit::remove_blocks(doc, &[id.to_string()])?;
-    Ok(Moved {
-        block_id: new_root,
+    let Some((from_parent, from_list, from_index)) = holder_of(&p, &txn, id) else {
+        return Err(Error::Validation(format!(
+            "Block {id} is in no child list, so it has no place in the document to move from. {UNCHANGED}"
+        )));
+    };
+    let (parent_id, beside) = match place {
+        Place::Top | Place::Bottom => (p.page_id.clone(), None),
+        Place::Into(target) => {
+            block_map(&p, &txn, target)?;
+            (target.clone(), None)
+        }
+        Place::Before(target) | Place::After(target) => {
+            block_map(&p, &txn, target)?;
+            if target == id {
+                return Err(Error::Validation(format!(
+                    "A block cannot go before or after itself. {UNCHANGED}"
+                )));
+            }
+            if *target == p.page_id {
+                return Err(Error::Validation(format!(
+                    "Block {target} is the page itself; nothing goes before or after it. Use --top or --bottom. {UNCHANGED}"
+                )));
+            }
+            let Some((parent, _, index)) = holder_of(&p, &txn, target) else {
+                return Err(Error::Validation(format!(
+                    "Block {target} is in no child list, so nothing can go beside it. {UNCHANGED}"
+                )));
+            };
+            (parent, Some((target, index)))
+        }
+    };
+    let sources = read_subtree(&p, &txn, id)?;
+    if sources.iter().any(|s| s.old_id == parent_id) {
+        return Err(Error::Validation(format!(
+            "Block {id} cannot move into itself or into a block inside it. Pick a block outside it; `appf doc blocks <PATH> --all` shows what is inside what. {UNCHANGED}"
+        )));
+    }
+    let parent = block_map(&p, &txn, &parent_id)?;
+    let parent_ty = type_of(&parent, &txn);
+    if !HOLDER_TYPES.contains(&parent_ty.as_str()) {
+        return Err(Error::Validation(match beside {
+            Some((target, _)) => format!(
+                "Block {target} sits inside a {parent_ty} block; other blocks do not go beside it. {} {UNCHANGED}",
+                beside_instead(&p, &txn, target)
+            ),
+            None => format!(
+                "Block {parent_id} is a {parent_ty} block; blocks do not go inside it. {} {UNCHANGED}",
+                beside_instead(&p, &txn, &parent_id)
+            ),
+        }));
+    }
+    let Some(target) = child_list(&p, &txn, &parent) else {
+        return Err(Error::Validation(format!(
+            "Block {parent_id} has no child list in this document. {UNCHANGED}"
+        )));
+    };
+    let len = target.len(&txn);
+    let at = match (place, beside) {
+        (Place::Top, _) => 0,
+        (Place::Before(_), Some((_, index))) => index,
+        (Place::After(_), Some((_, index))) => index + 1,
+        _ => len,
+    };
+    let same_parent = from_parent == parent_id;
+    if same_parent && (at == from_index || at == from_index + 1) {
+        return Ok(Planned::AlreadyThere(Moved {
+            block_id: id.to_string(),
+            parent: parent_id,
+            index: from_index,
+            ids: Vec::new(),
+            changed: false,
+        }));
+    }
+    let from_ty = block_map(&p, &txn, &from_parent).map(|b| type_of(&b, &txn))?;
+    if from_ty == "simple_column" && from_list.len(&txn) == 1 {
+        return Err(Error::Validation(format!(
+            "Block {id} is the only block of its column, and a column needs one block. Move another block in first with `appf doc move-block <PATH> <OTHER_ID> --into {}`, then move this one. {UNCHANGED}",
+            from_parent
+        )));
+    }
+    let final_index = if same_parent && from_index < at {
+        at - 1
+    } else {
+        at
+    };
+    Ok(Planned::Go(MovePlan {
+        root: id.to_string(),
         parent: parent_id,
         index: final_index,
-        ids: sources.into_iter().map(|s| (s.old_id, s.new_id)).collect(),
-        changed: true,
-    })
+        blocks: sources.into_iter().map(|s| (s.old_id, s.fields)).collect(),
+    }))
+}
+
+pub fn take_out(doc: &Doc, plan: &MovePlan) -> Result<()> {
+    let p = parts(doc)?;
+    let mut txn = doc.transact_mut();
+    let lists: Vec<ArrayRef> = p
+        .children_map
+        .iter(&txn)
+        .filter_map(|(_, out)| match out {
+            Out::YArray(list) => Some(list),
+            _ => None,
+        })
+        .collect();
+    for list in &lists {
+        remove_every(&mut txn, list, &plan.root);
+    }
+    for (id, _) in &plan.blocks {
+        p.blocks.remove(&mut txn, id);
+    }
+    txn.commit();
+    Ok(())
+}
+
+fn remove_every(txn: &mut TransactionMut, list: &ArrayRef, id: &str) {
+    while let Some(i) = list
+        .iter(txn)
+        .position(|o| plain_id(o).as_deref() == Some(id))
+    {
+        list.remove(txn, i as u32);
+    }
+}
+
+pub fn put_back(doc: &Doc, plan: &MovePlan) -> Result<()> {
+    let p = parts(doc)?;
+    let mut txn = doc.transact_mut();
+    let target = match p.blocks.get(&txn, &plan.parent) {
+        Some(Out::YMap(parent)) => child_list(&p, &txn, &parent),
+        _ => None,
+    };
+    let Some(target) = target else {
+        return Err(Error::Other(format!(
+            "Block {} was taken out of its old place, but block {} is no longer in the document to take it. Someone else changed the page at the same time.",
+            plan.root, plan.parent
+        )));
+    };
+    for (id, fields) in &plan.blocks {
+        let fields: Vec<(&str, In)> = fields
+            .iter()
+            .map(|(key, value)| match key.as_str() {
+                "parent" if *id == plan.root => (key.as_str(), In::from(plan.parent.as_str())),
+                _ => (key.as_str(), In::Any(value.clone())),
+            })
+            .collect();
+        let children = fields.iter().find_map(|(key, value)| match (key, value) {
+            (&"children", In::Any(Any::String(k))) => Some(k.to_string()),
+            _ => None,
+        });
+        let text = fields.iter().find_map(|(key, value)| match (key, value) {
+            (&"external_id", In::Any(Any::String(k))) if !k.is_empty() => Some(k.to_string()),
+            _ => None,
+        });
+        p.blocks
+            .insert(&mut txn, id.as_str(), MapPrelim::from_iter(fields));
+        if let Some(key) = children {
+            if !matches!(p.children_map.get(&txn, &key), Some(Out::YArray(_))) {
+                p.children_map
+                    .insert(&mut txn, key, ArrayPrelim::from(Vec::<In>::new()));
+            }
+        }
+        if let (Some(texts), Some(key)) = (&p.text_map, text) {
+            if !matches!(texts.get(&txn, &key), Some(Out::YText(_))) {
+                texts.insert(&mut txn, key, TextPrelim::new(""));
+            }
+        }
+    }
+    let at = plan.index.min(target.len(&txn));
+    target.insert(&mut txn, at, In::from(plan.root.as_str()));
+    txn.commit();
+    Ok(())
+}
+
+pub fn untangle(doc: &Doc, ids: &[String]) -> Result<bool> {
+    let p = parts(doc)?;
+    let mut txn = doc.transact_mut();
+    let mut changed = false;
+    for id in ids {
+        let own_list = match p.blocks.get(&txn, id) {
+            Some(Out::YMap(block)) => map_str(&block, &txn, "parent").and_then(|parent| {
+                match p.blocks.get(&txn, &parent) {
+                    Some(Out::YMap(parent)) => map_str(&parent, &txn, "children"),
+                    _ => None,
+                }
+            }),
+            _ => continue,
+        };
+        let holders: Vec<(String, ArrayRef, usize)> = p
+            .children_map
+            .iter(&txn)
+            .filter_map(|(key, out)| match out {
+                Out::YArray(list) => {
+                    let count = list
+                        .iter(&txn)
+                        .filter(|o| plain_id(o.clone()).as_deref() == Some(id.as_str()))
+                        .count();
+                    (count > 0).then(|| (key.to_string(), list, count))
+                }
+                _ => None,
+            })
+            .collect();
+        if holders.len() == 1 && holders[0].2 == 1 {
+            continue;
+        }
+        let keep = holders
+            .iter()
+            .position(|(key, _, _)| Some(key) == own_list.as_ref())
+            .unwrap_or(0);
+        for (i, (_, list, _)) in holders.iter().enumerate() {
+            let mut first = i == keep;
+            let mut at = 0;
+            while at < list.len(&txn) {
+                let is_it = list
+                    .get(&txn, at)
+                    .and_then(plain_id)
+                    .is_some_and(|o| o == *id);
+                if is_it && first {
+                    first = false;
+                    at += 1;
+                } else if is_it {
+                    list.remove(&mut txn, at);
+                    changed = true;
+                } else {
+                    at += 1;
+                }
+            }
+        }
+    }
+    txn.commit();
+    Ok(changed)
 }
 
 pub struct NewText<'t> {
@@ -842,12 +1003,16 @@ pub async fn set_text_and_tell(
 }
 
 pub async fn move_to(ctx: &Ctx, path: &str, block_id: &str, place: &Place) -> Result<Value> {
-    let open = ops::OpenDoc::to_change(ctx, path).await?;
-    let moved = move_block(&open.doc, block_id, place)?;
-    let bytes = if moved.changed {
-        open.push(ctx).await?
-    } else {
-        0
+    let mut open = ops::OpenDoc::to_change(ctx, path).await?;
+    let (moved, bytes) = match plan_move(&open.doc, block_id, place)? {
+        Planned::AlreadyThere(moved) => (moved, 0),
+        Planned::Go(plan) => {
+            take_out(&open.doc, &plan)?;
+            let out = open.push_step(ctx).await?;
+            let back = put_back_and_push(ctx, &mut open, &plan).await?;
+            untangle_after_push(ctx, &open, &plan).await?;
+            (plan.moved(), out + back)
+        }
     };
     let ids: serde_json::Map<String, Value> = moved
         .ids
@@ -859,6 +1024,65 @@ pub async fn move_to(ctx: &Ctx, path: &str, block_id: &str, place: &Place) -> Re
         "block_id": moved.block_id, "parent": moved.parent, "index": moved.index,
         "ids": ids, "update_bytes": bytes,
     }))
+}
+
+async fn put_back_and_push(ctx: &Ctx, open: &mut ops::OpenDoc, plan: &MovePlan) -> Result<usize> {
+    put_back(&open.doc, plan)?;
+    let first = match open.push_step(ctx).await {
+        Ok(bytes) => return Ok(bytes),
+        Err(error) => error,
+    };
+    let fresh = open
+        .again(ctx)
+        .await
+        .map_err(|_| not_put_back(plan, &first))?;
+    if is_in_document(&fresh.doc, &plan.root) {
+        return Ok(0);
+    }
+    put_back(&fresh.doc, plan).map_err(|_| not_put_back(plan, &first))?;
+    fresh
+        .push(ctx)
+        .await
+        .map_err(|_| not_put_back(plan, &first))
+}
+
+fn is_in_document(doc: &Doc, id: &str) -> bool {
+    parts(doc).is_ok_and(|p| matches!(p.blocks.get(&doc.transact(), id), Some(Out::YMap(_))))
+}
+
+fn not_put_back(plan: &MovePlan, error: &Error) -> Error {
+    let blocks: Vec<Value> = plan
+        .blocks
+        .iter()
+        .map(|(_, fields)| {
+            Value::Object(
+                fields
+                    .iter()
+                    .map(|(key, value)| {
+                        let mut raw = String::new();
+                        value.to_json(&mut raw);
+                        (
+                            key.clone(),
+                            serde_json::from_str(&raw).unwrap_or(Value::Null),
+                        )
+                    })
+                    .collect(),
+            )
+        })
+        .collect();
+    Error::Other(format!(
+        "Block {} was taken out of its old place, but the server did not take it at the new place, so it is missing from the page now. The text of each block is still stored in the page. These are the blocks that are missing, to add back by hand: {}. The server said: {error}",
+        plan.root,
+        Value::Array(blocks)
+    ))
+}
+
+async fn untangle_after_push(ctx: &Ctx, open: &ops::OpenDoc, plan: &MovePlan) -> Result<()> {
+    let fresh = open.again(ctx).await?;
+    if untangle(&fresh.doc, &plan.ids())? {
+        fresh.push(ctx).await?;
+    }
+    Ok(())
 }
 
 pub async fn blocks_all(ctx: &Ctx, path: &str) -> Result<Value> {
@@ -1029,15 +1253,14 @@ pub async fn run_move(ctx: &Ctx, args: MoveArgs) -> Result<()> {
         .map_or(0, |ids| ids.len().saturating_sub(1));
     let tail = match inside {
         0 => String::new(),
-        n => format!(" The {n} block(s) inside it have new ids too."),
+        n => format!(", and so do the {n} block(s) inside it"),
     };
     println!(
         "{}",
         term_safe_line(&format!(
-            "Moved block {} to index {index} of {}. Its id is now {}.{tail}",
-            args.block_id,
-            s("parent"),
-            s("block_id")
+            "Moved block {} to index {index} of {}. It keeps its id{tail}, so links, mentions and comments still find it.",
+            s("block_id"),
+            s("parent")
         ))
     );
     Ok(())
