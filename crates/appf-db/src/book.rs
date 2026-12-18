@@ -6,7 +6,7 @@ use appf_core::collab_edit::*;
 use appf_core::collab_fields::{
     row_json, DatabaseField, FIELD_DATE_STYLE_KEYS, FIELD_TIME_STYLE_KEYS,
 };
-use appf_core::{Ctx, Error, Method, Result};
+use appf_core::{Ctx, Error, Result};
 use appf_formula::{
     plain_number, Clock, Column, Content, DateStyle, DateValue, Table, TimeStyle,
     Value as FormulaValue,
@@ -271,12 +271,7 @@ async fn fetch_rows(ctx: &Ctx, ws: &str, ids: &[String]) -> Result<HashMap<Strin
         .collect();
     let answer = ctx
         .client
-        .request(
-            Method::POST,
-            &format!("/api/workspace/{ws}/collab_list"),
-            None,
-            Some(json!(wanted)),
-        )
+        .read_by_post(&format!("/api/workspace/{ws}/collab_list"), json!(wanted))
         .await?;
     let Value::Object(found) = answer else {
         return Err(Error::Other(

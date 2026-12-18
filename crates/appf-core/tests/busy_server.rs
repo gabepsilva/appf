@@ -180,3 +180,30 @@ async fn a_read_failing_with_another_minus_five_error_is_not_sent_again() {
     );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
+
+#[tokio::test]
+async fn a_read_sent_as_a_post_the_server_asks_to_retry_later_is_sent_again_until_it_succeeds() {
+    let (server, calls) = server_asks_to_retry_later(POST, RETRY_LATER, 2).await;
+    let client = AppFlowyClient::new(None, None, server.base_url());
+    let data = client
+        .read_by_post("/api/made-up", json!([{"object_id": "made-up-row"}]))
+        .await
+        .unwrap();
+    assert_eq!(data, json!({"rows": []}));
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+}
+
+#[tokio::test]
+async fn a_read_sent_as_a_post_still_asked_to_retry_later_fails_after_five_tries() {
+    let (server, calls) = server_asks_to_retry_later(POST, RETRY_LATER, usize::MAX).await;
+    let client = AppFlowyClient::new(None, None, server.base_url());
+    let error = client
+        .read_by_post("/api/made-up", json!([]))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&error, Error::Api { code: Some(-5), message, .. } if message.contains("retry later")),
+        "{error}"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 5);
+}

@@ -924,6 +924,11 @@ impl AppFlowyClient {
             .await
     }
 
+    pub async fn read_by_post(&self, path: &str, json_body: Value) -> Result<Value> {
+        self.request_answer(Method::POST, path, None, Some(json_body), true, &[], true)
+            .await
+    }
+
     pub async fn request_bytes_ext(
         &self,
         method: Method,
@@ -1030,8 +1035,31 @@ impl AppFlowyClient {
         allow_reauth: bool,
         extra_headers: &[(&str, &str)],
     ) -> Result<Value> {
-        let json_payload = json_body.map(without_null_fields);
         let reads_only = matches!(method, Method::GET | Method::HEAD);
+        self.request_answer(
+            method,
+            path,
+            params,
+            json_body,
+            allow_reauth,
+            extra_headers,
+            reads_only,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn request_answer(
+        &self,
+        method: Method,
+        path: &str,
+        params: Option<&[(&str, String)]>,
+        json_body: Option<Value>,
+        allow_reauth: bool,
+        extra_headers: &[(&str, &str)],
+        reads_only: bool,
+    ) -> Result<Value> {
+        let json_payload = json_body.map(without_null_fields);
         let mut busy_waits = BUSY_SERVER_WAITS.iter();
         let mut retry_later_waits = RETRY_LATER_WAITS.iter();
         loop {
