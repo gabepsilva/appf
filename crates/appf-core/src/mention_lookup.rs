@@ -66,13 +66,6 @@ pub fn people_of(answer: &Value) -> Vec<Person> {
         .collect()
 }
 
-fn is_not_found(error: &Error) -> bool {
-    match error {
-        Error::Api { status, code, .. } => *status == Some(404) || *code == Some(-2),
-        _ => error.status() == Some(404),
-    }
-}
-
 fn mention_mut(op: &mut DeltaOp) -> Option<&mut Value> {
     op.attributes.as_mut()?.get_mut("mention")
 }
@@ -151,7 +144,7 @@ impl<'c> Mentions<'c> {
                 )
                 .await;
             if let Err(error) = answer.as_ref() {
-                if is_not_found(error) {
+                if error.is_not_found() {
                     return Err(Error::Validation(format!(
                         "There is no page {page} in this workspace, so it cannot be mentioned. \
                          Give the id or the path of a page of this workspace."

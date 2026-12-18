@@ -107,7 +107,7 @@ Notes:
   any more, and `appf` does not make it.
 - **Empty first paragraph.** On an empty paragraph, the apps' menu puts the new block in its
   place. `appf` does the same in one case: the page holds nothing but one empty paragraph, which
-  is how a new page and a new row body start.
+  is how a new page and a new row body start. `--keep-empty-start` keeps that paragraph.
 - **Sub page.** `appf` first creates the page under the document (the page API), then adds the
   block that points at it. The web app creates the page without a name; so does `appf` when no name
   is given.
