@@ -109,6 +109,13 @@ async fn import(local: &Path) -> ImportRun {
             then.status(200).json_body(ok(json!({"view_id": "x"})));
         })
         .await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path("/api/workspace/ws/folder");
+            then.status(200)
+                .json_body(ok(json!({"view_id": PARENT, "children": []})));
+        })
+        .await;
 
     let ctx = ctx(&server).await;
     let result = cmd_import(&ctx, "ws", PARENT, local.to_str().unwrap(), false, None).await;

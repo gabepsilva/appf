@@ -125,7 +125,8 @@ PDF file, or pages from a Notion or Confluence export.
 
 - LOCAL is a folder: the folder becomes a page, each `.md` file a page under it, each sub-folder
   a page with its own pages. The text of `README.md` or `index.md` goes into the folder's page.
-  Folders without Markdown (an `img` folder, for example) make no page.
+  Folders without Markdown (an `img` folder, for example) make no page. Under each folder page,
+  the file pages come first, in file name order, then the sub-folder pages, in folder name order.
 - LOCAL is one file: one page. `--title` names it; by default the file name is used. With a folder, `--title` is refused.
 - A `.txt` file is read as Markdown too, as the web app's Import > Text & Markdown does. In a folder,
   only `.md` and `.markdown` files are imported.

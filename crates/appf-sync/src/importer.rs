@@ -310,16 +310,22 @@ impl MarkdownImporter {
                 .filter(|p| index_file.as_ref() != Some(*p))
                 .cloned()
                 .collect();
-            self.create_sibling_markdown_pages(&sibling_files, &page_view_id, upload_assets)
+            let mut children = self
+                .create_sibling_markdown_pages(&sibling_files, &page_view_id, upload_assets)
                 .await;
 
             for child_dir in &child_dirs {
                 if !markdown_dirs.contains(child_dir) {
                     continue;
                 }
-                self.import_directory_tree(child_dir, &page_view_id, upload_assets, markdown_dirs)
-                    .await;
+                if let Some(folder_page) = self
+                    .import_directory_tree(child_dir, &page_view_id, upload_assets, markdown_dirs)
+                    .await
+                {
+                    children.push(folder_page.view_id);
+                }
             }
+            self.correct_sibling_order(&page_view_id, &children).await;
 
             Some(page)
         })
@@ -377,19 +383,20 @@ impl MarkdownImporter {
         markdown_files: &[PathBuf],
         parent_view_id: &str,
         upload_assets: bool,
-    ) {
+    ) -> Vec<String> {
         if markdown_files.is_empty() {
-            return;
+            return Vec::new();
         }
         if let [path] = markdown_files {
             let title = path
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            self.create_markdown_page(path, parent_view_id, &title, upload_assets, "markdown_file")
+            let page = self
+                .create_markdown_page(path, parent_view_id, &title, upload_assets, "markdown_file")
                 .await;
             self.tick_progress().await;
-            return;
+            return page.map(|page| page.view_id).into_iter().collect();
         }
 
         let semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_PAGE_CREATES));
@@ -433,12 +440,9 @@ impl MarkdownImporter {
 
         let mut outcomes: Vec<Option<(Option<CreatedPage>, MarkdownImporter)>> = Vec::new();
         outcomes.resize_with(markdown_files.len(), || None);
-        let mut completion_rank: Vec<usize> = vec![usize::MAX; markdown_files.len()];
-        let mut completed = 0usize;
         while let Some(joined) = tasks.join_next().await {
             match joined {
                 Ok((index, page, sub)) => {
-                    completion_rank[index] = completed;
                     outcomes[index] = Some((page, sub));
                 }
                 Err(join_error) => {
@@ -448,31 +452,20 @@ impl MarkdownImporter {
                     });
                 }
             }
-            completed += 1;
             self.tick_progress().await;
         }
 
-        let mut indexed_view_ids: Vec<(usize, String)> = Vec::new();
-        for (index, outcome) in outcomes.into_iter().enumerate() {
-            let Some((page, mut sub)) = outcome else {
-                continue;
-            };
+        let mut view_ids_in_file_order: Vec<String> = Vec::new();
+        for (page, mut sub) in outcomes.into_iter().flatten() {
             self.uploaded_assets.append(&mut sub.uploaded_assets);
             self.warnings.append(&mut sub.warnings);
             self.errors.append(&mut sub.errors);
             self.created_pages.append(&mut sub.created_pages);
             if let Some(page) = page {
-                indexed_view_ids.push((index, page.view_id));
+                view_ids_in_file_order.push(page.view_id);
             }
         }
-
-        let desired: Vec<String> = indexed_view_ids.iter().map(|(_, id)| id.clone()).collect();
-        let mut by_completion = indexed_view_ids;
-        by_completion.sort_by_key(|(index, _)| completion_rank[*index]);
-        let completion_order: Vec<String> = by_completion.into_iter().map(|(_, id)| id).collect();
-        if completion_order != desired {
-            self.correct_sibling_order(parent_view_id, &desired).await;
-        }
+        view_ids_in_file_order
     }
 
     async fn correct_sibling_order(&mut self, parent_view_id: &str, desired: &[String]) {

@@ -3411,3 +3411,22 @@ def a_database_without_row_templates_refuses_one(page):
 
 case(326, "appf lists the row templates of a database and refuses a template it does not have, adding no row",
      a_database_without_row_templates_refuses_one)
+
+
+# Import, export and the network.
+
+
+def a_folder_comes_in_name_order(page):
+    for name in ("a", "b", "c"):
+        page.appf.file(f"tc340-tree/{name}.md", "# Text\n\nOne line.\n")
+    for folder in ("sub-a", "sub-b", "sub-c"):
+        for name in ("x", "y", "z"):
+            page.appf.file(f"tc340-tree/{folder}/{name}.md", "# Text\n\nOne line.\n")
+    page.appf.run("import", page.id, "tc340-tree")
+    shown = [line.strip().removeprefix("[page] ").rsplit("  (", 1)[0]
+             for line in page.appf.run("tree", page.id).splitlines()[1:]]
+    same(shown, ["tc340-tree", "a", "b", "c", "sub-a", "x", "y", "z", "sub-b", "x", "y", "z", "sub-c", "x", "y", "z"])
+
+
+case(340, "appf imports a folder with its files in name order and the sub-folders after them, each in name "
+     "order", a_folder_comes_in_name_order)
