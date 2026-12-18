@@ -263,7 +263,7 @@ pub struct AddArgs {
     #[arg(
         long,
         value_name = "EMOJI",
-        help = "callout: the emoji in front. Default: the pin the desktop app uses"
+        help = "callout: the emoji in front, exactly one (a joined emoji, a flag or a keycap counts as one). Default: the pin the desktop app uses"
     )]
     pub icon: Option<Box<str>>,
     #[arg(

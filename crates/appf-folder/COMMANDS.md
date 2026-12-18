@@ -65,7 +65,8 @@ Example: `appf page duplicate General/Notes`
 `appf page icon <PATH> <EMOJI | --icon GROUP/NAME [--color COLOUR] | --random [icon] | --file FILE | --url URL | --remove>`
 Sets the icon of a page, as the web app's "Add icon" does. The sidebar, the breadcrumb, the page header
 and every mention of the page show it. Give one of:
-- an emoji, such as `🚀` (the Emoji tab);
+- an emoji, such as `🚀` (the Emoji tab): exactly one, as the picker sets it. A joined emoji, a flag,
+  a keycap or an emoji with a skin tone counts as one; two emoji or letters are refused;
 - `--icon GROUP/NAME`, an icon of the Icon tab, such as `artificial_intelligence/ai-chip-spark`, with
   `--color`: purple (the default), rose, cyan, yellow, pink, green, lime, indigo, gray, red, blue or
   orange, the twelve colours of the web app in its order. The web app serves its list of icons at
