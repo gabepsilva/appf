@@ -443,6 +443,10 @@ the web app does. `get` prints a note as Markdown; with `--json` it prints the s
 and `set` take Markdown as `doc append` does, from `--content`, `--file` or standard input; `set`
 replaces the whole note. `rm` needs `--yes`: a deleted note does not go to the trash.
 
+`add` makes the note as the web app does: first with one empty line, then it writes the text into
+it. So the note's last change is later than its creation, and the web app keeps it when the note is
+opened and left: it deletes a note whose two times are the same as a new note left empty.
+
 `search` lists the notes that hold TEXT, as the search of the quick notes panel does. The server
 matches the text as written, capitals too: `bread` finds "banana bread", `Bread` does not. The
 server needs its search service (`appflowy_search`) for it; without that service it says that search

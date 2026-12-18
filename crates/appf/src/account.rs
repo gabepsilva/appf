@@ -118,7 +118,7 @@ pub fn date_format_text(stored: Option<i64>) -> &'static str {
     let format = DateFormat::ALL
         .into_iter()
         .find(|format| Some(format.stored()) == stored)
-        .unwrap_or(DateFormat::Ymd);
+        .unwrap_or(DateFormat::Mdy);
     format.shown()
 }
 
@@ -379,6 +379,12 @@ mod tests {
         );
         assert_eq!(time_format_text(Some(1)), "24 hour");
         assert_eq!(week_start_text(None), "Sunday");
+    }
+
+    #[test]
+    fn an_account_with_no_date_format_reads_as_month_day_year_as_the_web_app_shows_it() {
+        assert_eq!(date_format_text(None), "Month/Day/Year");
+        assert_eq!(time_format_text(None), "12 hour");
     }
 
     #[test]

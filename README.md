@@ -216,7 +216,8 @@ appf account set --date-format iso --time-format 24 --start-week-on monday
 appf account set --language fr-FR --timezone Europe/Paris --name "Ada"
 ```
 
-Settings left out stay as they are. `appf account set --help` lists the values. The web app's
+Settings left out stay as they are. `appf account set --help` lists the values. A setting the account
+never set reads as the web app's default: Month/Day/Year, 12 hour, Sunday. The web app's
 Profile > Display name is the name in one workspace; `--name` is the name of the account.
 
 ```bash

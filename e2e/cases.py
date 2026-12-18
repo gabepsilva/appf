@@ -4,6 +4,7 @@ A case is a number, a title, a check and the expected result. The check describe
 does today: it passes while that stays true. PARTIAL and FAIL cases say in `gap` what is missing.
 """
 
+import datetime
 import functools
 import io
 import json
@@ -2488,8 +2489,6 @@ def a_field_moves_in_one_view(page):
     same(view_columns(shop, second)[1], before)
     shop.run("field", "move", shop.id, "Type", "--after", "Due")
     same(view_columns(shop)[1].index("Type"), view_columns(shop)[1].index("Due") + 1)
-    shop.appf.refuses("db", "field", "move", shop.id, "Name", "--after", "Due", because="primary field")
-    shop.appf.refuses("db", "field", "move", shop.id, "Due", "--before", "Name", because="primary field")
 
 
 def a_field_gets_a_width_in_one_view(page):
@@ -2533,8 +2532,8 @@ case(264, "appf refuses a calculation the field does not offer, and a foot on a 
      a_foot_the_field_or_the_view_cannot_have_is_refused)
 case(265, "appf works out an average, a median and a min, and notes that the web app 0.22.6 does not "
      "open such a grid", an_average_comes_with_a_note_on_the_web_app)
-case(266, "appf moves a field left or right in one view, as dragging its header does; the primary field "
-     "stays first", a_field_moves_in_one_view)
+case(266, "appf moves a field left or right in one view, as dragging its header does",
+     a_field_moves_in_one_view)
 case(267, "appf sets the width of a column in one view and refuses less than 50 pixels",
      a_field_gets_a_width_in_one_view)
 case(268, "appf wraps the text of a field and keeps it hidden or shown", a_field_wraps_and_stays_hidden)
@@ -2800,10 +2799,9 @@ def a_field_is_added_next_to_another_in_every_view(page):
         _, order = view_columns(shop, view)
         same(order[:2], ["Name", "Amount"])
         same(order.index("Notes") + 1, order.index("Due"))
-    shop.appf.refuses("db", "field", "add", shop.id, "Early", "--before", "Name", because="primary field")
     shop.appf.refuses("db", "field", "add", shop.id, "Lost", "--after", "Nothing", because="No field")
     names = view_columns(shop)[1]
-    need("Early" not in names and "Lost" not in names, f"a field was added: {names}")
+    need("Lost" not in names, f"a field was added: {names}")
 
 
 def the_avatar_and_banner_change_and_the_rest_stays(page):
@@ -3411,3 +3409,77 @@ def a_database_without_row_templates_refuses_one(page):
 
 case(326, "appf lists the row templates of a database and refuses a template it does not have, adding no row",
      a_database_without_row_templates_refuses_one)
+
+
+# Databases, quick notes and account: fixes of BUG-043, BUG-044, BUG-045 and BUG-049.
+
+
+def a_new_note_is_changed_after_it_is_made(page):
+    note = page.appf.run("note", "add", "--content=TC-350 list\n\n- milk")
+    found = notes(page)[note]
+    made, changed = (datetime.datetime.fromisoformat(found[key].replace("Z", "+00:00"))
+                     for key in ("created_at", "last_updated_at"))
+    need(changed > made,
+         f"the web app deletes a note whose two times are equal: {found}")
+    same(page.appf.run("note", "get", note), "TC-350 list\n\n- milk")
+    page.appf.run("note", "rm", note, "--yes")
+
+
+case(350, "appf note add makes the note empty and then writes its text, as the web app does, so the web "
+     "app keeps it when it is opened and left", a_new_note_is_changed_after_it_is_made)
+
+
+def a_field_goes_left_of_the_primary_field(page):
+    shop = Shop(page)
+    add_view(shop, "grid", "Second")
+    second = tab_ids(shop)["Second"]
+    shop.run("field", "move", shop.id, "Due", "--before", "Name")
+    same(view_columns(shop)[1][:2], ["Due", "Name"])
+    same(view_columns(shop, second)[1][0], "Name")
+    header = shop.run("rows", shop.id, "--as-view").splitlines()[0].split()
+    same(header[:3], ["ROW", "Due", "Name"])
+    shop.run("field", "add", shop.id, "Early", "--before", "Due")
+    same(view_columns(shop)[1][:3], ["Early", "Due", "Name"])
+    shop.run("field", "move", shop.id, "Name", "--after", "Price")
+    order = view_columns(shop)[1]
+    same(order.index("Name"), order.index("Price") + 1)
+
+
+case(351, "appf puts a field left of the primary field, as dragging a column or Insert left does, and "
+     "reads the view in that order", a_field_goes_left_of_the_primary_field)
+
+
+def an_account_without_a_date_format_reads_as_month_day_year(page):
+    before = json.loads(page.appf.run("--json", "account"))["metadata"].get("date_format")
+    try:
+        as_the_web_app(page, "/api/user/update", {"metadata": {"date_format": None}})
+        shown = page.appf.run("account")
+        need("date format:   Month/Day/Year" in shown, shown)
+    finally:
+        as_the_web_app(page, "/api/user/update", {"metadata": {"date_format": before}})
+
+
+case(352, "appf shows Month/Day/Year for an account with no date format, as the web app shows and uses it",
+     an_account_without_a_date_format_reads_as_month_day_year)
+
+
+def dependencies_set_up_twice_make_one_pair(page):
+    shop = Shop(page)
+    timeline = add_view(shop, "timeline").split()[0]
+    shop.run("view", "dates", timeline, "--field", "Due")
+    shop.run("view", "timeline", timeline, "--set-up-dependencies")
+    shop.run("view", "timeline", timeline, "--set-up-dependencies")
+    relations = [name for name in field_names(shop) if name in ("Blocked by", "Blocking")]
+    same(sorted(relations), ["Blocked by", "Blocking"])
+    found = view_json(shop, "timeline", timeline)
+    same((found["dependency_field"], found["table_fields"]), ("Blocked by", ["Blocked by", "Blocking"]))
+    shop.run("view", "timeline", timeline, "--no-dependencies")
+    shop.run("view", "timeline", timeline, "--set-up-dependencies")
+    same(sorted(name for name in field_names(shop) if name in ("Blocked by", "Blocking")),
+         ["Blocked by", "Blocking"])
+    found = view_json(shop, "timeline", timeline)
+    same((found["dependency_field"], found["table_fields"]), ("Blocked by", ["Blocked by", "Blocking"]))
+
+
+case(353, "appf sets up the dependencies of a timeline a second time with the Blocked by and Blocking "
+     "fields it made before, and adds no second pair", dependencies_set_up_twice_make_one_pair)
