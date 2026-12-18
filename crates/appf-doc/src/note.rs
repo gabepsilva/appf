@@ -304,9 +304,12 @@ pub async fn run_note(ctx: &Ctx, cmd: NoteCmd) -> Result<()> {
         }
         NoteCmd::Add { input } => {
             let blocks = blocks_of(ctx, &ws, &input).await?;
-            let id = add_note(ctx, &ws, blocks).await?;
+            let id = add_note(ctx, &ws, blocks.clone()).await?;
             if ctx.json {
-                print_json(&find_note(ctx, &ws, &id).await?);
+                let saved = find_note(ctx, &ws, &id)
+                    .await
+                    .unwrap_or_else(|_| json!({"id": id, "data": blocks}));
+                print_json(&saved);
             } else {
                 println!("{}", term_safe_line(&id));
             }
@@ -362,10 +365,29 @@ async fn add_note(ctx: &Ctx, ws: &str, blocks: Vec<Value>) -> Result<String> {
         .send(Method::PUT, &path, Some(json!({"data": blocks})))
         .await
     {
-        let _ = ctx.send(Method::DELETE, &path, None).await;
-        return Err(error);
+        return Err(match ctx.send(Method::DELETE, &path, None).await {
+            Ok(_) => error,
+            Err(_) => left_empty(error, &id),
+        });
     }
     Ok(id)
+}
+
+fn left_empty(error: Error, id: &str) -> Error {
+    let left =
+        format!("An empty quick note {id} may be left: `appf note rm {id} --yes` deletes it.");
+    match error {
+        Error::Api {
+            message,
+            status,
+            code,
+        } => Error::Api {
+            message: format!("{message}. {left}"),
+            status,
+            code,
+        },
+        other => Error::Other(format!("{other}. {left}")),
+    }
 }
 
 fn done(ctx: &Ctx, id: &str, what: &str) -> Result<()> {
