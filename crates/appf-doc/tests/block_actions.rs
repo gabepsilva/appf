@@ -6,7 +6,7 @@ use appf_doc::actions::{
     self, align_block, block_link, colour_block, colour_text, duplicate_block, turn_into,
     web_app_origin, Align, Colour, Layer, TurnKind, SWATCHES,
 };
-use appf_doc::edit::{all_blocks, dangling_ids};
+use appf_doc::edit::{all_blocks, dangling_ids, insert_media_block};
 use httpmock::prelude::*;
 use serde_json::{json, Map as JsonMap, Value};
 use yrs::types::text::TextPrelim;
@@ -337,8 +337,52 @@ fn align_is_refused_where_the_web_app_has_no_align() {
     let doc = sample_doc();
     let m = refused(&doc, |d| align_block(d, "code", Align::Center));
     assert!(m.contains("code block"), "{m}");
-    refused(&doc, |d| align_block(d, "pic", Align::Center));
+    refused(&doc, |d| align_block(d, "sub", Align::Center));
     refused(&doc, |d| align_block(d, "page", Align::Center));
+}
+
+#[test]
+fn align_writes_align_into_an_image_block() {
+    let doc = sample_doc();
+    assert!(align_block(&doc, "pic", Align::Left).unwrap().changed);
+    assert_eq!(
+        decoded(&doc).blocks["pic"].data,
+        json!({"url": "https://example.com/a.png", "align": "left"})
+    );
+}
+
+#[test]
+fn align_writes_align_into_a_video_block() {
+    let doc = sample_doc();
+    let (video, _) = insert_media_block(
+        &doc,
+        "video",
+        &json!({"url": "https://example.com/v.mp4"}),
+        None,
+    )
+    .unwrap();
+    assert!(align_block(&doc, &video, Align::Right).unwrap().changed);
+    assert_eq!(
+        decoded(&doc).blocks[&video].data,
+        json!({"url": "https://example.com/v.mp4", "align": "right"})
+    );
+}
+
+#[test]
+fn align_writes_align_into_a_pdf_block() {
+    let doc = sample_doc();
+    let (pdf, _) = insert_media_block(
+        &doc,
+        "pdf",
+        &json!({"url": "https://example.com/a.pdf"}),
+        None,
+    )
+    .unwrap();
+    assert!(align_block(&doc, &pdf, Align::Left).unwrap().changed);
+    assert_eq!(
+        decoded(&doc).blocks[&pdf].data,
+        json!({"url": "https://example.com/a.pdf", "align": "left"})
+    );
 }
 
 #[test]

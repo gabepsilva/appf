@@ -116,11 +116,11 @@ pub enum DocCmd {
         #[arg(
             long,
             value_name = "PIXELS",
-            value_parser = clap::value_parser!(u32).range(1..),
+            value_parser = slash::image_width,
             allow_negative_numbers = true,
-            help = "Width of the image in the page. Default: the width of the text"
+            help = "Width of the image in the page, in pixels; decimals such as 347.65 are kept, as the web app keeps them. Default: the width of the text"
         )]
-        width: Option<u32>,
+        width: Option<f64>,
     },
     #[command(about = "Remove blocks (and everything inside them) by id")]
     RmBlock {
@@ -166,7 +166,9 @@ pub enum DocCmd {
         about = "Give one block a background colour (web app: block menu, Background color)"
     )]
     BlockBackground(actions::BlockColourArgs),
-    #[command(about = "Align the text of one block to the left, the centre or the right")]
+    #[command(
+        about = "Align one block of text, an image, a video or a PDF to the left, the centre or the right (web app: Align in the block's toolbar)"
+    )]
     Align(actions::AlignArgs),
     #[command(
         about = "Copy one block, with the blocks inside it, right below it (web app: block menu, Duplicate)"
@@ -208,6 +210,10 @@ pub struct Input {
     smart_symbols: bool,
 }
 
+pub const KEEP_EMPTY_START_HELP: &str =
+    "Keep the empty paragraph a page starts with. Without it, when the page holds only one empty paragraph \
+(as a new page does), the new block takes its place";
+
 pub const SMART_SYMBOLS_HELP: &str =
     "Turn -> into →, => into ⇒ and -- into —, as the web app does while you type. \
 Code, formulas and web addresses stay as written";
@@ -246,6 +252,8 @@ pub struct Media {
         help = "Top-level position, 0 is the top. Default: the end"
     )]
     index: Option<u32>,
+    #[arg(long, help = KEEP_EMPTY_START_HELP)]
+    keep_empty_start: bool,
 }
 
 impl Media {
@@ -354,29 +362,23 @@ async fn run_doc(ctx: &Ctx, cmd: DocCmd) -> Result<()> {
             }
         }
         DocCmd::Video { path, media, name } => {
-            let out = ops::insert_media(
-                ctx,
-                &path,
-                "video",
-                media.source()?,
-                name.as_deref(),
-                media.index,
-                None,
-            )
-            .await?;
+            let options = ops::MediaOptions {
+                name: name.as_deref(),
+                index: media.index,
+                width: None,
+                keep_empty_start: media.keep_empty_start,
+            };
+            let out = ops::insert_media(ctx, &path, "video", media.source()?, options).await?;
             print_media(ctx, &out);
         }
         DocCmd::Image { path, media, width } => {
-            let out = ops::insert_media(
-                ctx,
-                &path,
-                "image",
-                media.source()?,
-                None,
-                media.index,
+            let options = ops::MediaOptions {
+                name: None,
+                index: media.index,
                 width,
-            )
-            .await?;
+                keep_empty_start: media.keep_empty_start,
+            };
+            let out = ops::insert_media(ctx, &path, "image", media.source()?, options).await?;
             print_media(ctx, &out);
         }
         DocCmd::RmBlock { path, block_ids } => {

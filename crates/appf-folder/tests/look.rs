@@ -2,8 +2,8 @@ use appf_core::{AppFlowyClient, Ctx};
 use appf_folder::{
     check_emoji, check_web_address, cover_text, cover_value, emoji_at, extra_with_cover,
     favorites_in_sidebar_order, favorites_list, icon_at, icon_text, icon_value, info_lines,
-    page_cover, page_favorite, page_icon, recent_in_viewed_order, recent_list, CoverChoice,
-    IconChoice, IconColor, RandomKind,
+    page_cover, page_favorite, page_icon, recent_in_viewed_order, recent_list,
+    web_address_with_scheme, CoverChoice, IconChoice, IconColor, RandomKind,
 };
 use httpmock::prelude::*;
 use serde_json::{json, Value};
@@ -77,6 +77,29 @@ fn a_linked_image_needs_a_web_address() {
         "https://a b",
     ] {
         assert!(check_web_address(wrong).is_err(), "{wrong}");
+    }
+}
+
+#[test]
+fn a_bare_web_address_gets_https_in_front() {
+    for (given, made) in [
+        ("www.example.com", "https://www.example.com"),
+        ("example.com/a?b=c", "https://example.com/a?b=c"),
+        ("https://example.com", "https://example.com"),
+        ("HTTP://example.com", "HTTP://example.com"),
+    ] {
+        assert_eq!(web_address_with_scheme(given).unwrap(), made, "{given}");
+    }
+    for wrong in [
+        "",
+        "localhost",
+        "a b.com",
+        "ftp://example.com",
+        ".com",
+        "/a.b",
+        "https://",
+    ] {
+        assert!(web_address_with_scheme(wrong).is_err(), "{wrong}");
     }
 }
 

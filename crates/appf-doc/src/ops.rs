@@ -816,13 +816,29 @@ pub fn video_data(url: &str, name: &str, uploaded_size: Option<usize>) -> Value 
     }
 }
 
-pub fn image_data(url: &str, uploaded: bool, width: Option<u32>) -> Value {
+fn width_value(width: f64) -> Value {
+    if width.fract() == 0.0 && width <= u32::MAX as f64 {
+        json!(width as u64)
+    } else {
+        json!(width)
+    }
+}
+
+pub fn image_data(url: &str, uploaded: bool, width: Option<f64>) -> Value {
     let mut data =
         json!({"url": url, "align": "center", "image_type": if uploaded { 1 } else { 2 }});
     if let (Some(width), Some(map)) = (width, data.as_object_mut()) {
-        map.insert("width".into(), json!(width));
+        map.insert("width".into(), width_value(width));
     }
     data
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MediaOptions<'a> {
+    pub name: Option<&'a str>,
+    pub index: Option<u32>,
+    pub width: Option<f64>,
+    pub keep_empty_start: bool,
 }
 
 pub async fn insert_media(
@@ -830,10 +846,14 @@ pub async fn insert_media(
     path: &str,
     ty: &str,
     source: Source<'_>,
-    name: Option<&str>,
-    index: Option<u32>,
-    width: Option<u32>,
+    options: MediaOptions<'_>,
 ) -> Result<Value> {
+    let MediaOptions {
+        name,
+        index,
+        width,
+        keep_empty_start,
+    } = options;
     match source {
         Source::Url(url) => check_link(url)?,
         Source::File(file) => check_file(file)?,
@@ -855,7 +875,8 @@ pub async fn insert_media(
         }
     };
     let spec = BlockSpec::bare(ty, data);
-    let (block_id, at, blank) = insert_in_place_of_blank_start(&open.doc, &spec, index)?;
+    let (block_id, at, blank) =
+        insert_in_place_of_blank_start(&open.doc, &spec, index, keep_empty_start)?;
     let bytes = open.push(ctx).await?;
     mark_row_body_filled(ctx, &open.ws, path).await?;
     let mut out = json!({

@@ -160,7 +160,7 @@ Put a video block into a document. `--url` links a video on the web.
 `--file` uploads a local file into the document's file storage first.
 `--index` sets the top-level position (0 is the top); the default is the end.
 
-    appf doc video <PATH> (--url URL | --file LOCAL) [--name NAME] [--index N]
+    appf doc video <PATH> (--url URL | --file LOCAL) [--name NAME] [--index N] [--keep-empty-start]
 
     appf doc video "General/Notes/Meeting" --file demo.mp4 --name "Demo"
 
@@ -168,14 +168,17 @@ Put a video block into a document. `--url` links a video on the web.
 
 Put an image block into a document, from a link or an uploaded file.
 
-    appf doc image <PATH> (--url URL | --file LOCAL) [--index N] [--width PIXELS]
+    appf doc image <PATH> (--url URL | --file LOCAL) [--index N] [--width PIXELS] [--keep-empty-start]
 
     appf doc image "General/Notes/Meeting" --url https://example.com/chart.png --index 0
 
     appf doc image "General/Notes/Meeting" --file logo.png --width 320
 
 The image is centred. It fills the width of the text, as in the web app, until it is resized in the
-app. `--width` sets its width in pixels, a whole number above 0; the height follows.
+app. `--width` sets its width in pixels, a number above 0; the height follows. A width with
+decimals, such as `347.6484375`, is kept as given, as the web app keeps the width left by dragging the
+image's edge; a whole width is stored as a whole number. `doc align` puts the image left or right.
+`--keep-empty-start` is described under [doc add](#doc-add).
 
 ## doc rm-block
 
@@ -340,8 +343,10 @@ web app's custom colour does; a block background takes a name only.
 ### doc align
 
 Stores `align` (`left`, `center` or `right`) in the data of the block. It works on a paragraph, a
-heading, a quote, a list item, a to-do, a toggle and a callout, as the Align button of the web app;
-not on a code block. When the block is aligned so already, nothing is sent.
+heading, a quote, a list item, a to-do, a toggle and a callout, as the Align button of the web app,
+and on an image, a video and a PDF, as the Align item of their toolbar or block menu; not on a code
+block. When the
+block is aligned so already, nothing is sent. `doc image` and `doc add image` make a centred image.
 
 ### doc duplicate
 
@@ -411,16 +416,16 @@ code block keeps its text as written.
 | `text`, `heading1`..`heading3`, `bulleted-list`, `numbered-list`, `quote` | TEXT | A block with that text. |
 | `todo` | TEXT, `--checked` | A to-do item, ticked with `--checked`. |
 | `toggle-list`, `toggle-heading1`..`toggle-heading3` | TEXT | A line that folds what is under it. |
-| `callout` | TEXT, `--icon EMOJI` | A callout. |
+| `callout` | TEXT, `--icon EMOJI` | A callout. `--icon` is one emoji; other text is refused. |
 | `code` | TEXT, `--file F` or `-` for standard input; `--language LANG` | A code block. The text is kept as it is. |
 | `mermaid` | TEXT or `--file F` | A code block with the language `mermaid` (web app). |
 | `divider`, `outline` | none | A divider line; the table of contents of the page. |
 | `math` | `--formula F` or TEXT | A math equation block. |
-| `image`, `video` | `--url URL` or `--file LOCAL`; `--width PIXELS` for an image; `--name` for a video | The same blocks as `doc image` and `doc video`. |
+| `image`, `video` | `--url URL` or `--file LOCAL`; `--width PIXELS` for an image (decimals are kept); `--name` for a video | The same blocks as `doc image` and `doc video`. |
 | `file` | `--url URL` or `--file LOCAL`, `--name NAME` | A file attachment, for any file, a PDF too. `--file` uploads into the document's storage. |
 | `audio` | `--url URL` or `--file LOCAL`, `--name NAME` | An audio player, as the web app's Audio item: .mp3, .mpga, .wav, .ogg, .flac, .aac, .wma, .alac, .aiff or .m4a. |
 | `pdf` | `--url URL` or `--file LOCAL`, `--name NAME` | A PDF shown in the page, as the web app's PDF Embed item: a .pdf only. |
-| `bookmark`, `embed` | `--url URL` | A link preview card; an embedded link. |
+| `bookmark`, `embed` | `--url URL` | A link preview card; an embedded link. An address without `https://` or `http://`, such as `www.example.com`, gets `https://` in front, as a browser does; text that is no web address is refused. |
 | `gallery` | `--url URL` and `--file LOCAL`, each any number of times | A photo gallery. The database shown as a gallery is `gallery-database`. |
 | `columns` | `--count 2..4` (the same as `--cols`), `--text MARKDOWN` once per column | Columns side by side. Each `--text` is the content of one column, from left to right. A column without text holds one empty paragraph. |
 | `table` | a Markdown table as TEXT, `--file F` or `-` for standard input; or `--rows R`, `--cols C` (default 2 by 2) | A table. From Markdown: the first row is the header row, and the cells keep bold text and links. With `--rows` and `--cols`: empty cells. |
@@ -460,9 +465,14 @@ create a page first; they do not work on a row body (`row:<ROW_ID>`).
 - **Empty first paragraph.** A new page, and a new row body, holds one empty paragraph. When that
   is all the page holds, `doc add`, `doc append`, `doc image` and `doc video` put the new content in
   its place, as the apps' "/" menu does. `--json` then also prints `replaced_empty_paragraph`.
+  `appf` cannot tell that paragraph from an empty line added on purpose (for example by
+  `doc add <PATH> text ""`). To keep it, give `doc add`, `doc image` or `doc video`
+  `--keep-empty-start`: the new block then goes below it, or at `--index`.
 
     appf doc add "General/Notes/Meeting" heading2 "Decisions"
     appf doc add "General/Notes/Meeting" todo "Send the **minutes**" --index 0
+    appf doc add "General/Notes/Meeting" heading1 "Overview" --keep-empty-start
+    appf doc add "General/Notes/Meeting" bookmark --url www.example.com
     appf doc add "General/Notes/Meeting" code --language rust --file src/main.rs
     cargo --version | appf doc add "General/Notes/Meeting" code -
     appf doc add "General/Notes/Meeting" file --file report.pdf --name "Report"

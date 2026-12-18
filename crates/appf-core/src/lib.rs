@@ -1,4 +1,5 @@
 pub mod b64;
+pub mod checks;
 pub mod client;
 pub mod collab;
 pub mod collab_dashboard;

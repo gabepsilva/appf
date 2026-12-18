@@ -4188,3 +4188,67 @@ def a_mention_of_an_unknown_page_id_is_refused(page):
 
 case(396, "appf refuses a mention of a page id that is not in the workspace and writes nothing",
      a_mention_of_an_unknown_page_id_is_refused)
+
+
+def a_callout_icon_that_is_not_one_emoji_is_refused(page):
+    for icon in ("not an emoji at all", "interface_essential/text-flow-rows"):
+        page.appf.refuses("doc", "add", page.id, "callout", "Remember", "--icon", icon,
+                          because="is not an emoji")
+    need(all(block.kind != "callout" for block in page.blocks()), page.blocks())
+    page.add("callout", "Remember", "--icon", "💡")
+    holds(page.block("callout"), "Remember", {"icon": "💡", "icon_type": "emoji"})
+
+
+def a_bookmark_without_a_scheme_gets_https(page):
+    page.add("bookmark", "--url", "www.example.com")
+    holds(page.block("link_preview"), None, {"url": "https://www.example.com", "preview_type": "bookmark"})
+    page.appf.refuses("doc", "add", page.id, "embed", "--url", "not a link", because="is not a web address")
+    need(len([block for block in page.blocks() if block.kind == "link_preview"]) == 1, page.blocks())
+
+
+def an_empty_first_line_stays_with_keep_empty_start(page):
+    page.add("text", "")
+    page.add("heading1", "Project Overview", "--keep-empty-start")
+    page.appf.run("doc", "image", page.id, "--url", f"{SITE}/a.png", "--keep-empty-start")
+    page.appf.run("doc", "video", page.id, "--url", f"{SITE}/v.mp4", "--keep-empty-start")
+    same([(block.kind, block.text) for block in page.blocks()],
+         [("paragraph", ""), ("heading", "Project Overview"), ("image", ""), ("video", "")])
+
+
+def an_image_width_with_decimals_is_kept(page):
+    page.appf.run("doc", "image", page.id, "--url", f"{SITE}/a.png", "--width", "347.6484375")
+    page.add("image", "--url", f"{SITE}/b.png", "--width", "320")
+    widths = [block.data.get("width") for block in page.blocks() if block.kind == "image"]
+    same(widths, [347.6484375, 320])
+    page.appf.refuses("doc", "image", page.id, "--url", f"{SITE}/c.png", "--width", "0", because="--width")
+
+
+def an_image_is_aligned_left(page):
+    page.appf.run("doc", "image", page.id, "--url", f"{SITE}/a.png")
+    image = page.block("image")
+    page.appf.run("doc", "align", page.id, "--", image.id, "left")
+    same(page.block("image").data.get("align"), "left")
+
+
+def a_video_and_a_pdf_are_aligned(page):
+    page.appf.run("doc", "video", page.id, "--url", f"{SITE}/v.mp4")
+    page.add("pdf", "--url", f"{SITE}/paper.pdf")
+    for kind, side in (("video", "right"), ("pdf", "left")):
+        page.appf.run("doc", "align", page.id, "--", page.block(kind).id, side)
+        same(page.block(kind).data.get("align"), side)
+    page.add("code", "x = 1")
+    page.appf.refuses("doc", "align", page.id, "--", page.block("code").id, "left", because="code block")
+
+
+case(390, "appf refuses a callout --icon that is not one emoji and takes one emoji",
+     a_callout_icon_that_is_not_one_emoji_is_refused)
+case(391, "appf puts https:// before a bookmark address written without a scheme and refuses text "
+     "that is no web address", a_bookmark_without_a_scheme_gets_https)
+case(392, "appf doc add, doc image and doc video keep the empty first paragraph with --keep-empty-start",
+     an_empty_first_line_stays_with_keep_empty_start)
+case(393, "appf keeps an image width with decimals, as the web app does",
+     an_image_width_with_decimals_is_kept)
+case(394, "appf doc align puts an image left, as the Align button of the image toolbar",
+     an_image_is_aligned_left)
+case(395, "appf doc align aligns a video and a PDF and still refuses a code block",
+     a_video_and_a_pdf_are_aligned)
