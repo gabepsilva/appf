@@ -312,6 +312,9 @@ A command that fails exits with a code other than 0 and prints `error: ...` on s
 When the server answers a read with "busy" (code 1079, for example "permission resolver is busy"
 right after a change of access), appf sends the read again up to three times, about 2 seconds in all,
 and then fails with the server's message. A write that gets this answer is not sent again.
+When the server answers a read with "retry later" (code -5, for example "snapshot requested, retry
+later" after many changes to a row), appf sends the read again up to four times, about 7.5 seconds in
+all, and then fails with the server's message. A write is not sent again.
 
 When the server refuses a change to a page or a row because someone else wrote to it at the same
 moment ("document version fence changed before append", code -5), appf reads it again and sends only
