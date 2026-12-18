@@ -29,7 +29,7 @@ does not work shows as `error: ...`; with `--json` the reason is in `cell_errors
 `--filter 'FIELD CONDITION VALUE'` keeps the rows that fit. Repeat it for more filters: a row must fit all of
 them, or one of them with `--any`. `--sort FIELD` or `--sort 'FIELD desc'` sorts; repeat it for more fields.
 `--search TEXT` keeps the rows that hold the text in a cell. `--limit` counts after the filters and the sorts.
-`--as-view` shows the rows as the view in `<DB>` shows them: its filters, its sorts and its fields.
+`--as-view` shows the rows as the view in `<DB>` shows them: its filters, its sorts and its fields in its order.
 
     appf db rows QA/Bugs --filter 'Status is Open' --filter 'Found before 2026-12-01' --sort 'Found desc'
     appf db rows QA/Bugs --filter 'Severity is Major' --filter 'Owner is empty' --any
@@ -233,7 +233,7 @@ rollup, person, media, time, created-time, edited-time, created-by, edited-by, s
 A summary or translate field shows what the server wrote in it; appf does not ask the AI for a text.
 A relation made by appf is one-way. Make a two-way relation in the web app.
 A new field goes last. `--before FIELD` or `--after FIELD` puts it next to that field in every view that
-shows both, as Insert left and Insert right of the column menu do. The primary field always comes first.
+shows both, as Insert left and Insert right of the column menu do, also left of the primary field.
 
     appf db field add QA/Bugs Count --type number
     appf db field add QA/Bugs Remarks --after Title
@@ -278,7 +278,8 @@ Hides a field in the view that `<DB>` names, or shows it again. The cells stay.
 Usage: `appf db field move <VIEW> <FIELD> --before FIELD | --after FIELD`, `appf db field width <VIEW> <FIELD> <PIXELS>`,
 `appf db field wrap <VIEW> <FIELD> on|off`.
 Change the column of a field in one view, as the header of a grid does: `move` drags it left or right, `width`
-drags its edge, `wrap` is "Wrap text" in its menu. The other views keep theirs. The primary field always comes first.
+drags its edge, `wrap` is "Wrap text" in its menu. The other views keep theirs. As in the web app, a field may go
+left of the primary field, and the primary field may move too.
 A column is at least 50 pixels wide; a new one is 150. `db view fields` shows them.
 
     appf db field move QA/Bugs/Grid Owner --after Title
@@ -433,7 +434,7 @@ the columns of a checkbox stay; only their rows go. Without `--yes` it lists the
 
 ## appf db view fields
 Usage: `appf db view fields <VIEW>`.
-Shows the fields of a view in its order, the primary field first: whether each shows, its width, whether its text
+Shows the fields of a view in its order, as the web app shows them: whether each shows, its width, whether its text
 wraps, and the calculation at the foot of a grid with its value.
 
     appf db view fields QA/Bugs/Grid

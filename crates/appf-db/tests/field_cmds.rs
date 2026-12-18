@@ -537,16 +537,69 @@ async fn a_field_added_after_the_primary_field_goes_right_of_it() {
 }
 
 #[tokio::test]
-async fn a_field_is_not_added_left_of_the_primary_field_or_next_to_a_missing_one() {
+async fn a_field_added_before_the_primary_field_goes_left_of_it_as_insert_left_does() {
+    let server = MockServer::start_async().await;
+    mock_database(&server, fields_body()).await;
+    let original = with_a_new_field_at_the_end(database_collab());
+    mock_collab(&server, &original).await;
+    mock_new_text_field(&server).await;
+    let (_, bodies) = mock_web_update(&server).await;
+    let c = ctx(&server).await;
+    exec(&c, &["field", "add", DB, "Text", "--before", "Name"])
+        .await
+        .unwrap();
+    apply_pushed(&original, &bodies);
+    for view in ["V1", "V2"] {
+        let orders = &stored(&original)["views"][view]["field_orders"];
+        assert_eq!(ids(orders, "id"), ["F9", "F1", "F2", "F3"]);
+    }
+}
+
+fn with_the_grid_view(doc: Doc) -> Doc {
+    let root = doc.get_or_insert_map("data");
+    {
+        let mut txn = doc.transact_mut();
+        let Some(Out::YMap(database)) = root.get(&txn, "database") else {
+            panic!("a database")
+        };
+        let Some(Out::YMap(views)) = database.get(&txn, "views") else {
+            panic!("views")
+        };
+        let view = views.insert(&mut txn, VIEW, MapPrelim::default());
+        view.insert(&mut txn, "layout", In::from(Any::from(0i64)));
+        let orders = view.insert(&mut txn, "field_orders", ArrayPrelim::default());
+        for field in ["F1", "F2", "F3"] {
+            orders.push_back(&mut txn, plain(json!({"id": field})));
+        }
+    }
+    doc
+}
+
+#[tokio::test]
+async fn a_field_moves_left_of_the_primary_field_as_a_drag_in_the_grid_header_does() {
+    let server = MockServer::start_async().await;
+    mock_database(&server, fields_body()).await;
+    let original = with_the_grid_view(database_collab());
+    mock_collab(&server, &original).await;
+    let (update, bodies) = mock_web_update(&server).await;
+    let c = ctx(&server).await;
+    exec(&c, &["field", "move", VIEW, "Note", "--before", "Name"])
+        .await
+        .unwrap();
+    assert_eq!(update.calls_async().await, 1);
+    apply_pushed(&original, &bodies);
+    let views = &stored(&original)["views"];
+    assert_eq!(ids(&views[VIEW]["field_orders"], "id"), ["F3", "F1", "F2"]);
+    assert_eq!(ids(&views["V1"]["field_orders"], "id"), ["F1", "F2", "F3"]);
+}
+
+#[tokio::test]
+async fn a_field_is_not_added_next_to_a_missing_one() {
     let server = MockServer::start_async().await;
     mock_database(&server, fields_body()).await;
     mock_collab(&server, &database_collab()).await;
     let made = mock_new_text_field(&server).await;
     let c = ctx(&server).await;
-    let primary = exec(&c, &["field", "add", DB, "Text", "--before", "Name"])
-        .await
-        .expect_err("refused");
-    assert!(primary.to_string().contains("primary field"), "{primary}");
     let missing = exec(&c, &["field", "add", DB, "Text", "--after", "Price"])
         .await
         .expect_err("refused");
