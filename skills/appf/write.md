@@ -170,7 +170,8 @@ appf page trash "General/Notes"
 appf page restore <VIEW_ID>
 ```
 
-- `page move` puts the page first under its new parent unless you give `--after`.
+- `page move` puts the page first under its new parent unless you give `--after`. `page create`
+  does the same for a new page of any kind, and takes `--after` too.
 - `page duplicate` does not print the new id. Find it with `appf ls` on the parent.
 - `page restore` and `page delete` take the view id: a page in the trash has no PATH. `page trash`
   prints it, and `appf trash list` shows it later.

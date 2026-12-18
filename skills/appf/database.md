@@ -199,5 +199,7 @@ values in every row.
 
 ## A new database
 
-`appf page create "QA" "Bugs" --layout grid` prints the view id and the database id. It starts with
-default fields and three empty rows.
+`appf page create "QA" "Bugs" --layout grid` prints the page id first (the page the sidebar shows;
+use it for `page icon`, `page rename` and the `db` commands), then `view <ID>` (its first tab) and
+`database <ID>`. It starts with default fields and three empty rows, first under its parent unless
+you give `--after <PAGE>`.

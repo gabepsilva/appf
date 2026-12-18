@@ -592,6 +592,11 @@ def same(found, wanted):
     need(found == wanted, f"expected {wanted}, found {found}")
 
 
+def first_tab(appf, database_page):
+    """The id of the first view inside the page of a database, the tab the web app opens."""
+    return json.loads(appf.run("--json", "ls", database_page))[0]["view_id"]
+
+
 def with_a_formula(check):
     def on_page(page):
         shop = Shop(page)
@@ -690,7 +695,7 @@ def a_field_is_copied_and_hidden(page):
 
 def a_question_is_required(page):
     shop = Shop(page)
-    form = page.appf.server.database_view(page.id, shop.id, "Signup", FORM_LAYOUT)
+    form = page.appf.server.database_view(page.id, first_tab(page.appf, shop.id), "Signup", FORM_LAYOUT)
     shop.run("form", "require", form, "Name", "Price")
     need(shop.run("form", "list", form).count("required") == 2, shop.run("form", "list", form))
     shop.run("form", "optional", form, "Price")
@@ -3872,7 +3877,8 @@ def a_date_cell_gets_a_reminder_that_moves_with_its_date_and_goes_with_none(page
     record = your_reminders(page).get(reminder["id"])
     need(record is not None, "the reminder is not in the user's reminders")
     same({key: record.get(key) for key in ("object_id", "scheduled_at", "is_ack", "is_read", "ty", "title")},
-         {"object_id": grid, "scheduled_at": seconds_of("2027-03-10T09:00:00+00:00"), "is_ack": False,
+         {"object_id": first_tab(page.appf, grid), "scheduled_at": seconds_of("2027-03-10T09:00:00+00:00"),
+          "is_ack": False,
           "is_read": False, "ty": 1, "title": "Reminder"})
     same((record["meta"]["row_id"], record["meta"]["include_time"]), (row, "true"))
 
@@ -4425,3 +4431,44 @@ case(400, "appf db field commands take a field id that starts with a dash",
      field_commands_take_a_field_id_that_starts_with_a_dash)
 case(401, "appf db fields lists the fields in the grid's order every time",
      db_fields_lists_the_fields_in_the_grids_order)
+
+
+def a_new_board_is_the_page_the_sidebar_shows(page):
+    lines = page.appf.run("page", "create", page.id, "TC-403 board", "--layout", "board").splitlines()
+    board = lines[0]
+    need(len(lines) == 3 and lines[1].startswith("view ") and lines[2].startswith("database "), lines)
+    inner = lines[1].split()[1]
+    listed = {child["view_id"]: child for child in json.loads(page.appf.run("--json", "ls", page.id))}
+    need(board in listed and inner not in listed, f"the page under the parent is not {board}: {listed}")
+    same(listed[board]["name"], "TC-403 board")
+    info = json.loads(page.appf.run("--json", "page", "info", board))
+    same((info.get("name"), info.get("layout")), ("TC-403 board", 2))
+    same((info.get("extra") or {}).get("embedded"), True)
+    same([child["view_id"] for child in info.get("children") or []], [inner])
+    same(json.loads(page.appf.run("--json", "page", "info", inner)).get("name"), "Board")
+    page.appf.run("page", "icon", board, "🚀")
+    same((json.loads(page.appf.run("--json", "page", "info", board)).get("icon") or {}).get("value"), "🚀")
+    same(json.loads(page.appf.run("--json", "page", "info", inner)).get("icon"), None)
+    same(len(json.loads(page.appf.run("--json", "db", "rows", board))), 3)
+
+
+def new_pages_go_first_whatever_their_kind_or_after_the_named_page(page):
+    made = {name: page.appf.create(page.id, name, layout)
+            for name, layout in (("One", "document"), ("Two", "document"), ("Grid three", "grid"),
+                                 ("Four", "document"))}
+
+    def names():
+        return [child["name"] for child in json.loads(page.appf.run("--json", "ls", page.id))]
+
+    same(names(), ["Four", "Grid three", "Two", "One"])
+    page.appf.run("page", "create", page.id, "Five", "--layout", "board", "--after", made["Two"])
+    page.appf.run("page", "create", page.id, "Six", "--after", made["One"])
+    same(names(), ["Four", "Grid three", "Two", "Five", "One", "Six"])
+    page.appf.refuses("page", "create", page.id, "Seven", "--after", page.parent, because="not a page right under")
+    same(len(names()), 6)
+
+
+case(403, "appf page create --layout board prints the page the sidebar shows, so page icon acts on it",
+     a_new_board_is_the_page_the_sidebar_shows)
+case(404, "appf page create puts documents and databases first, as the web app does, or after --after",
+     new_pages_go_first_whatever_their_kind_or_after_the_named_page)

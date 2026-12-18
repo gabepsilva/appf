@@ -1,5 +1,8 @@
 use appf_core::ctx::find_view;
 use appf_core::output::{print_json, print_table, str_field, term_safe_line};
+use appf_core::view_create::{
+    create_default, database_page_request, document_page_request, NewDatabase, NewPage, Place,
+};
 use appf_core::{Ctx, Error, Method, Result};
 use serde_json::{json, Value};
 
@@ -26,31 +29,103 @@ fn print_done(ctx: &Ctx, value: &Value, line: String) {
     }
 }
 
-pub async fn page_create(ctx: &Ctx, parent: &str, name: &str, layout: Layout) -> Result<()> {
+pub async fn create_page(
+    ctx: &Ctx,
+    parent: &str,
+    name: &str,
+    layout: Layout,
+    after: Option<&str>,
+) -> Result<Value> {
     let ws = ctx.workspace_id().await?;
     let parent_id = ctx.resolve_view_id(&ws, parent).await?;
     not_workspace(&ws, &parent_id, "The parent")?;
-    let data = ctx
-        .send(
-            Method::POST,
-            &format!("/api/workspace/{ws}/page-view"),
-            Some(json!({
-                "parent_view_id": parent_id,
-                "name": name,
-                "layout": layout.number(),
-            })),
+    let parent_view = ctx
+        .get(
+            &format!("/api/workspace/{ws}/view/{parent_id}"),
+            &[("depth", "1".to_string())],
         )
         .await?;
+    let sibling = match after {
+        Some(after) => Some(sibling_under(ctx, &ws, &parent_view, after).await?),
+        None => None,
+    };
+    let page = NewPage {
+        parent: &parent_id,
+        name,
+        place: sibling.as_deref().map_or(Place::Start, Place::After),
+    };
+    let (what, body, made) = match layout.of_database() {
+        None => {
+            let (body, made) = document_page_request(&page);
+            ("document", body, made)
+        }
+        Some(layout) => {
+            let database = NewDatabase {
+                layout,
+                embedded: layout_word(&parent_view) == "page",
+            };
+            let (body, made) = database_page_request(ctx, &page, &database).await?;
+            ("database", body, made)
+        }
+    };
+    create_default(ctx, &ws, what, &body, &made.page_id).await?;
+    let mut answer = json!({
+        "view_id": made.page_id,
+        "name": name,
+        "parent_view_id": parent_id,
+        "prev_view_id": sibling,
+    });
+    if let (Some(view), Some(database)) = (made.view_id, made.database_id) {
+        answer["database_view_id"] = json!(view);
+        answer["database_id"] = json!(database);
+    }
+    Ok(answer)
+}
+
+async fn sibling_under(ctx: &Ctx, ws: &str, parent: &Value, after: &str) -> Result<String> {
+    let id = ctx.resolve_view_id(ws, after).await?;
+    let is_a_child = parent
+        .get("children")
+        .and_then(Value::as_array)
+        .is_some_and(|children| {
+            children
+                .iter()
+                .any(|child| child.get("view_id").and_then(Value::as_str) == Some(&id))
+        });
+    if !is_a_child {
+        return Err(Error::Validation(format!(
+            "{after} is not a page right under {}, so the new page cannot go after it. \
+             See the pages under it with `appf ls`.",
+            str_field(parent, "view_id", "the parent")
+        )));
+    }
+    Ok(id)
+}
+
+pub fn created_lines(made: &Value) -> Vec<String> {
+    let mut lines = vec![str_field(made, "view_id", "(no view id)").to_string()];
+    for (key, word) in [("database_view_id", "view"), ("database_id", "database")] {
+        if let Some(id) = made.get(key).and_then(Value::as_str) {
+            lines.push(format!("{word} {id}"));
+        }
+    }
+    lines
+}
+
+pub async fn page_create(
+    ctx: &Ctx,
+    parent: &str,
+    name: &str,
+    layout: Layout,
+    after: Option<&str>,
+) -> Result<()> {
+    let made = create_page(ctx, parent, name, layout, after).await?;
     if ctx.json {
-        print_json(&data);
+        print_json(&made);
         return Ok(());
     }
-    println!(
-        "{}",
-        term_safe_line(str_field(&data, "view_id", "(no view id returned)"))
-    );
-    if let Some(db) = data.get("database_id").and_then(Value::as_str) {
-        println!("database {}", term_safe_line(db));
+    for line in created_lines(&made) {
+        println!("{}", term_safe_line(&line));
     }
     Ok(())
 }
