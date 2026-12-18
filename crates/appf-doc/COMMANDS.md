@@ -126,6 +126,12 @@ Add Markdown at the end of a document. The text comes from `--file`,
   paragraph, and a heading, a list item, a to-do or a quote keeps the spaces and no-break spaces at
   its end, as a paragraph does. A heading's `#` and a numbered item's `1.` must be followed by a space
   or a tab; `-`, `*`, `+`, `- [ ]` and `>` by a space. A no-break space does not count.
+- A line of only `&nbsp;` is one empty paragraph. `doc get` writes an empty paragraph so, at the top
+  level and under a list item, so `doc get` and then `doc append` or `save` keep the empty lines. The
+  web app's Markdown paste reads `&nbsp;` as a line that looks empty (it holds a no-break space). A
+  page that holds only its empty first paragraph prints as an empty page; an empty paragraph in a
+  table cell, a quote, a callout or a column of nothing else prints nothing. `doc get` writes
+  `\&nbsp;` for a paragraph whose text is `&nbsp;`, and `\&` reads back as `&`.
 - In a table cell, `<br>` splits the cell into lines. A line that starts with `- [ ]` or `- [x]` is
   a to-do in the cell, also with no text after it. A line that starts with `- `, `* ` or `+ `, or
   with digits, a dot and a space or a tab (`1. `), and has text after that, is a bulleted or a

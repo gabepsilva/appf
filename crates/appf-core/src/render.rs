@@ -7,7 +7,10 @@ use serde_json::Value;
 use crate::collab::{BlockEntry, Document};
 use crate::delta::DeltaOp;
 use crate::losses::Losses;
-use crate::markdown::{has_no_inline_markup, parse_rich_text, trim_blank, underscore_needs_escape};
+use crate::markdown::{
+    has_no_inline_markup, parse_rich_text, trim_blank, underscore_needs_escape,
+    EMPTY_PARAGRAPH_LINE,
+};
 use crate::mention::target_of_mention;
 
 fn escape_inline(text: &str) -> String {
@@ -913,7 +916,9 @@ fn render_document(document: &Document, title: Option<&str>, names: Option<&Name
         .and_then(|b| document.children_map.get(b.children.as_str()))
         .map(Vec::as_slice)
         .unwrap_or(&[]);
-    renderer.render(root_children, "", 0, false, None);
+    if !renderer.is_only_an_empty_paragraph(root_children) {
+        renderer.render(root_children, "", 0, false, None);
+    }
 
     while matches!(renderer.lines.last(), Some(line) if line.is_empty()) {
         renderer.lines.pop();
@@ -934,6 +939,18 @@ fn render_document(document: &Document, title: Option<&str>, names: Option<&Name
 }
 
 const MAX_NESTING: usize = 256;
+
+fn prints_empty_paragraph(prefix: &str, place: Option<&'static str>) -> bool {
+    !prefix.contains('>') && matches!(place, None | Some(INDENTED))
+}
+
+fn not_read_as_empty_paragraph(text: String) -> String {
+    if trim_blank(&text) == EMPTY_PARAGRAPH_LINE {
+        text.replacen('&', "\\&", 1)
+    } else {
+        text
+    }
+}
 
 fn marked(marker: &str, text: &str) -> String {
     if text.is_empty() {
@@ -1226,6 +1243,33 @@ impl<'a> Renderer<'a> {
         Cow::Borrowed(&[])
     }
 
+    fn is_empty_paragraph(&self, block: &'a BlockEntry) -> bool {
+        if block.ty != "paragraph" {
+            return false;
+        }
+        let external = block.external_id.as_deref().filter(|id| !id.is_empty());
+        let delta = match external.and_then(|id| self.document.text_map.get(id)) {
+            Some(delta) => Cow::Borrowed(delta.as_slice()),
+            None => match block.data.get("delta").filter(|delta| !delta.is_null()) {
+                None => Cow::Borrowed(&[][..]),
+                Some(delta) => match Vec::<DeltaOp>::deserialize(delta) {
+                    Ok(delta) => Cow::Owned(delta),
+                    Err(_) => return false,
+                },
+            },
+        };
+        delta.iter().all(|op| op.insert.is_empty())
+    }
+
+    fn is_only_an_empty_paragraph(&self, block_ids: &[String]) -> bool {
+        match block_ids {
+            [only] => self.document.blocks.get(only).is_some_and(|block| {
+                self.is_empty_paragraph(block) && self.children_of(block).is_empty()
+            }),
+            _ => false,
+        }
+    }
+
     fn record_text_losses(&mut self, delta: &[DeltaOp], style_is_lost: bool) {
         record_inline_losses(&mut self.losses, delta);
         if style_is_lost {
@@ -1349,7 +1393,7 @@ impl<'a> Renderer<'a> {
                 if data.get("level").is_some_and(py_truthy) {
                     out.push(marked(&"#".repeat(heading_level(data)), &text));
                 } else if !text.is_empty() {
-                    out.push(text);
+                    out.push(not_read_as_empty_paragraph(text));
                 }
             }
             "quote" => out.push(marked(">", &self.block_text(block))),
@@ -1496,7 +1540,7 @@ impl<'a> Renderer<'a> {
                         None => out.push(comment(ty, "no view id")),
                     }
                 } else if !text.is_empty() {
-                    out.push(text);
+                    out.push(not_read_as_empty_paragraph(text));
                 } else if ty != "paragraph"
                     && data.get("url").is_some_and(Value::is_string)
                     && !url.trim().is_empty()
@@ -1666,7 +1710,7 @@ impl<'a> Renderer<'a> {
                 _ => 0,
             };
 
-            let shown = match ty {
+            let mut shown = match ty {
                 "simple_table" => self.simple_table(block, depth),
                 "table" => self.old_table(block, depth),
                 _ => Shown {
@@ -1676,6 +1720,12 @@ impl<'a> Renderer<'a> {
                     coloured_cells: false,
                 },
             };
+            if shown.lines.is_empty()
+                && prints_empty_paragraph(prefix, place)
+                && self.is_empty_paragraph(block)
+            {
+                shown.lines.push(EMPTY_PARAGRAPH_LINE.to_string());
+            }
 
             if !shown.lines.is_empty() || shown.lost.is_some() {
                 let lost = shown.lost.or(displaced_from(place, ty));
@@ -1698,7 +1748,8 @@ impl<'a> Renderer<'a> {
             }
             let child_ids = self.children_of(block);
             let lines_before = self.lines.len();
-            if !child_ids.is_empty() {
+            let blank_column = ty == "simple_column" && self.is_only_an_empty_paragraph(child_ids);
+            if !child_ids.is_empty() && !blank_column {
                 let child_prefix = match ty {
                     "quote" | "callout" => format!("{prefix}> "),
                     _ if is_list => format!("{prefix}  "),

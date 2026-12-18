@@ -4252,3 +4252,22 @@ def a_mention_of_an_unknown_page_id_is_refused(page):
 
 case(396, "appf refuses a mention of a page id that is not in the workspace and writes nothing",
      a_mention_of_an_unknown_page_id_is_refused)
+
+
+def empty_paragraphs_come_back_through_doc_get_and_append(page):
+    page.add("text", "one", "--keep-empty-start")
+    page.add("text", "")
+    page.add("text", "two")
+    shape = [("paragraph", ""), ("paragraph", "one"), ("paragraph", ""), ("paragraph", "two")]
+    same([(block.kind, block.text) for block in page.blocks()], shape)
+    markdown = page.markdown()
+    same(markdown, "&nbsp;\n\none\n\n&nbsp;\n\ntwo")
+    copy = page.sibling("copy")
+    page.appf.run("doc", "append", copy, stdin=markdown + "\n")
+    same(page.appf.run("doc", "get", copy), markdown)
+    same(page.appf.run("doc", "get", page.sibling("empty")), "")
+
+
+
+case(405, "appf doc get prints an empty paragraph as &nbsp;, and doc append reads it back as one "
+     "empty paragraph", empty_paragraphs_come_back_through_doc_get_and_append)
