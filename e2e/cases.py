@@ -4268,6 +4268,24 @@ def empty_paragraphs_come_back_through_doc_get_and_append(page):
     same(page.appf.run("doc", "get", page.sibling("empty")), "")
 
 
+def a_callout_and_a_page_icon_take_exactly_one_emoji(page):
+    for text in ("💡💡", "日本", "café", "a💡"):
+        for command in (("doc", "add", page.id, "callout", "Note", "--icon", text),
+                        ("page", "icon", page.id, text)):
+            result = page.appf.start(command)
+            need(result.returncode == 1 and "is not an emoji" in result.stderr,
+                 f"appf {' '.join(command)}: exit {result.returncode} {result.stderr.strip()}")
+    need(all(block.kind != "callout" for block in page.blocks()), page.blocks())
+    same(icon(page)[1], "")
+    emoji = ["👨‍👩‍👧", "🇧🇷", "1️⃣", "👍🏽"]
+    for one in emoji:
+        page.add("callout", "Note", "--icon", one)
+    same([block.data.get("icon") for block in page.blocks() if block.kind == "callout"], emoji)
+    page.appf.run("page", "icon", page.id, "🏳️‍🌈")
+    same(icon(page), (0, "🏳️‍🌈"))
+
 
 case(405, "appf doc get prints an empty paragraph as &nbsp;, and doc append reads it back as one "
      "empty paragraph", empty_paragraphs_come_back_through_doc_get_and_append)
+case(406, "appf takes exactly one emoji as a callout --icon and a page icon and refuses two emoji "
+     "or letters", a_callout_and_a_page_icon_take_exactly_one_emoji)

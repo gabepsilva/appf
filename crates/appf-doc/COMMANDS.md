@@ -424,7 +424,7 @@ code block keeps its text as written.
 | `text`, `heading1`..`heading3`, `bulleted-list`, `numbered-list`, `quote` | TEXT | A block with that text. |
 | `todo` | TEXT, `--checked` | A to-do item, ticked with `--checked`. |
 | `toggle-list`, `toggle-heading1`..`toggle-heading3` | TEXT | A line that folds what is under it. |
-| `callout` | TEXT, `--icon EMOJI` | A callout. An `--icon` that is empty, longer than 32 characters, holds a space or a control character, or is only ASCII text (such as `:smile:`) is refused. |
+| `callout` | TEXT, `--icon EMOJI` | A callout. The `--icon` is one emoji: a joined emoji (👨‍👩‍👧), a flag, a keycap (1️⃣) or an emoji with a skin tone or `U+FE0F` counts as one. Two emoji, letters (`café`, `:smile:`) or an emoji with a letter are refused, and nothing is written. |
 | `code` | TEXT, `--file F` or `-` for standard input; `--language LANG` | A code block. The text is kept as it is. |
 | `mermaid` | TEXT or `--file F` | A code block with the language `mermaid` (web app). |
 | `divider`, `outline` | none | A divider line; the table of contents of the page. |
