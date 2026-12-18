@@ -979,12 +979,10 @@ def wrong_looks_are_refused(page):
     same(cover(page), (None, None))
 
 
-def a_new_name_drops_the_icon(page):
+def a_new_name_keeps_the_icon(page):
     page.appf.run("page", "icon", page.id, "🚀")
     page.appf.run("page", "rename", page.id, "Renamed")
-    if icon(page) == (0, "🚀"):
-        raise GapClosed("the page keeps its icon when appf renames it")
-    same(icon(page), (None, ""))
+    same(icon(page), (0, "🚀"))
 
 
 case(150, "appf sets an emoji as the icon of a page and removes it", an_emoji_icon)
@@ -999,8 +997,7 @@ case(156, "appf adds a favorite that is not pinned: the web app shows it under M
 case(157, "appf changes the cover of a favorite and the page stays pinned", a_cover_keeps_the_pin)
 case(158, "appf refuses an icon that is not an emoji, a colour it does not know and a file that is "
      "not an image", wrong_looks_are_refused)
-case(159, "appf renames a page and the page keeps its icon", a_new_name_drops_the_icon, FAIL,
-     gap="page rename sends only the name, and the server then drops the icon")
+case(159, "appf renames a page and the page keeps its icon", a_new_name_keeps_the_icon)
 
 
 def tabs(shop):
@@ -3412,6 +3409,7 @@ def a_database_without_row_templates_refuses_one(page):
 case(326, "appf lists the row templates of a database and refuses a template it does not have, adding no row",
      a_database_without_row_templates_refuses_one)
 
+
 # Fixes of the group Documents: Markdown marks, dates and reminders, renaming.
 
 
@@ -3460,3 +3458,26 @@ def a_reminder_set_to_none_then_set_again(page):
 
 case(333, "appf sets the reminder of a date to none, and can then set a reminder on the same date again",
      a_reminder_set_to_none_then_set_again)
+
+
+def a_rename_keeps_the_look(page):
+    page.appf.run("page", "icon", page.id, "🚀")
+    page.appf.run("page", "cover", page.id, "green")
+    look_before = cover(page)
+    page.appf.run("page", "rename", page.id, "Renamed once")
+    page.appf.run("page", "rename", page.id, "Renamed twice")
+    same((icon(page), cover(page)), ((0, "🚀"), look_before))
+    same(json.loads(page.appf.run("--json", "page", "info", page.id))["name"], "Renamed twice")
+    before = space_look(page)
+    try:
+        page.appf.run("page", "rename", SPACE, "TC-334 room")
+        spaces = json.loads(page.appf.run("--json", "space", "list"))
+        found = next(space["extra"] for space in spaces if space["name"] == "TC-334 room")
+        same((found.get("space_icon"), found.get("space_icon_color")), before)
+    finally:
+        page.appf.run("page", "rename", "TC-334 room", SPACE)
+    same(space_look(page), before)
+
+
+case(334, "appf renames a page and a space and they keep their icon and cover, as the web app's title does",
+     a_rename_keeps_the_look)
