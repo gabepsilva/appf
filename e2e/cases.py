@@ -4482,3 +4482,27 @@ case(405, "appf doc get prints an empty paragraph as &nbsp;, and doc append read
 
 case(406, "appf takes exactly one emoji as a callout --icon and a page icon and refuses two emoji "
      "or letters", a_callout_and_a_page_icon_take_exactly_one_emoji)
+
+
+def after_takes_the_name_of_a_page_under_the_parent(page):
+    made = {name: page.appf.create(page.id, name, "document") for name in ("One", "Two")}
+
+    def names():
+        return [child["name"] for child in json.loads(page.appf.run("--json", "ls", page.id))]
+
+    same(names(), ["Two", "One"])
+    page.appf.run("page", "create", page.id, "Three", "--layout", "board", "--after", "One")
+    same(names(), ["Two", "One", "Three"])
+    page.appf.run("page", "create", page.id, "Four", "--after", made["Two"])
+    same(names(), ["Two", "Four", "One", "Three"])
+    page.appf.run("page", "move", made["Two"], page.id, "--after", "Three")
+    same(names(), ["Four", "One", "Three", "Two"])
+    page.appf.refuses("page", "create", page.id, "Five", "--after", "Nope",
+                      because="Children: Four, One, Three, Two")
+    page.appf.refuses("page", "move", made["One"], page.id, "--after", "Nope",
+                      because="Children: Four, One, Three, Two")
+    same(names(), ["Four", "One", "Three", "Two"])
+
+
+case(407, "appf page create --after and page move --after take the name of a page right under the "
+     "parent, as well as its view id", after_takes_the_name_of_a_page_under_the_parent)

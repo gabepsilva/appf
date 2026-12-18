@@ -281,6 +281,86 @@ async fn create_with_after_a_page_that_is_not_right_under_the_parent_is_refused(
 }
 
 #[tokio::test]
+async fn create_with_after_a_bare_name_finds_that_page_among_the_parents_children() {
+    for name in ["Deep", "deep"] {
+        let server = MockServer::start_async().await;
+        folder(&server);
+        mock_parent(&server, SPACE, 0, true).await;
+        let sent = mock_creation(&server, "document").await;
+        let made = create_page(
+            &ctx(&server).await,
+            SPACE,
+            "New",
+            Layout::Document,
+            Some(name),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            only(&sent)["position"],
+            json!({"kind": "after", "view_id": OTHER})
+        );
+        assert_eq!(made["prev_view_id"], json!(OTHER));
+    }
+}
+
+#[tokio::test]
+async fn create_with_after_a_name_no_child_of_the_parent_has_lists_the_parents_children() {
+    let server = MockServer::start_async().await;
+    folder(&server);
+    mock_parent(&server, SPACE, 0, true).await;
+    let sent = mock_creation(&server, "document").await;
+    let error = create_page(
+        &ctx(&server).await,
+        SPACE,
+        "New",
+        Layout::Document,
+        Some("Gone"),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(error.starts_with("No 'Gone' under Parent."), "{error}");
+    assert!(error.contains("Notes, Deep"), "{error}");
+    assert!(sent.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn move_with_after_a_bare_name_finds_that_page_among_the_new_parents_children() {
+    let server = MockServer::start_async().await;
+    folder(&server);
+    mock_parent(&server, SPACE, 0, true).await;
+    let mv = server.mock(|when, then| {
+        when.method(POST)
+            .path(format!("/api/workspace/{WS}/page-view/{PAGE}/move"))
+            .json_body(json!({"new_parent_view_id": SPACE, "prev_view_id": OTHER}));
+        then.status(200).json_body(ok(json!(null)));
+    });
+    page_move(&ctx(&server).await, PAGE, "General", Some("Deep"))
+        .await
+        .unwrap();
+    mv.assert();
+}
+
+#[tokio::test]
+async fn move_with_after_a_page_that_is_not_right_under_the_new_parent_is_refused() {
+    let server = MockServer::start_async().await;
+    folder(&server);
+    mock_parent(&server, PAGE, 0, false).await;
+    let mv = server.mock(|when, then| {
+        when.method(POST)
+            .path(format!("/api/workspace/{WS}/page-view/{OTHER}/move"));
+        then.status(200).json_body(ok(json!(null)));
+    });
+    let error = page_move(&ctx(&server).await, OTHER, PAGE, Some(SPACE))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("not a page right under"), "{error}");
+    assert_eq!(mv.calls(), 0);
+}
+
+#[tokio::test]
 async fn create_under_workspace_root_is_refused() {
     let server = MockServer::start_async().await;
     let err = page_create(&ctx(&server).await, WS, "New", Layout::Document, None).await;
@@ -291,6 +371,7 @@ async fn create_under_workspace_root_is_refused() {
 async fn rename_move_trash_restore_duplicate_shapes() {
     let server = MockServer::start_async().await;
     folder(&server);
+    mock_parent(&server, SPACE, 0, true).await;
     let base = format!("/api/workspace/{WS}/page-view/{PAGE}");
     let rename = server.mock(|when, then| {
         when.method(POST)
@@ -355,6 +436,7 @@ async fn rename_sends_only_the_name_to_the_name_endpoint_so_the_icon_and_cover_s
 async fn move_by_paths_reports_the_first_wrong_argument_and_writes_nothing() {
     let server = MockServer::start_async().await;
     folder(&server);
+    mock_parent(&server, SPACE, 0, true).await;
     let mv = server.mock(|when, then| {
         when.method(POST)
             .path(format!("/api/workspace/{WS}/page-view/{PAGE}/move"));
@@ -384,7 +466,7 @@ async fn move_by_paths_reports_the_first_wrong_argument_and_writes_nothing() {
     );
     let message = refused("General/Notes", "General", "Gone").await;
     assert!(
-        message.starts_with("No 'Gone' under Workspace."),
+        message.starts_with("No 'Gone' under Parent. Children: Notes, Deep"),
         "{message}"
     );
     assert_eq!(mv.calls(), 0);
@@ -405,6 +487,7 @@ async fn move_by_paths_sends_the_ids_the_three_paths_resolve_to() {
             ]
         })));
     });
+    mock_parent(&server, SPACE, 0, true).await;
     let mv = server.mock(|when, then| {
         when.method(POST)
             .path(format!("/api/workspace/{WS}/page-view/{PAGE}/move"))

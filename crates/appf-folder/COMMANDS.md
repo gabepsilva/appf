@@ -24,7 +24,9 @@ which `page icon`, `page rename` and the `db` commands take. For a grid, board o
 prints `view <ID>`, the database's first view (the tab inside the page), and `database <ID>`; with
 `--json` these are `view_id`, `database_view_id` and `database_id`. The new page goes first under
 its parent, whatever its kind, as the web app puts it; with `--after` it goes right after that page,
-which must be right under the same parent. A database made under a document page is marked embedded,
+which must be right under the same parent. `--after` takes the page's name among the parent's pages
+(`--after Daily`), its full path or its view id; a name no page under the parent has fails with the
+names of the pages there. A database made under a document page is marked embedded,
 as the web app marks it; it still shows in the sidebar. The parent cannot be the workspace root.
 Example: `appf page create General/Notes "Weekly" --layout grid --after General/Notes/Daily`
 
@@ -43,8 +45,8 @@ Example: `appf page rename General/Notes Journal`
 
 ## page move
 `appf page move <PATH> <NEW_PARENT_PATH> [--after <VIEW>]`
-Moves a page under a new parent. With `--after` it goes right after that sibling, otherwise first. To reorder, give the current parent.
-Example: `appf page move General/Notes General/Archive --after General/Archive/Old`
+Moves a page under a new parent. With `--after` it goes right after that page, which must be right under the new parent, otherwise first. `--after` takes the same forms as in `page create`: a name among the new parent's pages, a full path or a view id. To reorder, give the current parent.
+Example: `appf page move General/Notes General/Archive --after Old`
 
 ## page trash
 `appf page trash <PATH>`

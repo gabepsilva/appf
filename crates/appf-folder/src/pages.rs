@@ -1,4 +1,4 @@
-use appf_core::ctx::find_view;
+use appf_core::ctx::{find_view, is_uuid, resolve_in_tree};
 use appf_core::output::{print_json, print_table, str_field, term_safe_line};
 use appf_core::view_create::{
     create_default, database_page_request, document_page_request, NewDatabase, NewPage, Place,
@@ -39,12 +39,7 @@ pub async fn create_page(
     let ws = ctx.workspace_id().await?;
     let parent_id = ctx.resolve_view_id(&ws, parent).await?;
     not_workspace(&ws, &parent_id, "The parent")?;
-    let parent_view = ctx
-        .get(
-            &format!("/api/workspace/{ws}/view/{parent_id}"),
-            &[("depth", "1".to_string())],
-        )
-        .await?;
+    let parent_view = view_with_children(ctx, &ws, &parent_id).await?;
     let sibling = match after {
         Some(after) => Some(sibling_under(ctx, &ws, &parent_view, after).await?),
         None => None,
@@ -82,8 +77,21 @@ pub async fn create_page(
     Ok(answer)
 }
 
+async fn view_with_children(ctx: &Ctx, ws: &str, id: &str) -> Result<Value> {
+    ctx.get(
+        &format!("/api/workspace/{ws}/view/{id}"),
+        &[("depth", "1".to_string())],
+    )
+    .await
+}
+
 async fn sibling_under(ctx: &Ctx, ws: &str, parent: &Value, after: &str) -> Result<String> {
-    let id = ctx.resolve_view_id(ws, after).await?;
+    let trimmed = after.trim_matches('/');
+    let id = if trimmed.contains('/') || is_uuid(trimmed) {
+        ctx.resolve_view_id(ws, after).await?
+    } else {
+        str_field(&resolve_in_tree(parent, Some(trimmed))?, "view_id", "").to_string()
+    };
     let is_a_child = parent
         .get("children")
         .and_then(Value::as_array)
@@ -94,7 +102,7 @@ async fn sibling_under(ctx: &Ctx, ws: &str, parent: &Value, after: &str) -> Resu
         });
     if !is_a_child {
         return Err(Error::Validation(format!(
-            "{after} is not a page right under {}, so the new page cannot go after it. \
+            "{after} is not a page right under {}, so the page cannot go after it. \
              See the pages under it with `appf ls`.",
             str_field(parent, "view_id", "the parent")
         )));
@@ -222,7 +230,10 @@ pub async fn page_move(ctx: &Ctx, path: &str, new_parent: &str, after: Option<&s
     let parent_id = ctx.resolve_view_id(&ws, new_parent).await?;
     not_workspace(&ws, &parent_id, "The new parent")?;
     let prev = match after {
-        Some(a) => Some(ctx.resolve_view_id(&ws, a).await?),
+        Some(after) => {
+            let parent_view = view_with_children(ctx, &ws, &parent_id).await?;
+            Some(sibling_under(ctx, &ws, &parent_view, after).await?)
+        }
         None => None,
     };
     let data = ctx
