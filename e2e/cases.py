@@ -4252,3 +4252,76 @@ def a_mention_of_an_unknown_page_id_is_refused(page):
 
 case(396, "appf refuses a mention of a page id that is not in the workspace and writes nothing",
      a_mention_of_an_unknown_page_id_is_refused)
+
+
+# Database fixes of BUG-061, BUG-062 and BUG-085.
+
+
+def cells_by_name(page, grid):
+    rows = json.loads(page.appf.run("--json", "db", "rows", grid))
+    return {row["cells"]["Name"]: row["cells"] for row in rows if row["cells"].get("Name")}
+
+
+def a_usd_number_cell_reads_as_the_web_app_writes_it(page):
+    grid = page.sibling("TC-397 costs", "grid")
+    page.appf.run("db", "field", "add", grid, "Budget", "--type", "number", "--number-format", "usd")
+    page.appf.run("db", "field", "add", grid, "Half", "--type", "formula", "--formula", 'prop("Budget") / 2',
+                  "--number-format", "usd")
+    page.appf.run("db", "field", "add", grid, "Plain", "--type", "number")
+    for name, budget in ("Big", "10000"), ("None", "0"), ("Odd", "1234.5"):
+        page.appf.run("db", "row", "add", grid, "--cell", f"Name={name}", "--cell", f"Budget={budget}",
+                      "--cell", "Plain=42.50")
+    cells = cells_by_name(page, grid)
+    same({name: (cells[name]["Budget"], cells[name]["Half"]) for name in ("Big", "None", "Odd")},
+         {"Big": ("$10,000", "$5,000"), "None": ("$0", "$0"), "Odd": ("$1,234.5", "$617.25")})
+    same(cells["Big"]["Plain"], "42.50")
+    big = next(row["id"] for row in json.loads(page.appf.run("--json", "db", "rows", grid))
+               if row["cells"].get("Name") == "Big")
+    row = json.loads(page.appf.run("--json", "db", "row", "get", grid, big))
+    same(row["cells"]["Budget"], "$10,000")
+    need("$10,000.00" not in page.appf.run("db", "rows", grid), page.appf.run("db", "rows", grid))
+
+
+def a_date_field_keeps_its_format_where_the_web_app_reads_it(page):
+    calls = page.sibling("TC-398 calls", "grid")
+    page.appf.run("db", "field", "add", calls, "Reported", "--type", "date", "--date-format", "friendly",
+                  "--time-format", "24")
+    database = json.loads(page.appf.run("--json", "page", "info", calls))["extra"]["database_id"]
+    fields = {field["name"]: field for field in json.loads(page.appf.run("--json", "db", "fields", calls))}
+    stored = as_the_web_app(page, f"/api/workspace/v1/{workspace_id(page)}/collab/{database}/json?collab_type=1")
+    option = stored["collab"]["database"]["fields"][fields["Reported"]["id"]]["type_option"]["2"]
+    same((option.get("date_format_v2"), option.get("time_format_v2")), (3, 1))
+    same((option.get("date_format"), option.get("time_format")), (3, 1))
+    page.appf.run("db", "row", "add", calls, "--cell", "Name=Call", "--cell", "Reported=2026-08-23T14:00:00Z")
+    log = page.sibling("TC-398 log", "grid")
+    page.appf.run("db", "field", "add", log, "Calls", "--type", "relation", "--relation", calls)
+    page.appf.run("db", "field", "add", log, "First", "--type", "rollup", "--through", "Calls",
+                  "--target", "Reported", "--calculate", "earliest")
+    page.appf.run("db", "row", "add", log, "--cell", "Name=Week", "--cell", "Calls=Call")
+    here = datetime.datetime.fromtimestamp(seconds_of("2026-08-23T14:00:00+00:00"))
+    same(cells_by_name(page, log)["Week"]["First"], here.strftime("%b %d, %Y %H:%M"))
+
+
+def count_rollups_of_a_row_with_no_linked_rows_read_zero(page):
+    tasks = page.sibling("TC-399 tasks", "grid")
+    page.appf.run("db", "field", "add", tasks, "Done2", "--type", "checkbox")
+    page.appf.run("db", "field", "add", tasks, "State", "--type", "select")
+    page.appf.run("db", "field", "option", "add", tasks, "State", "Done", "Open")
+    projects = page.sibling("TC-399 projects", "grid")
+    page.appf.run("db", "field", "add", projects, "Tasks", "--type", "relation", "--relation", tasks)
+    for name, settings in (("Completed", ("--target", "Done2", "--calculate", "count-checked")),
+                           ("Total", ("--target", "Name", "--calculate", "count")),
+                           ("Finished", ("--target", "State", "--calculate", "count-value", "--option", "Done")),
+                           ("Share", ("--target", "Done2", "--calculate", "percent-checked"))):
+        page.appf.run("db", "field", "add", projects, name, "--type", "rollup", "--through", "Tasks", *settings)
+    page.appf.run("db", "row", "add", projects, "--cell", "Name=Empty project")
+    cells = cells_by_name(page, projects)["Empty project"]
+    same([cells.get(name) for name in ("Completed", "Total", "Finished", "Share")], ["0", "0", "0", ""])
+
+
+case(397, "appf db rows shows a USD number cell as the web app does, without trailing zeros",
+     a_usd_number_cell_reads_as_the_web_app_writes_it)
+case(398, "appf stores a field's date and time format where the web app reads them, and reads them "
+     "back", a_date_field_keeps_its_format_where_the_web_app_reads_it)
+case(399, "appf shows count rollups of a row with no linked rows as 0, as the web app does",
+     count_rollups_of_a_row_with_no_linked_rows_read_zero)

@@ -151,12 +151,12 @@ async fn mock_rows(server: &MockServer) -> Doc {
     let detail = |id: &str, name: &str, price: &str| json!({"id": id, "cells": {"Name": name, "Price": price, "Twice": "", "State": null, "Loop": ""}});
     for (ids, rows) in [
         (CHEAP.to_string(), json!([detail(CHEAP, "Cheap", "$1.25")])),
-        (DEAR.to_string(), json!([detail(DEAR, "Dear", "$900")])),
+        (DEAR.to_string(), json!([detail(DEAR, "Dear", "$900.00")])),
         (
             format!("{DEAR},{CHEAP}"),
             json!([
                 detail(CHEAP, "Cheap", "$1.25"),
-                detail(DEAR, "Dear", "$900")
+                detail(DEAR, "Dear", "$900.00")
             ]),
         ),
     ] {
@@ -266,6 +266,38 @@ async fn one_row_shows_its_formula() {
         |text, json| {
             assert!(text.stdout.contains("$2.5"), "{}", text.stdout);
             assert_eq!(json.json()["cells"]["Twice"], "$2.5");
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_currency_number_cell_reads_as_the_web_app_writes_it_without_trailing_zeros() {
+    printed_by(
+        "a_currency_number_cell_reads_as_the_web_app_writes_it_without_trailing_zeros",
+        |json| Box::pin(print(json, &["rows", DB, "--filter", "Price > 100"])),
+        |text, json| {
+            assert!(text.stdout.contains("$900 "), "{}", text.stdout);
+            assert!(!text.stdout.contains("$900.00"), "{}", text.stdout);
+            assert_eq!(json.json()["cells"]["Price"], "$900");
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_number_cell_and_a_formula_of_the_same_format_read_alike_in_json() {
+    printed_by(
+        "a_number_cell_and_a_formula_of_the_same_format_read_alike_in_json",
+        |json| Box::pin(print(json, &["row", "get", DB, DEAR])),
+        |text, json| {
+            assert!(text.stdout.contains("$900"), "{}", text.stdout);
+            assert!(!text.stdout.contains("$900.00"), "{}", text.stdout);
+            let cells = json.json()["cells"].clone();
+            assert_eq!(
+                (&cells["Price"], &cells["Twice"]),
+                (&json!("$900"), &json!("$1,800"))
+            );
         },
     )
     .await;

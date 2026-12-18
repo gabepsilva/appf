@@ -31,6 +31,8 @@ All filters must fit; `--any` keeps a row that fits one. `--search TEXT` looks i
 filters and sorts saved in the view. An error names the conditions that the field takes.
 
 Formula and rollup fields are worked out in `cells`. One that does not work is in `cell_errors` of the row.
+A currency or percent number cell reads as the web app shows it (`$10,000`, not `$10,000.00`). A count rollup of a
+row with no linked rows is `"0"`; a percent rollup of it is `""`.
 
 In `jq`, an empty cell can be `""`, `null` or missing, and `test` fails on `null`. For "contains", guard it:
 `select((.cells.Title // "") | test("login"; "i"))`. A date cell is an object with `start`, which is

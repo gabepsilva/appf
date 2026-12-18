@@ -5,7 +5,7 @@ use appf_core::collab_fields::DatabaseField;
 use appf_core::output::{print_json, print_table, str_field, term_safe, term_safe_line};
 use appf_core::reminders::local_zone;
 use appf_core::{Ctx, Error, Result};
-use appf_formula::{Clock, Moment};
+use appf_formula::{Clock, Moment, NumberFormat};
 use serde_json::{json, Value};
 
 use crate::book::{Answer, Book, Meaning};
@@ -14,6 +14,7 @@ use crate::cells::{display_cell, short};
 use crate::cmds::{all_row_ids, details, fetch_fields, items, resolve_database};
 use crate::date_reminders::{shown_reminder, YourReminders};
 use crate::filter::{condition_in, stored_rules, Rule};
+use crate::held::number_format;
 use crate::open::OpenDatabase;
 use crate::order::{in_order, key_of, sort_in, stored_sorts, Sort};
 use crate::row_actions::{look_json, look_lines, read_look};
@@ -54,10 +55,21 @@ fn type_of(raw_field: &Value) -> i64 {
         .unwrap_or(-1)
 }
 
+fn is_formatted_number(raw_field: &Value) -> bool {
+    type_of(raw_field) == FIELD_TYPE_NUMBER
+        && raw_field
+            .get("type_option")
+            .is_some_and(|option| number_format(option) != NumberFormat::PLAIN)
+}
+
 fn fields_to_work_out(raw_fields: &Value, as_json: bool) -> Vec<String> {
     items(raw_fields)
         .iter()
-        .filter(|field| is_worked_out(type_of(field)) || (!as_json && shows_names(type_of(field))))
+        .filter(|field| {
+            is_worked_out(type_of(field))
+                || is_formatted_number(field)
+                || (!as_json && shows_names(type_of(field)))
+        })
         .map(|field| str_field(field, "id", "").to_string())
         .collect()
 }
@@ -569,6 +581,20 @@ mod tests {
 
     fn strings(ids: &[&str]) -> Vec<String> {
         ids.iter().map(|id| id.to_string()).collect()
+    }
+
+    #[test]
+    fn number_fields_with_a_format_are_worked_out_and_plain_ones_are_not() {
+        let raw = json!([
+            {"id": "usd", "field_type_id": FIELD_TYPE_NUMBER, "type_option": {"format": 1}},
+            {"id": "eur", "field_type_id": FIELD_TYPE_NUMBER, "type_option": {"format": "4"}},
+            {"id": "plain", "field_type_id": FIELD_TYPE_NUMBER, "type_option": {"format": 0}},
+            {"id": "bare", "field_type_id": FIELD_TYPE_NUMBER, "type_option": {}},
+            {"id": "text", "field_type_id": FIELD_TYPE_RICH_TEXT, "type_option": {"format": 1}}
+        ]);
+        for as_json in [false, true] {
+            assert_eq!(fields_to_work_out(&raw, as_json), ["usd", "eur"]);
+        }
     }
 
     #[test]

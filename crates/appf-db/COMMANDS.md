@@ -20,7 +20,10 @@ to, what a rollup works out, and the formats. With `--json` the expression is al
 Lists rows as a table, one column per field. Long values are cut at 40 characters.
 A checklist shows as `[x] done task, [ ] open task`.
 Formula and rollup fields show their value, worked out by `appf` as the web app does, with the clock and the
-time zone of this computer. A relation shows the titles of its rows and a person field shows names. A formula that
+time zone of this computer. A number field with a currency or percent format shows as the web app writes it,
+with at most two decimals and no trailing zeros (`$10,000`, `$1,234.5`); a plain number keeps its digits. A count
+rollup of a row with no linked rows is `0`; a percent, sum or date rollup of it stays empty. A relation shows the
+titles of its rows and a person field shows names. A formula that
 does not work shows as `error: ...`; with `--json` the reason is in `cell_errors` of the row.
 `--limit N` shows the first N rows. `--updated-after` keeps rows changed after an ISO time.
 
@@ -324,6 +327,9 @@ shows both, as Insert left and Insert right of the column menu do, also left of 
 | `--option` | rollup | The option that `count-value` and `percent-value` count |
 | `--show-as` | rollup | `value`, `list` or `unique` |
 | `--language` | translate | `english`, `german`, `french`, `spanish`, `portuguese`, `hindi`, `arabic`, `simplified-chinese`, `traditional-chinese` |
+
+`--date-format` and `--time-format` are stored under the keys the web app reads (`date_format_v2`,
+`time_format_v2`) and under the older keys (`date_format`, `time_format`) that the server and the desktop app read.
 
 ## appf db field set
 Usage: `appf db field set <DB> <FIELD> <SETTINGS>`.
