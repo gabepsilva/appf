@@ -60,7 +60,10 @@ the text of `doc append`, `save`, `doc add` and `doc set-text` they are written 
 - A date that is not a date, an unknown reminder, a reminder from `atTimeOfEvent` to
   `twoHoursBefore` on a date without a time (the web app offers those only with a time), a member
   that is not in the workspace and a page that is not there are refused before anything is
-  written. This holds for every text: also the `--text` of `doc add columns` and the cells of
+  written. A page given by its path must be in the folder tree; a page given by its id is looked up
+  in the folder tree, and an id the tree does not list (it is 10 levels deep) is asked of the server,
+  once per command. An id the server does not know is refused; when the server cannot be asked, the
+  id is kept. The `#BLOCK_ID` part is not checked. This holds for every text: also the `--text` of `doc add columns` and the cells of
   `doc add table`. `import` keeps such a mention as plain text instead, with a warning.
 
 ## doc blocks

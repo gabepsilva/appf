@@ -587,6 +587,60 @@ async fn import_looks_up_mentions_and_keeps_the_ones_it_cannot_find_as_plain_tex
     assert!(warnings[1].contains("@Bob"), "{warnings:?}");
 }
 
+#[tokio::test]
+async fn import_keeps_a_mention_of_an_unknown_id_as_text_with_a_warning() {
+    const PLAN: &str = "a1111111-1111-4111-8111-111111111111";
+    const GONE: &str = "a9999999-9999-4999-8999-999999999999";
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("one.md");
+    write(
+        &file,
+        &format!("See @[Plan]({PLAN}) and @[Gone]({GONE}).\n"),
+    );
+
+    let server = MockServer::start_async().await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path("/api/workspace/ws/folder");
+            then.status(200).json_body(folder(json!([
+                {"view_id": PLAN, "name": "Plan", "children": []},
+            ])));
+        })
+        .await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/ws/view/{GONE}"))
+                .query_param("depth", "0");
+            then.status(404)
+                .json_body(json!({"code": -2, "message": "view not found"}));
+        })
+        .await;
+    let page = server
+        .mock_async(|when, then| {
+            when.method(POST)
+                .path("/api/workspace/ws/page-view")
+                .body_includes(format!("\"page_id\":\"{PLAN}\""))
+                .body_includes(format!("\"insert\":\"@{GONE}\""));
+            then.status(200).json_body(ok(json!({"view_id": "x"})));
+        })
+        .await;
+    let ctx = ctx(&server).await;
+    let summary = cmd_import(&ctx, "ws", PARENT, file.to_str().unwrap(), true, None)
+        .await
+        .unwrap();
+    page.assert_async().await;
+    assert_eq!(summary.created_page_count, 1, "{:?}", summary.errors);
+    let warnings = warnings_about_the_files(&summary);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].starts_with("Mention kept as plain text in ")
+            && warnings[0].contains(&format!("@{GONE}"))
+            && warnings[0].contains("There is no page"),
+        "{warnings:?}"
+    );
+}
+
 #[derive(Clone, Default)]
 struct FakeFolder {
     children: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, Vec<String>>>>,

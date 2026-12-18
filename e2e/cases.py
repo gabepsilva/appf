@@ -4174,3 +4174,17 @@ case(388, "appf writes the body of a new row with the Markdown reader of doc app
      "text", a_row_body_is_read_as_doc_append_reads_markdown)
 case(389, "appf replaces the whole body of a row with upsert --doc and keeps it without --doc",
      a_row_upsert_with_a_body_replaces_the_whole_body)
+
+
+def a_mention_of_an_unknown_page_id_is_refused(page):
+    unknown = "0f0f0f0f-1111-4222-8333-444444444444"
+    page.appf.refuses("doc", "add", page.id, "text", f"x @[p]({unknown})", because=unknown)
+    page.appf.refuses("doc", "append", page.id, f"--content=y @[p]({unknown})", because="no page")
+    need(all(block.text == "" for block in page.blocks()), page.blocks())
+    target = page.sibling("Target")
+    page.add("text", f"z @[Target]({target})")
+    need(f"]({target})" in page.markdown(), page.markdown())
+
+
+case(396, "appf refuses a mention of a page id that is not in the workspace and writes nothing",
+     a_mention_of_an_unknown_page_id_is_refused)
