@@ -4039,3 +4039,59 @@ case(379, "appf gives an option each colour of the web app's option menu and ref
      an_option_gets_each_colour_of_the_option_menu)
 case(380, "appf deletes options only after --yes, says how many cells hold each, and the cells, the "
      "board and the filters lose them", options_are_deleted_after_a_yes_and_the_cells_lose_them)
+
+
+def a_new_row(page, name, *arguments):
+    grid = page.sibling(name, "grid")
+    row = json.loads(page.appf.run("--json", "db", "row", "add", grid, "--cell", "Name=x", *arguments))["id"]
+    return grid, row
+
+
+def a_row_without_a_body_reads_as_an_empty_page(page):
+    grid, row = a_new_row(page, "TC-387 rows")
+    same(json.loads(page.appf.run("--json", "db", "row", "get", grid, row))["has_doc"], False)
+    same(page.appf.run("doc", "get", f"row:{row}"), "")
+    same(json.loads(page.appf.run("--json", "doc", "blocks", f"row:{row}"))["blocks"], [])
+    same(json.loads(page.appf.run("--json", "doc", "blocks", f"row:{row}", "--all"))["blocks"], [])
+    page.appf.refuses("doc", "get", f"row:{row}", "--format", "json", because=f"Row {row} has no body yet")
+    page.appf.refuses("doc", "get", "row:a0000009-0000-4000-8000-000000000009",
+                      because="No row a0000009-0000-4000-8000-000000000009")
+    page.appf.run("doc", "append", f"row:{row}", "--content=Now it has one")
+    same(page.appf.run("doc", "get", f"row:{row}"), "Now it has one")
+
+
+NOTES = "## Notes\n\nPick an icon such as <EMOJI> for the callout.\n"
+
+
+def top_level_texts(page, row):
+    listed = json.loads(page.appf.run("--json", "doc", "blocks", f"row:{row}", "--all"))["blocks"]
+    return [(block["depth"], block["type"], block["preview"]) for block in listed]
+
+
+def a_row_body_is_read_as_doc_append_reads_markdown(page):
+    notes = page.appf.file("tc-388/notes.md", NOTES)
+    _, row = a_new_row(page, "TC-388 rows", "--doc-file", notes)
+    same(top_level_texts(page, row), [(0, "heading", "Notes"),
+                                      (0, "paragraph", "Pick an icon such as <EMOJI> for the callout.")])
+    need("Pick an icon such as <EMOJI> for the callout." in page.appf.run("doc", "get", f"row:{row}"),
+         page.appf.run("doc", "get", f"row:{row}"))
+
+
+def a_row_upsert_with_a_body_replaces_the_whole_body(page):
+    grid = page.sibling("TC-389 rows", "grid")
+    upsert = ("--json", "db", "row", "upsert", grid, "--key", "k1", "--cell", "Name=x")
+    row = json.loads(page.appf.run(*upsert, "--doc", "First <A> text\n\nSecond paragraph"))["id"]
+    same(top_level_texts(page, row), [(0, "paragraph", "First <A> text"), (0, "paragraph", "Second paragraph")])
+    again = json.loads(page.appf.run(*upsert, "--doc", "Only <B> now"))
+    same(again["id"], row)
+    same(top_level_texts(page, row), [(0, "paragraph", "Only <B> now")])
+    page.appf.run(*upsert, "--cell", "Name=y")
+    same(top_level_texts(page, row), [(0, "paragraph", "Only <B> now")])
+
+
+case(387, "appf reads the body of a row that has none as an empty page, and names a row that does not "
+     "exist", a_row_without_a_body_reads_as_an_empty_page)
+case(388, "appf writes the body of a new row with the Markdown reader of doc append, so <WORD> stays "
+     "text", a_row_body_is_read_as_doc_append_reads_markdown)
+case(389, "appf replaces the whole body of a row with upsert --doc and keeps it without --doc",
+     a_row_upsert_with_a_body_replaces_the_whole_body)
