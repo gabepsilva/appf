@@ -83,6 +83,12 @@ deleted row brings that row back with its old body and its old values in the cel
   `remove`. `db row upsert` takes this too, for a row that exists. A plain list replaces every task
   and clears the ticks.
 - **Empty a cell:** `--cell 'Due='`. A checkbox becomes `false`.
+- **Reminder on a date:** `db row set ... --reminder 'Due=oneDayBefore'` (or with `db row add` and the
+  date in `--cell`); `--reminder 'Due=none'` removes it. Options: `atTimeOfEvent`, `fiveMinsBefore`,
+  `tenMinsBefore`, `fifteenMinsBefore`, `thirtyMinsBefore`, `oneHourBefore`, `twoHoursBefore` (the date
+  needs a time), `onDayOfEvent`, `oneDayBefore`, `twoDaysBefore`, `oneWeekBefore` (at 9:00 local time).
+  The reminder is the user's own: the AppFlowy desktop app notifies them, the web app only shows a clock
+  icon in the cell. A new date moves the reminder; an empty date removes it. `db row get` shows it.
 
 | More field types | Value |
 |---|---|

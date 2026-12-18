@@ -3821,3 +3821,76 @@ def a_relation_between_two_databases_is_two_way(page):
 case(373, "appf makes a relation two-way, as the Two-way relation switch of the web app does: a field in the "
      "other database that links back, links copied to it, links set on either side shown on the other, a "
      "relation to its own database, and back to one-way with --yes", a_relation_between_two_databases_is_two_way)
+
+
+# Reminders on date cells: fix of BUG-053.
+
+
+def your_reminders(page):
+    """The test user's reminders, by id, as the server stores them for the desktop app."""
+    workspace = workspace_id(page)
+    me = as_the_web_app(page, "/api/user/profile")["uuid"]
+    awareness = uuid.uuid5(uuid.UUID(me), f"user_awareness:{workspace}")
+    answer = as_the_web_app(page, f"/api/workspace/v1/{workspace}/collab/{awareness}/json?collab_type=5")
+    return {item["id"]: item for item in answer["collab"]["user_awareness"]["reminders"]}
+
+
+def seconds_of(text):
+    return int(datetime.datetime.fromisoformat(text).timestamp())
+
+
+def nine_the_day_before(event):
+    day = datetime.datetime.fromtimestamp(event).replace(hour=0, minute=0, second=0, microsecond=0)
+    return int(day.timestamp()) - 15 * 3600
+
+
+def a_date_cell_gets_a_reminder_that_moves_with_its_date_and_goes_with_none(page):
+    grid = page.sibling("Reminders", "grid")
+    page.appf.run("db", "field", "add", grid, "Due", "--type", "date")
+    page.appf.refuses("db", "row", "add", grid, "--cell", "Name=Early", "--cell", "Due=2027-03-10",
+                      "--reminder", "Due=fiveMinsBefore", because="needs a time")
+    page.appf.refuses("db", "row", "add", grid, "--cell", "Name=Odd", "--reminder", "Name=oneDayBefore",
+                      because="not a date field")
+    added = json.loads(page.appf.run("--json", "db", "row", "add", grid, "--cell", "Name=Call",
+                                     "--cell", "Due=2027-03-10T10:00:00Z", "--reminder", "Due=oneHourBefore"))
+    row = added["id"]
+    same([(entry["field"], entry["change"]) for entry in added["reminders"]], [("Due", "added")])
+
+    def due():
+        return json.loads(page.appf.run("--json", "db", "row", "get", grid, row))["cells"]["Due"]
+
+    first = due()
+    reminder = first["reminder"]
+    same((reminder["id"], reminder["option"], reminder["in_your_reminders"]),
+         (first["reminder_id"], "oneHourBefore", True))
+    same(seconds_of(reminder["scheduled_at"]), seconds_of("2027-03-10T09:00:00+00:00"))
+    record = your_reminders(page).get(reminder["id"])
+    need(record is not None, "the reminder is not in the user's reminders")
+    same({key: record.get(key) for key in ("object_id", "scheduled_at", "is_ack", "is_read", "ty", "title")},
+         {"object_id": grid, "scheduled_at": seconds_of("2027-03-10T09:00:00+00:00"), "is_ack": False,
+          "is_read": False, "ty": 1, "title": "Reminder"})
+    same((record["meta"]["row_id"], record["meta"]["include_time"]), (row, "true"))
+
+    page.appf.run("db", "row", "set", grid, row, "--cell", "Due=2027-03-12T10:00:00Z")
+    moved = due()["reminder"]
+    same((moved["id"], moved["option"]), (reminder["id"], "oneHourBefore"))
+    same(seconds_of(moved["scheduled_at"]), seconds_of("2027-03-12T09:00:00+00:00"))
+    same(your_reminders(page)[reminder["id"]]["scheduled_at"], seconds_of("2027-03-12T09:00:00+00:00"))
+
+    page.appf.run("db", "row", "set", grid, row, "--reminder", "Due=oneDayBefore")
+    day_before = due()["reminder"]
+    same((day_before["id"], day_before["option"]), (reminder["id"], "oneDayBefore"))
+    same(seconds_of(day_before["scheduled_at"]), nine_the_day_before(seconds_of("2027-03-12T10:00:00+00:00")))
+    shown = page.appf.run("db", "row", "get", grid, row)
+    need("reminder oneDayBefore" in shown, shown)
+
+    page.appf.run("db", "row", "set", grid, row, "--reminder", "Due=none")
+    gone = due()
+    need(not gone.get("reminder_id") and "reminder" not in gone, gone)
+    same(seconds_of(gone["start"]), seconds_of("2027-03-12T10:00:00+00:00"))
+    need(reminder["id"] not in your_reminders(page), "the reminder is still in the user's reminders")
+
+
+case(374, "appf sets a reminder on a date cell as the desktop app does: the cell links it, the user's "
+     "reminders hold it, a new date moves it, and none removes both",
+     a_date_cell_gets_a_reminder_that_moves_with_its_date_and_goes_with_none)

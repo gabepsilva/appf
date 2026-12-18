@@ -6,6 +6,7 @@ mod cells;
 mod cmds;
 mod columns;
 mod comments;
+mod date_reminders;
 mod fields;
 mod filter;
 mod held;
@@ -152,6 +153,8 @@ pub enum RowCmd {
         db: String,
         #[command(flatten)]
         cells: CellArgs,
+        #[command(flatten)]
+        reminders: date_reminders::ReminderArgs,
         #[arg(
             long,
             conflicts_with = "doc",
@@ -219,6 +222,8 @@ pub enum RowCmd {
         row_id: String,
         #[command(flatten)]
         cells: CellArgs,
+        #[command(flatten)]
+        reminders: date_reminders::ReminderArgs,
     },
     #[command(
         about = "Move a row above or below another row in one view, as dragging it in the web app does"

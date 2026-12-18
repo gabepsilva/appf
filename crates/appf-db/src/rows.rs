@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use appf_core::collab_edit::*;
 use appf_core::collab_fields::DatabaseField;
 use appf_core::output::{print_json, print_table, str_field, term_safe, term_safe_line};
+use appf_core::reminders::local_zone;
 use appf_core::{Ctx, Error, Result};
 use appf_formula::{Clock, Moment};
 use serde_json::{json, Value};
@@ -10,6 +11,7 @@ use serde_json::{json, Value};
 use crate::book::{Answer, Book, Meaning};
 use crate::cells::{display_cell, short};
 use crate::cmds::{all_row_ids, details, fetch_fields, items, resolve_database};
+use crate::date_reminders::{shown_reminder, YourReminders};
 use crate::filter::{condition_in, stored_rules, Rule};
 use crate::open::OpenDatabase;
 use crate::order::{in_order, key_of, sort_in, stored_sorts, Sort};
@@ -438,6 +440,31 @@ fn print_rows(raw_fields: &Value, columns: Option<&[String]>, rows: &[Value]) {
     println!("{} row(s)", table.len());
 }
 
+fn has_a_reminder(cell: &Value) -> bool {
+    cell.get("reminder_id")
+        .and_then(Value::as_str)
+        .is_some_and(|id| !id.is_empty())
+}
+
+async fn show_reminders(ctx: &Ctx, ws: &str, row: &mut Value) {
+    let Some(cells) = row.get_mut("cells").and_then(Value::as_object_mut) else {
+        return;
+    };
+    if !cells.values().any(has_a_reminder) {
+        return;
+    }
+    let yours = YourReminders::fetch(ctx, ws).await.ok();
+    let zone = local_zone();
+    for cell in cells.values_mut() {
+        let Some(cell) = cell.as_object_mut() else {
+            continue;
+        };
+        if let Some(reminder) = shown_reminder(cell, yours.as_ref(), &zone) {
+            cell.insert("reminder".into(), reminder);
+        }
+    }
+}
+
 pub async fn get(ctx: &Ctx, ws: &str, db: &str, row_id: &str) -> Result<()> {
     let ids = [row_id.to_string()];
     let (fields, found, look) = tokio::join!(
@@ -461,6 +488,7 @@ pub async fn get(ctx: &Ctx, ws: &str, db: &str, row_id: &str) -> Result<()> {
         as_json: ctx.json,
     }
     .put_into(&mut row);
+    show_reminders(ctx, ws, &mut row).await;
     let look = look.unwrap_or_default();
     if ctx.json {
         let (icon, cover) = look_json(&look);
