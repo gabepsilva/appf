@@ -420,6 +420,13 @@ fn changes_tasks_of_a_checklist(cell: &GivenCell) -> bool {
             .any(|change| cell.value.get(change).is_some())
 }
 
+fn server_finds_it_by_name(fields: &[CellField], field: &CellField) -> bool {
+    fields
+        .iter()
+        .filter(|other| other.id != field.id)
+        .all(|other| other.name != field.name && other.id != field.name)
+}
+
 fn new_row_cells(fields: &[CellField], args: &CellArgs) -> Result<NewRowCells> {
     row_cells(fields, args, None)
 }
@@ -455,7 +462,7 @@ fn row_cells(fields: &[CellField], args: &CellArgs, row: Option<&Doc>) -> Result
             _ if is_select(&cell.field) => gives_option_names(&cell.value, &encoded),
             _ => true,
         };
-        if server_stores_it_like_row_set {
+        if server_stores_it_like_row_set && server_finds_it_by_name(fields, &cell.field) {
             cells
                 .by_name
                 .insert(cell.field.name.clone(), cell.value.clone());
@@ -1254,5 +1261,83 @@ mod tests {
         assert_eq!(field_type_id("created-time").unwrap(), 9);
         assert!(field_type_id("20").is_err());
         assert!(field_type_id("blob").is_err());
+    }
+
+    fn text_field(id: &str, name: &str) -> CellField {
+        CellField {
+            id: id.into(),
+            name: name.into(),
+            field_type: collab_edit::FIELD_TYPE_RICH_TEXT,
+            content: Value::Null,
+        }
+    }
+
+    fn cells_of(given: &[&str]) -> CellArgs {
+        CellArgs {
+            cell: given.iter().map(|cell| cell.to_string()).collect(),
+        }
+    }
+
+    fn written_to(cells: &NewRowCells, fields: &[CellField]) -> Vec<(String, Value)> {
+        let by_name = cells.by_name.iter().map(|(name, value)| {
+            let field = fields.iter().find(|field| &field.name == name).unwrap();
+            (field.id.clone(), value.clone())
+        });
+        let through_collab = cells
+            .through_collab
+            .iter()
+            .map(|cell| (cell.field.id.clone(), cell.value.clone()));
+        let mut written: Vec<_> = by_name.chain(through_collab).collect();
+        written.sort_by(|a, b| a.0.cmp(&b.0));
+        written
+    }
+
+    #[test]
+    fn a_new_row_writes_each_cell_given_by_field_id_to_that_field_when_two_fields_share_a_name() {
+        let fields = [
+            text_field("first1", "Description"),
+            text_field("second", "Description"),
+            text_field("other1", "Notes"),
+        ];
+        for given in [
+            ["first1=Title", "second=Body"],
+            ["second=Body", "first1=Title"],
+            ["Description=Title", "second=Body"],
+        ] {
+            let cells = new_row_cells(&fields, &cells_of(&given)).unwrap();
+            assert_eq!(
+                written_to(&cells, &fields),
+                vec![
+                    ("first1".to_string(), json!("Title")),
+                    ("second".to_string(), json!("Body")),
+                ],
+                "{given:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_new_row_sends_a_cell_by_name_only_when_no_other_field_answers_to_that_name() {
+        let fields = [
+            text_field("first1", "Description"),
+            text_field("second", "Description"),
+            text_field("other1", "Notes"),
+            text_field("Notes2", "Extra"),
+            text_field("third1", "Notes2"),
+        ];
+        let given = ["first1=a", "second=b", "Notes=c", "Notes2=d", "third1=e"];
+        let cells = new_row_cells(&fields, &cells_of(&given)).unwrap();
+        let mut by_name: Vec<&String> = cells.by_name.keys().collect();
+        by_name.sort();
+        assert_eq!(by_name, vec!["Extra", "Notes"]);
+    }
+
+    #[test]
+    fn a_cell_key_that_is_a_field_id_names_that_field_before_a_field_of_that_name() {
+        let fields = [text_field("first1", "second"), text_field("second", "Body")];
+        let field = collab_edit::field_for(&fields, "second").unwrap();
+        assert_eq!(field.id, "second");
+        let field = collab_edit::field_for(&fields, "Body").unwrap();
+        assert_eq!(field.id, "second");
     }
 }

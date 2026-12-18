@@ -230,10 +230,9 @@ impl CellField {
 
 pub fn field_for<'a>(fields: &'a [CellField], key: &str) -> Result<&'a CellField> {
     let trimmed = key.trim();
-    for field in fields {
-        if key == field.id || trimmed == field.name.trim() {
-            return Ok(field);
-        }
+    let by_id = fields.iter().find(|field| key == field.id);
+    if let Some(field) = by_id.or_else(|| fields.iter().find(|f| trimmed == f.name.trim())) {
+        return Ok(field);
     }
     let names: Vec<String> = fields
         .iter()

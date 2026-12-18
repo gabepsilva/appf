@@ -3730,3 +3730,22 @@ def a_confluence_import_the_server_undoes_is_tried_again(page):
 case(371, "appf imports a Confluence export while pages are made beside it, trying again when the server "
      "undoes the import because the workspace changed, and makes its pages once",
      a_confluence_import_the_server_undoes_is_tried_again)
+
+
+def a_cell_given_by_field_id_goes_to_that_field_when_two_fields_share_a_name(page):
+    grid = page.sibling("Twins", "grid")
+    page.appf.run("db", "field", "add", grid, "Name")
+    fields = json.loads(page.appf.run("--json", "db", "fields", grid))
+    twins = [field for field in fields if field["name"] == "Name"]
+    same(len(twins), 2)
+    first = next(field["id"] for field in twins if field["is_primary"])
+    second = next(field["id"] for field in twins if not field["is_primary"])
+    for given in ((f"{first}=Title", f"{second}=Body"), (f"{second}=Body", f"{first}=Title")):
+        cells = [part for cell in given for part in ("--cell", cell)]
+        row = json.loads(page.appf.run("--json", "db", "row", "add", grid, *cells))["id"]
+        answer = json.loads(page.appf.run("--json", "db", "row", "get", grid, row))
+        same((answer["cells"].get("Name"), answer["cells"].get(f"Name-{second}")), ("Title", "Body"))
+
+
+case(372, "appf writes a cell given by field id to that field when a new row is added and another "
+     "field has the same name", a_cell_given_by_field_id_goes_to_that_field_when_two_fields_share_a_name)

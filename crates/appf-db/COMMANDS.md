@@ -56,6 +56,8 @@ It also shows the row's icon and cover; `--json` has them as `icon` and `cover`.
 
 ## appf db row add
 Creates a row. Give cells as `--cell 'Field name=value'` (a field id works too).
+A field id always names that field. When two fields have the same name, give the field id: a name
+names the first field that has it, as in `db row set`. The same holds for `db row upsert` and `--template`.
 Values: multi select `a,b`; checkbox `true` or `false`; date `2026-12-24` or
 `2026-12-24T10:00:00Z`; checklist `a,b`, or a JSON list to tick tasks:
 `Tasks=["a", {"name": "b", "done": true}]`. `--doc TEXT` or `--doc-file F` sets the row's document (Markdown).
