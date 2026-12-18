@@ -1694,3 +1694,83 @@ async fn a_failure_to_tell_the_server_after_the_block_is_added_is_a_warning() {
     let warning = added.out["warning"].as_str().expect("a warning");
     assert!(warning.contains("The text is saved"), "{warning}");
 }
+
+#[tokio::test]
+async fn a_callout_icon_that_is_not_one_emoji_is_refused_before_any_request() {
+    let server = MockServer::start_async().await;
+    let any = server
+        .mock_async(|when, then| {
+            when.path_includes("/");
+            then.status(500);
+        })
+        .await;
+    let ctx = ctx_for(&server).await;
+    for icon in [
+        "not an emoji at all",
+        "interface_essential/text-flow-rows",
+        "",
+    ] {
+        let mut a = args(Kind::Callout);
+        a.text = Some("Remember".into());
+        a.icon = Some(icon.into());
+        let err = slash::add(&ctx, &a)
+            .await
+            .expect_err("not an emoji")
+            .to_string();
+        assert!(err.contains("is not an emoji"), "{icon:?}: {err}");
+        assert!(err.contains("--icon of a callout"), "{icon:?}: {err}");
+        assert!(!err.contains("--file"), "{icon:?}: {err}");
+    }
+    assert_eq!(any.calls_async().await, 0);
+}
+
+#[test]
+fn a_callout_takes_one_emoji_as_its_icon() {
+    for icon in ["💡", "👍🏽", "🇨🇦"] {
+        let mut a = args(Kind::Callout);
+        a.icon = Some(icon.into());
+        a.validate().unwrap_or_else(|err| panic!("{icon}: {err}"));
+    }
+}
+
+#[tokio::test]
+async fn a_bookmark_address_without_a_scheme_gets_https() {
+    for (kind, preview) in [(Kind::Bookmark, "bookmark"), (Kind::Embed, "embed")] {
+        for (given, stored) in [
+            ("www.example.com", "https://www.example.com"),
+            ("example.com/a/b?c=d", "https://example.com/a/b?c=d"),
+            ("http://example.com/x", "http://example.com/x"),
+        ] {
+            let server = MockServer::start_async().await;
+            let mut a = args(kind);
+            a.url = vec![given.into()];
+            a.validate().unwrap_or_else(|err| panic!("{given}: {err}"));
+            let added = add_on(&server, &a).await;
+            assert_eq!(
+                added.doc.blocks[&added.id].data,
+                json!({"url": stored, "preview_type": preview}),
+                "{given}"
+            );
+            assert_eq!(added.out["data"]["url"], stored, "{given}");
+        }
+    }
+}
+
+#[test]
+fn a_bookmark_refuses_text_that_is_no_address_and_does_not_mention_file() {
+    for kind in [Kind::Bookmark, Kind::Embed] {
+        for wrong in [
+            "not a link",
+            "localhost",
+            "ftp://example.com/a",
+            "https://",
+            "a b.com",
+        ] {
+            let mut a = args(kind);
+            a.url = vec![wrong.into()];
+            let err = a.validate().expect_err(wrong).to_string();
+            assert!(err.contains("is not a web address"), "{wrong}: {err}");
+            assert!(!err.contains("--file"), "{wrong}: {err}");
+        }
+    }
+}

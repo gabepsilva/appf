@@ -295,7 +295,7 @@ impl Align {
     }
 }
 
-pub const ALIGNED_TYPES: [&str; 8] = [
+pub const ALIGNED_TYPES: [&str; 11] = [
     "paragraph",
     "heading",
     "quote",
@@ -304,6 +304,9 @@ pub const ALIGNED_TYPES: [&str; 8] = [
     "numbered_list",
     "toggle_list",
     "callout",
+    "image",
+    "video",
+    "pdf",
 ];
 
 pub const BACKGROUND_TYPES: [&str; 9] = [
@@ -884,7 +887,10 @@ pub struct AlignArgs {
     path: String,
     #[arg(allow_hyphen_values = true, help = BLOCK_ID_HELP)]
     block_id: String,
-    #[arg(value_enum, help = "Where the line stands")]
+    #[arg(
+        value_enum,
+        help = "Where the line, the image, the video or the PDF stands"
+    )]
     align: Align,
 }
 

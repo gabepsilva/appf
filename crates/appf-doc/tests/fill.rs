@@ -237,9 +237,7 @@ async fn an_image_on_a_new_page_also_takes_the_place_of_the_empty_paragraph() {
         DOC,
         "image",
         Source::Url("https://example.com/a.png"),
-        None,
-        None,
-        None,
+        ops::MediaOptions::default(),
     )
     .await
     .expect("doc image");
@@ -343,10 +341,30 @@ async fn a_linked_image_stores_the_width_that_was_asked_for() {
     }
 }
 
-#[test]
-fn a_width_that_is_not_a_whole_number_above_zero_is_refused() {
+#[tokio::test]
+async fn an_image_width_with_decimals_is_kept() {
     for command in COMMANDS {
-        for width in ["0", "-5", "1.5", "wide", "320px", ""] {
+        assert_eq!(
+            image_made_by(command, &["--url", LINK, "--width", "347.6484375"]).await,
+            json!({"url": LINK, "align": "center", "image_type": 2, "width": 347.6484375}),
+            "{command:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_whole_image_width_is_stored_as_an_integer() {
+    for command in COMMANDS {
+        let data = image_made_by(command, &["--url", LINK, "--width", "320.0"]).await;
+        assert!(data["width"].is_u64(), "{command:?}: {data}");
+        assert_eq!(data["width"], json!(320), "{command:?}");
+    }
+}
+
+#[test]
+fn an_image_width_of_zero_negative_or_text_is_refused() {
+    for command in COMMANDS {
+        for width in ["0", "-5", "-0.5", "wide", "320px", "", "inf", "NaN"] {
             let line = [&["appf"], command, &["--url", LINK, "--width", width]].concat();
             let error = Cli::try_parse_from(line)
                 .expect_err("a refused width")
@@ -385,4 +403,43 @@ fn a_width_is_refused_by_every_kind_but_image() {
             "{kind:?}: {error}"
         );
     }
+}
+
+#[tokio::test]
+async fn with_keep_empty_start_the_empty_first_paragraph_stays() {
+    let commands: [&[&str]; 4] = [
+        &["doc", "add", DOC, "heading1", "Project Overview"],
+        &["doc", "add", DOC, "image", "--url", LINK],
+        &["doc", "image", DOC, "--url", LINK],
+        &["doc", "video", DOC, "--url", "https://example.com/v.mp4"],
+    ];
+    for command in commands {
+        let server = MockServer::start_async().await;
+        let original = doc_with(&[blank()]);
+        let bodies = mock_doc(&server, &original).await;
+        let line = [&["appf"], command, &["--keep-empty-start"]].concat();
+        let cli = Cli::try_parse_from(line).unwrap_or_else(|error| panic!("{error}"));
+        appf_doc::run(&ctx_for(&server).await, cli.cmd)
+            .await
+            .unwrap_or_else(|error| panic!("{command:?}: {error}"));
+        let after = after_push(&original, &bodies);
+        let top = &after.children_map["page"];
+        assert_eq!(top.len(), 2, "{command:?}: {top:?}");
+        assert_eq!(top[0], "first", "{command:?}");
+        assert_eq!(after.blocks["first"].ty, "paragraph", "{command:?}");
+    }
+}
+
+#[tokio::test]
+async fn with_keep_empty_start_the_output_names_no_replaced_paragraph() {
+    let server = MockServer::start_async().await;
+    let original = doc_with(&[blank()]);
+    mock_doc(&server, &original).await;
+    let ctx = ctx_for(&server).await;
+    let mut a = AddArgs::new(DOC, Kind::Heading1);
+    a.text = Some("Project Overview".into());
+    a.keep_empty_start = true;
+    let out = slash::add(&ctx, &a).await.expect("doc add");
+    assert_eq!(out["index"], 1);
+    assert!(out.get("replaced_empty_paragraph").is_none(), "{out}");
 }

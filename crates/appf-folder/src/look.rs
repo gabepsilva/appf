@@ -1,5 +1,6 @@
 use std::path::Path;
 
+pub use appf_core::checks::{check_emoji, check_web_address, web_address_with_scheme};
 use appf_core::client::MULTIPART_CHUNK_SIZE_BYTES;
 use appf_core::output::{print_json, print_table, str_field, term_safe_line};
 use appf_core::{Ctx, Error, Method, Result};
@@ -8,7 +9,6 @@ use serde_json::{json, Value};
 const EMOJI: i64 = 0;
 const IMAGE: i64 = 1;
 const ICON: i64 = 2;
-const LONGEST_EMOJI: usize = 32;
 const ICON_LIST: &str = "/af_icons/icons.json";
 const TINT_PREFIX: &str = "appflowy_them_color_tint";
 const GRADIENT_PREFIX: &str = "appflowy_them_color_gradient";
@@ -121,22 +121,6 @@ pub enum CoverChoice<'a> {
     Remove,
 }
 
-pub fn check_emoji(emoji: &str) -> Result<()> {
-    let refused = emoji.is_empty()
-        || emoji.chars().count() > LONGEST_EMOJI
-        || emoji
-            .chars()
-            .any(|ch| ch.is_whitespace() || ch.is_control())
-        || emoji.is_ascii();
-    if refused {
-        return Err(Error::Validation(format!(
-            "'{}' is not an emoji. Give one emoji, such as 😀, or use --icon, --file or --url.",
-            term_safe_line(emoji)
-        )));
-    }
-    Ok(())
-}
-
 pub fn icon_parts(name: &str) -> Result<(&str, &str)> {
     let is_part = |part: &str| {
         !part.is_empty()
@@ -211,21 +195,6 @@ pub fn icon_value(name: &str, color: IconColor) -> Result<Value> {
     let (group, icon) = icon_parts(name)?;
     let inner = json!({"color": color.code(), "groupName": group, "iconName": icon});
     Ok(json!({"ty": ICON, "value": inner.to_string()}))
-}
-
-pub fn check_web_address(url: &str) -> Result<()> {
-    let lower = url.to_ascii_lowercase();
-    let has_host = |rest: &str| !rest.is_empty() && !rest.starts_with('/');
-    match lower
-        .strip_prefix("https://")
-        .or_else(|| lower.strip_prefix("http://"))
-    {
-        Some(rest) if has_host(rest) && !url.chars().any(char::is_whitespace) => Ok(()),
-        _ => Err(Error::Validation(format!(
-            "'{}' is not a web address. Give one that starts with https:// or http://.",
-            term_safe_line(url)
-        ))),
-    }
 }
 
 pub fn icon_text(icon: &Value) -> Option<String> {

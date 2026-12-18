@@ -238,7 +238,14 @@ async fn hostile_file_id_adds_no_block_to_the_document() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("tiny.mp4");
     std::fs::write(&file, b"0123456789").unwrap();
-    let result = ops::insert_media(&ctx, DOC, "video", Source::File(&file), None, None, None).await;
+    let result = ops::insert_media(
+        &ctx,
+        DOC,
+        "video",
+        Source::File(&file),
+        ops::MediaOptions::default(),
+    )
+    .await;
     assert!(result.is_err());
     assert!(bodies.lock().unwrap().is_empty());
 }
