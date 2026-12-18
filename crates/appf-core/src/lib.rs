@@ -20,6 +20,7 @@ pub mod mention;
 pub mod mention_lookup;
 pub mod number_groups;
 pub mod output;
+pub mod reminders;
 pub mod render;
 pub mod sha256;
 pub mod sso;

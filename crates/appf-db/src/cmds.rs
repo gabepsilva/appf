@@ -4,6 +4,7 @@ use appf_core::collab_fields::row_json;
 use appf_core::collab_rows::Spot;
 use appf_core::ctx::is_uuid;
 use appf_core::output::{layout_name, print_json, print_table, str_field, term_safe_line};
+use appf_core::reminders::local_zone;
 use appf_core::{Ctx, Error, Method, Result};
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
@@ -11,6 +12,7 @@ use yrs::{Doc, ReadTxn, Transact};
 
 use crate::about;
 use crate::cells::{cell_value, display_cell, normalize_fields, parse_cell_arg, short};
+use crate::date_reminders::{self, AskedReminder, DateReminder, ReminderArgs, YourReminders};
 use crate::fields;
 use crate::kinds::field_type_id;
 use crate::links::{self, TwoWay};
@@ -43,23 +45,37 @@ pub async fn run(ctx: &Ctx, cmd: DbCmd) -> Result<()> {
                 rows::get(ctx, &ws, &db, &row_id).await
             }
             RowCmd::Add {
-                db,
+                db: db_arg,
                 cells,
+                reminders,
                 doc_file,
                 doc,
                 template,
                 spot,
             } => {
-                let db = resolve_database(ctx, &ws, &db).await?;
+                let db = resolve_database(ctx, &ws, &db_arg).await?;
                 let doc = read_doc(doc_file, doc)?;
+                let target = RowTarget {
+                    ws: &ws,
+                    db: &db,
+                    db_arg: &db_arg,
+                };
                 match template {
                     Some(template) => {
                         let start =
                             crate::templates::from_template(ctx, &ws, &db, &template, &cells, doc)
                                 .await?;
-                        row_add(ctx, &ws, &db, &start.cells, start.doc, spot.spot()).await
+                        row_add(
+                            ctx,
+                            &target,
+                            &start.cells,
+                            &reminders,
+                            start.doc,
+                            spot.spot(),
+                        )
+                        .await
                     }
-                    None => row_add(ctx, &ws, &db, &cells, doc, spot.spot()).await,
+                    None => row_add(ctx, &target, &cells, &reminders, doc, spot.spot()).await,
                 }
             }
             RowCmd::Upsert {
@@ -74,9 +90,19 @@ pub async fn run(ctx: &Ctx, cmd: DbCmd) -> Result<()> {
                 let doc = read_doc(doc_file, doc)?;
                 row_upsert(ctx, &ws, &db, &key, raw_key, &cells, doc).await
             }
-            RowCmd::Set { db, row_id, cells } => {
-                let db = resolve_database(ctx, &ws, &db).await?;
-                row_set(ctx, &ws, &db, &row_id, &cells).await
+            RowCmd::Set {
+                db: db_arg,
+                row_id,
+                cells,
+                reminders,
+            } => {
+                let db = resolve_database(ctx, &ws, &db_arg).await?;
+                let target = RowTarget {
+                    ws: &ws,
+                    db: &db,
+                    db_arg: &db_arg,
+                };
+                row_set(ctx, &target, &row_id, &cells, &reminders).await
             }
             RowCmd::Rm { db, row_ids, yes } => {
                 let db = resolve_database(ctx, &ws, &db).await?;
@@ -466,13 +492,26 @@ fn row_cells(fields: &[CellField], args: &CellArgs, row: Option<&Doc>) -> Result
     Ok(cells)
 }
 
+struct RowTarget<'a> {
+    ws: &'a str,
+    db: &'a str,
+    db_arg: &'a str,
+}
+
+struct Written {
+    updated: Vec<String>,
+    bytes: usize,
+    reminders: Vec<Value>,
+}
+
 async fn write_cells(
     ctx: &Ctx,
-    ws: &str,
-    db: &str,
+    target: &RowTarget<'_>,
     row_id: &str,
     cells: &[GivenCell],
-) -> Result<(Vec<String>, usize)> {
+    asked: &[AskedReminder],
+) -> Result<Written> {
+    let (ws, db) = (target.ws, target.db);
     let row = collab_edit::COLLAB_TYPE_DATABASE_ROW;
     let doc = collab_edit::fetch_collab_doc(&ctx.client, ws, row_id, row).await?;
     let before = row_json(&doc, row_id)?;
@@ -494,15 +533,60 @@ async fn write_cells(
             entries,
         });
     }
+    let dates = date_reminders::date_reminders(&doc, &staged, asked);
+    for date in &dates {
+        if let Some(option) = date.asked {
+            date_reminders::check_asked(&date.field, &date.after, option)?;
+        }
+    }
+    let yours = if dates.iter().any(DateReminder::needs_your_reminders) {
+        Some(YourReminders::fetch(ctx, ws).await?)
+    } else {
+        None
+    };
+    let zone = local_zone();
+    let planned = date_reminders::plan(&dates, yours.as_ref(), &zone);
+    let view = if date_reminders::adds_a_reminder(&planned) {
+        Some(date_reminders::view_for_reminders(ctx, ws, target.db_arg, db).await?)
+    } else {
+        None
+    };
+    if let Some(yours) = &yours {
+        date_reminders::remove_records(ctx, ws, yours, &planned).await?;
+    }
     let since = doc.transact().state_vector();
-    let updated = collab_edit::mutate_row_cells(&doc, db, &staged, row_id)?;
-    let bytes = collab_edit::push_web_update(&ctx.client, ws, row_id, row, &doc, &since).await?;
+    let updated = if staged.is_empty() {
+        Vec::new()
+    } else {
+        collab_edit::mutate_row_cells(&doc, db, &staged, row_id)?
+    };
+    let links = date_reminders::links_of(&planned);
+    collab_edit::link_reminders(&doc, row_id, &links)?;
+    let bytes = if staged.is_empty() && links.is_empty() {
+        0
+    } else {
+        collab_edit::push_web_update(&ctx.client, ws, row_id, row, &doc, &since).await?
+    };
+    if let Some(yours) = &yours {
+        date_reminders::write_records(ctx, ws, yours, &planned, row_id, view.as_deref())
+            .await
+            .map_err(|e| {
+                Error::Other(format!(
+                    "Row {row_id} was written, but your reminders were not ({e}). \
+                     Run the same command again."
+                ))
+            })?;
+    }
     let after = row_json(&doc, row_id)?;
     for (two_way, old) in other_sides {
         let new = links::linked_rows(&after, &two_way.0);
         links::change_other_side(ctx, ws, &two_way.1, row_id, &old, &new).await?;
     }
-    Ok((updated, bytes))
+    Ok(Written {
+        updated,
+        bytes,
+        reminders: date_reminders::report(&planned, &zone),
+    })
 }
 
 fn shell_word(text: &str) -> String {
@@ -541,6 +625,25 @@ fn id_text(value: &Value) -> String {
     }
 }
 
+fn check_reminders_of_a_new_row(cells: &[GivenCell], asked: &[AskedReminder]) -> Result<()> {
+    for reminder in asked {
+        let given = cells
+            .iter()
+            .rev()
+            .find(|cell| cell.field.id == reminder.field.id);
+        let after = match given {
+            Some(cell) => {
+                let entries = collab_edit::encode_cell(&cell.field, &cell.value, None)
+                    .map_err(Error::Validation)?;
+                collab_edit::DateCell::default().after(&entries)
+            }
+            None => collab_edit::DateCell::default(),
+        };
+        date_reminders::check_asked(&reminder.field, &after, reminder.option)?;
+    }
+    Ok(())
+}
+
 fn is_empty_date(cell: &GivenCell) -> bool {
     cell.field.field_type == collab_edit::FIELD_TYPE_DATE_TIME
         && cell
@@ -551,12 +654,13 @@ fn is_empty_date(cell: &GivenCell) -> bool {
 
 async fn row_add(
     ctx: &Ctx,
-    ws: &str,
-    db: &str,
+    target: &RowTarget<'_>,
     args: &CellArgs,
+    reminders: &ReminderArgs,
     doc: Option<String>,
     spot: Option<Spot>,
 ) -> Result<()> {
+    let (ws, db) = (target.ws, target.db);
     if let Some(spot) = &spot {
         row_actions::check_anchor(ctx, ws, db, spot).await?;
     }
@@ -565,6 +669,8 @@ async fn row_add(
     let mut cells = new_row_cells(&fields, args)?;
     know_the_other_side(&raw_fields, &mut cells.through_collab);
     cells.through_collab.retain(|cell| !is_empty_date(cell));
+    let asked = date_reminders::asked_reminders(&fields, reminders)?;
+    check_reminders_of_a_new_row(&cells.through_collab, &asked)?;
     let doc = doc.filter(|d| !d.is_empty());
     let initialized = doc.is_some();
     let by_name = Value::Object(cells.by_name);
@@ -574,8 +680,9 @@ async fn row_add(
         .await?;
     let id = id_text(&answer);
     let rest = cells.through_collab;
+    let mut reminders_written = Vec::new();
     if !rest.is_empty() {
-        write_cells(ctx, ws, db, &id, &rest).await.map_err(|e| {
+        let written = write_cells(ctx, target, &id, &rest, &asked).await.map_err(|e| {
             Error::Other(format!(
                 "Row {} was created, but these cells are not set: {} ({e}). \
                  Do not run `appf db row add` again: it would create a second row. To set the cells, run:\n{}",
@@ -584,6 +691,7 @@ async fn row_add(
                 row_set_command(ws, db, &id, &rest)
             ))
         })?;
+        reminders_written = written.reminders;
     }
     let placed = match &spot {
         Some(spot) => Some(
@@ -606,9 +714,15 @@ async fn row_add(
         if let Some(views) = &placed {
             answer["placed_in_views"] = json!(views);
         }
+        if !reminders_written.is_empty() {
+            answer["reminders"] = json!(reminders_written);
+        }
         print_json(&answer);
     } else {
         println!("Created row {}", term_safe_line(&id));
+        for line in date_reminders::report_lines(&reminders_written) {
+            println!("{line}");
+        }
     }
     Ok(())
 }
@@ -745,7 +859,8 @@ async fn row_upsert(
     let unset = if rest.is_empty() {
         None
     } else {
-        write_cells(ctx, ws, db, &id, &rest).await.err()
+        let target = RowTarget { ws, db, db_arg: db };
+        write_cells(ctx, &target, &id, &rest, &[]).await.err()
     };
     let mut notes = Vec::new();
     if raw {
@@ -802,10 +917,18 @@ async fn row_upsert(
     Ok(())
 }
 
-async fn row_set(ctx: &Ctx, ws: &str, db: &str, row_id: &str, args: &CellArgs) -> Result<()> {
-    if args.cell.is_empty() {
+async fn row_set(
+    ctx: &Ctx,
+    target: &RowTarget<'_>,
+    row_id: &str,
+    args: &CellArgs,
+    reminders: &ReminderArgs,
+) -> Result<()> {
+    let (ws, db) = (target.ws, target.db);
+    if args.cell.is_empty() && reminders.reminder.is_empty() {
         return Err(Error::Validation(
-            "No cells given. Use --cell 'Field name=value'.".into(),
+            "No cells given. Use --cell 'Field name=value' or --reminder 'Field name=oneDayBefore'."
+                .into(),
         ));
     }
     let ids = [row_id.to_string()];
@@ -820,14 +943,23 @@ async fn row_set(ctx: &Ctx, ws: &str, db: &str, row_id: &str, args: &CellArgs) -
     if fields.is_empty() {
         return Err(Error::Other(format!("Database {db} has no fields.")));
     }
+    let asked = date_reminders::asked_reminders(&fields, reminders)?;
     let args = &links::with_ids(ctx, ws, &raw_fields, &fields, args).await?;
     let mut cells = given_cells(&fields, args)?;
     know_the_other_side(&raw_fields, &mut cells);
-    let (updated, bytes) = write_cells(ctx, ws, db, row_id, &cells).await?;
+    let written = write_cells(ctx, target, row_id, &cells, &asked).await?;
     if ctx.json {
-        print_json(&json!({"row_id": row_id, "updated": updated, "update_bytes": bytes}));
+        print_json(&json!({
+            "row_id": row_id,
+            "updated": written.updated,
+            "update_bytes": written.bytes,
+            "reminders": written.reminders,
+        }));
     } else {
         println!("Updated row {row_id} ({} cell(s))", cells.len());
+        for line in date_reminders::report_lines(&written.reminders) {
+            println!("{line}");
+        }
     }
     Ok(())
 }

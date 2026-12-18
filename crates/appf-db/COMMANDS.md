@@ -51,6 +51,11 @@ Field names and select options do not need the same upper and lower case. A fiel
 ## appf db row get
 Shows one row with all cells and its document text. Formulas, rollups and names show as in `db rows`.
 It also shows the row's icon and cover; `--json` has them as `icon` and `cover`.
+A date cell with a reminder shows it after the date: `(reminder oneDayBefore, at 2026-12-23T09:00:00+01:00)`,
+in the time zone of this computer. With `--json` the cell has `reminder_id` and a `reminder` object with
+`id`, `option`, `scheduled_at` and `in_your_reminders`. A reminder is private to the member who set it:
+when the cell links a reminder that is not in your reminders, `option` and `scheduled_at` are `null` and the
+text says `reminder, not in your reminders`. `option` is `custom` for a time that matches no option.
 
     appf db row get QA/Bugs a0000007-0000-4000-8000-000000000007
 
@@ -91,6 +96,11 @@ makes an empty row, as "Empty row" does, also when the database has a default te
 
     appf db row add QA/Bugs --template 'Bug report' --cell 'Title=Crash on start'
 
+`--reminder 'Field name=WHEN'` sets a reminder on a date cell, as the reminder menu of a date in the
+AppFlowy desktop app does; the date must be given with `--cell` too. See `db row set` below.
+
+    appf db row add QA/Bugs --cell 'Title=Release' --cell 'Due=2026-12-24T10:00:00+01:00' --reminder 'Due=oneHourBefore'
+
 ## appf db template list
 Usage: `appf db template list <DB>`.
 Lists the row templates of a database: id, name, whether it is the default, whether it has a page, and the
@@ -127,9 +137,41 @@ The values are those of `db row add`. An empty value clears the cell, a date too
 A checklist list replaces the whole checklist: a task not marked as done is unticked. To change single
 tasks, give an object with one or more of `add`, `remove`, `check` and `uncheck`:
 `Tasks={"check":["a"],"add":["c"]}`.
-A date replaces the start, the end and the shown time of the cell; a reminder stays.
+A date replaces the start, the end and the shown time of the cell; its reminder stays and moves with the
+date: appf works out the option from the old date and the reminder's time, and sets the time for the new
+date. A time that matches no option keeps its distance to the date. An empty date (`Due=`) removes the
+reminder too.
 
     appf db row set QA/Bugs a0000007-0000-4000-8000-000000000007 --cell 'Done=true'
+
+`--reminder 'Field name=WHEN'` sets a reminder on a date cell, as the reminder menu of a date in the
+AppFlowy desktop app does; repeat it for more date cells. It may come alone, without `--cell`.
+WHEN is one of the desktop app's options:
+
+| WHEN | the reminder goes off |
+|---|---|
+| `atTimeOfEvent`, `fiveMinsBefore`, `tenMinsBefore`, `fifteenMinsBefore`, `thirtyMinsBefore`, `oneHourBefore`, `twoHoursBefore` | that long before the date; the date needs a time |
+| `onDayOfEvent` | at 9:00 on the day of the date |
+| `oneDayBefore`, `twoDaysBefore`, `oneWeekBefore` | at 9:00, 1, 2 or 7 days before |
+| `none` | never: the reminder is removed |
+
+9:00 and the day are those of the time zone of the computer that runs appf, as the desktop app uses its own.
+A cell without a date, or a timed option on a date without a time, is refused and nothing is written.
+appf does two things, as the desktop app does:
+- It writes a new reminder id into the cell (`reminder_id`). The web app then shows a clock icon in the cell.
+- It adds the reminder to your own reminders: the list in the server's `UserAwareness` collab of your
+  account in this workspace. The desktop app reads that list, shows the reminder in its notification
+  center and notifies you at that time. The web app has no reminders and does not notify.
+
+A reminder is private: other members see the clock icon but get no reminder. When the cell already links
+one of your reminders, appf moves that one; when it links someone else's, the cell gets a new one of
+yours and theirs stays in their list. `none` removes yours from your list and the id from the cell.
+appf removes a reminder from your list before it changes the cell, and adds one after it.
+When the row is written but your reminders are not, the error says so; run the same command again.
+`db row upsert` moves and removes reminders with the date as `db row set` does, but has no `--reminder`.
+
+    appf db row set QA/Bugs a0000007-0000-4000-8000-000000000007 --reminder 'Due=oneDayBefore'
+    appf db row set QA/Bugs a0000007-0000-4000-8000-000000000007 --reminder 'Due=none'
 
 ## appf db row rm
 Deletes rows the way the web app does: hidden in every view.

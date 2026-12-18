@@ -15,6 +15,7 @@ const VIEW: &str = "a0000003-0000-4000-8000-000000000003";
 const ROW: &str = "a0000007-0000-4000-8000-000000000007";
 const ROW_OF_KEY_K1: &str = "9a403098-445c-4b4f-a936-2fc7c64dc738";
 const ROW_OF_RAW_KEY_K1: &str = "23a5c7ae-d371-ee8d-e39a-1fd7542f5091";
+const USER: &str = "a0000009-0000-4000-8000-000000000009";
 
 #[derive(Parser)]
 struct Cli {
@@ -73,6 +74,67 @@ async fn mock_database(server: &MockServer) {
                 .json_body(ok(json!([{"id": ROW, "cells": {"Name": "x"}}])));
         })
         .await;
+}
+
+fn awareness_id() -> String {
+    appf_core::reminders::user_awareness_id(USER, WS).expect("an id")
+}
+
+fn your_reminders(reminders: &[(&str, i64)]) -> Doc {
+    let doc = Doc::new();
+    appf_core::reminders::all_reminders(&doc);
+    for (id, scheduled_at) in reminders {
+        appf_core::reminders::add_reminder(
+            &doc,
+            &appf_core::reminders::NewReminder {
+                id,
+                view_id: VIEW,
+                row_id: ROW,
+                scheduled_at: *scheduled_at,
+                include_time: true,
+                now: 0,
+            },
+        );
+    }
+    doc
+}
+
+async fn mock_your_reminders<'a>(server: &'a MockServer, doc: &Doc) -> (Mock<'a>, Bodies) {
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path("/api/user/profile");
+            then.status(200).json_body(ok(json!({"uuid": USER})));
+        })
+        .await;
+    let bytes = doc
+        .transact()
+        .encode_state_as_update_v1(&StateVector::default());
+    let id = awareness_id();
+    server
+        .mock_async(move |when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/v1/{WS}/collab/{id}"))
+                .query_param("collab_type", "5");
+            then.status(200)
+                .json_body(ok(json!({"doc_state": bytes, "state_vector": []})));
+        })
+        .await;
+    let path = format!(
+        "/api/workspace/v1/{WS}/collab/{}/web-update",
+        awareness_id()
+    );
+    mock_keeping_bodies(server, POST, path, Value::Null).await
+}
+
+fn reminders_after(doc: &Doc, pushed: &Bodies) -> Vec<Value> {
+    for body in pushed.lock().expect("lock").iter() {
+        assert_eq!(body["collab_type"], 5);
+        let update: Vec<u8> = serde_json::from_value(body["doc_state"].clone()).expect("bytes");
+        doc.transact_mut()
+            .apply_update(Update::decode_v1(&update).expect("an update"))
+            .expect("applied");
+    }
+    appf_core::reminders::all_reminders(doc)
 }
 
 fn row_collab(cells: &[(&str, Value)]) -> Doc {
@@ -203,6 +265,7 @@ fn tasks_of(cell: &Value) -> Vec<(String, bool)> {
 async fn cell_after_set(start: &[(&str, Value)], cell: &str, field_id: &str) -> Value {
     let server = MockServer::start_async().await;
     mock_database(&server).await;
+    mock_your_reminders(&server, &your_reminders(&[])).await;
     let doc = row_collab(start);
     mock_row_collab(&server, &doc).await;
     let (_, pushed) = mock_web_update(&server).await;
@@ -283,6 +346,107 @@ async fn set_with_an_empty_value_clears_a_date_and_its_end() {
     assert_eq!(cell["include_time"], false);
     assert_eq!(cell["is_range"], false);
     assert_eq!(cell["end_timestamp"], Value::Null);
+    assert_eq!(cell["reminder_id"], "");
+}
+
+const EVENT: i64 = 1_798_106_400;
+
+#[tokio::test]
+async fn a_reminder_is_linked_in_the_cell_and_added_to_your_reminders() {
+    let server = MockServer::start_async().await;
+    mock_database(&server).await;
+    let start = json!({"data": EVENT.to_string(), "include_time": true, "field_type": 2});
+    let doc = row_collab(&[("f3", start)]);
+    mock_row_collab(&server, &doc).await;
+    let (_, pushed) = mock_web_update(&server).await;
+    let yours = your_reminders(&[]);
+    let (_, records) = mock_your_reminders(&server, &yours).await;
+    exec(
+        &server,
+        &["set", VIEW, ROW, "--reminder", "Due=oneHourBefore"],
+    )
+    .await
+    .unwrap();
+    let cell = cell_after(&doc, &only(&pushed), "f3");
+    let id = cell["reminder_id"].as_str().expect("an id").to_string();
+    assert_eq!((id.len(), cell["data"].as_str()), (21, Some("1798106400")));
+    let found = reminders_after(&yours, &records);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(
+        (
+            &found[0]["id"],
+            &found[0]["object_id"],
+            &found[0]["scheduled_at"],
+            &found[0]["meta"]["row_id"]
+        ),
+        (&json!(id), &json!(VIEW), &json!(EVENT - 3600), &json!(ROW))
+    );
+}
+
+#[tokio::test]
+async fn a_new_date_moves_your_reminder_and_keeps_its_id() {
+    let server = MockServer::start_async().await;
+    mock_database(&server).await;
+    let start = json!({"data": EVENT.to_string(), "include_time": true, "reminder_id": "r1", "field_type": 2});
+    let doc = row_collab(&[("f3", start)]);
+    mock_row_collab(&server, &doc).await;
+    let (_, pushed) = mock_web_update(&server).await;
+    let yours = your_reminders(&[("r1", EVENT - 3600)]);
+    let (_, records) = mock_your_reminders(&server, &yours).await;
+    exec(
+        &server,
+        &["set", DB, ROW, "--cell", "Due=2026-12-26T10:00:00Z"],
+    )
+    .await
+    .unwrap();
+    assert_eq!(cell_after(&doc, &only(&pushed), "f3")["reminder_id"], "r1");
+    let found = reminders_after(&yours, &records);
+    assert_eq!(
+        (&found[0]["id"], &found[0]["scheduled_at"]),
+        (&json!("r1"), &json!(EVENT + 2 * 86_400 - 3600))
+    );
+}
+
+#[tokio::test]
+async fn none_removes_your_reminder_and_unlinks_the_cell() {
+    let server = MockServer::start_async().await;
+    mock_database(&server).await;
+    let start = json!({"data": EVENT.to_string(), "include_time": true, "reminder_id": "r1", "field_type": 2});
+    let doc = row_collab(&[("f3", start)]);
+    mock_row_collab(&server, &doc).await;
+    let (_, pushed) = mock_web_update(&server).await;
+    let yours = your_reminders(&[("r1", EVENT - 3600), ("r2", EVENT)]);
+    let (_, records) = mock_your_reminders(&server, &yours).await;
+    exec(&server, &["set", DB, ROW, "--reminder", "Due=none"])
+        .await
+        .unwrap();
+    let cell = cell_after(&doc, &only(&pushed), "f3");
+    assert_eq!(
+        (cell["reminder_id"].as_str(), cell["data"].as_str()),
+        (Some(""), Some("1798106400"))
+    );
+    let ids: Vec<Value> = reminders_after(&yours, &records)
+        .iter()
+        .map(|found| found["id"].clone())
+        .collect();
+    assert_eq!(ids, [json!("r2")]);
+}
+
+#[tokio::test]
+async fn a_reminder_on_a_new_row_without_its_date_makes_no_row() {
+    let server = MockServer::start_async().await;
+    mock_database(&server).await;
+    let (post, _) = mock_row_write(&server, POST).await;
+    for (cells, reason) in [
+        (vec!["--cell", "Name=x"], "has no date"),
+        (vec!["--cell", "Due=2026-12-24"], "needs a time"),
+    ] {
+        let mut args = vec!["add", DB, "--reminder", "Due=oneHourBefore"];
+        args.extend(cells);
+        let err = exec(&server, &args).await.expect_err("refused").to_string();
+        assert!(err.contains(reason), "{err}");
+    }
+    assert_eq!(post.calls_async().await, 0);
 }
 
 async fn written_by_a_new_row(
@@ -389,6 +553,7 @@ async fn upsert_with_an_empty_date_clears_the_date_of_the_row() {
     mock_database(&server).await;
     let doc = row_collab(&[("f3", due_with_range_and_reminder())]);
     mock_row_collab(&server, &doc).await;
+    mock_your_reminders(&server, &your_reminders(&[])).await;
     mock_row_write(&server, PUT).await;
     let (_, pushed) = mock_web_update(&server).await;
     exec(&server, &["upsert", DB, "--key", "k1", "--cell", "Due="])

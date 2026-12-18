@@ -859,6 +859,100 @@ pub fn mutate_row_cells(
     Ok(updated)
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DateCell {
+    pub seconds: Option<i64>,
+    pub include_time: bool,
+    pub reminder_id: String,
+}
+
+impl DateCell {
+    pub fn after(&self, entries: &JsonMap<String, Value>) -> DateCell {
+        let seconds = match entries.get("data") {
+            Some(data) => seconds_in(data),
+            None => self.seconds,
+        };
+        DateCell {
+            seconds,
+            include_time: entries
+                .get("include_time")
+                .and_then(Value::as_bool)
+                .unwrap_or(self.include_time),
+            reminder_id: entries
+                .get("reminder_id")
+                .and_then(Value::as_str)
+                .map_or_else(|| self.reminder_id.clone(), str::to_string),
+        }
+    }
+}
+
+fn seconds_in(value: &Value) -> Option<i64> {
+    match value {
+        Value::String(text) => text.trim().parse().ok(),
+        Value::Number(number) => number
+            .as_i64()
+            .or_else(|| number.as_f64().map(|seconds| seconds as i64)),
+        _ => None,
+    }
+}
+
+fn row_cells_map(doc: &Doc) -> Option<MapRef> {
+    let root = doc.get_or_insert_map("data");
+    let txn = doc.transact();
+    let Some(Out::YMap(row)) = root.get(&txn, "data") else {
+        return None;
+    };
+    match row.get(&txn, "cells") {
+        Some(Out::YMap(cells)) => Some(cells),
+        _ => None,
+    }
+}
+
+pub fn date_cell(doc: &Doc, field_id: &str) -> DateCell {
+    let Some(cells) = row_cells_map(doc) else {
+        return DateCell::default();
+    };
+    let txn = doc.transact();
+    let Some(Out::YMap(cell)) = cells.get(&txn, field_id) else {
+        return DateCell::default();
+    };
+    let entry = |key: &str| match cell.get(&txn, key) {
+        Some(Out::Any(any)) => serde_json::to_value(&any).unwrap_or(Value::Null),
+        _ => Value::Null,
+    };
+    DateCell {
+        seconds: seconds_in(&entry("data")),
+        include_time: entry("include_time").as_bool().unwrap_or(false),
+        reminder_id: entry("reminder_id")
+            .as_str()
+            .unwrap_or_default()
+            .to_string(),
+    }
+}
+
+pub fn link_reminders(doc: &Doc, row_id: &str, links: &[(String, String)]) -> Result<()> {
+    if links.is_empty() {
+        return Ok(());
+    }
+    let row = crate::collab_fields::row_map(doc, row_id)?;
+    let cells = row_cells_map(doc).ok_or_else(|| {
+        Error::Validation(format!("Database row {row_id} has no cells in its collab."))
+    })?;
+    let stamp = Stamp::like(row.get(&doc.transact(), "last_modified").as_ref());
+    let mut txn = doc.transact_mut();
+    for (field_id, reminder_id) in links {
+        let Some(Out::YMap(cell)) = cells.get(&txn, field_id) else {
+            return Err(Error::Validation(format!(
+                "Database row {row_id} has no cell {field_id} to put a reminder on."
+            )));
+        };
+        cell.insert(&mut txn, "reminder_id", reminder_id.as_str());
+        cell.insert(&mut txn, "last_modified", In::from(stamp.any()));
+    }
+    row.insert(&mut txn, "last_modified", In::from(stamp.any()));
+    Ok(())
+}
+
 pub fn current_cell_data(doc: &Doc, field_id: &str) -> Option<String> {
     let root = doc.get_or_insert_map("data");
     let txn = doc.transact();
