@@ -216,7 +216,8 @@ appf account set --date-format iso --time-format 24 --start-week-on monday
 appf account set --language fr-FR --timezone Europe/Paris --name "Ada"
 ```
 
-Settings left out stay as they are. `appf account set --help` lists the values. The web app's
+Settings left out stay as they are. `appf account set --help` lists the values. A setting the account
+never set reads as the web app's default: Month/Day/Year, 12 hour, Sunday. The web app's
 Profile > Display name is the name in one workspace; `--name` is the name of the account.
 
 ```bash
@@ -307,6 +308,16 @@ the first write.
 | `--allow-http` | Accept a plain `http://` server address for a host that is not this machine. |
 
 A command that fails exits with a code other than 0 and prints `error: ...` on standard error.
+
+When the server answers a read with "busy" (code 1079, for example "permission resolver is busy"
+right after a change of access), appf sends the read again up to three times, about 2 seconds in all,
+and then fails with the server's message. A write that gets this answer is not sent again.
+
+When the server refuses a change to a page or a row because someone else wrote to it at the same
+moment ("document version fence changed before append", code -5), appf reads it again and sends only
+its own change once more, up to three times. Nothing is written twice and the other change stays.
+If the page got another version meanwhile, or the server keeps refusing, appf stops and says that
+someone else changed it at the same time; nothing was written, and the command can be run again.
 
 ## 📚 Examples
 

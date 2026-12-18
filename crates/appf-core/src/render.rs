@@ -7,7 +7,7 @@ use serde_json::Value;
 use crate::collab::{BlockEntry, Document};
 use crate::delta::DeltaOp;
 use crate::losses::Losses;
-use crate::markdown::{has_no_inline_markup, parse_rich_text};
+use crate::markdown::{has_no_inline_markup, parse_rich_text, underscore_needs_escape};
 use crate::mention::target_of_mention;
 
 fn escape_inline(text: &str) -> String {
@@ -23,8 +23,9 @@ fn push_escaped(out: &mut String, text: &str) {
     for (at, &byte) in bytes.iter().enumerate() {
         if !matches!(
             byte,
-            b'\\' | b'`' | b'*' | b'[' | b']' | b'~' | b'<' | b'\n' | b'\r'
-        ) {
+            b'\\' | b'`' | b'*' | b'_' | b'[' | b']' | b'~' | b'<' | b'\n' | b'\r'
+        ) || (byte == b'_' && !underscore_needs_escape(text, at))
+        {
             continue;
         }
         if copied < at {
@@ -61,6 +62,7 @@ fn leading_block_marker(text: &str) -> Option<usize> {
     let escapes = match first {
         b'#' | b'>' | b'$' => true,
         b'-' => matches!(bytes.get(1), None | Some(b' ') | Some(b'-')),
+        b'+' => matches!(bytes.get(1), None | Some(b' ')),
         _ => false,
     };
     escapes.then_some(0)

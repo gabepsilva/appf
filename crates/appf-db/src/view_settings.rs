@@ -625,10 +625,48 @@ pub fn dependency_option(database_id: &str, other_side: Option<&str>) -> Value {
     option
 }
 
-fn set_up_dependencies(
-    open: &OpenDatabase<'_>,
-    view: &DatabaseView,
-) -> Result<Vec<(&'static str, Option<Any>)>> {
+#[derive(Debug, PartialEq, Eq)]
+pub enum DependencyPair {
+    AlreadySetUp(String),
+    Reuse {
+        blocked_by: String,
+        blocking: String,
+    },
+    Create,
+}
+
+pub fn dependency_pair(
+    fields: &[DatabaseField],
+    database_id: &str,
+    dependency_field_id: &str,
+) -> DependencyPair {
+    let exists = |id: &str| !id.is_empty() && fields.iter().any(|field| field.id == id);
+    if exists(dependency_field_id) {
+        return DependencyPair::AlreadySetUp(dependency_field_id.to_string());
+    }
+    let pairs: Vec<(&DatabaseField, &str)> = fields
+        .iter()
+        .filter(|field| {
+            field.field_type == FIELD_TYPE_RELATION
+                && text_in(&field.option, "database_id") == database_id
+                && field.option.get("is_two_way") == Some(&json!(true))
+        })
+        .map(|field| (field, text_in(&field.option, "reciprocal_field_id")))
+        .filter(|(_, other_side)| exists(other_side))
+        .collect();
+    pairs
+        .iter()
+        .find(|(field, _)| field.name == BLOCKED_BY)
+        .or_else(|| pairs.first())
+        .map_or(DependencyPair::Create, |(field, other_side)| {
+            DependencyPair::Reuse {
+                blocked_by: field.id.clone(),
+                blocking: other_side.to_string(),
+            }
+        })
+}
+
+fn make_dependency_fields(open: &OpenDatabase<'_>) -> Result<(String, String)> {
     let db = open.id.as_str();
     let blocked_by = add_database_field(
         &open.doc,
@@ -655,18 +693,47 @@ fn set_up_dependencies(
             becomes_the_type: false,
         },
     )?;
+    Ok((blocked_by, blocking))
+}
+
+fn set_up_dependencies(
+    open: &OpenDatabase<'_>,
+    view: &DatabaseView,
+    keep_field_lists: bool,
+) -> Result<Vec<(&'static str, Option<Any>)>> {
+    let settings = settings_of(view, LAYOUT_TIMELINE);
+    let (blocked_by, blocking) = match dependency_pair(
+        &open.fields,
+        &open.id,
+        text_in(&settings, "dependency_field_id"),
+    ) {
+        DependencyPair::AlreadySetUp(id) => {
+            eprintln!(
+                "Note: the dependencies are already set up with {}; nothing was added.",
+                field_name(open, &id).map_or_else(|| id.clone(), |name| quoted(&name))
+            );
+            return Ok(Vec::new());
+        }
+        DependencyPair::Reuse {
+            blocked_by,
+            blocking,
+        } => (blocked_by, blocking),
+        DependencyPair::Create => make_dependency_fields(open)?,
+    };
+    let db = open.id.as_str();
     for field in [&blocked_by, &blocking] {
         set_field_visibility(&open.doc, db, field, std::slice::from_ref(&view.id), HIDDEN)?;
     }
-    let mut table: Vec<String> = settings_of(view, LAYOUT_TIMELINE)
+    let mut table: Vec<String> = settings
         .get("table_field_ids")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(|id| Some(id.as_str()?.to_string()))
+        .filter(|id| *id != blocked_by && *id != blocking)
         .collect();
     table.extend([blocked_by.clone(), blocking]);
-    Ok(vec![
+    let mut changes = vec![
         ("dependency_field_id", Some(Any::from(blocked_by))),
         (
             "table_field_ids",
@@ -674,7 +741,14 @@ fn set_up_dependencies(
                 table.into_iter().map(Any::from).collect::<Vec<_>>().into(),
             )),
         ),
-    ])
+    ];
+    if !keep_field_lists {
+        changes.push((
+            "dependency_direction",
+            Some(number(FieldLists::BlockedBy as i64)),
+        ));
+    }
+    Ok(changes)
 }
 
 pub async fn timeline(
@@ -690,8 +764,16 @@ pub async fn timeline(
     }
     let mut changes = timeline_changes(&open, &view, &change)?;
     if change.set_up_dependencies {
-        changes.extend(set_up_dependencies(&open, &view)?);
+        changes.extend(set_up_dependencies(
+            &open,
+            &view,
+            change.field_lists.is_some(),
+        )?);
         open.fields = database_fields(&open.doc, &open.id)?;
+    }
+    if changes.is_empty() {
+        show_timeline(ctx, &open, &view);
+        return Ok(());
     }
     change_layout_settings(&open.doc, &open.id, &view.id, LAYOUT_TIMELINE, &changes)?;
     open.save().await?;
@@ -850,6 +932,71 @@ mod tests {
         assert!(dependency_option("db-1", None)
             .get("reciprocal_field_id")
             .is_none());
+    }
+
+    fn relation(id: &str, name: &str, option: Value) -> DatabaseField {
+        DatabaseField {
+            id: id.into(),
+            name: name.into(),
+            field_type: FIELD_TYPE_RELATION,
+            primary: false,
+            option,
+            options_by_type: json!({}),
+        }
+    }
+
+    fn pair_of_db_1() -> Vec<DatabaseField> {
+        vec![
+            relation("f1", BLOCKED_BY, dependency_option("db-1", Some("f2"))),
+            relation("f2", BLOCKING, dependency_option("db-1", Some("f1"))),
+        ]
+    }
+
+    #[test]
+    fn dependencies_set_up_before_are_kept_and_no_field_is_added() {
+        assert_eq!(
+            dependency_pair(&pair_of_db_1(), "db-1", "f1"),
+            DependencyPair::AlreadySetUp("f1".into())
+        );
+    }
+
+    #[test]
+    fn a_two_way_pair_of_the_database_is_reused_when_no_dependency_field_is_chosen() {
+        let mut fields = vec![relation(
+            "other",
+            "Elsewhere",
+            dependency_option("db-2", Some("x")),
+        )];
+        fields.extend(pair_of_db_1().into_iter().rev());
+        assert_eq!(
+            dependency_pair(&fields, "db-1", ""),
+            DependencyPair::Reuse {
+                blocked_by: "f1".into(),
+                blocking: "f2".into()
+            }
+        );
+        assert_eq!(
+            dependency_pair(&fields, "db-1", "deleted"),
+            DependencyPair::Reuse {
+                blocked_by: "f1".into(),
+                blocking: "f2".into()
+            }
+        );
+    }
+
+    #[test]
+    fn the_pair_is_made_when_the_database_has_no_two_way_relation_to_itself() {
+        let one_way = relation(
+            "f1",
+            BLOCKED_BY,
+            json!({"database_id": "db-1", "is_two_way": false}),
+        );
+        let other_side_gone = relation("f2", BLOCKED_BY, dependency_option("db-1", Some("gone")));
+        assert_eq!(
+            dependency_pair(&[one_way, other_side_gone], "db-1", ""),
+            DependencyPair::Create
+        );
+        assert_eq!(dependency_pair(&[], "db-1", ""), DependencyPair::Create);
     }
 
     #[test]

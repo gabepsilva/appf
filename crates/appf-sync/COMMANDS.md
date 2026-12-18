@@ -11,7 +11,9 @@ Writes pages as Markdown files.
 - No PATH: the whole workspace goes into the folder DEST.
 - A space, or a page with children: that part goes into the folder DEST. A page with children
   becomes a folder, and its own text goes into `README.md` inside it.
-- A page without children: one `.md` file. If DEST is a folder, the file goes inside it.
+- A page without children: one `.md` file. If DEST is a folder, the file goes inside it. A DEST
+  that ends with `/` is a folder: `-o out/` makes the folder `out` when it is missing and writes
+  `out/Page.md`. When `out` is a file, `-o out/` is refused.
   `.md` is added to DEST when it has no `.md` or `.markdown` ending. An existing file is never
   overwritten: a ` (2)` name is used instead. The file is always a new file: appf does not write
   through a symbolic link that waits at that name, and it stops with an error instead.
@@ -103,7 +105,8 @@ Usage: `appf export <PATH> --format pdf -o <DEST> [--no-linked-pages] [--page-si
 
 Writes one PDF of a page or a database view, as Share > Export as > Export to PDF of the web app.
 The server makes the PDF. DEST is a file (`.pdf` is added when it has another ending) or a folder,
-where the file takes the page's name. An existing file is never overwritten: a ` (2)` name is used.
+where the file takes the page's name; a DEST that ends with `/` is a folder, made when it is
+missing. An existing file is never overwritten: a ` (2)` name is used.
 
 - A page: the PDF holds the pages its text links to, as the switch Include linked pages does when
   it is on. `--no-linked-pages` leaves them out.
@@ -125,7 +128,8 @@ PDF file, or pages from a Notion or Confluence export.
 
 - LOCAL is a folder: the folder becomes a page, each `.md` file a page under it, each sub-folder
   a page with its own pages. The text of `README.md` or `index.md` goes into the folder's page.
-  Folders without Markdown (an `img` folder, for example) make no page.
+  Folders without Markdown (an `img` folder, for example) make no page. Under each folder page,
+  the file pages come first, in file name order, then the sub-folder pages, in folder name order.
 - LOCAL is one file: one page. `--title` names it; by default the file name is used. With a folder, `--title` is refused.
 - A `.txt` file is read as Markdown too, as the web app's Import > Text & Markdown does. In a folder,
   only `.md` and `.markdown` files are imported.
@@ -204,7 +208,9 @@ LOCAL is a `.zip` file and `--from` says what made it: `notion` for a Notion exp
 keeping their names and the pages inside them, as the web app's Import > Notion and Confluence do.
 `--title` and `--no-assets` are refused. `appf` uploads the file (in parts when it is large; at most
 1 GB), waits for the server (at most 10 minutes), then prints the new pages under PATH and the
-server's count of items imported, failed and skipped. When the import fails the server does not say
+server's count of items imported, failed and skipped. The server can mark the import done a moment
+before it fills in that count: `appf` then asks again for up to 15 seconds. If no count comes, it
+prints the number of new pages and says that the server's report gave no count. When the import fails the server does not say
 why to `appf`; its import report goes by email to the account, when the server can send mail.
 
 ```bash

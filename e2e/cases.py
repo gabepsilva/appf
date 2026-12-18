@@ -4,6 +4,7 @@ A case is a number, a title, a check and the expected result. The check describe
 does today: it passes while that stays true. PARTIAL and FAIL cases say in `gap` what is missing.
 """
 
+import datetime
 import functools
 import io
 import json
@@ -979,12 +980,10 @@ def wrong_looks_are_refused(page):
     same(cover(page), (None, None))
 
 
-def a_new_name_drops_the_icon(page):
+def a_new_name_keeps_the_icon(page):
     page.appf.run("page", "icon", page.id, "🚀")
     page.appf.run("page", "rename", page.id, "Renamed")
-    if icon(page) == (0, "🚀"):
-        raise GapClosed("the page keeps its icon when appf renames it")
-    same(icon(page), (None, ""))
+    same(icon(page), (0, "🚀"))
 
 
 case(150, "appf sets an emoji as the icon of a page and removes it", an_emoji_icon)
@@ -999,8 +998,7 @@ case(156, "appf adds a favorite that is not pinned: the web app shows it under M
 case(157, "appf changes the cover of a favorite and the page stays pinned", a_cover_keeps_the_pin)
 case(158, "appf refuses an icon that is not an emoji, a colour it does not know and a file that is "
      "not an image", wrong_looks_are_refused)
-case(159, "appf renames a page and the page keeps its icon", a_new_name_drops_the_icon, FAIL,
-     gap="page rename sends only the name, and the server then drops the icon")
+case(159, "appf renames a page and the page keeps its icon", a_new_name_keeps_the_icon)
 
 
 def tabs(shop):
@@ -2488,8 +2486,6 @@ def a_field_moves_in_one_view(page):
     same(view_columns(shop, second)[1], before)
     shop.run("field", "move", shop.id, "Type", "--after", "Due")
     same(view_columns(shop)[1].index("Type"), view_columns(shop)[1].index("Due") + 1)
-    shop.appf.refuses("db", "field", "move", shop.id, "Name", "--after", "Due", because="primary field")
-    shop.appf.refuses("db", "field", "move", shop.id, "Due", "--before", "Name", because="primary field")
 
 
 def a_field_gets_a_width_in_one_view(page):
@@ -2533,8 +2529,8 @@ case(264, "appf refuses a calculation the field does not offer, and a foot on a 
      a_foot_the_field_or_the_view_cannot_have_is_refused)
 case(265, "appf works out an average, a median and a min, and notes that the web app 0.22.6 does not "
      "open such a grid", an_average_comes_with_a_note_on_the_web_app)
-case(266, "appf moves a field left or right in one view, as dragging its header does; the primary field "
-     "stays first", a_field_moves_in_one_view)
+case(266, "appf moves a field left or right in one view, as dragging its header does",
+     a_field_moves_in_one_view)
 case(267, "appf sets the width of a column in one view and refuses less than 50 pixels",
      a_field_gets_a_width_in_one_view)
 case(268, "appf wraps the text of a field and keeps it hidden or shown", a_field_wraps_and_stays_hidden)
@@ -2800,10 +2796,9 @@ def a_field_is_added_next_to_another_in_every_view(page):
         _, order = view_columns(shop, view)
         same(order[:2], ["Name", "Amount"])
         same(order.index("Notes") + 1, order.index("Due"))
-    shop.appf.refuses("db", "field", "add", shop.id, "Early", "--before", "Name", because="primary field")
     shop.appf.refuses("db", "field", "add", shop.id, "Lost", "--after", "Nothing", because="No field")
     names = view_columns(shop)[1]
-    need("Early" not in names and "Lost" not in names, f"a field was added: {names}")
+    need("Lost" not in names, f"a field was added: {names}")
 
 
 def the_avatar_and_banner_change_and_the_rest_stays(page):
@@ -3411,3 +3406,238 @@ def a_database_without_row_templates_refuses_one(page):
 
 case(326, "appf lists the row templates of a database and refuses a template it does not have, adding no row",
      a_database_without_row_templates_refuses_one)
+
+
+# Fixes of the group Documents: Markdown marks, dates and reminders, renaming.
+
+
+def underscores_mark_italic_and_bold(page):
+    page.append("One *star* and _under_ and __bold under__ in snake_case_name.")
+    same(page.only_block().text, "One star and under and bold under in snake_case_name.")
+    same(page.markdown().strip(), "One *star* and *under* and **bold under** in snake_case_name.")
+
+
+case(330, "appf makes _text_ italic and __text__ bold, as the web app does, and keeps an underscore "
+     "inside a word", underscores_mark_italic_and_bold)
+case(331, "appf turns a Markdown + into a bulleted list", markdown("+ Plus", "bulleted_list", "Plus"))
+
+
+def a_time_is_stored_with_an_offset(page):
+    page.add("text", "A @[A](date:2026-12-15T08:00?reminder=atTimeOfEvent) end.")
+    page.add("text", "C @[C](date:2026-12-15T08:02-05:00) end.")
+    page.add("text", "D @[D](date:2026-12-15T13:03Z) end.")
+    page.add("date", "E ", "--date", "2026-12-15T08:04+01:00")
+    page.add("date", "F ", "--date", "2026-12-15T08:05")
+    page.add("text", "G @[G](date:2026-12-15) end.")
+    shown = page.markdown()
+    stored = [line.split("(date:")[1].split(")")[0].split("?")[0] for line in shown.splitlines() if "(date:" in line]
+    offset = stored[0][len("2026-12-15T08:00:00.000"):]
+    need(len(offset) == 6 and offset[0] in "+-" and offset[3] == ":", f"no offset in {stored[0]}")
+    same(stored, ["2026-12-15T08:00:00.000" + offset, "2026-12-15T08:02:00.000-05:00",
+                  "2026-12-15T13:03:00.000Z", "2026-12-15T08:04:00.000+01:00",
+                  "2026-12-15T08:05:00.000" + offset, "2026-12-15"])
+    need("?reminder=atTimeOfEvent)" in shown, shown)
+
+
+case(332, "appf stores the time of a date with the offset of the local time zone, as the web app's @ menu "
+     "does, and keeps a Z or an offset as written", a_time_is_stored_with_an_offset)
+
+
+def a_reminder_set_to_none_then_set_again(page):
+    page.add("text", "Two @[x](date:2026-12-24T10:00?reminder=oneHourBefore) appf none.")
+    block = page.only_block().id
+    need("?reminder=oneHourBefore)" in page.markdown(), page.markdown())
+    page.appf.run("doc", "set-text", page.id, block, "Two @[x](date:2026-12-24T10:00?reminder=none) appf none.")
+    shown = page.markdown()
+    need("](date:2026-12-24T10:00" in shown and "?reminder=" not in shown, shown)
+    page.appf.run("doc", "set-text", page.id, block, "Two @[x](date:2026-12-24T10:00?reminder=atTimeOfEvent) again.")
+    need("?reminder=atTimeOfEvent) again." in page.markdown(), page.markdown())
+
+
+case(333, "appf sets the reminder of a date to none, and can then set a reminder on the same date again",
+     a_reminder_set_to_none_then_set_again)
+
+
+def a_rename_keeps_the_look(page):
+    page.appf.run("page", "icon", page.id, "🚀")
+    page.appf.run("page", "cover", page.id, "green")
+    look_before = cover(page)
+    page.appf.run("page", "rename", page.id, "Renamed once")
+    page.appf.run("page", "rename", page.id, "Renamed twice")
+    same((icon(page), cover(page)), ((0, "🚀"), look_before))
+    same(json.loads(page.appf.run("--json", "page", "info", page.id))["name"], "Renamed twice")
+    before = space_look(page)
+    try:
+        page.appf.run("page", "rename", SPACE, "TC-334 room")
+        spaces = json.loads(page.appf.run("--json", "space", "list"))
+        found = next(space["extra"] for space in spaces if space["name"] == "TC-334 room")
+        same((found.get("space_icon"), found.get("space_icon_color")), before)
+    finally:
+        page.appf.run("page", "rename", "TC-334 room", SPACE)
+    same(space_look(page), before)
+
+
+case(334, "appf renames a page and a space and they keep their icon and cover, as the web app's title does",
+     a_rename_keeps_the_look)
+
+
+# Import, export and the network.
+
+
+def a_folder_comes_in_name_order(page):
+    for name in ("a", "b", "c"):
+        page.appf.file(f"tc340-tree/{name}.md", "# Text\n\nOne line.\n")
+    for folder in ("sub-a", "sub-b", "sub-c"):
+        for name in ("x", "y", "z"):
+            page.appf.file(f"tc340-tree/{folder}/{name}.md", "# Text\n\nOne line.\n")
+    page.appf.run("import", page.id, "tc340-tree")
+    shown = [line.strip().removeprefix("[page] ").rsplit("  (", 1)[0]
+             for line in page.appf.run("tree", page.id).splitlines()[1:]]
+    same(shown, ["tc340-tree", "a", "b", "c", "sub-a", "x", "y", "z", "sub-b", "x", "y", "z", "sub-c", "x", "y", "z"])
+
+
+case(340, "appf imports a folder with its files in name order and the sub-folders after them, each in name "
+     "order", a_folder_comes_in_name_order)
+
+
+def a_leaf_page_goes_into_the_folder_a_slash_names(page):
+    page.append("Leaf text.")
+    folder = page.appf.folder
+    shown = page.appf.run("export", page.id, "-o", "tc341-out/")
+    need(os.path.isdir(os.path.join(folder, "tc341-out")), shown)
+    need(not os.path.exists(os.path.join(folder, "tc341-out.md")), shown)
+    written = os.listdir(os.path.join(folder, "tc341-out"))
+    same(len(written), 1)
+    with open(os.path.join(folder, "tc341-out", written[0]), encoding="utf-8") as file:
+        need("Leaf text." in file.read(), written)
+    with open(os.path.join(folder, "tc341-plain"), "w", encoding="utf-8") as file:
+        file.write("old")
+    page.appf.refuses("export", page.id, "-o", "tc341-plain/", because="not a folder")
+
+
+case(341, "appf exports a page without sub-pages to -o out/ into the new folder out, and refuses out/ when "
+     "out is a file", a_leaf_page_goes_into_the_folder_a_slash_names)
+
+
+def the_access_list_is_read_right_after_each_change(page):
+    page.appf.run("groups", "create", "TC-342 Team")
+    try:
+        page.appf.run("groups", "add", "TC-342 Team", page.appf.server.email)
+        for access, shown in (("comment", "can comment"), ("edit", "can edit"), ("view", "can view")) * 2:
+            page.appf.run("page", "share", "add", page.id, "--group", "TC-342 Team", "--access", access)
+            listed = page.appf.run("page", "share", "list", page.id)
+            need("TC-342 Team" in listed and shown in listed.split("GROUP", 1)[-1], listed)
+    finally:
+        page.appf.run("groups", "delete", "TC-342 Team", "--yes")
+
+
+case(342, "appf reads the access of a page right after each change of a group's access, sending a read again "
+     "while the server says it is busy (code 1079)", the_access_list_is_read_right_after_each_change)
+
+
+def writers_at_the_same_time_lose_nothing(page):
+    from concurrent.futures import ThreadPoolExecutor
+    shop = Shop(page)
+    apple = shop.ids["Apple"]
+    for round_number in range(3):
+        paid = str(round_number % 2 == 0).lower()
+        cells = (f"Price={round_number + 5}", f"Name=Apple {round_number}", f"Paid={paid}")
+        with ThreadPoolExecutor(len(cells)) as pool:
+            results = list(pool.map(lambda cell: shop.appf.start(("db", "row", "set", shop.id, apple, "--cell", cell)),
+                                    cells))
+        for result in results:
+            need(result.returncode == 0, result.stderr.strip())
+        row = next(row for row in shop.rows() if row["id"] == apple)
+        same((str(row["cells"]["Price"]), row["cells"]["Name"], str(row["cells"]["Paid"]).lower()),
+             (str(round_number + 5), f"Apple {round_number}", paid))
+
+
+case(343, "appf writes three cells of one row from three commands at the same time, and keeps every change",
+     writers_at_the_same_time_lose_nothing)
+
+
+def a_confluence_import_counts_its_items_every_time(page):
+    export = page.appf.file("tc344-confluence.zip", zipped(CONFLUENCE_EXPORT))
+    for number in range(3):
+        target = page.appf.create(page.id, f"TC-344 import {number}")
+        shown = page.appf.run("import", target, export, "--from", "confluence").splitlines()
+        need(shown[0].endswith("  Release notes"), shown)
+        same(shown[-1], "Confluence export imported: 2 of 2 items, 0 failed, 0 skipped")
+
+
+case(344, "appf prints the item count of the server's report after each Confluence import, never 0 of 0 "
+     "when pages were made", a_confluence_import_counts_its_items_every_time)
+
+
+# Databases, quick notes and account: fixes of BUG-043, BUG-044, BUG-045 and BUG-049.
+
+
+def a_new_note_is_changed_after_it_is_made(page):
+    note = page.appf.run("note", "add", "--content=TC-350 list\n\n- milk")
+    found = notes(page)[note]
+    made, changed = (datetime.datetime.fromisoformat(found[key].replace("Z", "+00:00"))
+                     for key in ("created_at", "last_updated_at"))
+    need(changed > made,
+         f"the web app deletes a note whose two times are equal: {found}")
+    same(page.appf.run("note", "get", note), "TC-350 list\n\n- milk")
+    page.appf.run("note", "rm", note, "--yes")
+
+
+case(350, "appf note add makes the note empty and then writes its text, as the web app does, so the web "
+     "app keeps it when it is opened and left", a_new_note_is_changed_after_it_is_made)
+
+
+def a_field_goes_left_of_the_primary_field(page):
+    shop = Shop(page)
+    add_view(shop, "grid", "Second")
+    second = tab_ids(shop)["Second"]
+    shop.run("field", "move", shop.id, "Due", "--before", "Name")
+    same(view_columns(shop)[1][:2], ["Due", "Name"])
+    same(view_columns(shop, second)[1][0], "Name")
+    header = shop.run("rows", shop.id, "--as-view").splitlines()[0].split()
+    same(header[:3], ["ROW", "Due", "Name"])
+    shop.run("field", "add", shop.id, "Early", "--before", "Due")
+    same(view_columns(shop)[1][:3], ["Early", "Due", "Name"])
+    shop.run("field", "move", shop.id, "Name", "--after", "Price")
+    order = view_columns(shop)[1]
+    same(order.index("Name"), order.index("Price") + 1)
+
+
+case(351, "appf puts a field left of the primary field, as dragging a column or Insert left does, and "
+     "reads the view in that order", a_field_goes_left_of_the_primary_field)
+
+
+def an_account_without_a_date_format_reads_as_month_day_year(page):
+    before = json.loads(page.appf.run("--json", "account"))["metadata"].get("date_format")
+    try:
+        as_the_web_app(page, "/api/user/update", {"metadata": {"date_format": None}})
+        shown = page.appf.run("account")
+        need("date format:   Month/Day/Year" in shown, shown)
+    finally:
+        as_the_web_app(page, "/api/user/update", {"metadata": {"date_format": before}})
+
+
+case(352, "appf shows Month/Day/Year for an account with no date format, as the web app shows and uses it",
+     an_account_without_a_date_format_reads_as_month_day_year)
+
+
+def dependencies_set_up_twice_make_one_pair(page):
+    shop = Shop(page)
+    timeline = add_view(shop, "timeline").split()[0]
+    shop.run("view", "dates", timeline, "--field", "Due")
+    shop.run("view", "timeline", timeline, "--set-up-dependencies")
+    shop.run("view", "timeline", timeline, "--set-up-dependencies")
+    relations = [name for name in field_names(shop) if name in ("Blocked by", "Blocking")]
+    same(sorted(relations), ["Blocked by", "Blocking"])
+    found = view_json(shop, "timeline", timeline)
+    same((found["dependency_field"], found["table_fields"]), ("Blocked by", ["Blocked by", "Blocking"]))
+    shop.run("view", "timeline", timeline, "--no-dependencies")
+    shop.run("view", "timeline", timeline, "--set-up-dependencies")
+    same(sorted(name for name in field_names(shop) if name in ("Blocked by", "Blocking")),
+         ["Blocked by", "Blocking"])
+    found = view_json(shop, "timeline", timeline)
+    same((found["dependency_field"], found["table_fields"]), ("Blocked by", ["Blocked by", "Blocking"]))
+
+
+case(353, "appf sets up the dependencies of a timeline a second time with the Blocked by and Blocking "
+     "fields it made before, and adds no second pair", dependencies_set_up_twice_make_one_pair)

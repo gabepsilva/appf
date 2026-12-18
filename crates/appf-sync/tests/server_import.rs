@@ -4,8 +4,8 @@ use std::path::Path;
 
 use appf_sync::server_import::{
     diagnostics_warnings, document_request, multipart_plan, new_children, page_name, pick_kind,
-    read_document_status, read_zip_status, DocumentFormat, DocumentProgress, ImportKind,
-    UploadPart, ZipProgress, ZipSource,
+    read_document_status, read_zip_status, report_is_ready, DocumentFormat, DocumentProgress,
+    ImportKind, UploadPart, ZipProgress, ZipSource,
 };
 use appf_sync::{cmd_import_document, cmd_import_zip};
 use common::{ctx, ok};
@@ -344,4 +344,141 @@ async fn options_that_do_not_fit_an_export_are_refused_before_any_request() {
         .await
         .is_err());
     assert_eq!(any.calls(), 0);
+}
+
+#[test]
+fn a_report_without_counts_or_with_no_items_for_new_pages_is_not_ready() {
+    let full = json!({"imported_collabs": 2, "total_collabs": 2});
+    let empty = json!({"imported_collabs": 0, "total_collabs": 0});
+    assert!(report_is_ready(&full, true));
+    assert!(report_is_ready(&empty, false));
+    assert!(!report_is_ready(&empty, true));
+    assert!(!report_is_ready(&json!(null), false));
+    assert!(!report_is_ready(&json!({}), true));
+}
+
+fn counted_answers(
+    answers: Vec<serde_json::Value>,
+) -> impl Fn(&httpmock::HttpMockRequest) -> httpmock::HttpMockResponse {
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    move |_| {
+        let call = calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        httpmock::HttpMockResponse::builder()
+            .status(200)
+            .header("content-type", "application/json")
+            .body(ok(answers[call.min(answers.len() - 1)].clone()).to_string())
+            .build()
+    }
+}
+
+#[tokio::test]
+async fn a_report_the_server_fills_in_after_the_task_is_done_is_waited_for() {
+    let server = MockServer::start_async().await;
+    parent_lookup(&server);
+    let children = server.mock(|when, then| {
+        when.method(GET)
+            .path("/api/workspace/ws/folder")
+            .query_param("root_view_id", PARENT);
+        then.respond_with(counted_answers(vec![
+            json!({"view_id": PARENT, "children": []}),
+            json!({"view_id": PARENT, "children": [{"view_id": PAGE, "name": "Release notes"}]}),
+        ]));
+    });
+    server.mock(|when, then| {
+        when.method(POST).path("/api/import/ws/confluence");
+        then.status(200).json_body(ok(json!({
+            "task_id": TASK, "presigned_url": server.url("/storage/zip")
+        })));
+    });
+    server.mock(|when, then| {
+        when.method(PUT).path("/storage/zip");
+        then.status(200);
+    });
+    let listed = server.mock(|when, then| {
+        when.method(GET).path("/api/import");
+        then.respond_with(counted_answers(vec![
+            json!({"tasks": [{"task_id": TASK, "status": 1, "import_report": null}]}),
+            json!({"tasks": [{"task_id": TASK, "status": 1, "import_report": {
+                "imported_collabs": 2, "total_collabs": 2, "failed_collabs": 0, "skipped_collabs": 0
+            }}]}),
+        ]));
+    });
+    let folder = tempfile::tempdir().unwrap();
+    let local = file(folder.path(), "confluence.zip", b"zip bytes");
+    let c = ctx(&server).await;
+    let done = cmd_import_zip(
+        &c,
+        "ws",
+        "General",
+        &local,
+        ZipSource::Confluence,
+        false,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(children.calls(), 2);
+    assert_eq!(listed.calls(), 2);
+    assert_eq!(
+        done.pages,
+        [(PAGE.to_string(), "Release notes".to_string())]
+    );
+    assert_eq!(done.report["total_collabs"], 2);
+    assert_eq!(done.report["imported_collabs"], 2);
+}
+
+#[tokio::test]
+async fn a_failed_read_while_waiting_for_the_report_keeps_the_finished_import() {
+    let server = MockServer::start_async().await;
+    parent_lookup(&server);
+    server.mock(|when, then| {
+        when.method(GET)
+            .path("/api/workspace/ws/folder")
+            .query_param("root_view_id", PARENT);
+        then.respond_with(counted_answers(vec![
+            json!({"view_id": PARENT, "children": []}),
+            json!({"view_id": PARENT, "children": [{"view_id": PAGE, "name": "Wiki"}]}),
+        ]));
+    });
+    server.mock(|when, then| {
+        when.method(POST).path("/api/import/ws/notion");
+        then.status(200).json_body(ok(json!({
+            "task_id": TASK, "presigned_url": server.url("/storage/zip")
+        })));
+    });
+    server.mock(|when, then| {
+        when.method(PUT).path("/storage/zip");
+        then.status(200);
+    });
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    let listed = server.mock(|when, then| {
+        when.method(GET).path("/api/import");
+        then.respond_with(move |_: &httpmock::HttpMockRequest| {
+            if calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                httpmock::HttpMockResponse::builder()
+                    .status(200)
+                    .header("content-type", "application/json")
+                    .body(
+                        ok(json!({"tasks": [{"task_id": TASK, "status": 1, "import_report": null}]}))
+                            .to_string(),
+                    )
+                    .build()
+            } else {
+                httpmock::HttpMockResponse::builder()
+                    .status(404)
+                    .header("content-type", "application/json")
+                    .body(json!({"code": 1, "message": "gone"}).to_string())
+                    .build()
+            }
+        });
+    });
+    let folder = tempfile::tempdir().unwrap();
+    let local = file(folder.path(), "notion.zip", b"zip bytes");
+    let c = ctx(&server).await;
+    let done = cmd_import_zip(&c, "ws", "General", &local, ZipSource::Notion, false, None)
+        .await
+        .unwrap();
+    assert_eq!(listed.calls(), 2);
+    assert_eq!(done.pages, [(PAGE.to_string(), "Wiki".to_string())]);
+    assert!(done.report.is_null());
 }

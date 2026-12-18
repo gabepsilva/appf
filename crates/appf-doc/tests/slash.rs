@@ -257,17 +257,23 @@ fn dates_are_checked_and_stored_in_the_apps_form() {
         ok(Some("2025-12-24")),
         ("2025-12-24T00:00:00.000".to_string(), false)
     );
-    assert_eq!(
-        ok(Some("2025-12-24T15:30")),
-        ("2025-12-24T15:30:00.000".to_string(), true)
-    );
+    let local = |input: &str| appf_core::mention::date_value(input).expect("a date");
+    assert_eq!(ok(Some("2025-12-24T15:30")), local("2025-12-24T15:30"));
+    assert!(local("2025-12-24T15:30")
+        .0
+        .starts_with("2025-12-24T15:30:00.000"));
+    assert!(local("2025-12-24T15:30").0.len() > "2025-12-24T15:30:00.000".len());
     assert_eq!(
         ok(Some("2025-12-24 15:30:45")),
-        ("2025-12-24T15:30:45.000".to_string(), true)
+        local("2025-12-24T15:30:45")
     );
     assert_eq!(
         ok(Some("2025-12-24T15:30:45Z")),
         ("2025-12-24T15:30:45.000Z".to_string(), true)
+    );
+    assert_eq!(
+        ok(Some("2025-12-24T15:30-05:00")),
+        ("2025-12-24T15:30:00.000-05:00".to_string(), true)
     );
     for bad in [
         "tomorrow",
@@ -1086,7 +1092,7 @@ async fn page_link_date_and_inline_math_push_a_paragraph_with_attributes() {
         vec![DeltaOp::with_attributes(
             "$",
             attrs(
-                json!({"mention": {"type": "date", "date": "2026-02-03T09:05:00.000", "include_time": true}})
+                json!({"mention": {"type": "date", "date": appf_core::mention::date_value("2026-02-03T09:05").unwrap().0, "include_time": true}})
             ),
         )]
     );
@@ -1495,7 +1501,12 @@ async fn a_date_can_carry_a_reminder_as_the_web_apps_date_picker_sets_it() {
     a.reminder = Some("oneHourBefore".into());
     let added = add_on(&server, &a).await;
     let mention = mention_in(&added.doc.text_map[&added.id][0]);
-    assert_eq!(mention["date"], "2026-02-03T09:05:00.000");
+    assert_eq!(
+        mention["date"],
+        appf_core::mention::date_value("2026-02-03T09:05")
+            .unwrap()
+            .0
+    );
     assert_eq!(mention["include_time"], true);
     assert_eq!(mention["reminder_option"], "oneHourBefore");
     let id = mention["reminder_id"].as_str().expect("a reminder id");

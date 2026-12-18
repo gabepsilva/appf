@@ -269,12 +269,17 @@ pub async fn calc(ctx: &Ctx, ws: &str, arg: &str, token: &str, text: &str) -> Re
 }
 
 fn in_view_order<'f>(fields: &'f [DatabaseField], view: &DatabaseView) -> Vec<&'f DatabaseField> {
-    let mut ordered: Vec<&DatabaseField> = fields.iter().filter(|field| field.primary).collect();
+    let mut ordered: Vec<&DatabaseField> = Vec::new();
     for id in &view.field_ids {
         if let Some(field) = fields.iter().find(|field| &field.id == id) {
             if !ordered.iter().any(|known| known.id == field.id) {
                 ordered.push(field);
             }
+        }
+    }
+    if let Some(primary) = fields.iter().find(|field| field.primary) {
+        if !ordered.iter().any(|known| known.id == primary.id) {
+            ordered.insert(0, primary);
         }
     }
     for field in fields {
@@ -421,13 +426,6 @@ pub async fn move_field(
         }
     };
     let anchor = open.field(anchor_token)?.clone();
-    if field.primary || (anchor.primary && before) {
-        let primary = if field.primary { &field } else { &anchor };
-        return Err(Error::Validation(format!(
-            "Field {} is the primary field, which always comes first.",
-            quoted(&primary.name)
-        )));
-    }
     let spot = if before {
         Spot::Before(anchor.id.clone())
     } else {
@@ -460,12 +458,6 @@ pub async fn move_field(
 pub async fn insert_spot(ctx: &Ctx, ws: &str, db: &str, spot: &Spot) -> Result<Spot> {
     let open = OpenDatabase::open(ctx, ws, db).await?;
     let anchor = open.field(spot.anchor())?;
-    if anchor.primary && matches!(spot, Spot::Before(_)) {
-        return Err(Error::Validation(format!(
-            "Field {} is the primary field, which always comes first. Nothing was added.",
-            quoted(&anchor.name)
-        )));
-    }
     Ok(match spot {
         Spot::Before(_) => Spot::Before(anchor.id.clone()),
         _ => Spot::After(anchor.id.clone()),
@@ -692,7 +684,7 @@ mod tests {
     }
 
     #[test]
-    fn the_primary_field_comes_first_then_the_order_of_the_view() {
+    fn the_fields_follow_the_order_of_the_view_also_before_the_primary_field() {
         let mut name = field(0);
         name.id = "n".into();
         name.primary = true;
@@ -703,6 +695,27 @@ mod tests {
         let fields = vec![name, a, b];
         let view = DatabaseView {
             field_ids: vec!["b".into(), "n".into()],
+            ..DatabaseView::default()
+        };
+        let ids: Vec<&str> = in_view_order(&fields, &view)
+            .iter()
+            .map(|field| field.id.as_str())
+            .collect();
+        assert_eq!(ids, ["b", "n", "a"]);
+    }
+
+    #[test]
+    fn a_primary_field_the_view_does_not_list_comes_first() {
+        let mut name = field(0);
+        name.id = "n".into();
+        name.primary = true;
+        let mut a = field(0);
+        a.id = "a".into();
+        let mut b = field(0);
+        b.id = "b".into();
+        let fields = vec![a, name, b];
+        let view = DatabaseView {
+            field_ids: vec!["b".into(), "a".into()],
             ..DatabaseView::default()
         };
         let ids: Vec<&str> = in_view_order(&fields, &view)

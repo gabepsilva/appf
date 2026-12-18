@@ -24,6 +24,22 @@ const MULTIPART_MAX_CONCURRENCY: usize = 3;
 const MULTIPART_MAX_PART_RETRIES: u32 = 3;
 
 const MAX_RETRY_AFTER_SECS: f64 = 60.0;
+const SERVER_BUSY: i64 = 1079;
+const BUSY_SERVER_WAITS: [Duration; 3] = [
+    Duration::from_millis(200),
+    Duration::from_millis(500),
+    Duration::from_millis(1000),
+];
+
+fn is_server_busy(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::Api {
+            code: Some(SERVER_BUSY),
+            ..
+        }
+    )
+}
 
 const MEGABYTE: usize = 1024 * 1024;
 
@@ -996,17 +1012,27 @@ impl AppFlowyClient {
         extra_headers: &[(&str, &str)],
     ) -> Result<Value> {
         let json_payload = json_body.map(without_null_fields);
-        let response = self
-            .send(
-                &method,
-                path,
-                params,
-                BodyKind::Json(json_payload),
-                allow_reauth,
-                extra_headers,
-            )
-            .await?;
-        Self::handle_response(response).await
+        let reads_only = matches!(method, Method::GET | Method::HEAD);
+        let mut busy_waits = BUSY_SERVER_WAITS.iter();
+        loop {
+            let response = self
+                .send(
+                    &method,
+                    path,
+                    params,
+                    BodyKind::Json(json_payload.clone()),
+                    allow_reauth,
+                    extra_headers,
+                )
+                .await?;
+            let answer = Self::handle_response(response).await;
+            match (&answer, busy_waits.next()) {
+                (Err(error), Some(wait)) if reads_only && is_server_busy(error) => {
+                    tokio::time::sleep(*wait).await;
+                }
+                _ => return answer,
+            }
+        }
     }
 
     async fn request_content_inner(

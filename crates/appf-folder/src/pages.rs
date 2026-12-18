@@ -128,8 +128,8 @@ pub async fn page_rename(ctx: &Ctx, path: &str, new_name: &str) -> Result<()> {
     let id = ctx.resolve_view_id(&ws, path).await?;
     let data = ctx
         .send(
-            Method::PATCH,
-            &format!("/api/workspace/{ws}/page-view/{id}"),
+            Method::POST,
+            &format!("/api/workspace/{ws}/page-view/{id}/update-name"),
             Some(json!({"name": new_name})),
         )
         .await?;

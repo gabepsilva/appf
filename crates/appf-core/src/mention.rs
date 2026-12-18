@@ -1,3 +1,5 @@
+use jiff::civil::DateTime;
+use jiff::tz::TimeZone;
 use serde_json::{json, Map, Value};
 
 pub const MENTION_CHAR: &str = "@";
@@ -63,6 +65,24 @@ fn valid_zone(zone: &str) -> bool {
 }
 
 pub fn date_value(input: &str) -> Result<(String, bool), String> {
+    date_value_in(input, &TimeZone::system())
+}
+
+fn zoned_text(zone: &TimeZone, local: &str) -> Option<String> {
+    let when: DateTime = local.parse().ok()?;
+    let zoned = when.to_zoned(zone.clone()).ok()?;
+    let minutes = zoned.offset().seconds() / 60;
+    let sign = if minutes < 0 { '-' } else { '+' };
+    let minutes = minutes.abs();
+    Some(format!(
+        "{}{sign}{:02}:{:02}",
+        zoned.datetime().strftime("%Y-%m-%dT%H:%M:%S%.3f"),
+        minutes / 60,
+        minutes % 60
+    ))
+}
+
+pub fn date_value_in(input: &str, local_zone: &TimeZone) -> Result<(String, bool), String> {
     let input = input.trim();
     let bad = || {
         format!(
@@ -104,10 +124,12 @@ pub fn date_value(input: &str) -> Result<(String, bool), String> {
     {
         return Err(bad());
     }
-    Ok((
-        format!("{date}T{hour}:{minute}:{second}.{millis}{zone}"),
-        true,
-    ))
+    let local = format!("{date}T{hour}:{minute}:{second}.{millis}");
+    let stored = match zone {
+        "" => zoned_text(local_zone, &local).ok_or_else(bad)?,
+        zone => format!("{local}{zone}"),
+    };
+    Ok((stored, true))
 }
 
 pub fn reminder_option(name: &str) -> Result<&'static str, String> {

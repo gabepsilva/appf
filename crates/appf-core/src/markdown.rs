@@ -159,11 +159,22 @@ enum RichEvent {
 
 const NO_MATCH: usize = usize::MAX;
 
+struct Regions {
+    sealed: Vec<bool>,
+    in_label: Vec<bool>,
+}
+
+fn mark(flags: &mut [bool], from: usize, to: usize) {
+    flags[from..to].iter_mut().for_each(|flag| *flag = true);
+}
+
 struct InlineScan<'a> {
     text: &'a str,
     bracket: OnceCell<Vec<usize>>,
     star: OnceCell<Vec<usize>>,
     star_pair: OnceCell<Vec<usize>>,
+    underscore_closes: [OnceCell<Vec<usize>>; 4],
+    regions: OnceCell<Regions>,
     tilde_pair: OnceCell<Vec<usize>>,
     escaped_bracket: OnceCell<Vec<usize>>,
     paren: OnceCell<Vec<usize>>,
@@ -186,6 +197,34 @@ fn touches_text_after(text: &str, at: usize) -> bool {
         .chars()
         .next()
         .is_some_and(|ch| !ch.is_whitespace())
+}
+
+fn char_before(text: &str, at: usize) -> Option<char> {
+    text[..at].chars().next_back()
+}
+
+fn char_after(text: &str, at: usize) -> Option<char> {
+    text.get(at..).and_then(|rest| rest.chars().next())
+}
+
+fn is_word_char(ch: Option<char>) -> bool {
+    ch.is_some_and(char::is_alphanumeric)
+}
+
+fn opens_underscore_run(text: &str, at: usize, width: usize) -> bool {
+    !is_word_char(char_before(text, at))
+        && char_after(text, at + width).is_some_and(|ch| !ch.is_whitespace())
+}
+
+fn closes_underscore_run(text: &str, at: usize, width: usize) -> bool {
+    let after = char_after(text, at + width);
+    char_before(text, at).is_some_and(|ch| !ch.is_whitespace() && ch != '_')
+        && !is_word_char(after)
+        && (width == 2 || after != Some('_'))
+}
+
+pub(crate) fn underscore_needs_escape(text: &str, at: usize) -> bool {
+    !(is_word_char(char_before(text, at)) && is_word_char(char_after(text, at + 1)))
 }
 
 fn is_spaced_star(text: &str, at: usize) -> bool {
@@ -246,6 +285,8 @@ impl<'a> InlineScan<'a> {
             bracket: OnceCell::new(),
             star: OnceCell::new(),
             star_pair: OnceCell::new(),
+            underscore_closes: Default::default(),
+            regions: OnceCell::new(),
             tilde_pair: OnceCell::new(),
             escaped_bracket: OnceCell::new(),
             paren: OnceCell::new(),
@@ -301,6 +342,89 @@ impl<'a> InlineScan<'a> {
         let table =
             cell.get_or_init(|| unescaped_table(bytes, |at| bytes[at..].starts_with(&[marker; 2])));
         before(table[from], end.saturating_sub(1))
+    }
+
+    fn regions(&self) -> &Regions {
+        self.regions.get_or_init(|| {
+            let text = self.text;
+            let bytes = text.as_bytes();
+            let len = bytes.len();
+            let mut regions = Regions {
+                sealed: vec![false; len + 1],
+                in_label: vec![false; len + 1],
+            };
+            let mut link_end: Option<(usize, usize)> = None;
+            let mut at = 0;
+            while at < len {
+                if let Some((close, url_end)) = link_end.filter(|(close, _)| at >= *close) {
+                    mark(&mut regions.sealed, close, url_end + 1);
+                    link_end = None;
+                    at = url_end + 1;
+                    continue;
+                }
+                let inside_label = link_end.is_some();
+                let next = match bytes[at] {
+                    b'\\' if at + 1 < len && is_escapable(bytes[at + 1]) => at + 2,
+                    b'`' => try_code(self, at, len).map_or(at + 1, |close| {
+                        mark(&mut regions.sealed, at, close + 1);
+                        close + 1
+                    }),
+                    b'$' => try_formula(self, at, len).map_or(at + 1, |close| {
+                        mark(&mut regions.sealed, at, close + 1);
+                        close + 1
+                    }),
+                    b'!' if !inside_label && bytes.get(at + 1) == Some(&b'[') => {
+                        try_image(self, at, len).map_or(at + 1, |(_, url_end)| {
+                            mark(&mut regions.sealed, at, url_end + 1);
+                            url_end + 1
+                        })
+                    }
+                    b'@' if !inside_label && bytes.get(at + 1) == Some(&b'[') => {
+                        try_link(self, at + 1, len).map_or(at + 1, |(_, url_end)| {
+                            mark(&mut regions.sealed, at, url_end + 1);
+                            url_end + 1
+                        })
+                    }
+                    b'[' if !inside_label => match try_link(self, at, len) {
+                        Some((close, url_end)) => {
+                            mark(&mut regions.in_label, at, close + 1);
+                            link_end = Some((close, url_end));
+                            at + 1
+                        }
+                        None => at + 1,
+                    },
+                    _ => at + 1,
+                };
+                at = next;
+            }
+            if let Some((close, url_end)) = link_end {
+                mark(&mut regions.sealed, close, url_end + 1);
+            }
+            regions
+        })
+    }
+
+    fn underscore_close(
+        &self,
+        opener: usize,
+        from: usize,
+        end: usize,
+        width: usize,
+    ) -> Option<usize> {
+        let regions = self.regions();
+        let in_label = regions.in_label[opener];
+        let slot = usize::from(width == 2) * 2 + usize::from(in_label);
+        let marker: &[u8] = if width == 2 { b"__" } else { b"_" };
+        let bytes = self.text.as_bytes();
+        let table = self.underscore_closes[slot].get_or_init(|| {
+            unescaped_table(bytes, |at| {
+                bytes[at..].starts_with(marker)
+                    && !regions.sealed[at]
+                    && (in_label || !regions.in_label[at])
+                    && closes_underscore_run(self.text, at, width)
+            })
+        });
+        before(table[from], (end + 1).saturating_sub(width))
     }
 
     fn escaped_bracket(&self, from: usize, end: usize) -> Option<usize> {
@@ -476,6 +600,33 @@ fn parse_inline_range(
                     }
                 }
             }
+            b'_' => {
+                let found = try_double_underscore(scan, i, end)
+                    .map(|(close, both)| {
+                        let marks: &[&str] = if both { &["bold", "italic"] } else { &["bold"] };
+                        (i + marks.len() + 1, close, close + marks.len() + 1, marks)
+                    })
+                    .or_else(|| {
+                        try_single_underscore(scan, i, end)
+                            .map(|close| (i + 1, close, close + 1, &["italic"][..]))
+                    });
+                match found {
+                    Some((content_start, content_end, next, marks)) => {
+                        flush(&mut events, &mut plain);
+                        let mut attrs = extra.clone();
+                        for key in marks {
+                            attrs.insert((*key).to_string(), json!(true));
+                        }
+                        let nested = parse_inline_range(scan, content_start, content_end, &attrs);
+                        events.extend(nested);
+                        i = next;
+                    }
+                    None => {
+                        plain.push('_');
+                        i += 1;
+                    }
+                }
+            }
             b'~' if bytes.get(i + 1) == Some(&b'~') => match try_pair(scan, i, end, b'~') {
                 Some(close) => {
                     flush(&mut events, &mut plain);
@@ -529,7 +680,7 @@ fn parse_inline_range(
 fn starts_inline_markup(b: u8) -> bool {
     matches!(
         b,
-        b'\\' | b'`' | b'!' | b'[' | b'*' | b'~' | b'<' | b'@' | b'$'
+        b'\\' | b'`' | b'!' | b'[' | b'*' | b'_' | b'~' | b'<' | b'@' | b'$'
     )
 }
 
@@ -540,7 +691,21 @@ pub(crate) fn has_no_inline_markup(text: &str) -> bool {
 fn is_escapable(b: u8) -> bool {
     matches!(
         b,
-        b'\\' | b'`' | b'*' | b'[' | b']' | b'~' | b'#' | b'-' | b'>' | b'.' | b'$' | b'<' | b'@'
+        b'\\'
+            | b'`'
+            | b'*'
+            | b'_'
+            | b'['
+            | b']'
+            | b'~'
+            | b'#'
+            | b'-'
+            | b'+'
+            | b'>'
+            | b'.'
+            | b'$'
+            | b'<'
+            | b'@'
     )
 }
 
@@ -636,6 +801,28 @@ fn try_pair(scan: &InlineScan<'_>, start: usize, end: usize, marker: u8) -> Opti
     } else {
         close
     })
+}
+
+fn try_double_underscore(scan: &InlineScan<'_>, start: usize, end: usize) -> Option<(usize, bool)> {
+    let text = scan.text;
+    let bytes = &text.as_bytes()[..end];
+    if bytes.get(start + 1) != Some(&b'_') || !opens_underscore_run(text, start, 2) {
+        return None;
+    }
+    let content_start = start + 2;
+    let close = scan.underscore_close(start, content_start + 1, end, 2)?;
+    let both = bytes[content_start] == b'_'
+        && bytes.get(close + 2) == Some(&b'_')
+        && close > content_start + 1;
+    Some((close, both))
+}
+
+fn try_single_underscore(scan: &InlineScan<'_>, start: usize, end: usize) -> Option<usize> {
+    let text = scan.text;
+    if text.as_bytes().get(start + 1) == Some(&b'_') || !opens_underscore_run(text, start, 1) {
+        return None;
+    }
+    scan.underscore_close(start, start + 2, end, 1)
 }
 
 fn star_run(bytes: &[u8], start: usize) -> usize {
@@ -1127,7 +1314,12 @@ pub fn parse_markdown_to_blocks(
             continue;
         }
 
-        if stripped == "-" || stripped.starts_with("- ") || stripped.starts_with("* ") {
+        let bullet = ["-", "*", "+"].into_iter().any(|mark| {
+            stripped
+                .strip_prefix(mark)
+                .is_some_and(|rest| rest.starts_with(' '))
+        });
+        if stripped == "-" || stripped == "+" || bullet {
             let text = stripped.get(2..).unwrap_or("");
             push_list_item(
                 &mut blocks,

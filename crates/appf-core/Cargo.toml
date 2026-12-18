@@ -6,6 +6,7 @@ license.workspace = true
 description = "Shared client, session and document code for the appf AppFlowy CLI"
 
 [dependencies]
+jiff.workspace = true
 percent-encoding.workspace = true
 regex.workspace = true
 reqwest.workspace = true

@@ -304,17 +304,14 @@ pub async fn run_note(ctx: &Ctx, cmd: NoteCmd) -> Result<()> {
         }
         NoteCmd::Add { input } => {
             let blocks = blocks_of(ctx, &ws, &input).await?;
-            let note = ctx
-                .send(
-                    Method::POST,
-                    &notes_path(&ws),
-                    Some(json!({"data": blocks})),
-                )
-                .await?;
+            let id = add_note(ctx, &ws, blocks.clone()).await?;
             if ctx.json {
-                print_json(&note);
+                let saved = find_note(ctx, &ws, &id)
+                    .await
+                    .unwrap_or_else(|_| json!({"id": id, "data": blocks}));
+                print_json(&saved);
             } else {
-                println!("{}", term_safe_line(str_field(&note, "id", "?")));
+                println!("{}", term_safe_line(&id));
             }
             Ok(())
         }
@@ -342,6 +339,54 @@ pub async fn run_note(ctx: &Ctx, cmd: NoteCmd) -> Result<()> {
                 .await?;
             done(ctx, &id, "Deleted")
         }
+    }
+}
+
+fn empty_note() -> Value {
+    json!([{"type": "paragraph", "delta": [{"insert": ""}], "children": []}])
+}
+
+async fn add_note(ctx: &Ctx, ws: &str, blocks: Vec<Value>) -> Result<String> {
+    let note = ctx
+        .send(
+            Method::POST,
+            &notes_path(ws),
+            Some(json!({"data": empty_note()})),
+        )
+        .await?;
+    let id = str_field(&note, "id", "").to_string();
+    if id.is_empty() {
+        return Err(Error::Other(
+            "The server made the quick note but sent back no id.".into(),
+        ));
+    }
+    let path = note_path(ws, &id)?;
+    if let Err(error) = ctx
+        .send(Method::PUT, &path, Some(json!({"data": blocks})))
+        .await
+    {
+        return Err(match ctx.send(Method::DELETE, &path, None).await {
+            Ok(_) => error,
+            Err(_) => left_empty(error, &id),
+        });
+    }
+    Ok(id)
+}
+
+fn left_empty(error: Error, id: &str) -> Error {
+    let left =
+        format!("An empty quick note {id} may be left: `appf note rm {id} --yes` deletes it.");
+    match error {
+        Error::Api {
+            message,
+            status,
+            code,
+        } => Error::Api {
+            message: format!("{message}. {left}"),
+            status,
+            code,
+        },
+        other => Error::Other(format!("{other}. {left}")),
     }
 }
 

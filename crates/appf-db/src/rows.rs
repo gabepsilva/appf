@@ -148,15 +148,17 @@ struct Query {
 }
 
 fn columns_of(fields: &[DatabaseField], order: &[String], hidden: &[String]) -> Vec<String> {
-    let mut ids: Vec<String> = fields
-        .iter()
-        .filter(|field| field.primary)
-        .map(|field| field.id.clone())
-        .collect();
+    let is_primary = |id: &str| fields.iter().any(|field| field.primary && field.id == id);
+    let mut ids: Vec<String> = Vec::new();
     for id in order {
         let is_known = fields.iter().any(|field| &field.id == id);
-        if is_known && !hidden.contains(id) && !ids.contains(id) {
+        if is_known && (is_primary(id) || !hidden.contains(id)) && !ids.contains(id) {
             ids.push(id.clone());
+        }
+    }
+    if let Some(primary) = fields.iter().find(|field| field.primary) {
+        if !ids.contains(&primary.id) {
+            ids.insert(0, primary.id.clone());
         }
     }
     ids
@@ -488,4 +490,45 @@ pub async fn get(ctx: &Ctx, ws: &str, db: &str, row_id: &str) -> Result<()> {
         println!("\ndocument:\n{}", term_safe(doc));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn field(id: &str, primary: bool) -> DatabaseField {
+        DatabaseField {
+            id: id.into(),
+            name: id.into(),
+            field_type: 0,
+            primary,
+            option: Value::Null,
+            options_by_type: Value::Null,
+        }
+    }
+
+    fn strings(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|id| id.to_string()).collect()
+    }
+
+    #[test]
+    fn the_columns_of_a_view_follow_its_order_also_before_the_primary_field() {
+        let fields = [
+            field("name", true),
+            field("due", false),
+            field("paid", false),
+        ];
+        assert_eq!(
+            columns_of(&fields, &strings(&["due", "name", "paid"]), &[]),
+            ["due", "name", "paid"]
+        );
+        assert_eq!(
+            columns_of(&fields, &strings(&["due", "paid"]), &strings(&["paid"])),
+            ["name", "due"]
+        );
+        assert_eq!(
+            columns_of(&fields, &strings(&["due", "name"]), &strings(&["name"])),
+            ["due", "name"]
+        );
+    }
 }
