@@ -3449,3 +3449,19 @@ def a_leaf_page_goes_into_the_folder_a_slash_names(page):
 
 case(341, "appf exports a page without sub-pages to -o out/ into the new folder out, and refuses out/ when "
      "out is a file", a_leaf_page_goes_into_the_folder_a_slash_names)
+
+
+def the_access_list_is_read_right_after_each_change(page):
+    page.appf.run("groups", "create", "TC-342 Team")
+    try:
+        page.appf.run("groups", "add", "TC-342 Team", page.appf.server.email)
+        for access, shown in (("comment", "can comment"), ("edit", "can edit"), ("view", "can view")) * 2:
+            page.appf.run("page", "share", "add", page.id, "--group", "TC-342 Team", "--access", access)
+            listed = page.appf.run("page", "share", "list", page.id)
+            need("TC-342 Team" in listed and shown in listed.split("GROUP", 1)[-1], listed)
+    finally:
+        page.appf.run("groups", "delete", "TC-342 Team", "--yes")
+
+
+case(342, "appf reads the access of a page right after each change of a group's access, sending a read again "
+     "while the server says it is busy (code 1079)", the_access_list_is_read_right_after_each_change)

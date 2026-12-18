@@ -308,6 +308,10 @@ the first write.
 
 A command that fails exits with a code other than 0 and prints `error: ...` on standard error.
 
+When the server answers a read with "busy" (code 1079, for example "permission resolver is busy"
+right after a change of access), appf sends the read again up to three times, about 2 seconds in all,
+and then fails with the server's message. A write that gets this answer is not sent again.
+
 ## 📚 Examples
 
 ### 🔎 Look around and read
