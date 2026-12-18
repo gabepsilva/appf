@@ -359,7 +359,7 @@ pub enum ViewCmd {
         #[arg(
             long,
             conflicts_with_all = ["dependencies", "no_dependencies"],
-            help = "Make the two-way relation fields \"Blocked by\" and \"Blocking\" and draw the dependencies with them, as Set up dependencies does"
+            help = "Make the two-way relation fields \"Blocked by\" and \"Blocking\" and draw the dependencies with them, as Set up dependencies does; a pair made before is used again"
         )]
         set_up_dependencies: bool,
         #[arg(long, value_enum, help = "What the dependency field lists")]
