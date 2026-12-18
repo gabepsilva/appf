@@ -4327,74 +4327,14 @@ def count_rollups_of_a_row_with_no_linked_rows_read_zero(page):
 
 case(397, "appf db rows shows a USD number cell as the web app does, without trailing zeros",
      a_usd_number_cell_reads_as_the_web_app_writes_it)
+
+
 case(398, "appf stores a field's date and time format where the web app reads them, and reads them "
      "back", a_date_field_keeps_its_format_where_the_web_app_reads_it)
+
+
 case(399, "appf shows count rollups of a row with no linked rows as 0, as the web app does",
      count_rollups_of_a_row_with_no_linked_rows_read_zero)
-
-
-def checklist_tasks(shop, row):
-    cell = stored_cells(shop, row)["Tasks"]
-    ticked = cell["selected_option_ids"]
-    return [(task["name"], task["id"] in ticked) for task in cell["options"]]
-
-
-def two_checklist_tasks_of_the_same_name_are_kept(page):
-    shop = Shop(page)
-    shop.add_field("Tasks", "checklist")
-    row = shop.ids["Apple"]
-    shop.run("row", "set", shop.id, row, "--cell",
-             'Tasks=[{"name":"CSV","done":false},{"name":"CSV","done":true}]')
-    same(checklist_tasks(shop, row), [("CSV", False), ("CSV", True)])
-    shop.run("row", "set", shop.id, row, "--cell", 'Tasks={"add":["CSV"]}')
-    same(checklist_tasks(shop, row), [("CSV", False), ("CSV", True), ("CSV", False)])
-    shop.appf.refuses("db", "row", "set", shop.id, row, "--cell", 'Tasks={"check":["CSV"]}',
-                      because="3 checklist tasks are named \"CSV\"")
-    same(checklist_tasks(shop, row), [("CSV", False), ("CSV", True), ("CSV", False)])
-    added = json.loads(shop.appf.run("--json", "db", "row", "add", shop.id, "--cell", "Name=Kiwi", "--cell",
-                                     'Tasks=["CSV",{"name":"CSV","done":true}]'))["id"]
-    same(checklist_tasks(shop, added), [("CSV", False), ("CSV", True)])
-
-
-case(402, "appf keeps two checklist tasks of the same name, as the web app does, and refuses to tick "
-     "one of them by name", two_checklist_tasks_of_the_same_name_are_kept)
-
-
-def empty_paragraphs_come_back_through_doc_get_and_append(page):
-    page.add("text", "one", "--keep-empty-start")
-    page.add("text", "")
-    page.add("text", "two")
-    shape = [("paragraph", ""), ("paragraph", "one"), ("paragraph", ""), ("paragraph", "two")]
-    same([(block.kind, block.text) for block in page.blocks()], shape)
-    markdown = page.markdown()
-    same(markdown, "&nbsp;\n\none\n\n&nbsp;\n\ntwo")
-    copy = page.sibling("copy")
-    page.appf.run("doc", "append", copy, stdin=markdown + "\n")
-    same(page.appf.run("doc", "get", copy), markdown)
-    same(page.appf.run("doc", "get", page.sibling("empty")), "")
-
-
-def a_callout_and_a_page_icon_take_exactly_one_emoji(page):
-    for text in ("💡💡", "日本", "café", "a💡"):
-        for command in (("doc", "add", page.id, "callout", "Note", "--icon", text),
-                        ("page", "icon", page.id, text)):
-            result = page.appf.start(command)
-            need(result.returncode == 1 and "is not an emoji" in result.stderr,
-                 f"appf {' '.join(command)}: exit {result.returncode} {result.stderr.strip()}")
-    need(all(block.kind != "callout" for block in page.blocks()), page.blocks())
-    same(icon(page)[1], "")
-    emoji = ["👨‍👩‍👧", "🇧🇷", "1️⃣", "👍🏽"]
-    for one in emoji:
-        page.add("callout", "Note", "--icon", one)
-    same([block.data.get("icon") for block in page.blocks() if block.kind == "callout"], emoji)
-    page.appf.run("page", "icon", page.id, "🏳️‍🌈")
-    same(icon(page), (0, "🏳️‍🌈"))
-
-
-case(405, "appf doc get prints an empty paragraph as &nbsp;, and doc append reads it back as one "
-     "empty paragraph", empty_paragraphs_come_back_through_doc_get_and_append)
-case(406, "appf takes exactly one emoji as a callout --icon and a page icon and refuses two emoji "
-     "or letters", a_callout_and_a_page_icon_take_exactly_one_emoji)
 
 
 def field_commands_take_a_field_id_that_starts_with_a_dash(page):
@@ -4429,8 +4369,37 @@ def db_fields_lists_the_fields_in_the_grids_order(page):
 
 case(400, "appf db field commands take a field id that starts with a dash",
      field_commands_take_a_field_id_that_starts_with_a_dash)
+
+
 case(401, "appf db fields lists the fields in the grid's order every time",
      db_fields_lists_the_fields_in_the_grids_order)
+
+
+def checklist_tasks(shop, row):
+    cell = stored_cells(shop, row)["Tasks"]
+    ticked = cell["selected_option_ids"]
+    return [(task["name"], task["id"] in ticked) for task in cell["options"]]
+
+
+def two_checklist_tasks_of_the_same_name_are_kept(page):
+    shop = Shop(page)
+    shop.add_field("Tasks", "checklist")
+    row = shop.ids["Apple"]
+    shop.run("row", "set", shop.id, row, "--cell",
+             'Tasks=[{"name":"CSV","done":false},{"name":"CSV","done":true}]')
+    same(checklist_tasks(shop, row), [("CSV", False), ("CSV", True)])
+    shop.run("row", "set", shop.id, row, "--cell", 'Tasks={"add":["CSV"]}')
+    same(checklist_tasks(shop, row), [("CSV", False), ("CSV", True), ("CSV", False)])
+    shop.appf.refuses("db", "row", "set", shop.id, row, "--cell", 'Tasks={"check":["CSV"]}',
+                      because="3 checklist tasks are named \"CSV\"")
+    same(checklist_tasks(shop, row), [("CSV", False), ("CSV", True), ("CSV", False)])
+    added = json.loads(shop.appf.run("--json", "db", "row", "add", shop.id, "--cell", "Name=Kiwi", "--cell",
+                                     'Tasks=["CSV",{"name":"CSV","done":true}]'))["id"]
+    same(checklist_tasks(shop, added), [("CSV", False), ("CSV", True)])
+
+
+case(402, "appf keeps two checklist tasks of the same name, as the web app does, and refuses to tick "
+     "one of them by name", two_checklist_tasks_of_the_same_name_are_kept)
 
 
 def a_new_board_is_the_page_the_sidebar_shows(page):
@@ -4470,5 +4439,46 @@ def new_pages_go_first_whatever_their_kind_or_after_the_named_page(page):
 
 case(403, "appf page create --layout board prints the page the sidebar shows, so page icon acts on it",
      a_new_board_is_the_page_the_sidebar_shows)
+
+
 case(404, "appf page create puts documents and databases first, as the web app does, or after --after",
      new_pages_go_first_whatever_their_kind_or_after_the_named_page)
+
+
+def empty_paragraphs_come_back_through_doc_get_and_append(page):
+    page.add("text", "one", "--keep-empty-start")
+    page.add("text", "")
+    page.add("text", "two")
+    shape = [("paragraph", ""), ("paragraph", "one"), ("paragraph", ""), ("paragraph", "two")]
+    same([(block.kind, block.text) for block in page.blocks()], shape)
+    markdown = page.markdown()
+    same(markdown, "&nbsp;\n\none\n\n&nbsp;\n\ntwo")
+    copy = page.sibling("copy")
+    page.appf.run("doc", "append", copy, stdin=markdown + "\n")
+    same(page.appf.run("doc", "get", copy), markdown)
+    same(page.appf.run("doc", "get", page.sibling("empty")), "")
+
+
+def a_callout_and_a_page_icon_take_exactly_one_emoji(page):
+    for text in ("💡💡", "日本", "café", "a💡"):
+        for command in (("doc", "add", page.id, "callout", "Note", "--icon", text),
+                        ("page", "icon", page.id, text)):
+            result = page.appf.start(command)
+            need(result.returncode == 1 and "is not an emoji" in result.stderr,
+                 f"appf {' '.join(command)}: exit {result.returncode} {result.stderr.strip()}")
+    need(all(block.kind != "callout" for block in page.blocks()), page.blocks())
+    same(icon(page)[1], "")
+    emoji = ["👨‍👩‍👧", "🇧🇷", "1️⃣", "👍🏽"]
+    for one in emoji:
+        page.add("callout", "Note", "--icon", one)
+    same([block.data.get("icon") for block in page.blocks() if block.kind == "callout"], emoji)
+    page.appf.run("page", "icon", page.id, "🏳️‍🌈")
+    same(icon(page), (0, "🏳️‍🌈"))
+
+
+case(405, "appf doc get prints an empty paragraph as &nbsp;, and doc append reads it back as one "
+     "empty paragraph", empty_paragraphs_come_back_through_doc_get_and_append)
+
+
+case(406, "appf takes exactly one emoji as a callout --icon and a page icon and refuses two emoji "
+     "or letters", a_callout_and_a_page_icon_take_exactly_one_emoji)
