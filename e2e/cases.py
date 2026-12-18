@@ -4176,20 +4176,6 @@ case(389, "appf replaces the whole body of a row with upsert --doc and keeps it 
      a_row_upsert_with_a_body_replaces_the_whole_body)
 
 
-def a_mention_of_an_unknown_page_id_is_refused(page):
-    unknown = "0f0f0f0f-1111-4222-8333-444444444444"
-    page.appf.refuses("doc", "add", page.id, "text", f"x @[p]({unknown})", because=unknown)
-    page.appf.refuses("doc", "append", page.id, f"--content=y @[p]({unknown})", because="no page")
-    need(all(block.text == "" for block in page.blocks()), page.blocks())
-    target = page.sibling("Target")
-    page.add("text", f"z @[Target]({target})")
-    need(f"]({target})" in page.markdown(), page.markdown())
-
-
-case(396, "appf refuses a mention of a page id that is not in the workspace and writes nothing",
-     a_mention_of_an_unknown_page_id_is_refused)
-
-
 def a_callout_icon_that_is_not_one_emoji_is_refused(page):
     for icon in ("not an emoji at all", "interface_essential/text-flow-rows"):
         page.appf.refuses("doc", "add", page.id, "callout", "Remember", "--icon", icon,
@@ -4252,3 +4238,17 @@ case(394, "appf doc align puts an image left, as the Align button of the image t
      an_image_is_aligned_left)
 case(395, "appf doc align aligns a video and a PDF and still refuses a code block",
      a_video_and_a_pdf_are_aligned)
+
+
+def a_mention_of_an_unknown_page_id_is_refused(page):
+    unknown = "0f0f0f0f-1111-4222-8333-444444444444"
+    page.appf.refuses("doc", "add", page.id, "text", f"x @[p]({unknown})", because=unknown)
+    page.appf.refuses("doc", "append", page.id, f"--content=y @[p]({unknown})", because="no page")
+    need(all(block.text == "" for block in page.blocks()), page.blocks())
+    target = page.sibling("Target")
+    page.add("text", f"z @[Target]({target})")
+    need(f"]({target})" in page.markdown(), page.markdown())
+
+
+case(396, "appf refuses a mention of a page id that is not in the workspace and writes nothing",
+     a_mention_of_an_unknown_page_id_is_refused)
