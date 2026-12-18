@@ -11,6 +11,9 @@ Lists the databases of the workspace with the names of their views.
 
 ## appf db fields
 Shows the id, name, type and settings of each field. The primary field is marked.
+The fields come in the order of a view, as its columns show them: the view that `<DB>` names, or else the
+database's first view (the one it was made with). The primary field comes first when that view does not
+place it; a field the view does not list comes last. `--json` gives the same list in the same order.
 The settings are the expression of a formula, the options of a select field, the database a relation links
 to, what a rollup works out, and the formats. With `--json` the expression is also in `formula`, with field names.
 
@@ -302,6 +305,12 @@ another kind: see `appf doc comment` with `row:<ROW_ID>`.
 - `file` shows the files of a comment with their links. With `-o` it saves one: name it by its
   name or id when the comment holds more than one. It refuses to overwrite a local file unless
   `--force`. The web app downloads a file when you click it.
+
+A field id may start with `-`, as about one id in 64 does. Give it as it is wherever a field goes, `--` is
+not needed: `appf db field rm QA/Bugs -a1B2c --yes`, `appf db field move QA/Bugs Note --before -a1B2c`.
+A list of fields or options at the end of a command (`db sort add`, `db sort rm`, `db form require`,
+`db form optional`, `db field option rm`) is the exception: put `--` before the list when an id in it
+starts with `-`, and the options before `--`: `appf db field option rm QA/Bugs Status --yes -- -x1Fa`.
 
 ## appf db field add
 Adds a field. Types: text, number, date, select, multiselect, checkbox, url, checklist, formula, relation,

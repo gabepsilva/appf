@@ -120,6 +120,7 @@ pub struct RowCoverArgs {
     #[arg(
         long,
         value_name = "FIELD",
+        allow_hyphen_values = true,
         help = "Show an image of this media field of the row as the cover, as \"Set as cover\" in the menu of a file does"
     )]
     pub media: Option<String>,

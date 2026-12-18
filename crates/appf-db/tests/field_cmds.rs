@@ -1027,3 +1027,169 @@ async fn field_option_list_reads_and_pushes_nothing() {
     assert!(err.to_string().contains("not a select"), "{err}");
     assert_eq!(update.calls_async().await, 0);
 }
+
+const DASH_ID: &str = "-a1B2c";
+
+fn with_a_dash_field(doc: Doc) -> Doc {
+    let root = doc.get_or_insert_map("data");
+    {
+        let mut txn = doc.transact_mut();
+        let Some(Out::YMap(database)) = root.get(&txn, "database") else {
+            panic!("a database")
+        };
+        let Some(Out::YMap(fields)) = database.get(&txn, "fields") else {
+            panic!("fields")
+        };
+        put_field(&mut txn, &fields, DASH_ID, "Done", false);
+        let Some(Out::YMap(views)) = database.get(&txn, "views") else {
+            panic!("views")
+        };
+        let all: Vec<String> = views.keys(&txn).map(str::to_string).collect();
+        for view in all {
+            let Some(Out::YMap(view)) = views.get(&txn, &view) else {
+                panic!("a view")
+            };
+            let Some(Out::YArray(orders)) = view.get(&txn, "field_orders") else {
+                panic!("orders")
+            };
+            orders.push_back(&mut txn, plain(json!({"id": DASH_ID})));
+        }
+    }
+    doc
+}
+
+fn fields_with_a_dash_field() -> Value {
+    let mut fields = fields_body();
+    fields.as_array_mut().expect("a list").push(json!(
+        {"id": DASH_ID, "name": "Done", "field_type": "RichText", "field_type_id": 0, "type_option": {}, "is_primary": false}
+    ));
+    fields
+}
+
+#[tokio::test]
+async fn a_field_id_that_starts_with_a_dash_is_taken_as_the_field() {
+    let server = MockServer::start_async().await;
+    mock_database(&server, fields_with_a_dash_field()).await;
+    let original = with_a_dash_field(database_collab());
+    mock_collab(&server, &original).await;
+    let (update, bodies) = mock_web_update(&server).await;
+    let c = ctx(&server).await;
+    exec(&c, &["field", "rm", DB, DASH_ID, "--yes"])
+        .await
+        .unwrap();
+    assert_eq!(update.calls_async().await, 1);
+    apply_pushed(&original, &bodies);
+    assert_eq!(keys(&stored(&original)["fields"]), ["F1", "F2", "F3"]);
+}
+
+#[tokio::test]
+async fn db_field_move_takes_a_dash_id_after_before() {
+    let server = MockServer::start_async().await;
+    mock_database(&server, fields_with_a_dash_field()).await;
+    let original = with_a_dash_field(with_the_grid_view(database_collab()));
+    mock_collab(&server, &original).await;
+    let (_, bodies) = mock_web_update(&server).await;
+    let c = ctx(&server).await;
+    exec(&c, &["field", "move", VIEW, "Count", "--before", DASH_ID])
+        .await
+        .unwrap();
+    apply_pushed(&original, &bodies);
+    let views = &stored(&original)["views"];
+    assert_eq!(
+        ids(&views[VIEW]["field_orders"], "id"),
+        ["F1", "F3", "F2", DASH_ID]
+    );
+}
+
+fn ordered_as(doc: Doc, view: &str, order: &[&str], inline: bool) -> Doc {
+    let root = doc.get_or_insert_map("data");
+    {
+        let mut txn = doc.transact_mut();
+        let Some(Out::YMap(database)) = root.get(&txn, "database") else {
+            panic!("a database")
+        };
+        let Some(Out::YMap(views)) = database.get(&txn, "views") else {
+            panic!("views")
+        };
+        let view = match views.get(&txn, view) {
+            Some(Out::YMap(view)) => view,
+            _ => views.insert(&mut txn, view, MapPrelim::default()),
+        };
+        let orders = view.insert(&mut txn, "field_orders", ArrayPrelim::default());
+        for field in order {
+            orders.push_back(&mut txn, plain(json!({"id": field})));
+        }
+        if inline {
+            view.insert(&mut txn, "is_inline", true);
+        }
+    }
+    doc
+}
+
+fn fields_as_the_server_mixes_them() -> Value {
+    let listed = fields_body();
+    json!([listed[1], listed[2], listed[0]])
+}
+
+fn two_views_and_a_grid() -> Doc {
+    let doc = ordered_as(database_collab(), "V1", &["F3", "F2"], true);
+    let doc = ordered_as(doc, "V2", &["F2", "F1", "F3"], false);
+    ordered_as(doc, VIEW, &["F3", "F1", "F2"], false)
+}
+
+async fn fields_to_print(json: bool, arg: &str) {
+    let server = MockServer::start_async().await;
+    mock_database(&server, fields_as_the_server_mixes_them()).await;
+    mock_collab(&server, &two_views_and_a_grid()).await;
+    let client = AppFlowyClient::new(None, None, server.base_url());
+    client.set_access_token(Some("t".into())).await;
+    let c = Ctx::for_test(client, json, Some(WS.into()));
+    exec(&c, &["fields", arg]).await.unwrap();
+}
+
+fn listed_ids(printed: &printed::Printed) -> Vec<String> {
+    let start = printed.stdout.find('[').expect("a JSON list");
+    let end = printed.stdout.rfind(']').expect("a JSON list");
+    let list: Value = serde_json::from_str(&printed.stdout[start..=end]).expect("json");
+    ids(&list, "id")
+}
+
+fn ids_in_table(printed: &printed::Printed) -> Vec<String> {
+    printed
+        .stdout
+        .lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .filter(|first| ["F1", "F2", "F3"].contains(first))
+        .map(str::to_string)
+        .collect()
+}
+
+#[tokio::test]
+async fn db_fields_lists_the_fields_in_the_order_of_the_view_primary_first() {
+    if let Some(json) = printed::json_wanted() {
+        fields_to_print(json, DB).await;
+        return;
+    }
+    let name = "db_fields_lists_the_fields_in_the_order_of_the_view_primary_first";
+    assert_eq!(
+        listed_ids(&printed::run_again(name, true)),
+        ["F1", "F3", "F2"]
+    );
+    assert_eq!(
+        ids_in_table(&printed::run_again(name, false)),
+        ["F1", "F3", "F2"]
+    );
+}
+
+#[tokio::test]
+async fn db_fields_of_a_view_path_follows_that_views_order() {
+    if let Some(json) = printed::json_wanted() {
+        fields_to_print(json, VIEW).await;
+        return;
+    }
+    let name = "db_fields_of_a_view_path_follows_that_views_order";
+    assert_eq!(
+        listed_ids(&printed::run_again(name, true)),
+        ["F3", "F1", "F2"]
+    );
+}

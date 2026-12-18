@@ -27,7 +27,7 @@ use crate::view_settings::{
     COLLAPSE_HIDDEN_GROUPS, SHOW_COLOR_COLUMNS,
 };
 use crate::views::ViewArg;
-use crate::DbArg;
+use crate::{DbArg, FIELD_HELP};
 
 const CHECKBOX: i64 = appf_core::collab_edit::FIELD_TYPE_CHECKBOX;
 
@@ -168,6 +168,7 @@ pub enum ViewCmd {
         #[arg(
             long,
             value_name = "FIELD",
+            allow_hyphen_values = true,
             help = "Group by this field: a board by a select, multi select or checkbox field; a grid, list, \
                     gallery or timeline also by a text, number, URL, date, relation or person field. Every group shows"
         )]
@@ -210,6 +211,7 @@ pub enum ViewCmd {
         #[arg(
             long,
             value_name = "GROUP",
+            allow_hyphen_values = true,
             help = "Hide a group: an option, \"No <field>\" for rows without a value, \
                     \"Checked\" or \"Unchecked\", or the value of a text field; repeat for more"
         )]
@@ -217,6 +219,7 @@ pub enum ViewCmd {
         #[arg(
             long,
             value_name = "GROUP",
+            allow_hyphen_values = true,
             help = "Show a hidden group again; repeat for more"
         )]
         show: Vec<String>,
@@ -261,6 +264,7 @@ pub enum ViewCmd {
         #[arg(
             long,
             value_name = "FIELD",
+            allow_hyphen_values = true,
             requires = "calculate",
             help = "The field the calculation reads"
         )]
@@ -304,7 +308,7 @@ pub enum ViewCmd {
     Calc {
         #[command(flatten)]
         view: ViewArg,
-        #[arg(help = "Field name (case does not matter) or field id")]
+        #[arg(allow_hyphen_values = true, help = FIELD_HELP)]
         field: String,
         #[arg(
             help = "count, count-empty, count-filled; for a number also sum, average, min, max, median; \
@@ -332,6 +336,7 @@ pub enum ViewCmd {
         #[arg(
             long,
             value_name = "FIELD",
+            allow_hyphen_values = true,
             conflicts_with = "no_table_fields",
             help = "A field the table shows after the name; repeat for more. The list replaces the one before"
         )]
@@ -341,6 +346,7 @@ pub enum ViewCmd {
         #[arg(
             long,
             value_name = "FIELD",
+            allow_hyphen_values = true,
             conflicts_with = "no_progress",
             help = "A number field that fills each bar, as a percent"
         )]
@@ -350,6 +356,7 @@ pub enum ViewCmd {
         #[arg(
             long,
             value_name = "FIELD",
+            allow_hyphen_values = true,
             conflicts_with = "no_dependencies",
             help = "A relation field to rows of this database that draws the dependencies"
         )]
@@ -383,11 +390,16 @@ pub enum ViewCmd {
     Dates {
         #[command(flatten)]
         view: ViewArg,
-        #[arg(long, help = "A date, created time or last edited time field")]
+        #[arg(
+            long,
+            allow_hyphen_values = true,
+            help = "A date, created time or last edited time field"
+        )]
         field: Option<String>,
         #[arg(
             long,
             value_name = "FIELD",
+            allow_hyphen_values = true,
             help = "The field where a bar of a timeline ends"
         )]
         end: Option<String>,

@@ -32,8 +32,8 @@ pub async fn run(ctx: &Ctx, cmd: DbCmd) -> Result<()> {
     match cmd {
         DbCmd::List => list(ctx, &ws).await,
         DbCmd::Fields(a) => {
-            let db = resolve_database(ctx, &ws, &a.db).await?;
-            show_fields(ctx, &ws, &db).await
+            let (db, view) = database_and_view(ctx, &ws, &a.db).await?;
+            show_fields(ctx, &ws, &db, &view).await
         }
         DbCmd::Rows(a) => rows::list(ctx, &ws, &a).await,
         DbCmd::Filter(filter) => views::run_filter(ctx, &ws, filter).await,
@@ -263,16 +263,20 @@ fn read_doc(file: Option<std::path::PathBuf>, text: Option<String>) -> Result<Op
 }
 
 pub async fn resolve_database(ctx: &Ctx, ws: &str, arg: &str) -> Result<String> {
-    let id = find_database(ctx, ws, arg).await?;
+    Ok(database_and_view(ctx, ws, arg).await?.0)
+}
+
+async fn database_and_view(ctx: &Ctx, ws: &str, arg: &str) -> Result<(String, String)> {
+    let (id, view) = find_database(ctx, ws, arg).await?;
     if !path_segment(&id).is_ok_and(|encoded| encoded == id) {
         return Err(Error::Other(format!(
             "The server sent a database id for '{arg}' that cannot go into a request path; appf does not use it."
         )));
     }
-    Ok(id)
+    Ok((id, view))
 }
 
-async fn find_database(ctx: &Ctx, ws: &str, arg: &str) -> Result<String> {
+async fn find_database(ctx: &Ctx, ws: &str, arg: &str) -> Result<(String, String)> {
     let list_path = format!("/api/workspace/{ws}/database");
     let databases = ctx.get(&list_path, &[]);
     let find = |list: &Value, token: &str| -> Option<String> {
@@ -295,18 +299,19 @@ async fn find_database(ctx: &Ctx, ws: &str, arg: &str) -> Result<String> {
     if is_uuid(trimmed) {
         let list = databases.await?;
         if let Some(id) = find(&list, trimmed) {
-            return Ok(id);
+            return Ok((id, trimmed.to_string()));
         }
         let Ok(node) = ctx.resolve_path(ws, Some(trimmed)).await else {
-            return Ok(trimmed.to_string());
+            return Ok((trimmed.to_string(), trimmed.to_string()));
         };
-        return from_extra(&node).ok_or_else(|| {
+        let found = from_extra(&node).ok_or_else(|| {
             Error::Other(format!(
                 "'{trimmed}' is the id of a {}, and it names no database. Give the PATH of the database, \
                  or an id from `appf db list`.",
                 layout_name(&node)
             ))
-        });
+        })?;
+        return Ok((found, trimmed.to_string()));
     }
     let (list, node) = tokio::join!(databases, ctx.resolve_path(ws, Some(arg)));
     let (list, node) = (list?, node?);
@@ -319,6 +324,7 @@ async fn find_database(ctx: &Ctx, ws: &str, arg: &str) -> Result<String> {
     find(&list, view_id)
         .or_else(|| from_extra(&node))
         .or_else(from_children)
+        .map(|id| (id, view_id.to_string()))
         .ok_or_else(|| {
             Error::Other(format!(
                 "'{arg}' is a {} and not a database view. Run `appf db list` to see the databases.",
@@ -369,8 +375,25 @@ fn type_name(field: &Value) -> String {
     }
 }
 
-async fn show_fields(ctx: &Ctx, ws: &str, db: &str) -> Result<()> {
+fn in_order(raw: Value, order: &[String]) -> Value {
+    let Value::Array(mut listed) = raw else {
+        return raw;
+    };
+    let place = |field: &Value| {
+        let id = str_field(field, "id", "");
+        order
+            .iter()
+            .position(|known| known == id)
+            .unwrap_or(order.len())
+    };
+    listed.sort_by_key(place);
+    Value::Array(listed)
+}
+
+async fn show_fields(ctx: &Ctx, ws: &str, db: &str, view: &str) -> Result<()> {
     let (raw, _) = fetch_fields(ctx, ws, db).await?;
+    let order = crate::columns::field_ids_in_view_order(ctx, ws, db, view).await?;
+    let raw = in_order(raw, &order);
     if ctx.json {
         print_json(&about::with_readable_formulas(raw));
         return Ok(());

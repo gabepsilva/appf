@@ -18,6 +18,7 @@ pub struct ReminderArgs {
     #[arg(
         long = "reminder",
         value_name = "FIELD=WHEN",
+        allow_hyphen_values = true,
         help = "A reminder on a date cell, as the date menu of the AppFlowy desktop app sets: \
                 'Due=oneDayBefore'; repeat for more date cells. WHEN is one of atTimeOfEvent, \
                 fiveMinsBefore, tenMinsBefore, fifteenMinsBefore, thirtyMinsBefore, oneHourBefore, \

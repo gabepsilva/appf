@@ -39,6 +39,10 @@ pub use setup::SetupArgs;
 pub use tabs::{NewLayout, ViewCmd};
 pub use views::{FilterCmd, FormCmd, SortCmd, ViewArg};
 
+pub(crate) const FIELD_HELP: &str = "Field name (case does not matter) or field id";
+pub(crate) const FIELDS_HELP: &str =
+    "Field names or field ids; when an id starts with -, put -- before the list";
+
 #[derive(Debug, clap::Subcommand)]
 pub enum Cmd {
     #[command(subcommand, about = "Databases: list, fields, rows")]
@@ -49,7 +53,7 @@ pub enum Cmd {
 pub enum DbCmd {
     #[command(about = "List the databases of the workspace with their views")]
     List,
-    #[command(about = "Show the fields (columns) of a database")]
+    #[command(about = "Show the fields (columns) of a database, in the order of a view")]
     Fields(DbArg),
     #[command(about = "List the rows of a database with their cells")]
     Rows(RowsArgs),
@@ -103,6 +107,7 @@ pub struct RowsArgs {
     #[arg(
         long,
         value_name = "FIELD [desc]",
+        allow_hyphen_values = true,
         help = "Sort the rows by this field, for example 'Price' or 'Price desc'; repeat for more fields"
     )]
     pub sort: Vec<String>,
@@ -291,6 +296,7 @@ pub enum FieldCmd {
         #[arg(
             long,
             value_name = "FIELD",
+            allow_hyphen_values = true,
             conflicts_with = "after",
             help = "Put the new field just left of this field in every view, as Insert left does"
         )]
@@ -298,6 +304,7 @@ pub enum FieldCmd {
         #[arg(
             long,
             value_name = "FIELD",
+            allow_hyphen_values = true,
             help = "Put the new field just right of this field in every view, as Insert right does"
         )]
         after: Option<String>,
@@ -312,7 +319,7 @@ pub enum FieldCmd {
             help = "Database id, or PATH / view id of a database view, such as a grid or a list"
         )]
         db: String,
-        #[arg(help = "Field name (case does not matter) or field id")]
+        #[arg(allow_hyphen_values = true, help = FIELD_HELP)]
         field: String,
         #[arg(
             long,
@@ -331,7 +338,7 @@ pub enum FieldCmd {
             help = "Database id, or PATH / view id of a database view, such as a grid or a list"
         )]
         db: String,
-        #[arg(help = "Field name (case does not matter) or field id")]
+        #[arg(allow_hyphen_values = true, help = FIELD_HELP)]
         field: String,
         #[arg(allow_hyphen_values = true, help = "The new name")]
         new_name: String,
@@ -344,7 +351,7 @@ pub enum FieldCmd {
             help = "Database id, or PATH / view id of a database view, such as a grid or a list"
         )]
         db: String,
-        #[arg(help = "Field name (case does not matter) or field id")]
+        #[arg(allow_hyphen_values = true, help = FIELD_HELP)]
         field: String,
         #[command(flatten)]
         setup: Box<SetupArgs>,
@@ -371,7 +378,7 @@ pub enum FieldCmd {
             help = "Database id, or PATH / view id of a database view, such as a grid or a list"
         )]
         db: String,
-        #[arg(help = "Field name (case does not matter) or field id")]
+        #[arg(allow_hyphen_values = true, help = FIELD_HELP)]
         field: String,
         #[arg(help = "The new type, by the names of `db field add --type`")]
         new_type: String,
@@ -384,7 +391,7 @@ pub enum FieldCmd {
             help = "Database id, or PATH / view id of a database view, such as a grid or a list"
         )]
         db: String,
-        #[arg(help = "Field name (case does not matter) or field id")]
+        #[arg(allow_hyphen_values = true, help = FIELD_HELP)]
         field: String,
         #[arg(long, help = "Hide it in every view of the database")]
         all_views: bool,
@@ -395,7 +402,7 @@ pub enum FieldCmd {
             help = "Database id, or PATH / view id of a database view, such as a grid or a list"
         )]
         db: String,
-        #[arg(help = "Field name (case does not matter) or field id")]
+        #[arg(allow_hyphen_values = true, help = FIELD_HELP)]
         field: String,
         #[arg(long, help = "Show it in every view of the database")]
         all_views: bool,
@@ -408,7 +415,7 @@ pub enum FieldCmd {
             help = "PATH or view id of a database view; a database id does when the database has one view"
         )]
         db: String,
-        #[arg(help = "Field name (case does not matter) or field id")]
+        #[arg(allow_hyphen_values = true, help = FIELD_HELP)]
         field: String,
         #[command(flatten)]
         place: columns::FieldSpot,
@@ -419,7 +426,7 @@ pub enum FieldCmd {
             help = "PATH or view id of a database view; a database id does when the database has one view"
         )]
         db: String,
-        #[arg(help = "Field name (case does not matter) or field id")]
+        #[arg(allow_hyphen_values = true, help = FIELD_HELP)]
         field: String,
         #[arg(help = "The width in pixels, at least 50; a new column is 150")]
         pixels: u32,
@@ -432,7 +439,7 @@ pub enum FieldCmd {
             help = "PATH or view id of a database view; a database id does when the database has one view"
         )]
         db: String,
-        #[arg(help = "Field name (case does not matter) or field id")]
+        #[arg(allow_hyphen_values = true, help = FIELD_HELP)]
         field: String,
         #[arg(
             value_enum,
@@ -448,7 +455,7 @@ pub enum FieldCmd {
             help = "Database id, or PATH / view id of a database view, such as a grid or a list"
         )]
         db: String,
-        #[arg(help = "Field name (case does not matter) or field id")]
+        #[arg(allow_hyphen_values = true, help = FIELD_HELP)]
         field: String,
         #[arg(
             long,
@@ -462,7 +469,7 @@ pub enum FieldCmd {
             help = "Database id, or PATH / view id of a database view, such as a grid or a list"
         )]
         db: String,
-        #[arg(help = "Field name (case does not matter) or field id")]
+        #[arg(allow_hyphen_values = true, help = FIELD_HELP)]
         field: String,
         #[arg(
             long,
@@ -481,7 +488,7 @@ pub enum OptionCmd {
             help = "Database id, or PATH / view id of a database view, such as a grid or a list"
         )]
         db: String,
-        #[arg(help = "Field name (case does not matter) or field id")]
+        #[arg(allow_hyphen_values = true, help = FIELD_HELP)]
         field: String,
         #[arg(
             required = true,
@@ -496,7 +503,7 @@ pub enum OptionCmd {
             help = "Database id, or PATH / view id of a database view, such as a grid or a list"
         )]
         db: String,
-        #[arg(help = "Field name (case does not matter) or field id")]
+        #[arg(allow_hyphen_values = true, help = FIELD_HELP)]
         field: String,
     },
     #[command(
@@ -507,9 +514,12 @@ pub enum OptionCmd {
             help = "Database id, or PATH / view id of a database view, such as a grid or a list"
         )]
         db: String,
-        #[arg(help = "Field name (case does not matter) or field id")]
+        #[arg(allow_hyphen_values = true, help = FIELD_HELP)]
         field: String,
-        #[arg(help = "The option: its id, or its name (case does not matter)")]
+        #[arg(
+            allow_hyphen_values = true,
+            help = "The option: its id, or its name (case does not matter)"
+        )]
         option: String,
         #[command(flatten)]
         place: options::OptionSpot,
@@ -522,9 +532,12 @@ pub enum OptionCmd {
             help = "Database id, or PATH / view id of a database view, such as a grid or a list"
         )]
         db: String,
-        #[arg(help = "Field name (case does not matter) or field id")]
+        #[arg(allow_hyphen_values = true, help = FIELD_HELP)]
         field: String,
-        #[arg(help = "The option: its id, or its name (case does not matter)")]
+        #[arg(
+            allow_hyphen_values = true,
+            help = "The option: its id, or its name (case does not matter)"
+        )]
         option: String,
         #[arg(allow_hyphen_values = true, help = "The new name")]
         new_name: String,
@@ -535,9 +548,12 @@ pub enum OptionCmd {
             help = "Database id, or PATH / view id of a database view, such as a grid or a list"
         )]
         db: String,
-        #[arg(help = "Field name (case does not matter) or field id")]
+        #[arg(allow_hyphen_values = true, help = FIELD_HELP)]
         field: String,
-        #[arg(help = "The option: its id, or its name (case does not matter)")]
+        #[arg(
+            allow_hyphen_values = true,
+            help = "The option: its id, or its name (case does not matter)"
+        )]
         option: String,
         #[arg(
             help = "purple, pink, light-pink, orange, yellow, lime, green, aqua, blue, cream, \
@@ -553,11 +569,12 @@ pub enum OptionCmd {
             help = "Database id, or PATH / view id of a database view, such as a grid or a list"
         )]
         db: String,
-        #[arg(help = "Field name (case does not matter) or field id")]
+        #[arg(allow_hyphen_values = true, help = FIELD_HELP)]
         field: String,
         #[arg(
             required = true,
-            help = "The options: each its id, or its name (case does not matter)"
+            help = "The options: each its id, or its name (case does not matter); \
+                    when an id starts with -, put -- before the options and the flags before --"
         )]
         options: Vec<String>,
         #[arg(
@@ -571,5 +588,59 @@ pub enum OptionCmd {
 pub async fn run(ctx: &Ctx, cmd: Cmd) -> Result<()> {
     match cmd {
         Cmd::Db(db) => cmds::run(ctx, db).await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names_a_field_or_an_option(arg: &clap::Arg) -> bool {
+        let by_id = ["field", "fields", "option", "options"].contains(&arg.get_id().as_str());
+        let by_value_name = arg.get_value_names().is_some_and(|names| {
+            names.iter().any(|name| {
+                let name = name.as_str();
+                ["FIELD", "OPTION", "GROUP"].contains(&name)
+                    || name.starts_with("FIELD ")
+                    || name.starts_with("FIELD=")
+            })
+        });
+        let by_help = arg
+            .get_help()
+            .is_some_and(|help| [FIELD_HELP, FIELDS_HELP].contains(&help.to_string().as_str()));
+        by_id || by_value_name || by_help
+    }
+
+    fn a_list_at_the_end(arg: &clap::Arg) -> bool {
+        arg.is_positional() && matches!(arg.get_action(), clap::ArgAction::Append)
+    }
+
+    fn tells_to_put_dashes_before_it(arg: &clap::Arg) -> bool {
+        arg.get_help()
+            .is_some_and(|help| help.to_string().contains("put -- before"))
+    }
+
+    fn refusing_a_dash(command: &clap::Command, path: &str, found: &mut Vec<String>) {
+        for arg in command.get_arguments() {
+            let taken = if a_list_at_the_end(arg) {
+                !arg.is_allow_hyphen_values_set() && tells_to_put_dashes_before_it(arg)
+            } else {
+                arg.is_allow_hyphen_values_set()
+            };
+            if names_a_field_or_an_option(arg) && !taken {
+                found.push(format!("{path} {}", arg.get_id()));
+            }
+        }
+        for sub in command.get_subcommands() {
+            refusing_a_dash(sub, &format!("{path} {}", sub.get_name()), found);
+        }
+    }
+
+    #[test]
+    fn every_field_argument_takes_a_value_that_starts_with_a_dash() {
+        let command = Cmd::augment_subcommands(clap::Command::new("appf"));
+        let mut found = Vec::new();
+        refusing_a_dash(&command, "appf", &mut found);
+        assert!(found.is_empty(), "{found:#?}");
     }
 }
