@@ -128,12 +128,17 @@ appf db field rename "QA/Bugs" "Priority" "Urgency"
 appf db field add "QA/Orders" "Total" --type formula --formula 'prop("Price") * prop("Amount")'
 appf db field set "QA/Orders" "Total" --number-format eur
 appf db field add "QA/Orders" "Items" --type relation --relation "QA/Products"
+appf db field add "QA/Orders" "Buyers" --type relation --relation "QA/Products" --two-way --reciprocal-name "Bought by"
+appf db field set "QA/Orders" "Items" --two-way
 appf db field add "QA/Orders" "Weight" --type rollup --through Items --target Grams --calculate sum
 ```
 
 A formula is checked before it is stored, and the error says what is wrong. `appf db fields` shows the formulas
 and the other settings. `db field type` converts every cell and empties what does not fit: ask the user first, or
 make a copy with `db field duplicate`. `db field hide` and `show` change one view only.
+A relation is one-way unless you give `--two-way`: then the other database gets a field that links back, and a
+link set on either side shows on the other. `db field set ... --one-way --yes` deletes that field with its links:
+ask the user first. A relation to its own database needs `--reciprocal-name`.
 
 ## Saved filters, sorts and forms
 

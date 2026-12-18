@@ -12,11 +12,12 @@ use yrs::{Doc, ReadTxn, Transact};
 use crate::about;
 use crate::cells::{cell_value, display_cell, normalize_fields, parse_cell_arg, short};
 use crate::fields;
-use crate::kinds::field_type_id;
+use crate::kinds::{field_type_id, field_type_name};
 use crate::links::{self, TwoWay};
 use crate::row_actions;
 use crate::rows::{self, CELL_WIDTH};
 use crate::setup::SetupArgs;
+use crate::two_way::TwoWayArgs;
 use crate::upsert_key::{self, UpsertKey};
 use crate::views;
 use crate::{CellArgs, DbCmd, FieldCmd, OptionCmd, RowCmd};
@@ -99,6 +100,7 @@ pub async fn run(ctx: &Ctx, cmd: DbCmd) -> Result<()> {
                 before,
                 after,
                 setup,
+                two_way,
             } => {
                 let db = resolve_database(ctx, &ws, &db).await?;
                 let spot = match (before, after) {
@@ -107,11 +109,11 @@ pub async fn run(ctx: &Ctx, cmd: DbCmd) -> Result<()> {
                     _ => None,
                 };
                 let Some(spot) = spot else {
-                    field_add(ctx, &ws, &db, &name, &field_type, &setup).await?;
+                    field_add(ctx, &ws, &db, &name, &field_type, &setup, &two_way).await?;
                     return Ok(());
                 };
                 let anchor = crate::columns::insert_spot(ctx, &ws, &db, &spot).await?;
-                let id = field_add(ctx, &ws, &db, &name, &field_type, &setup).await?;
+                let id = field_add(ctx, &ws, &db, &name, &field_type, &setup, &two_way).await?;
                 crate::columns::place_in_every_view(ctx, &ws, &db, &id, &anchor)
                     .await
                     .map_err(|e| {
@@ -121,7 +123,29 @@ pub async fn run(ctx: &Ctx, cmd: DbCmd) -> Result<()> {
                         ))
                     })
             }
-            FieldCmd::Set { db, field, setup } => fields::set(ctx, &ws, &db, &field, &setup).await,
+            FieldCmd::Set {
+                db,
+                field,
+                setup,
+                two_way,
+                one_way,
+                yes,
+            } => {
+                if (two_way.two_way || one_way) && !setup.is_empty() {
+                    return Err(Error::Validation(
+                        "Give --two-way or --one-way without other settings. To change the database a relation \
+                         links to, run --relation first, then --two-way. Nothing was changed."
+                            .into(),
+                    ));
+                }
+                if two_way.two_way {
+                    crate::two_way::set_two_way(ctx, &ws, &db, &field, &two_way).await
+                } else if one_way {
+                    crate::two_way::set_one_way(ctx, &ws, &db, &field, yes).await
+                } else {
+                    fields::set(ctx, &ws, &db, &field, &setup).await
+                }
+            }
             FieldCmd::Type {
                 db,
                 field,
@@ -949,6 +973,7 @@ async fn field_add(
     name: &str,
     field_type: &str,
     setup: &SetupArgs,
+    two_way: &TwoWayArgs,
 ) -> Result<String> {
     if name.trim().is_empty() {
         return Err(Error::Validation(
@@ -956,8 +981,14 @@ async fn field_add(
         ));
     }
     let type_id = field_type_id(field_type)?;
+    if two_way.two_way && type_id != collab_edit::FIELD_TYPE_RELATION {
+        return Err(Error::Validation(format!(
+            "--two-way is for a relation field, not for a {} field. Nothing was changed.",
+            field_type_name(type_id)
+        )));
+    }
     if !fields::is_made_by_the_server(type_id, setup) {
-        return fields::add(ctx, ws, db, name, type_id, setup).await;
+        return fields::add(ctx, ws, db, name, type_id, setup, two_way).await;
     }
     let data = ctx
         .send(

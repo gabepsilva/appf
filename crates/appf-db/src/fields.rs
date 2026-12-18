@@ -11,6 +11,7 @@ use crate::cmds::resolve_database;
 use crate::kinds::{field_type_id, field_type_name};
 use crate::open::OpenDatabase;
 use crate::setup::{type_option, SetupArgs, Wanted};
+use crate::two_way::{make_two_way, open_related, Source, TwoWayArgs};
 
 const NOT_A_FIELD_YET: &str = "";
 
@@ -43,6 +44,7 @@ pub async fn add(
     name: &str,
     field_type: i64,
     setup: &SetupArgs,
+    two_way: &TwoWayArgs,
 ) -> Result<String> {
     let open = OpenDatabase::open(ctx, ws, db).await?;
     let wanted = Wanted {
@@ -52,6 +54,9 @@ pub async fn add(
     };
     let option = type_option(&open, &wanted, setup).await?;
     let id = add_database_field(&open.doc, db, name, field_type, &option)?;
+    if two_way.two_way {
+        return add_two_way(ctx, &open, &id, name, &option, two_way).await;
+    }
     let bytes = open.save().await?;
     if ctx.json {
         print_json(
@@ -67,10 +72,48 @@ pub async fn add(
     Ok(id)
 }
 
+async fn add_two_way(
+    ctx: &Ctx,
+    open: &OpenDatabase<'_>,
+    id: &str,
+    name: &str,
+    option: &Value,
+    two_way: &TwoWayArgs,
+) -> Result<String> {
+    let related_id = option
+        .get("database_id")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let other = open_related(open, related_id).await?;
+    let related = other.as_ref().unwrap_or(open);
+    let source = Source {
+        field_id: id,
+        field_name: name,
+        reciprocal_name: two_way.reciprocal_name.as_deref(),
+        has_cells: false,
+    };
+    let reciprocal = make_two_way(open, related, &source).await?;
+    if ctx.json {
+        print_json(&json!({
+            "id": id, "name": name, "field_type_id": FIELD_TYPE_RELATION, "is_two_way": true,
+            "reciprocal": reciprocal.json(),
+        }));
+    } else {
+        println!(
+            "Added field {} (relation, two-way) {id}; field {} {} of database {} links back",
+            quoted(name),
+            quoted(&reciprocal.name),
+            term_safe_line(&reciprocal.field_id),
+            term_safe_line(&reciprocal.database_id)
+        );
+    }
+    Ok(id.to_string())
+}
+
 pub async fn set(ctx: &Ctx, ws: &str, db_arg: &str, token: &str, setup: &SetupArgs) -> Result<()> {
     if setup.is_empty() {
         return Err(Error::Validation(
-            "Nothing to set. Give a setting, such as --formula, --number-format or --date-format."
+            "Nothing to set. Give a setting, such as --formula, --number-format, --date-format or --two-way."
                 .into(),
         ));
     }

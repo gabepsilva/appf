@@ -22,6 +22,7 @@ use yrs::Any;
 use crate::held::select_options;
 use crate::kinds::{choice, choice_name, CALCULATIONS};
 use crate::open::OpenDatabase;
+use crate::two_way::{is_two_way, two_way_option};
 use crate::values::{number_in, text_in};
 
 pub const SHOW_COLOR_COLUMNS: &str = "show_color_columns";
@@ -616,15 +617,6 @@ fn show_timeline(ctx: &Ctx, open: &OpenDatabase<'_>, view: &DatabaseView) {
 pub const BLOCKED_BY: &str = "Blocked by";
 pub const BLOCKING: &str = "Blocking";
 
-pub fn dependency_option(database_id: &str, other_side: Option<&str>) -> Value {
-    let mut option = json!({"database_id": database_id, "is_two_way": true,
-                            "source_limit": 0, "target_limit": 0});
-    if let Some(other_side) = other_side {
-        option["reciprocal_field_id"] = json!(other_side);
-    }
-    option
-}
-
 #[derive(Debug, PartialEq, Eq)]
 pub enum DependencyPair {
     AlreadySetUp(String),
@@ -649,7 +641,7 @@ pub fn dependency_pair(
         .filter(|field| {
             field.field_type == FIELD_TYPE_RELATION
                 && text_in(&field.option, "database_id") == database_id
-                && field.option.get("is_two_way") == Some(&json!(true))
+                && is_two_way(field)
         })
         .map(|field| (field, text_in(&field.option, "reciprocal_field_id")))
         .filter(|(_, other_side)| exists(other_side))
@@ -673,14 +665,14 @@ fn make_dependency_fields(open: &OpenDatabase<'_>) -> Result<(String, String)> {
         db,
         BLOCKED_BY,
         FIELD_TYPE_RELATION,
-        &dependency_option(db, None),
+        &two_way_option(db, None),
     )?;
     let blocking = add_database_field(
         &open.doc,
         db,
         BLOCKING,
         FIELD_TYPE_RELATION,
-        &dependency_option(db, Some(&blocked_by)),
+        &two_way_option(db, Some(&blocked_by)),
     )?;
     change_type_option(
         &open.doc,
@@ -922,18 +914,6 @@ pub fn option_color(field: &DatabaseField, option_id: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_dependency_fields_are_two_way_relations_to_the_same_database() {
-        assert_eq!(
-            dependency_option("db-1", Some("f2")),
-            json!({"database_id": "db-1", "is_two_way": true, "reciprocal_field_id": "f2",
-                   "source_limit": 0, "target_limit": 0})
-        );
-        assert!(dependency_option("db-1", None)
-            .get("reciprocal_field_id")
-            .is_none());
-    }
-
     fn relation(id: &str, name: &str, option: Value) -> DatabaseField {
         DatabaseField {
             id: id.into(),
@@ -947,8 +927,8 @@ mod tests {
 
     fn pair_of_db_1() -> Vec<DatabaseField> {
         vec![
-            relation("f1", BLOCKED_BY, dependency_option("db-1", Some("f2"))),
-            relation("f2", BLOCKING, dependency_option("db-1", Some("f1"))),
+            relation("f1", BLOCKED_BY, two_way_option("db-1", Some("f2"))),
+            relation("f2", BLOCKING, two_way_option("db-1", Some("f1"))),
         ]
     }
 
@@ -965,7 +945,7 @@ mod tests {
         let mut fields = vec![relation(
             "other",
             "Elsewhere",
-            dependency_option("db-2", Some("x")),
+            two_way_option("db-2", Some("x")),
         )];
         fields.extend(pair_of_db_1().into_iter().rev());
         assert_eq!(
@@ -991,7 +971,7 @@ mod tests {
             BLOCKED_BY,
             json!({"database_id": "db-1", "is_two_way": false}),
         );
-        let other_side_gone = relation("f2", BLOCKED_BY, dependency_option("db-1", Some("gone")));
+        let other_side_gone = relation("f2", BLOCKED_BY, two_way_option("db-1", Some("gone")));
         assert_eq!(
             dependency_pair(&[one_way, other_side_gone], "db-1", ""),
             DependencyPair::Create
