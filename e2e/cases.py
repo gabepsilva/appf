@@ -4039,3 +4039,82 @@ case(379, "appf gives an option each colour of the web app's option menu and ref
      an_option_gets_each_colour_of_the_option_menu)
 case(380, "appf deletes options only after --yes, says how many cells hold each, and the cells, the "
      "board and the filters lose them", options_are_deleted_after_a_yes_and_the_cells_lose_them)
+
+
+def cell_kinds(page):
+    """The kind and text of each block inside the table cells of the page, cell by cell."""
+    blocks = page.blocks()
+    cells = []
+    for at, block in enumerate(blocks):
+        if block.kind == "simple_table_cell":
+            inside = []
+            for child in blocks[at + 1:]:
+                if child.depth <= block.depth:
+                    break
+                inside.append((child.kind, child.text))
+            cells.append(inside)
+    return cells
+
+
+def todos_in_a_table_cell(page):
+    page.append("| Day | Tasks |\n| --- | --- |\n| Mon | - [ ]<br>- [x] call<br>- [ ] write |\n")
+    cells = cell_kinds(page)
+    need(cells[3] == [("todo_list", ""), ("todo_list", "call"), ("todo_list", "write")], cells)
+    need([block.data.get("checked") for block in page.blocks() if block.kind == "todo_list"]
+         == [False, True, False], page.blocks())
+    need("| Mon | - [ ]<br>- [x] call<br>- [ ] write |" in page.markdown(), page.markdown())
+
+
+def lists_in_a_table_cell(page):
+    table = "| A |\n| --- |\n| note<br>- one<br>2. two<br>\\- dash<br>`a<br>- b` |\n"
+    page.add("table", "--file", page.appf.file("table.md", table))
+    cells = cell_kinds(page)
+    need(cells[1] == [("paragraph", "note"), ("bulleted_list", "one"), ("numbered_list", "two"),
+                      ("paragraph", "- dash\na<br>- b")], cells)
+
+
+def trailing_no_break_spaces(page):
+    page.append("#### h-nbsp: \n\n- li-space: \n- li-nbsp: \n1. new reports: \n")
+    texts = [(block.kind, block.text) for block in page.blocks()]
+    need(texts == [("heading", "h-nbsp: "), ("bulleted_list", "li-space: "),
+                   ("bulleted_list", "li-nbsp: "), ("numbered_list", "new reports: ")], texts)
+
+
+def a_no_break_space_paragraph(page):
+    page.appf.run("doc", "append", page.id, stdin="before\n\n \n\nafter\n")
+    texts = [(block.kind, block.text) for block in page.blocks()]
+    need(texts == [("paragraph", "before"), ("paragraph", " "), ("paragraph", "after")], texts)
+
+
+def lines_of_one_paragraph(page):
+    page.appf.run("doc", "append", page.id,
+                  stdin="first line\nsecond line\n\n> quote one\n> quote two\n\ntext\n- item\n")
+    texts = [(block.kind, block.text) for block in page.blocks()]
+    need(texts == [("paragraph", "first line\nsecond line"), ("quote", "quote one\nquote two"),
+                   ("paragraph", "text"), ("bulleted_list", "item")], texts)
+
+
+def markdown_of_doc_get_comes_back(page):
+    page.appf.run("doc", "append", page.id, stdin=(
+        "one\ntwo\n\n \n\n## Plan \n\n"
+        "| Day | Tasks |\n| --- | --- |\n| Mon | - [ ] call<br>- write<br>x<br>\\- y |\n"))
+    copy = page.sibling("copy")
+    page.appf.run("doc", "append", copy, stdin=page.markdown())
+    original, copied = page.markdown(), page.appf.run("doc", "get", copy)
+    need(copied == original, f"{original!r} came back as {copied!r}")
+    kinds = [(block.kind, block.text) for block in page.blocks()]
+    need(("paragraph", " ") in kinds and ("todo_list", "call") in kinds
+         and ("paragraph", "x\n- y") in kinds, kinds)
+
+
+case(381, "appf reads to-dos between line breaks in a table cell as to-dos and prints them back",
+     todos_in_a_table_cell)
+case(382, "appf reads bullets and numbered items in a table cell, and keeps an escaped dash and a "
+     "line break in code as text", lists_in_a_table_cell)
+case(383, "appf keeps the spaces and no-break spaces at the end of a heading and a list item",
+     trailing_no_break_spaces)
+case(384, "appf keeps a paragraph that holds only a no-break space", a_no_break_space_paragraph)
+case(385, "appf reads lines without a blank line between them as one paragraph, and consecutive "
+     "quote lines as one quote", lines_of_one_paragraph)
+case(386, "appf reads the Markdown of doc get back into the same blocks: line breaks, a no-break "
+     "space paragraph and lists in a table cell", markdown_of_doc_get_comes_back)

@@ -113,6 +113,23 @@ Add Markdown at the end of a document. The text comes from `--file`,
   `\_` keeps an underscore as text anywhere. `doc get` writes `\_` for an underscore that could
   read as a mark, and `\+` for a paragraph that starts with `+ `. This holds for `save`, `import`,
   `doc add` and `doc set-text` too.
+- Lines with no blank line between them are one paragraph, with a line break where the line ends,
+  as the web app reads pasted Markdown. Consecutive `> ` lines are one quote; a bare `>` line splits
+  two quotes. A heading, a list item, a to-do, a quote, a divider, a table, a formula, an image or a
+  code fence on the next line starts a block of its own. A line under a list item stays a block
+  inside that item. `doc get` writes a line break inside a block as `<br>`, and `<br>` reads back as
+  a line break.
+- Only spaces and tabs count as blank. A line that holds only a no-break space (U+00A0) is a
+  paragraph, and a heading, a list item, a to-do or a quote keeps the spaces and no-break spaces at
+  its end, as a paragraph does. `#`, `-`, `1.` and the other markers must be followed by a space or a
+  tab, not a no-break space.
+- In a table cell, `<br>` splits the cell into lines. A line that starts with `- [ ] `, `- [x] `,
+  `- `, `* `, `+ ` or `1. ` is a to-do, a bulleted item or a numbered item in the cell, as
+  `doc get` writes them; the other lines are one paragraph. `\- ` keeps the dash as text, and a
+  `<br>` inside inline code, a formula or a link stays text. `doc get` writes `\-`, `\+` and `1\.`
+  for a paragraph line in a cell or block that starts like a list item. This holds for `doc add table`
+  too. A block inside a list item in a cell cannot be written and is counted by `export` as "block
+  inside a table cell".
 - An image `![alt](URL)` keeps its alt text as its caption. `![](URL)` stores no caption, as a new
   image of the web app, so the web app shows no "Write a caption..." under it.
 - `--smart-symbols` turns `->` into →, `=>` into ⇒ and `--` into —, as the web app does while you
@@ -429,7 +446,8 @@ create a page first; they do not work on a row body (`row:<ROW_ID>`).
   the newer kinds (`timeline` to `chart`, and their linked forms), `appf` does not ask again, because
   that could make a second one. The message says how to look for it and how to remove it.
 - **Table.** A Markdown table has a header row, a line of dashes, then the rows. A short row is
-  filled with empty cells. The limit is 100 rows and 50 columns. Text that is not exactly one
+  filled with empty cells. `<br>` splits a cell into lines, and a line that starts as a list item or
+  a to-do is one in the cell, as in `doc append`. The limit is 100 rows and 50 columns. Text that is not exactly one
   Markdown table is refused, and so is a Markdown table together with `--rows` or `--cols`.
 - **Columns.** The default is 2 columns, or one column per `--text`. A `--text` can hold several
   Markdown blocks (a heading, a list, ...). More `--text` than columns is refused.

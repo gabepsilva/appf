@@ -1010,3 +1010,39 @@ fn nested_blocks_keep_the_prefix_of_every_level_and_top_level_text_has_none() {
         "top\n\n> outer\n>\n> - item\n>   inner\n"
     );
 }
+
+#[test]
+fn a_list_marker_after_a_line_break_in_a_paragraph_is_escaped() {
+    assert_eq!(
+        render(vec![text("paragraph", "x\n- y\n  1. z\n+ w")]),
+        "x<br>\\- y<br>  1\\. z<br>\\+ w\n"
+    );
+    let table = block(
+        "simple_table",
+        json!({}),
+        vec![row(vec![cell(vec![text("paragraph", "x\n- [ ] y")])])],
+    );
+    assert_eq!(render(vec![table]), "| x<br>\\- \\[ \\] y |\n| --- |\n");
+}
+
+#[test]
+fn simple_table_cell_shows_its_todos_and_numbered_items() {
+    let table = block(
+        "simple_table",
+        json!({}),
+        vec![row(vec![cell(vec![
+            text("todo_list", "a"),
+            rich(
+                "todo_list",
+                json!({ "checked": true }),
+                json!([{ "insert": "b" }]),
+                vec![],
+            ),
+            text("numbered_list", "c"),
+        ])])],
+    );
+    assert_eq!(
+        render(vec![table]),
+        "| - [ ] a<br>- [x] b<br>1. c |\n| --- |\n"
+    );
+}

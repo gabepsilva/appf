@@ -479,10 +479,19 @@ async fn append_blocks(
     Ok(total)
 }
 
-pub fn server_order(mut block: Value) -> Value {
+pub fn server_order(block: Value) -> Value {
     fn reverse_all(mut block: Value) -> Value {
+        if block.get("type").and_then(Value::as_str) == Some("simple_table_cell") {
+            return in_order(block);
+        }
         if let Some(children) = block.get_mut("children").and_then(Value::as_array_mut) {
             *children = children.drain(..).rev().map(reverse_all).collect();
+        }
+        block
+    }
+    fn in_order(mut block: Value) -> Value {
+        if let Some(children) = block.get_mut("children").and_then(Value::as_array_mut) {
+            *children = children.drain(..).map(server_order).collect();
         }
         block
     }
@@ -493,10 +502,7 @@ pub fn server_order(mut block: Value) -> Value {
     if is_table {
         return reverse_all(block);
     }
-    if let Some(children) = block.get_mut("children").and_then(Value::as_array_mut) {
-        *children = children.drain(..).map(server_order).collect();
-    }
-    block
+    in_order(block)
 }
 
 fn parse_markdown(content: &str, smart_symbols: bool) -> Result<Vec<Block>> {

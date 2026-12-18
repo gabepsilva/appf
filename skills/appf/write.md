@@ -18,6 +18,10 @@
 not upload local images: use `appf import` for Markdown with images, or [files.md](files.md).
 `_italic_` and `__bold__` work as `*italic*` and `**bold**`, and `+ ` starts a bulleted item as
 `- ` does. Write `\_` for an underscore that must stay text where it could read as a mark.
+Lines with no blank line between them make one paragraph (consecutive `> ` lines one quote); put a
+blank line between blocks. Only spaces and tabs are blank: a line of a no-break space is a paragraph.
+In a table cell, `<br>` splits lines, and `- [ ] task`, `- item` or `1. item` after `<br>` is a to-do
+or list item in the cell: `| Mon | - [ ] call<br>- [ ] write |`.
 
 The web app turns `->`, `=>` and `--` into →, ⇒ and — while you type, not when you paste. `appf`
 keeps them as written. Add `--smart-symbols` to `save`, `doc append` or `doc add` to get the

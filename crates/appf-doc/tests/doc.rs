@@ -483,6 +483,24 @@ fn server_order_reverses_only_tables() {
     assert_eq!(kids, vec!["y", "z"]);
 }
 
+#[test]
+fn server_order_keeps_the_blocks_inside_a_table_cell_in_order() {
+    let blocks = appf_core::markdown::parse_content_to_blocks(
+        "| A |\n|---|\n| - [ ] call<br>- write<br>x |\n",
+        "markdown",
+    )
+    .unwrap();
+    let table = ops::server_order(serde_json::to_value(&blocks[0]).unwrap());
+    let cell = &table["children"][0]["children"][0];
+    let inside: Vec<&str> = cell["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|block| block["data"]["delta"][0]["insert"].as_str().unwrap_or(""))
+        .collect();
+    assert_eq!(inside, vec!["call", "write", "x"]);
+}
+
 #[tokio::test]
 async fn save_tells_the_server_about_a_mentioned_member_of_the_new_page() {
     const ME: &str = "a1111111-1111-4111-8111-111111111111";

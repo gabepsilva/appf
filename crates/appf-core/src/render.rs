@@ -7,7 +7,7 @@ use serde_json::Value;
 use crate::collab::{BlockEntry, Document};
 use crate::delta::DeltaOp;
 use crate::losses::Losses;
-use crate::markdown::{has_no_inline_markup, parse_rich_text, underscore_needs_escape};
+use crate::markdown::{has_no_inline_markup, parse_rich_text, trim_blank, underscore_needs_escape};
 use crate::mention::target_of_mention;
 
 fn escape_inline(text: &str) -> String {
@@ -41,7 +41,10 @@ fn push_escaped(out: &mut String, text: &str) {
                 out.push_str("\\<");
             }
             b'<' => out.push('<'),
-            b'\n' => out.push_str("<br>"),
+            b'\n' => {
+                out.push_str("<br>");
+                copied += escape_marker_of_next_line(out, &text[copied..]);
+            }
             b'\r' => {}
             marker => {
                 out.push('\\');
@@ -50,6 +53,16 @@ fn push_escaped(out: &mut String, text: &str) {
         }
     }
     out.push_str(&text[copied..]);
+}
+
+fn escape_marker_of_next_line(out: &mut String, line: &str) -> usize {
+    let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+    let Some(marker) = leading_block_marker(&line[indent..]) else {
+        return 0;
+    };
+    out.push_str(&line[..indent + marker]);
+    out.push('\\');
+    indent + marker
 }
 
 fn leading_block_marker(text: &str) -> Option<usize> {
@@ -951,6 +964,7 @@ fn database_label(ty: &str) -> Option<&'static str> {
 
 const IN_QUOTE: &str = "block inside a quote or callout";
 const IN_CELL: &str = "block inside a table cell";
+const UNDER_A_BLOCK_IN_A_CELL: &str = "block under a block inside a table cell";
 const INDENTED: &str = "indented block";
 
 fn lost_kind(ty: &str) -> Option<&'static str> {
@@ -978,13 +992,29 @@ fn lost_kind(ty: &str) -> Option<&'static str> {
 
 fn place_of_children(ty: &str, place: Option<&'static str>) -> Option<&'static str> {
     match (place, ty) {
-        (Some(IN_QUOTE | IN_CELL), _) => place,
+        (Some(IN_QUOTE), _) => place,
+        (Some(IN_CELL | UNDER_A_BLOCK_IN_A_CELL), _) => Some(UNDER_A_BLOCK_IN_A_CELL),
         (_, "quote" | "callout") => Some(IN_QUOTE),
         (_, "paragraph" | "heading" | "code" | "divider" | "image" | "math_equation") => {
             Some(INDENTED)
         }
         _ => None,
     }
+}
+
+fn displaced_from(place: Option<&'static str>, ty: &str) -> Option<&'static str> {
+    match place {
+        Some(IN_CELL) if writes_into_a_cell(ty) => None,
+        Some(UNDER_A_BLOCK_IN_A_CELL) => Some(IN_CELL),
+        other => other,
+    }
+}
+
+fn writes_into_a_cell(ty: &str) -> bool {
+    matches!(
+        ty,
+        "paragraph" | "todo_list" | "bulleted_list" | "numbered_list"
+    )
 }
 
 fn is_colour(value: &Value) -> bool {
@@ -1648,8 +1678,7 @@ impl<'a> Renderer<'a> {
             };
 
             if !shown.lines.is_empty() || shown.lost.is_some() {
-                let displaced = place.filter(|place| *place != IN_CELL || ty != "paragraph");
-                let lost = shown.lost.or(displaced);
+                let lost = shown.lost.or(displaced_from(place, ty));
                 self.record_block(block, lost, shown.coloured_cells);
             }
             if !shown.lines.is_empty() {
@@ -1695,11 +1724,11 @@ impl<'a> Renderer<'a> {
         Some(own)
             .into_iter()
             .chain(inner)
-            .filter(|line| !line.trim().is_empty())
+            .filter(|line| !trim_blank(line).is_empty())
             .collect::<Vec<_>>()
             .join("<br>")
             .replace('|', "\\|")
-            .trim()
+            .trim_matches([' ', '\t', '\r'])
             .to_string()
     }
 }

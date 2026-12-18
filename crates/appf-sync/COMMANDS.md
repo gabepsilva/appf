@@ -68,8 +68,8 @@ an export followed by an import does not bring back
 - the size, alignment and link of an image, and the captions of other blocks;
 - a table without a header row (its first row becomes the header);
 - a table's header column, column widths, and bold rows and columns;
-- blocks indented under a paragraph or heading, and blocks inside a quote, callout or table cell
-  (their text stays, in another place).
+- blocks indented under a paragraph or heading, blocks inside a quote or callout, and blocks other
+  than text, to-dos and list items inside a table cell (their text stays, in another place).
 
 When a page written in this run lost something, one `note:` line on standard error says what and
 in how many pages. With `--json` the same is under `losses`: `total` has the counts by kind, and
