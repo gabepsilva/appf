@@ -370,8 +370,8 @@ pub async fn list(ctx: &Ctx, ws: &str, args: &RowsArgs) -> Result<()> {
     }
     if ctx.json {
         if let Some(columns) = &found.columns {
-            let names = names_of(&raw_fields, columns);
-            rows.iter_mut().for_each(|row| keep_cells(row, &names));
+            let keys = cell_keys_of(&fields_of(&raw_fields, columns), &rows);
+            rows.iter_mut().for_each(|row| keep_cells(row, &keys));
         }
         print_json(&Value::Array(rows));
         return Ok(());
@@ -384,19 +384,40 @@ pub async fn list(ctx: &Ctx, ws: &str, args: &RowsArgs) -> Result<()> {
     Ok(())
 }
 
-fn names_of<'f>(raw_fields: &'f Value, columns: &[String]) -> Vec<&'f str> {
+fn fields_of<'f>(raw_fields: &'f Value, columns: &[String]) -> Vec<&'f Value> {
     let fields = items(raw_fields);
     columns
         .iter()
         .filter_map(|id| fields.iter().find(|f| str_field(f, "id", "") == id))
-        .map(|field| str_field(field, "name", "?"))
         .collect()
 }
 
-fn keep_cells(row: &mut Value, names: &[&str]) {
+fn cell_key_of(field: &Value, rows: &[Value]) -> String {
+    let name = str_field(field, "name", "?");
+    let with_id = format!("{name}-{}", str_field(field, "id", ""));
+    let rows_use_it = rows.iter().any(|row| {
+        row.get("cells")
+            .and_then(|cells| cells.get(&with_id))
+            .is_some()
+    });
+    if rows_use_it {
+        with_id
+    } else {
+        name.to_string()
+    }
+}
+
+fn cell_keys_of(fields: &[&Value], rows: &[Value]) -> Vec<String> {
+    fields
+        .iter()
+        .map(|field| cell_key_of(field, rows))
+        .collect()
+}
+
+fn keep_cells(row: &mut Value, keys: &[String]) {
     for part in ["cells", "cell_errors"] {
         if let Some(cells) = row.get_mut(part).and_then(Value::as_object_mut) {
-            cells.retain(|name, _| names.contains(&name.as_str()));
+            cells.retain(|key, _| keys.contains(key));
         }
     }
     if row.get("cell_errors") == Some(&json!({})) {
@@ -405,11 +426,21 @@ fn keep_cells(row: &mut Value, names: &[&str]) {
 }
 
 fn print_rows(raw_fields: &Value, columns: Option<&[String]>, rows: &[Value]) {
-    let fields = items(raw_fields);
-    let names: Vec<&str> = match columns {
-        Some(columns) => names_of(raw_fields, columns),
+    let (headers, table) = rows_table(raw_fields, columns, rows);
+    let headers: Vec<&str> = headers.iter().map(String::as_str).collect();
+    print_table(&headers, &table);
+    println!("{} row(s)", table.len());
+}
+
+fn rows_table(
+    raw_fields: &Value,
+    columns: Option<&[String]>,
+    rows: &[Value],
+) -> (Vec<String>, Vec<Vec<String>>) {
+    let shown: Vec<&Value> = match columns {
+        Some(columns) => fields_of(raw_fields, columns),
         None => {
-            let mut sorted: Vec<&Value> = fields.iter().collect();
+            let mut sorted: Vec<&Value> = items(raw_fields).iter().collect();
             sorted.sort_by_key(|f| {
                 let primary = f
                     .get("is_primary")
@@ -417,27 +448,27 @@ fn print_rows(raw_fields: &Value, columns: Option<&[String]>, rows: &[Value]) {
                     .unwrap_or(false);
                 (!primary, str_field(f, "name", "").to_lowercase())
             });
-            sorted.iter().map(|f| str_field(f, "name", "?")).collect()
+            sorted
         }
     };
-    let mut headers = vec!["ROW"];
-    headers.extend(names.iter().copied());
-    let table: Vec<Vec<String>> = rows
+    let keys = cell_keys_of(&shown, rows);
+    let mut headers = vec!["ROW".to_string()];
+    headers.extend(keys.iter().cloned());
+    let table = rows
         .iter()
         .map(|row| {
             let mut line = vec![str_field(row, "id", "?").to_string()];
-            for name in &names {
+            for key in &keys {
                 let cell = row
                     .get("cells")
-                    .and_then(|c| c.get(*name))
+                    .and_then(|c| c.get(key))
                     .unwrap_or(&Value::Null);
                 line.push(short(&display_cell(cell), CELL_WIDTH));
             }
             line
         })
         .collect();
-    print_table(&headers, &table);
-    println!("{} row(s)", table.len());
+    (headers, table)
 }
 
 fn has_a_reminder(cell: &Value) -> bool {
@@ -563,6 +594,62 @@ mod tests {
         assert_eq!(
             columns_of(&fields, &strings(&["due", "name"]), &strings(&["name"])),
             ["due", "name"]
+        );
+    }
+
+    fn two_description_fields() -> Value {
+        json!([
+            {"id": "first1", "name": "Description", "is_primary": true},
+            {"id": "second", "name": "Description"},
+            {"id": "status", "name": "Status"}
+        ])
+    }
+
+    fn a_row_with_two_descriptions() -> Value {
+        json!({"id": "row-1", "cells": {
+            "Description": "Poster",
+            "Description-second": "Labs 2, 5 and 6",
+            "Status": "Done"
+        }})
+    }
+
+    #[test]
+    fn the_table_shows_each_of_two_fields_of_the_same_name_with_its_own_value() {
+        let (headers, table) = rows_table(
+            &two_description_fields(),
+            None,
+            &[a_row_with_two_descriptions()],
+        );
+        assert_eq!(
+            headers,
+            ["ROW", "Description", "Description-second", "Status"]
+        );
+        assert_eq!(table, [["row-1", "Poster", "Labs 2, 5 and 6", "Done"]]);
+    }
+
+    #[test]
+    fn the_table_of_chosen_columns_shows_the_second_field_of_a_shared_name() {
+        let (headers, table) = rows_table(
+            &two_description_fields(),
+            Some(&strings(&["second", "status"])),
+            &[a_row_with_two_descriptions()],
+        );
+        assert_eq!(headers, ["ROW", "Description-second", "Status"]);
+        assert_eq!(table, [["row-1", "Labs 2, 5 and 6", "Done"]]);
+    }
+
+    #[test]
+    fn chosen_columns_keep_the_cell_of_the_second_field_of_a_shared_name_in_json() {
+        let rows = [a_row_with_two_descriptions()];
+        let keys = cell_keys_of(
+            &fields_of(&two_description_fields(), &strings(&["second"])),
+            &rows,
+        );
+        let mut row = rows[0].clone();
+        keep_cells(&mut row, &keys);
+        assert_eq!(
+            row["cells"],
+            json!({"Description-second": "Labs 2, 5 and 6"})
         );
     }
 }

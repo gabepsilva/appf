@@ -3732,6 +3732,10 @@ case(371, "appf imports a Confluence export while pages are made beside it, tryi
      a_confluence_import_the_server_undoes_is_tried_again)
 
 
+def cell_of(cells, name, field_id):
+    return cells.get(f"{name}-{field_id}", cells.get(name))
+
+
 def a_cell_given_by_field_id_goes_to_that_field_when_two_fields_share_a_name(page):
     grid = page.sibling("Twins", "grid")
     page.appf.run("db", "field", "add", grid, "Name")
@@ -3744,7 +3748,8 @@ def a_cell_given_by_field_id_goes_to_that_field_when_two_fields_share_a_name(pag
         cells = [part for cell in given for part in ("--cell", cell)]
         row = json.loads(page.appf.run("--json", "db", "row", "add", grid, *cells))["id"]
         answer = json.loads(page.appf.run("--json", "db", "row", "get", grid, row))
-        same((answer["cells"].get("Name"), answer["cells"].get(f"Name-{second}")), ("Title", "Body"))
+        same((cell_of(answer["cells"], "Name", first), cell_of(answer["cells"], "Name", second)),
+             ("Title", "Body"))
 
 
 case(372, "appf writes a cell given by field id to that field when a new row is added and another "
@@ -3894,3 +3899,25 @@ def a_date_cell_gets_a_reminder_that_moves_with_its_date_and_goes_with_none(page
 case(374, "appf sets a reminder on a date cell as the desktop app does: the cell links it, the user's "
      "reminders hold it, a new date moves it, and none removes both",
      a_date_cell_gets_a_reminder_that_moves_with_its_date_and_goes_with_none)
+
+
+def the_rows_table_shows_each_field_of_a_shared_name_with_its_own_value(page):
+    grid = page.sibling("Twins table", "grid")
+    page.appf.run("db", "field", "add", grid, "Name")
+    fields = json.loads(page.appf.run("--json", "db", "fields", grid))
+    twins = [field for field in fields if field["name"] == "Name"]
+    first = next(field["id"] for field in twins if field["is_primary"])
+    second = next(field["id"] for field in twins if not field["is_primary"])
+    row = json.loads(page.appf.run("--json", "db", "row", "add", grid, "--cell", f"{first}=Poster",
+                                   "--cell", f"{second}=Labs two and five"))["id"]
+    as_view = json.loads(page.appf.run("--json", "db", "rows", grid, "--as-view"))
+    cells = next(found["cells"] for found in as_view if found["id"] == row)
+    same((cell_of(cells, "Name", first), cell_of(cells, "Name", second)), ("Poster", "Labs two and five"))
+    for shown in (page.appf.run("db", "rows", grid), page.appf.run("db", "rows", grid, "--as-view")):
+        line = next((line for line in shown.splitlines() if line.startswith(row)), "")
+        need(line.count("Poster") == 1 and line.count("Labs two and five") == 1, shown)
+
+
+case(375, "appf db rows shows each of two fields with the same name with its own value, in the table "
+     "and as the view shows them",
+     the_rows_table_shows_each_field_of_a_shared_name_with_its_own_value)
