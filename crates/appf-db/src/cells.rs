@@ -242,6 +242,9 @@ fn reminder_text(reminder: &Value) -> String {
     let text = |key: &str| reminder.get(key).and_then(Value::as_str);
     match (text("option"), text("scheduled_at")) {
         (Some(option), Some(at)) => format!("reminder {option}, at {at}"),
+        _ if reminder.get("in_your_reminders") == Some(&Value::Null) => {
+            "reminder, unknown: your reminders could not be read".to_string()
+        }
         _ => "reminder, not in your reminders".to_string(),
     }
 }
@@ -297,10 +300,20 @@ mod tests {
             "2027-03-10 10:00 (reminder oneHourBefore, at 2027-03-10T09:00:00+00:00)"
         );
         let theirs = json!({"start": "2027-03-10T10:00:00+00:00", "pretty_start_datetime": "2027-03-10 10:00",
-            "reminder": {"id": "r1", "option": null, "scheduled_at": null}});
+            "reminder": {"id": "r1", "option": null, "scheduled_at": null, "in_your_reminders": false}});
         assert_eq!(
             display_cell(&theirs),
             "2027-03-10 10:00 (reminder, not in your reminders)"
+        );
+    }
+
+    #[test]
+    fn a_date_whose_reminders_could_not_be_read_shows_its_reminder_as_unknown() {
+        let unknown = json!({"start": "2027-03-10T10:00:00+00:00", "pretty_start_datetime": "2027-03-10 10:00",
+            "reminder": {"id": "r1", "option": null, "scheduled_at": null, "in_your_reminders": null}});
+        assert_eq!(
+            display_cell(&unknown),
+            "2027-03-10 10:00 (reminder, unknown: your reminders could not be read)"
         );
     }
 

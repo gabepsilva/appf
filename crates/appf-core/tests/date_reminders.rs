@@ -4,11 +4,12 @@ use appf_core::collab_edit::{
 };
 use appf_core::reminders::{
     add_reminder, all_reminders, check_reminder, find_reminder, new_reminder_id, notification_time,
-    option_of, remove_reminder, reschedule_reminder, rescheduled_time, user_awareness_id,
+    option_of, remove_reminder, reschedule_reminder, rescheduled_time, user_awareness_id, Event,
     NewReminder, TimeZone,
 };
 use serde_json::{json, Value};
-use yrs::{Doc, In, Map, MapPrelim, Transact};
+use yrs::updates::decoder::Decode;
+use yrs::{Doc, In, Map, MapPrelim, ReadTxn, Transact, Update};
 
 const EVENT: i64 = 1_804_672_800;
 const HOUR: i64 = 3600;
@@ -17,6 +18,20 @@ const MIDNIGHT_UTC: i64 = EVENT - 10 * HOUR;
 const DAY_ALONE_EVENT: i64 = MIDNIGHT_UTC + 12 * HOUR;
 const VIEW: &str = "c0000003-0000-4000-8000-000000000003";
 const ROW: &str = "d0000004-0000-4000-8000-000000000004";
+
+fn timed(seconds: i64) -> Event {
+    Event {
+        seconds,
+        include_time: true,
+    }
+}
+
+fn day_alone(seconds: i64) -> Event {
+    Event {
+        seconds,
+        include_time: false,
+    }
+}
 
 fn utc() -> TimeZone {
     TimeZone::UTC
@@ -50,7 +65,7 @@ fn the_event_is_ten_in_the_morning_utc_on_the_tenth_of_march_2027() {
 fn a_timed_reminder_fires_that_long_before_the_event() {
     for (option, before) in timed_options() {
         assert_eq!(
-            notification_time(option, EVENT, &utc()),
+            notification_time(option, timed(EVENT), &utc()),
             Some(EVENT - before),
             "{option}"
         );
@@ -67,12 +82,12 @@ fn a_day_reminder_fires_at_nine_on_the_day_or_that_many_days_before_in_local_tim
     ] {
         let nine = MIDNIGHT_UTC + day * DAY + 9 * HOUR;
         assert_eq!(
-            notification_time(option, EVENT, &utc()),
+            notification_time(option, timed(EVENT), &utc()),
             Some(nine),
             "{option}"
         );
         assert_eq!(
-            notification_time(option, EVENT, &five_hours_behind()),
+            notification_time(option, timed(EVENT), &five_hours_behind()),
             Some(nine + 5 * HOUR),
             "{option}"
         );
@@ -82,19 +97,94 @@ fn a_day_reminder_fires_at_nine_on_the_day_or_that_many_days_before_in_local_tim
 #[test]
 fn a_date_without_a_time_gets_its_day_reminder_on_the_same_local_day() {
     assert_eq!(
-        notification_time("onDayOfEvent", DAY_ALONE_EVENT, &five_hours_behind()),
+        notification_time(
+            "onDayOfEvent",
+            day_alone(DAY_ALONE_EVENT),
+            &five_hours_behind()
+        ),
         Some(MIDNIGHT_UTC + 14 * HOUR)
     );
     assert_eq!(
-        notification_time("oneDayBefore", DAY_ALONE_EVENT, &utc()),
+        notification_time("oneDayBefore", day_alone(DAY_ALONE_EVENT), &utc()),
         Some(MIDNIGHT_UTC - DAY + 9 * HOUR)
     );
 }
 
+fn zone(name: &str) -> TimeZone {
+    TimeZone::get(name).expect("a time zone")
+}
+
+#[test]
+fn a_date_without_a_time_gets_its_day_reminder_on_that_date_east_and_west_of_utc() {
+    let auckland = zone("Pacific/Auckland");
+    let pago_pago = zone("Pacific/Pago_Pago");
+    let date = day_alone(DAY_ALONE_EVENT);
+    assert_eq!(
+        notification_time("onDayOfEvent", date, &auckland),
+        Some(MIDNIGHT_UTC - 13 * HOUR + 9 * HOUR)
+    );
+    assert_eq!(
+        notification_time("oneDayBefore", date, &auckland),
+        Some(MIDNIGHT_UTC - 13 * HOUR - 15 * HOUR)
+    );
+    assert_eq!(
+        notification_time("onDayOfEvent", date, &pago_pago),
+        Some(MIDNIGHT_UTC + 11 * HOUR + 9 * HOUR)
+    );
+    for zone in [auckland, pago_pago] {
+        for option in [
+            "onDayOfEvent",
+            "oneDayBefore",
+            "twoDaysBefore",
+            "oneWeekBefore",
+        ] {
+            let at = notification_time(option, date, &zone).unwrap();
+            assert_eq!(option_of(date, at, &zone), Some(option), "{option}");
+        }
+    }
+}
+
+#[test]
+fn a_reminder_added_where_the_list_is_missing_arrives_with_the_list_it_goes_into() {
+    for parent in ["user_awareness", "something_else"] {
+        let server = Doc::new();
+        {
+            let root = server.get_or_insert_map("data");
+            let mut txn = server.transact_mut();
+            root.insert(&mut txn, parent, MapPrelim::default());
+        }
+        let state = server
+            .transact()
+            .encode_state_as_update_v1(&yrs::StateVector::default());
+        let fetched = || {
+            let doc = Doc::new();
+            doc.transact_mut()
+                .apply_update(Update::decode_v1(&state).expect("an update"))
+                .expect("applied");
+            doc
+        };
+        let local = fetched();
+        assert_eq!(find_reminder(&local, "r1"), None);
+        let since = local.transact().state_vector();
+        add_reminder(&local, &reminder("r1", EVENT, EVENT - DAY));
+        let pushed = local.transact().encode_state_as_update_v1(&since);
+        let on_the_server = fetched();
+        on_the_server
+            .transact_mut()
+            .apply_update(Update::decode_v1(&pushed).expect("an update"))
+            .expect("applied");
+        assert_eq!(
+            find_reminder(&on_the_server, "r1").map(|found| found["id"].clone()),
+            Some(json!("r1")),
+            "{parent}"
+        );
+    }
+}
+
 #[test]
 fn none_and_unknown_names_have_no_time() {
-    assert_eq!(notification_time("none", EVENT, &utc()), None);
-    assert_eq!(notification_time("custom", EVENT, &utc()), None);
+    assert_eq!(notification_time("none", timed(EVENT), &utc()), None);
+    assert_eq!(notification_time("custom", timed(EVENT), &utc()), None);
 }
 
 #[test]
@@ -113,22 +203,22 @@ fn the_option_is_read_back_from_the_event_and_the_time_as_the_desktop_app_does()
         "oneWeekBefore",
     ] {
         let zone = five_hours_behind();
-        let at = notification_time(option, EVENT, &zone).unwrap();
-        assert_eq!(option_of(EVENT, at, &zone), Some(option), "{option}");
+        let at = notification_time(option, timed(EVENT), &zone).unwrap();
+        assert_eq!(option_of(timed(EVENT), at, &zone), Some(option), "{option}");
     }
-    assert_eq!(option_of(EVENT, EVENT - 7 * 60, &utc()), None);
+    assert_eq!(option_of(timed(EVENT), EVENT - 7 * 60, &utc()), None);
 }
 
 #[test]
 fn a_new_date_keeps_the_option_or_else_the_distance() {
     let later = EVENT + 2 * DAY;
-    let day_before = notification_time("oneDayBefore", EVENT, &utc()).unwrap();
+    let day_before = notification_time("oneDayBefore", timed(EVENT), &utc()).unwrap();
     assert_eq!(
-        rescheduled_time(EVENT, day_before, later, &utc()),
+        rescheduled_time(timed(EVENT), day_before, timed(later), &utc()),
         day_before + 2 * DAY
     );
     assert_eq!(
-        rescheduled_time(EVENT, EVENT - 7 * 60, later, &utc()),
+        rescheduled_time(timed(EVENT), EVENT - 7 * 60, timed(later), &utc()),
         later - 7 * 60
     );
 }

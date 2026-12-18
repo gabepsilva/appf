@@ -401,6 +401,39 @@ pub async fn set_two_way(
     Ok(())
 }
 
+fn why_not_the_link_back(
+    found: &DatabaseField,
+    source_db: &str,
+    source_field: &str,
+) -> Option<String> {
+    let named = format!(
+        "Field {} ({})",
+        quoted(&found.name),
+        term_safe_line(&found.id)
+    );
+    if found.field_type != FIELD_TYPE_RELATION {
+        return Some(format!(
+            "{named} is a {} field, not a relation, so it does not link back",
+            field_type_name(found.field_type)
+        ));
+    }
+    let database = text_in(&found.option, "database_id");
+    if database != source_db {
+        return Some(format!(
+            "{named} is a relation to database {}, not to this one, so it does not link back",
+            term_safe_line(database)
+        ));
+    }
+    let reciprocal = text_in(&found.option, "reciprocal_field_id");
+    if !reciprocal.is_empty() && reciprocal != source_field {
+        return Some(format!(
+            "{named} links back to field {}, not to this one",
+            term_safe_line(reciprocal)
+        ));
+    }
+    None
+}
+
 pub async fn set_one_way(ctx: &Ctx, ws: &str, db_arg: &str, token: &str, yes: bool) -> Result<()> {
     let db = resolve_database(ctx, ws, db_arg).await?;
     let open = OpenDatabase::open(ctx, ws, &db).await?;
@@ -424,7 +457,12 @@ pub async fn set_one_way(ctx: &Ctx, ws: &str, db_arg: &str, token: &str, yes: bo
         _ => None,
     };
     let related = other.as_ref().unwrap_or(&open);
-    let reciprocal = field_with_id(related, other_side_of(field));
+    let found = field_with_id(related, other_side_of(field));
+    let kept = found.and_then(|f| {
+        why_not_the_link_back(f, &open.id, &field.id)
+            .map(|reason| format!("{reason}; it was not deleted."))
+    });
+    let reciprocal = found.filter(|_| kept.is_none());
     let gone =
         reciprocal.map(|f| json!({"database_id": related.id, "field_id": f.id, "name": f.name}));
     if let (Some(reciprocal), false) = (reciprocal, yes) {
@@ -456,9 +494,12 @@ pub async fn set_one_way(ctx: &Ctx, ws: &str, db_arg: &str, token: &str, yes: bo
     if ctx.json {
         print_json(&json!({
             "field_id": field.id, "name": field.name, "is_two_way": false, "changed": true,
-            "deleted": gone,
+            "deleted": gone, "kept_because": kept,
         }));
     } else {
+        if let Some(kept) = &kept {
+            println!("{kept}");
+        }
         match reciprocal {
             Some(reciprocal) => println!(
                 "Relation field {} is one-way now; deleted field {} ({}) of database {}",
@@ -637,6 +678,36 @@ mod tests {
             )),
             None
         );
+    }
+
+    #[test]
+    fn one_way_deletes_only_a_relation_that_links_back_to_this_field_of_this_database() {
+        let found = |field_type: i64, option: Value| DatabaseField {
+            id: "rf".into(),
+            name: "Orders".into(),
+            field_type,
+            primary: false,
+            option,
+            options_by_type: json!({}),
+        };
+        let back = found(FIELD_TYPE_RELATION, two_way_option("db-a", Some("fa")));
+        assert_eq!(why_not_the_link_back(&back, "db-a", "fa"), None);
+        let unnamed = found(FIELD_TYPE_RELATION, two_way_option("db-a", None));
+        assert_eq!(why_not_the_link_back(&unnamed, "db-a", "fa"), None);
+        for (other, reason) in [
+            (found(0, json!({})), "not a relation"),
+            (
+                found(FIELD_TYPE_RELATION, two_way_option("db-c", Some("fa"))),
+                "a relation to database db-c, not to this one",
+            ),
+            (
+                found(FIELD_TYPE_RELATION, two_way_option("db-a", Some("fx"))),
+                "links back to field fx, not to this one",
+            ),
+        ] {
+            let why = why_not_the_link_back(&other, "db-a", "fa").expect("kept");
+            assert!(why.contains(reason), "{why}");
+        }
     }
 
     #[test]

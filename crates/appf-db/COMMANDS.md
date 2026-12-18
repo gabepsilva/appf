@@ -56,6 +56,8 @@ in the time zone of this computer. With `--json` the cell has `reminder_id` and 
 `id`, `option`, `scheduled_at` and `in_your_reminders`. A reminder is private to the member who set it:
 when the cell links a reminder that is not in your reminders, `option` and `scheduled_at` are `null` and the
 text says `reminder, not in your reminders`. `option` is `custom` for a time that matches no option.
+When appf cannot read your reminders, it says so on standard error, `in_your_reminders` is `null` and
+the text says `reminder, unknown: your reminders could not be read`.
 
     appf db row get QA/Bugs a0000007-0000-4000-8000-000000000007
 
@@ -158,6 +160,10 @@ WHEN is one of the desktop app's options:
 | `none` | never: the reminder is removed |
 
 9:00 and the day are those of the time zone of the computer that runs appf, as the desktop app uses its own.
+The day of a date without a time is that date. appf computes 9:00 as the desktop app computes it: a
+fixed number of hours from midnight of that day (9 hours later, or 15 hours, 1 day 15 hours or 6 days
+15 hours before). So when summer time starts or ends between the date and the reminder, the reminder
+goes off at 8:00 or 10:00, in the desktop app too.
 A cell without a date, or a timed option on a date without a time, is refused and nothing is written.
 appf does two things, as the desktop app does:
 - It writes a new reminder id into the cell (`reminder_id`). The web app then shows a clock icon in the cell.
@@ -167,9 +173,12 @@ appf does two things, as the desktop app does:
 
 A reminder is private: other members see the clock icon but get no reminder. When the cell already links
 one of your reminders, appf moves that one; when it links someone else's, the cell gets a new one of
-yours and theirs stays in their list. `none` removes yours from your list and the id from the cell.
-appf removes a reminder from your list before it changes the cell, and adds one after it.
-When the row is written but your reminders are not, the error says so; run the same command again.
+yours and theirs stays in their list; appf says so in its output. `none` removes yours from your list
+and the id from the cell; on a cell without a reminder it changes nothing.
+appf removes or moves a reminder in your list before it changes the cell, and adds a new one after it.
+When your reminders cannot be changed before the cell, nothing is written; run the same command again.
+When the row and its cells are written but a new reminder is not, the error says so and gives the
+`appf db row set ... --reminder` command that sets it; `db row add` must not be run again.
 `db row upsert` moves and removes reminders with the date as `db row set` does, but has no `--reminder`.
 
     appf db row set QA/Bugs a0000007-0000-4000-8000-000000000007 --reminder 'Due=oneDayBefore'
@@ -324,7 +333,9 @@ with `db row set` shows on the other.
   with `--reciprocal-name`; appf refuses a name that a field of the other database has already.
 - `--one-way` does what turning the switch off does: it deletes the field on the other side, with the links it
   holds, and the relation field keeps its own links. It needs `--yes`. Without it, appf says which field it would
-  delete and ends with an error.
+  delete and ends with an error. appf deletes that field only when it is a relation to this database that
+  links back to this field; otherwise it keeps it, makes the relation one-way and says why
+  (`kept_because` with `--json`).
 - `--two-way` and `--one-way` take no other setting. To link a two-way relation to another database, make it
   one-way first, then give `--relation`, then `--two-way`. `db field type` refuses a two-way relation in the same
   way.

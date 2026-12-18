@@ -86,9 +86,12 @@ deleted row brings that row back with its old body and its old values in the cel
 - **Reminder on a date:** `db row set ... --reminder 'Due=oneDayBefore'` (or with `db row add` and the
   date in `--cell`); `--reminder 'Due=none'` removes it. Options: `atTimeOfEvent`, `fiveMinsBefore`,
   `tenMinsBefore`, `fifteenMinsBefore`, `thirtyMinsBefore`, `oneHourBefore`, `twoHoursBefore` (the date
-  needs a time), `onDayOfEvent`, `oneDayBefore`, `twoDaysBefore`, `oneWeekBefore` (at 9:00 local time).
+  needs a time), `onDayOfEvent`, `oneDayBefore`, `twoDaysBefore`, `oneWeekBefore` (at 9:00 local time, computed as
+  the desktop app computes it, so 8:00 or 10:00 when summer time starts or ends in between).
   The reminder is the user's own: the AppFlowy desktop app notifies them, the web app only shows a clock
   icon in the cell. A new date moves the reminder; an empty date removes it. `db row get` shows it.
+  When `db row add` made the row but not the reminder, run the `db row set ... --reminder` command
+  from the message, not `add` again.
 
 | More field types | Value |
 |---|---|

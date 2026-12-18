@@ -453,7 +453,13 @@ async fn show_reminders(ctx: &Ctx, ws: &str, row: &mut Value) {
     if !cells.values().any(has_a_reminder) {
         return;
     }
-    let yours = YourReminders::fetch(ctx, ws).await.ok();
+    let yours = match YourReminders::fetch(ctx, ws).await {
+        Ok(yours) => Some(yours),
+        Err(e) => {
+            eprintln!("warning: the reminders of this row are shown as unknown ({e})");
+            None
+        }
+    };
     let zone = local_zone();
     for cell in cells.values_mut() {
         let Some(cell) = cell.as_object_mut() else {

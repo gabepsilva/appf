@@ -71,35 +71,60 @@ fn start_of_local_day(seconds: i64, zone: &TimeZone) -> Option<i64> {
     Some(zoned.start_of_day().ok()?.timestamp().as_second())
 }
 
+fn start_of_day_of_a_date(seconds: i64, zone: &TimeZone) -> Option<i64> {
+    let day = Timestamp::from_second(seconds)
+        .ok()?
+        .to_zoned(TimeZone::UTC)
+        .date();
+    Some(day.to_zoned(zone.clone()).ok()?.timestamp().as_second())
+}
+
+fn start_of_day(event: Event, zone: &TimeZone) -> Option<i64> {
+    if event.include_time {
+        start_of_local_day(event.seconds, zone)
+    } else {
+        start_of_day_of_a_date(event.seconds, zone)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Event {
+    pub seconds: i64,
+    pub include_time: bool,
+}
+
 pub fn local_zone() -> TimeZone {
     TimeZone::system()
 }
 
-pub fn notification_time(option: &str, event: i64, zone: &TimeZone) -> Option<i64> {
+pub fn notification_time(option: &str, event: Event, zone: &TimeZone) -> Option<i64> {
     let (anchor, shift) = schedule_rule(option)?;
     let from = match anchor {
-        Anchor::Event => event,
-        Anchor::StartOfDay => start_of_local_day(event, zone)?,
+        Anchor::Event => event.seconds,
+        Anchor::StartOfDay => start_of_day(event, zone)?,
     };
     Some(from + shift)
 }
 
-pub fn option_of(event: i64, scheduled: i64, zone: &TimeZone) -> Option<&'static str> {
-    option_from_minutes((event - scheduled) / MINUTE).or_else(|| {
-        let day = start_of_local_day(event, zone)?;
+pub fn option_of(event: Event, scheduled: i64, zone: &TimeZone) -> Option<&'static str> {
+    option_from_minutes((event.seconds - scheduled) / MINUTE).or_else(|| {
+        let day = start_of_day(event, zone)?;
         option_from_minutes((day - scheduled) / MINUTE)
     })
 }
 
 pub fn rescheduled_time(
-    old_event: i64,
+    old_event: Event,
     old_scheduled: i64,
-    new_event: i64,
+    new_event: Event,
     zone: &TimeZone,
 ) -> i64 {
-    option_of(old_event, old_scheduled, zone)
-        .and_then(|option| notification_time(option, new_event, zone))
-        .unwrap_or(new_event - (old_event - old_scheduled))
+    match option_of(old_event, old_scheduled, zone) {
+        Some(option) => notification_time(option, new_event, zone),
+        None if option_of(new_event, old_scheduled, zone).is_some() => Some(old_scheduled),
+        None => None,
+    }
+    .unwrap_or(new_event.seconds - (old_event.seconds - old_scheduled))
 }
 
 pub fn check_reminder(name: &str, include_time: bool) -> std::result::Result<&'static str, String> {
@@ -186,20 +211,28 @@ fn record(reminder: &NewReminder) -> MapPrelim {
     ])
 }
 
-fn reminders_list(doc: &Doc) -> ArrayRef {
-    let root = doc.get_or_insert_map("data");
-    let mut txn = doc.transact_mut();
-    let awareness: MapRef = match root.get(&txn, "user_awareness") {
+fn reminders_list(root: &MapRef, txn: &impl yrs::ReadTxn) -> Option<ArrayRef> {
+    let Some(Out::YMap(awareness)) = root.get(txn, "user_awareness") else {
+        return None;
+    };
+    match awareness.get(txn, "reminders") {
+        Some(Out::YArray(list)) => Some(list),
+        _ => None,
+    }
+}
+
+fn reminders_list_to_change(root: &MapRef, txn: &mut yrs::TransactionMut) -> ArrayRef {
+    let awareness: MapRef = match root.get(txn, "user_awareness") {
         Some(Out::YMap(map)) => map,
         _ => root.insert(
-            &mut txn,
+            txn,
             "user_awareness",
             MapPrelim::from_iter(Vec::<(&str, In)>::new()),
         ),
     };
-    match awareness.get(&txn, "reminders") {
+    match awareness.get(txn, "reminders") {
         Some(Out::YArray(list)) => list,
-        _ => awareness.insert(&mut txn, "reminders", ArrayPrelim::default()),
+        _ => awareness.insert(txn, "reminders", ArrayPrelim::default()),
     }
 }
 
@@ -215,9 +248,11 @@ fn index_of(list: &ArrayRef, txn: &impl yrs::ReadTxn, id: &str) -> Option<u32> {
 }
 
 pub fn all_reminders(doc: &Doc) -> Vec<Value> {
-    let list = reminders_list(doc);
+    let root = doc.get_or_insert_map("data");
     let txn = doc.transact();
-    list.iter(&txn).map(|out| json_of(&out, &txn)).collect()
+    reminders_list(&root, &txn)
+        .map(|list| list.iter(&txn).map(|out| json_of(&out, &txn)).collect())
+        .unwrap_or_default()
 }
 
 pub fn find_reminder(doc: &Doc, id: &str) -> Option<Value> {
@@ -227,14 +262,18 @@ pub fn find_reminder(doc: &Doc, id: &str) -> Option<Value> {
 }
 
 pub fn add_reminder(doc: &Doc, reminder: &NewReminder) {
-    let list = reminders_list(doc);
+    let root = doc.get_or_insert_map("data");
     let mut txn = doc.transact_mut();
+    let list = reminders_list_to_change(&root, &mut txn);
     list.push_back(&mut txn, record(reminder));
 }
 
 pub fn remove_reminder(doc: &Doc, id: &str) -> bool {
-    let list = reminders_list(doc);
+    let root = doc.get_or_insert_map("data");
     let mut txn = doc.transact_mut();
+    let Some(list) = reminders_list(&root, &txn) else {
+        return false;
+    };
     match index_of(&list, &txn, id) {
         Some(at) => {
             list.remove(&mut txn, at);
@@ -251,8 +290,11 @@ pub fn reschedule_reminder(
     include_time: bool,
     now: i64,
 ) -> bool {
-    let list = reminders_list(doc);
+    let root = doc.get_or_insert_map("data");
     let mut txn = doc.transact_mut();
+    let Some(list) = reminders_list(&root, &txn) else {
+        return false;
+    };
     let Some(at) = index_of(&list, &txn, id) else {
         return false;
     };

@@ -3,7 +3,7 @@ use appf_core::ctx::is_uuid;
 use appf_core::output::str_field;
 use appf_core::reminders::{
     self, check_reminder, local_time_text, notification_time, option_of, rescheduled_time,
-    scheduled_at_of, seconds_of_time_text, TimeZone, NO_REMINDER,
+    scheduled_at_of, seconds_of_time_text, Event, TimeZone, NO_REMINDER,
 };
 use appf_core::{Ctx, Error, Result};
 use clap::Args;
@@ -23,7 +23,9 @@ pub struct ReminderArgs {
                 fiveMinsBefore, tenMinsBefore, fifteenMinsBefore, thirtyMinsBefore, oneHourBefore, \
                 twoHoursBefore (these need a date with a time), onDayOfEvent (9:00 that day), \
                 oneDayBefore, twoDaysBefore, oneWeekBefore (9:00 that many days before), or none to \
-                remove the reminder. The cell gets the clock icon, and the reminder goes into your \
+                remove the reminder. 9:00 is computed as the desktop app computes it: a fixed number \
+                of hours from midnight of the day of the date, so across a change to or from summer \
+                time between the date and the reminder it is 8:00 or 10:00. The cell gets the clock icon, and the reminder goes into your \
                 own reminders, where the desktop app shows it at that time"
     )]
     pub reminder: Vec<String>,
@@ -33,6 +35,7 @@ pub struct ReminderArgs {
 pub struct AskedReminder {
     pub field: CellField,
     pub option: &'static str,
+    pub arg: String,
 }
 
 pub fn asked_reminders(fields: &[CellField], args: &ReminderArgs) -> Result<Vec<AskedReminder>> {
@@ -58,6 +61,7 @@ pub fn asked_reminders(fields: &[CellField], args: &ReminderArgs) -> Result<Vec<
         asked.push(AskedReminder {
             field: field.clone(),
             option,
+            arg: arg.clone(),
         });
     }
     Ok(asked)
@@ -98,7 +102,12 @@ impl DateReminder {
     pub fn needs_your_reminders(&self) -> bool {
         let date_changed = self.before.seconds != self.after.seconds
             || self.before.include_time != self.after.include_time;
-        self.asked.is_some() || (!self.before.reminder_id.is_empty() && date_changed)
+        let linked = !self.before.reminder_id.is_empty();
+        match self.asked {
+            Some(NO_REMINDER) => linked,
+            Some(_) => true,
+            None => linked && date_changed,
+        }
     }
 
     pub fn step(
@@ -118,6 +127,10 @@ impl DateReminder {
         match (self.asked, self.after.seconds) {
             (Some(NO_REMINDER), _) | (None, None) => remove(),
             (Some(option), Some(event)) => {
+                let event = Event {
+                    seconds: event,
+                    include_time: self.after.include_time,
+                };
                 let scheduled_at = notification_time(option, event, zone)?;
                 Some(if in_your_reminders {
                     Step::Reschedule {
@@ -135,7 +148,18 @@ impl DateReminder {
             (None, Some(event)) => {
                 let old_event = self.before.seconds?;
                 let old_time = linked_time.filter(|_| !linked.is_empty())?;
-                let scheduled_at = rescheduled_time(old_event, old_time, event, zone);
+                let scheduled_at = rescheduled_time(
+                    Event {
+                        seconds: old_event,
+                        include_time: self.before.include_time,
+                    },
+                    old_time,
+                    Event {
+                        seconds: event,
+                        include_time: self.after.include_time,
+                    },
+                    zone,
+                );
                 let unchanged =
                     old_event == event && self.before.include_time == self.after.include_time;
                 (!unchanged).then(|| Step::Reschedule {
@@ -186,6 +210,7 @@ pub struct Planned {
     pub field: CellField,
     pub step: Step,
     pub include_time: bool,
+    pub unlinked: Option<String>,
 }
 
 pub fn links_of(planned: &[Planned]) -> Vec<(String, String)> {
@@ -249,21 +274,39 @@ pub fn plan(
         .filter_map(|date| {
             let linked = yours.and_then(|yours| yours.scheduled_at(&date.before.reminder_id));
             let step = date.step(linked, zone, reminders::new_reminder_id)?;
+            let replaced = &date.before.reminder_id;
+            let unlinked = (matches!(step, Step::Add { .. }) && !replaced.is_empty())
+                .then(|| replaced.clone());
             Some(Planned {
                 field: date.field.clone(),
                 step,
                 include_time: date.after.include_time,
+                unlinked,
             })
         })
         .collect()
 }
 
-pub async fn remove_records(
+pub fn changes_before_the_row(planned: &[Planned]) -> bool {
+    planned.iter().any(|plan| {
+        matches!(
+            plan.step,
+            Step::Reschedule { .. }
+                | Step::Remove {
+                    in_your_reminders: true,
+                    ..
+                }
+        )
+    })
+}
+
+pub async fn write_before_the_row(
     ctx: &Ctx,
     ws: &str,
     yours: &YourReminders,
     planned: &[Planned],
 ) -> Result<()> {
+    let now = collab_edit::now_unix();
     yours
         .change(ctx, ws, |doc| {
             planned
@@ -273,13 +316,22 @@ pub async fn remove_records(
                         id,
                         in_your_reminders: true,
                     } => reminders::remove_reminder(doc, id) || changed,
+                    Step::Reschedule { id, scheduled_at } => {
+                        reminders::reschedule_reminder(
+                            doc,
+                            id,
+                            *scheduled_at,
+                            plan.include_time,
+                            now,
+                        ) || changed
+                    }
                     _ => changed,
                 })
         })
         .await
 }
 
-pub async fn write_records(
+pub async fn write_after_the_row(
     ctx: &Ctx,
     ws: &str,
     yours: &YourReminders,
@@ -307,19 +359,22 @@ pub async fn write_records(
                         );
                         true
                     }
-                    Step::Reschedule { id, scheduled_at } => {
-                        reminders::reschedule_reminder(
-                            doc,
-                            id,
-                            *scheduled_at,
-                            plan.include_time,
-                            now,
-                        ) || changed
-                    }
-                    Step::Remove { .. } => changed,
+                    _ => changed,
                 })
         })
         .await
+}
+
+pub fn finishing_args(planned: &[Planned], asked: &[AskedReminder]) -> Vec<String> {
+    asked
+        .iter()
+        .filter(|asked| {
+            planned.iter().any(|plan| {
+                plan.field.id == asked.field.id && matches!(plan.step, Step::Add { .. })
+            })
+        })
+        .map(|asked| asked.arg.clone())
+        .collect()
 }
 
 pub fn adds_a_reminder(planned: &[Planned]) -> bool {
@@ -362,6 +417,9 @@ pub async fn view_for_reminders(ctx: &Ctx, ws: &str, db_arg: &str, db: &str) -> 
     })
 }
 
+const NOT_YOURS_UNLINKED: &str = "the cell linked a reminder that is not in your reminders; \
+     if it is another member's, it stays in their reminders, and the cell no longer links it";
+
 pub fn report(planned: &[Planned], zone: &TimeZone) -> Vec<Value> {
     planned
         .iter()
@@ -371,12 +429,17 @@ pub fn report(planned: &[Planned], zone: &TimeZone) -> Vec<Value> {
                 Step::Reschedule { id, scheduled_at } => ("rescheduled", id, Some(*scheduled_at)),
                 Step::Remove { id, .. } => ("removed", id, None),
             };
-            json!({
+            let mut entry = json!({
                 "field": plan.field.name,
                 "change": change,
                 "reminder_id": id,
                 "scheduled_at": at.map(|seconds| local_time_text(seconds, zone)),
-            })
+            });
+            if let Some(unlinked) = &plan.unlinked {
+                entry["unlinked_reminder_id"] = json!(unlinked);
+                entry["note"] = json!(NOT_YOURS_UNLINKED);
+            }
+            entry
         })
         .collect()
 }
@@ -384,12 +447,16 @@ pub fn report(planned: &[Planned], zone: &TimeZone) -> Vec<Value> {
 pub fn report_lines(report: &[Value]) -> Vec<String> {
     report
         .iter()
-        .map(|entry| {
+        .flat_map(|entry| {
             let field = str_field(entry, "field", "");
             let change = str_field(entry, "change", "");
-            match entry.get("scheduled_at").and_then(Value::as_str) {
+            let line = match entry.get("scheduled_at").and_then(Value::as_str) {
                 Some(at) => format!("Reminder on {field:?} {change}: {at}"),
                 None => format!("Reminder on {field:?} {change}"),
+            };
+            match entry.get("note").and_then(Value::as_str) {
+                Some(note) => vec![line, format!("Reminder on {field:?}: {note}")],
+                None => vec![line],
             }
         })
         .collect()
@@ -404,11 +471,23 @@ pub fn shown_reminder(
         .get("reminder_id")
         .and_then(Value::as_str)
         .filter(|id| !id.is_empty())?;
+    let Some(yours) = yours else {
+        return Some(json!({
+            "id": id,
+            "option": null,
+            "scheduled_at": null,
+            "in_your_reminders": null,
+        }));
+    };
     let event = cell
         .get("start")
         .and_then(Value::as_str)
-        .and_then(seconds_of_time_text);
-    let scheduled = yours.and_then(|yours| yours.scheduled_at(id));
+        .and_then(seconds_of_time_text)
+        .map(|seconds| Event {
+            seconds,
+            include_time: cell.get("include_time").and_then(Value::as_bool) != Some(false),
+        });
+    let scheduled = yours.scheduled_at(id);
     let option = match (event, scheduled) {
         (Some(event), Some(scheduled)) => {
             Some(option_of(event, scheduled, zone).unwrap_or("custom"))
@@ -630,6 +709,7 @@ mod tests {
                     scheduled_at: EVENT,
                 },
                 include_time: true,
+                unlinked: None,
             },
             Planned {
                 field: name(),
@@ -638,6 +718,7 @@ mod tests {
                     in_your_reminders: true,
                 },
                 include_time: true,
+                unlinked: None,
             },
             Planned {
                 field: due(),
@@ -646,6 +727,7 @@ mod tests {
                     scheduled_at: EVENT,
                 },
                 include_time: true,
+                unlinked: None,
             },
         ];
         assert_eq!(
@@ -657,18 +739,122 @@ mod tests {
         );
     }
 
+    fn yours(reminders: &[(&str, i64)]) -> YourReminders {
+        let doc = Doc::new();
+        for (id, scheduled_at) in reminders {
+            reminders::add_reminder(
+                &doc,
+                &reminders::NewReminder {
+                    id,
+                    view_id: "V",
+                    row_id: "R",
+                    scheduled_at: *scheduled_at,
+                    include_time: true,
+                    now: 0,
+                },
+            );
+        }
+        YourReminders {
+            awareness_id: "A".into(),
+            doc,
+        }
+    }
+
     #[test]
     fn the_reminder_of_a_cell_is_shown_with_its_option_and_time_or_as_not_yours() {
         let cell = json!({"start": "2027-03-10T10:00:00+00:00", "reminder_id": "r1"});
-        let shown = shown_reminder(cell.as_object().unwrap(), None, &TimeZone::UTC).unwrap();
+        let none_of_yours = yours(&[]);
+        let shown = shown_reminder(
+            cell.as_object().unwrap(),
+            Some(&none_of_yours),
+            &TimeZone::UTC,
+        )
+        .unwrap();
         assert_eq!(
             shown,
             json!({"id": "r1", "option": null, "scheduled_at": null, "in_your_reminders": false})
+        );
+        let one_of_yours = yours(&[("r1", EVENT - HOUR)]);
+        let shown = shown_reminder(
+            cell.as_object().unwrap(),
+            Some(&one_of_yours),
+            &TimeZone::UTC,
+        )
+        .unwrap();
+        assert_eq!(
+            shown,
+            json!({"id": "r1", "option": "oneHourBefore",
+                   "scheduled_at": "2027-03-10T09:00:00+00:00", "in_your_reminders": true})
         );
         let empty = json!({"start": "2027-03-10T10:00:00+00:00", "reminder_id": ""});
         assert_eq!(
             shown_reminder(empty.as_object().unwrap(), None, &TimeZone::UTC),
             None
+        );
+    }
+
+    #[test]
+    fn a_reminder_whose_reminders_could_not_be_read_is_shown_as_unknown() {
+        let cell = json!({"start": "2027-03-10T10:00:00+00:00", "reminder_id": "r1"});
+        let shown = shown_reminder(cell.as_object().unwrap(), None, &TimeZone::UTC).unwrap();
+        assert_eq!(
+            shown,
+            json!({"id": "r1", "option": null, "scheduled_at": null, "in_your_reminders": null})
+        );
+    }
+
+    #[test]
+    fn a_rerun_after_the_reminder_moved_but_the_row_did_not_keeps_the_moved_time() {
+        let later = EVENT + 24 * HOUR;
+        let rerun = date(cell(Some(EVENT), "r1"), cell(Some(later), "r1"), None);
+        assert_eq!(
+            step(&rerun, Some(later - HOUR)),
+            Some(Step::Reschedule {
+                id: "r1".into(),
+                scheduled_at: later - HOUR
+            })
+        );
+    }
+
+    #[test]
+    fn none_on_a_cell_without_a_reminder_needs_no_reminders() {
+        let nothing = date(cell(Some(EVENT), ""), cell(Some(EVENT), ""), Some("none"));
+        assert!(!nothing.needs_your_reminders());
+        let linked = date(
+            cell(Some(EVENT), "r1"),
+            cell(Some(EVENT), "r1"),
+            Some("none"),
+        );
+        assert!(linked.needs_your_reminders());
+    }
+
+    #[test]
+    fn a_reminder_that_replaces_a_link_to_one_not_yours_says_so() {
+        let asked = date(
+            cell(Some(EVENT), "theirs"),
+            cell(Some(EVENT), "theirs"),
+            Some("atTimeOfEvent"),
+        );
+        let planned = plan(&[asked], Some(&yours(&[])), &TimeZone::UTC);
+        let report = report(&planned, &TimeZone::UTC);
+        assert_eq!(report[0]["change"], "added");
+        assert_eq!(report[0]["unlinked_reminder_id"], "theirs");
+        let lines = report_lines(&report);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert_eq!(
+            lines[1],
+            "Reminder on \"Due\": the cell linked a reminder that is not in your reminders; \
+             if it is another member's, it stays in their reminders, and the cell no longer links it"
+        );
+        let fresh = date(
+            cell(Some(EVENT), ""),
+            cell(Some(EVENT), ""),
+            Some("atTimeOfEvent"),
+        );
+        let planned = plan(&[fresh], Some(&yours(&[])), &TimeZone::UTC);
+        assert_eq!(
+            report_lines(&super::report(&planned, &TimeZone::UTC)).len(),
+            1
         );
     }
 
@@ -681,6 +867,7 @@ mod tests {
                 scheduled_at: EVENT - HOUR,
             },
             include_time: true,
+            unlinked: None,
         }];
         let report = report(&planned, &TimeZone::UTC);
         assert_eq!(

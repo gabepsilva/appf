@@ -535,13 +535,24 @@ struct Written {
     reminders: Vec<Value>,
 }
 
+enum Unwritten {
+    Cells(Error),
+    Reminders { error: Error, finish: Vec<String> },
+}
+
+impl From<Error> for Unwritten {
+    fn from(error: Error) -> Self {
+        Unwritten::Cells(error)
+    }
+}
+
 async fn write_cells(
     ctx: &Ctx,
     target: &RowTarget<'_>,
     row_id: &str,
     cells: &[GivenCell],
     asked: &[AskedReminder],
-) -> Result<Written> {
+) -> std::result::Result<Written, Unwritten> {
     let (ws, db) = (target.ws, target.db);
     let row = collab_edit::COLLAB_TYPE_DATABASE_ROW;
     let doc = collab_edit::fetch_collab_doc(&ctx.client, ws, row_id, row).await?;
@@ -582,8 +593,9 @@ async fn write_cells(
     } else {
         None
     };
+    let changed_first = date_reminders::changes_before_the_row(&planned);
     if let Some(yours) = &yours {
-        date_reminders::remove_records(ctx, ws, yours, &planned).await?;
+        date_reminders::write_before_the_row(ctx, ws, yours, &planned).await?;
     }
     let since = doc.transact().state_vector();
     let updated = if staged.is_empty() {
@@ -596,22 +608,31 @@ async fn write_cells(
     let bytes = if staged.is_empty() && links.is_empty() {
         0
     } else {
-        collab_edit::push_web_update(&ctx.client, ws, row_id, row, &doc, &since).await?
-    };
-    if let Some(yours) = &yours {
-        date_reminders::write_records(ctx, ws, yours, &planned, row_id, view.as_deref())
+        collab_edit::push_web_update(&ctx.client, ws, row_id, row, &doc, &since)
             .await
             .map_err(|e| {
-                Error::Other(format!(
-                    "Row {row_id} was written, but your reminders were not ({e}). \
-                     Run the same command again."
-                ))
-            })?;
-    }
+                if changed_first {
+                    Error::Other(format!(
+                        "Your reminders were changed for the new cells, but row {row_id} was not written ({e}). \
+                         Run the same command again."
+                    ))
+                } else {
+                    e
+                }
+            })?
+    };
     let after = row_json(&doc, row_id)?;
     for (two_way, old) in other_sides {
         let new = links::linked_rows(&after, &two_way.0);
         links::change_other_side(ctx, ws, &two_way.1, row_id, &old, &new).await?;
+    }
+    if let Some(yours) = &yours {
+        date_reminders::write_after_the_row(ctx, ws, yours, &planned, row_id, view.as_deref())
+            .await
+            .map_err(|error| Unwritten::Reminders {
+                error,
+                finish: date_reminders::finishing_args(&planned, asked),
+            })?;
     }
     Ok(Written {
         updated,
@@ -629,7 +650,13 @@ fn shell_word(text: &str) -> String {
     }
 }
 
-fn row_set_command(ws: &str, db: &str, row_id: &str, cells: &[GivenCell]) -> String {
+fn row_set_command(
+    ws: &str,
+    db: &str,
+    row_id: &str,
+    cells: &[GivenCell],
+    reminders: &[String],
+) -> String {
     let mut command = format!(
         "appf db row set {} {}",
         shell_word(db),
@@ -638,7 +665,39 @@ fn row_set_command(ws: &str, db: &str, row_id: &str, cells: &[GivenCell]) -> Str
     for cell in cells {
         command.push_str(&format!(" --cell {}", shell_word(&cell.arg)));
     }
+    for reminder in reminders {
+        command.push_str(&format!(" --reminder {}", shell_word(reminder)));
+    }
     format!("{command} -w {}", shell_word(ws))
+}
+
+struct RemindersNotSet<'a> {
+    ws: &'a str,
+    db: &'a str,
+    row_id: &'a str,
+    made_by_add: bool,
+}
+
+impl RemindersNotSet<'_> {
+    fn message(&self, error: &Error, finish: &[String]) -> String {
+        let (done, warning) = if self.made_by_add {
+            (
+                "was created with its cells",
+                " Do not run `appf db row add` again: it would create a second row.",
+            )
+        } else {
+            ("and its cells were written", "")
+        };
+        format!(
+            "Row {} {done}, but your reminders were not set ({error}).{warning} To set them, run:\n{}",
+            term_safe_line(self.row_id),
+            row_set_command(self.ws, self.db, self.row_id, &[], finish)
+        )
+    }
+}
+
+fn asked_args(asked: &[AskedReminder]) -> Vec<String> {
+    asked.iter().map(|asked| asked.arg.clone()).collect()
 }
 
 fn field_names(cells: &[GivenCell]) -> String {
@@ -712,17 +771,29 @@ async fn row_add(
     let id = id_text(&answer);
     let rest = cells.through_collab;
     let mut reminders_written = Vec::new();
+    let mut reminders_failed = None;
     if !rest.is_empty() {
-        let written = write_cells(ctx, target, &id, &rest, &asked).await.map_err(|e| {
-            Error::Other(format!(
-                "Row {} was created, but these cells are not set: {} ({e}). \
-                 Do not run `appf db row add` again: it would create a second row. To set the cells, run:\n{}",
-                term_safe_line(&id),
-                field_names(&rest),
-                row_set_command(ws, db, &id, &rest)
-            ))
-        })?;
-        reminders_written = written.reminders;
+        match write_cells(ctx, target, &id, &rest, &asked).await {
+            Ok(written) => reminders_written = written.reminders,
+            Err(Unwritten::Reminders { error, finish }) => {
+                let not_set = RemindersNotSet {
+                    ws,
+                    db,
+                    row_id: &id,
+                    made_by_add: true,
+                };
+                reminders_failed = Some(not_set.message(&error, &finish));
+            }
+            Err(Unwritten::Cells(e)) => {
+                return Err(Error::Other(format!(
+                    "Row {} was created, but these cells are not set: {} ({e}). \
+                     Do not run `appf db row add` again: it would create a second row. To set the cells, run:\n{}",
+                    term_safe_line(&id),
+                    field_names(&rest),
+                    row_set_command(ws, db, &id, &rest, &asked_args(&asked))
+                )));
+            }
+        }
     }
     let placed = match &spot {
         Some(spot) => Some(
@@ -740,6 +811,9 @@ async fn row_add(
         ),
         None => None,
     };
+    if let Some(failed) = reminders_failed {
+        return Err(Error::Other(failed));
+    }
     if ctx.json {
         let mut answer = json!({"id": id, "document_initialized": initialized});
         if let Some(views) = &placed {
@@ -893,6 +967,18 @@ async fn row_upsert(
         let target = RowTarget { ws, db, db_arg: db };
         write_cells(ctx, &target, &id, &rest, &[]).await.err()
     };
+    let unset = unset.map(|unwritten| match unwritten {
+        Unwritten::Cells(e) => (e, true),
+        Unwritten::Reminders { error, finish } => {
+            let not_set = RemindersNotSet {
+                ws,
+                db,
+                row_id: &id,
+                made_by_add: false,
+            };
+            (Error::Other(not_set.message(&error, &finish)), false)
+        }
+    });
     let mut notes = Vec::new();
     if raw {
         notes.extend(raw_key_note(&id));
@@ -914,14 +1000,17 @@ async fn row_upsert(
         }
     }
     let check = show_row_in_views(ctx, ws, db, &id).await;
-    if let Some(e) = unset {
+    if let Some((e, cells_unset)) = unset {
         let hidden = check.err().map(|e| format!("{e}\n")).unwrap_or_default();
+        if !cells_unset {
+            return Err(Error::Other(format!("{hidden}{e}")));
+        }
         return Err(Error::Other(format!(
             "{hidden}Row {} was written, but these cells are not set: {} ({e}). \
              Run the same command again, which writes to the same row, or set the cells with:\n{}",
             term_safe_line(&id),
             field_names(&rest),
-            row_set_command(ws, db, &id, &rest)
+            row_set_command(ws, db, &id, &rest, &[])
         )));
     }
     let check = check?;
@@ -978,7 +1067,19 @@ async fn row_set(
     let args = &links::with_ids(ctx, ws, &raw_fields, &fields, args).await?;
     let mut cells = given_cells(&fields, args)?;
     know_the_other_side(&raw_fields, &mut cells);
-    let written = write_cells(ctx, target, row_id, &cells, &asked).await?;
+    let written = match write_cells(ctx, target, row_id, &cells, &asked).await {
+        Ok(written) => written,
+        Err(Unwritten::Cells(e)) => return Err(e),
+        Err(Unwritten::Reminders { error, finish }) => {
+            let not_set = RemindersNotSet {
+                ws,
+                db,
+                row_id,
+                made_by_add: false,
+            };
+            return Err(Error::Other(not_set.message(&error, &finish)));
+        }
+    };
     if ctx.json {
         print_json(&json!({
             "row_id": row_id,
