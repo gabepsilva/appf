@@ -70,7 +70,7 @@ async fn mock_fields(server: &MockServer) {
         .await;
 }
 
-async fn mock_raw_rows(server: &MockServer) {
+async fn mock_database_collab(server: &MockServer) {
     let doc = Doc::new();
     let root = doc.get_or_insert_map("data");
     root.insert(
@@ -89,6 +89,10 @@ async fn mock_raw_rows(server: &MockServer) {
                 .json_body(ok(json!({"doc_state": bytes, "state_vector": []})));
         })
         .await;
+}
+
+async fn mock_raw_rows(server: &MockServer) {
+    mock_database_collab(server).await;
     for path in [
         format!("/api/workspace/{WS}/collab_list"),
         "/api/user/profile".to_string(),
@@ -164,6 +168,7 @@ async fn list_and_fields_read_the_database_endpoints() {
     let server = MockServer::start_async().await;
     mock_db_list(&server).await;
     mock_fields(&server).await;
+    mock_database_collab(&server).await;
     let c = ctx(&server).await;
     exec(&c, "db list").await.unwrap();
     exec(&c, &format!("db fields {VIEW}")).await.unwrap();
@@ -787,6 +792,7 @@ async fn a_database_given_by_its_path_is_found_with_one_folder_read_and_one_list
             then.status(200).json_body(fields_body());
         })
         .await;
+    mock_database_collab(&server).await;
     let c = ctx(&server).await;
     exec(&c, "db fields tasks").await.unwrap();
     assert_eq!((folder.calls(), list.calls(), fields.calls()), (1, 1, 1));

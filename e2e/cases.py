@@ -4252,3 +4252,39 @@ def a_mention_of_an_unknown_page_id_is_refused(page):
 
 case(396, "appf refuses a mention of a page id that is not in the workspace and writes nothing",
      a_mention_of_an_unknown_page_id_is_refused)
+
+
+def field_commands_take_a_field_id_that_starts_with_a_dash(page):
+    grid = page.sibling("Ids", "grid")
+    dashed = None
+    for number in range(300):
+        page.appf.run("db", "field", "add", grid, f"S{number}", "--type", "select")
+        dashed = next((field for field in json.loads(page.appf.run("--json", "db", "fields", grid))
+                       if field["id"].startswith("-")), None)
+        if dashed:
+            break
+    need(dashed, "no field id started with - in 300 new fields")
+    page.appf.run("db", "field", "option", "add", grid, dashed["id"], "Open")
+    need("Open" in page.appf.run("db", "field", "option", "list", grid, dashed["id"]), dashed)
+    page.appf.run("db", "field", "width", grid, dashed["id"], "200")
+    page.appf.run("db", "field", "move", grid, "Name", "--after", dashed["id"])
+    page.appf.run("db", "field", "rm", grid, dashed["id"], "--yes")
+    ids = [field["id"] for field in json.loads(page.appf.run("--json", "db", "fields", grid))]
+    need(dashed["id"] not in ids, ids)
+
+
+def db_fields_lists_the_fields_in_the_grids_order(page):
+    shop = Shop(page)
+    for field, kind in ("Kickoff", "date"), ("Budget", "number"), ("Lead", "text"):
+        shop.add_field(field, kind)
+    shop.run("field", "move", shop.id, "Budget", "--after", "Name")
+    _, in_the_grid = view_columns(shop)
+    for _ in range(3):
+        same(field_names(shop), in_the_grid)
+    same(in_the_grid[:2], ["Name", "Budget"])
+
+
+case(400, "appf db field commands take a field id that starts with a dash",
+     field_commands_take_a_field_id_that_starts_with_a_dash)
+case(401, "appf db fields lists the fields in the grid's order every time",
+     db_fields_lists_the_fields_in_the_grids_order)

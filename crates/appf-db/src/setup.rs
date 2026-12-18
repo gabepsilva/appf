@@ -48,12 +48,14 @@ pub struct SetupArgs {
     #[arg(
         long,
         value_name = "FIELD",
+        allow_hyphen_values = true,
         help = "Rollup field: the relation field of this database that it follows"
     )]
     pub through: Option<String>,
     #[arg(
         long,
         value_name = "FIELD",
+        allow_hyphen_values = true,
         help = "Rollup field: the field of the related database that it reads"
     )]
     pub target: Option<String>,
@@ -66,6 +68,7 @@ pub struct SetupArgs {
     #[arg(
         long = "option",
         value_name = "OPTION",
+        allow_hyphen_values = true,
         help = "Rollup field with count-value or percent-value: an option to count; repeat for more"
     )]
     pub options: Vec<String>,

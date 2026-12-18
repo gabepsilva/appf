@@ -33,12 +33,14 @@ pub struct FieldSpot {
     #[arg(
         long,
         value_name = "FIELD",
+        allow_hyphen_values = true,
         help = "Put the field just left of this field"
     )]
     pub before: Option<String>,
     #[arg(
         long,
         value_name = "FIELD",
+        allow_hyphen_values = true,
         help = "Put the field just right of this field"
     )]
     pub after: Option<String>,
@@ -288,6 +290,27 @@ fn in_view_order<'f>(fields: &'f [DatabaseField], view: &DatabaseView) -> Vec<&'
         }
     }
     ordered
+}
+
+pub(crate) async fn field_ids_in_view_order(
+    ctx: &Ctx,
+    ws: &str,
+    db: &str,
+    view_id: &str,
+) -> Result<Vec<String>> {
+    let open = OpenDatabase::open(ctx, ws, db).await?;
+    let view = open
+        .views
+        .iter()
+        .find(|view| view.id == view_id)
+        .or_else(|| open.views.iter().find(|view| view.is_inline))
+        .or_else(|| open.views.first());
+    Ok(view.map_or_else(Vec::new, |view| {
+        in_view_order(&open.fields, view)
+            .into_iter()
+            .map(|field| field.id.clone())
+            .collect()
+    }))
 }
 
 fn setting_of<'v>(view: &'v DatabaseView, field_id: &str) -> &'v Value {

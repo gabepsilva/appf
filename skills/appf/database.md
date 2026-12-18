@@ -6,7 +6,7 @@
 ## Look first
 
 ```bash
-appf db fields "QA/Bugs"                       # names and types
+appf db fields "QA/Bugs"                       # names and types, in the order of the view's columns
 appf --json db rows "QA/Bugs" --limit 20       # [{"id": ..., "cells": {"Field": value}}]
 appf --json db row get "QA/Bugs" <ROW_ID>      # every cell and the row's body, in "doc"
 ```
