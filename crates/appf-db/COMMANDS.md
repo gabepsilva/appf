@@ -1,7 +1,8 @@
 # appf db
 
 `<DB>` is a database id, or the PATH or view id of a grid, board, calendar or other database view
-(for example `QA/Bugs` or a view id). The id that `appf ls` shows for a database works too.
+(for example `QA/Bugs` or a view id). The id that `appf ls` and `appf page create` show for a database
+works too: the page of a database with several tabs stands for its first tab, the one the web app opens.
 Add `--json` for raw JSON.
 
 ## appf db list

@@ -592,6 +592,11 @@ def same(found, wanted):
     need(found == wanted, f"expected {wanted}, found {found}")
 
 
+def first_tab(appf, database_page):
+    """The id of the first view inside the page of a database, the tab the web app opens."""
+    return json.loads(appf.run("--json", "ls", database_page))[0]["view_id"]
+
+
 def with_a_formula(check):
     def on_page(page):
         shop = Shop(page)
@@ -690,7 +695,7 @@ def a_field_is_copied_and_hidden(page):
 
 def a_question_is_required(page):
     shop = Shop(page)
-    form = page.appf.server.database_view(page.id, shop.id, "Signup", FORM_LAYOUT)
+    form = page.appf.server.database_view(page.id, first_tab(page.appf, shop.id), "Signup", FORM_LAYOUT)
     shop.run("form", "require", form, "Name", "Price")
     need(shop.run("form", "list", form).count("required") == 2, shop.run("form", "list", form))
     shop.run("form", "optional", form, "Price")
@@ -3872,7 +3877,8 @@ def a_date_cell_gets_a_reminder_that_moves_with_its_date_and_goes_with_none(page
     record = your_reminders(page).get(reminder["id"])
     need(record is not None, "the reminder is not in the user's reminders")
     same({key: record.get(key) for key in ("object_id", "scheduled_at", "is_ack", "is_read", "ty", "title")},
-         {"object_id": grid, "scheduled_at": seconds_of("2027-03-10T09:00:00+00:00"), "is_ack": False,
+         {"object_id": first_tab(page.appf, grid), "scheduled_at": seconds_of("2027-03-10T09:00:00+00:00"),
+          "is_ack": False,
           "is_read": False, "ty": 1, "title": "Reminder"})
     same((record["meta"]["row_id"], record["meta"]["include_time"]), (row, "true"))
 

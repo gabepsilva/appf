@@ -8,9 +8,11 @@ use appf_core::ctx::is_uuid;
 use appf_core::output::{str_field, term_safe_line};
 use appf_core::{Ctx, Error, Result};
 use futures::stream::{self, StreamExt, TryStreamExt};
+use serde_json::Value;
 use yrs::{Doc, ReadTxn, StateVector, Transact};
 
 const ROWS_AT_ONCE: usize = 8;
+const DOCUMENT_LAYOUT: i64 = 0;
 
 pub struct OpenDatabase<'a> {
     pub ctx: &'a Ctx,
@@ -74,17 +76,8 @@ impl<'a> OpenDatabase<'a> {
             if let Some(view) = by_id(str_field(&node, "view_id", "")) {
                 return Ok(view);
             }
-            let children = node
-                .get("children")
-                .and_then(serde_json::Value::as_array)
-                .map(Vec::as_slice)
-                .unwrap_or_default();
-            let inside: Vec<&DatabaseView> = children
-                .iter()
-                .filter_map(|child| by_id(str_field(child, "view_id", "")))
-                .collect();
-            if let [only] = inside.as_slice() {
-                return Ok(only);
+            if let Some(view) = view_of_page(&node, &self.views) {
+                return Ok(view);
             }
         }
         if let [only] = self.views.as_slice() {
@@ -122,6 +115,26 @@ impl<'a> OpenDatabase<'a> {
             .try_collect()
             .await?;
         Ok(done.iter().filter(|count| **count > 0).count())
+    }
+}
+
+fn view_of_page<'v>(node: &Value, views: &'v [DatabaseView]) -> Option<&'v DatabaseView> {
+    let inside: Vec<&DatabaseView> = node
+        .get("children")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|child| {
+            let id = str_field(child, "view_id", "");
+            views.iter().find(|view| view.id == id)
+        })
+        .collect();
+    let is_a_database_page = node.get("layout").and_then(Value::as_i64) != Some(DOCUMENT_LAYOUT);
+    match inside.as_slice() {
+        [only] => Some(only),
+        [first_tab, ..] if is_a_database_page => Some(first_tab),
+        _ => None,
     }
 }
 
@@ -168,5 +181,45 @@ pub fn pick<'f>(fields: &'f [DatabaseField], token: &str) -> Result<&'f Database
             many.len(),
             quoted(many.iter().map(|field| &field.id).collect())
         ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn views(ids: &[&str]) -> Vec<DatabaseView> {
+        ids.iter()
+            .map(|id| DatabaseView {
+                id: id.to_string(),
+                ..DatabaseView::default()
+            })
+            .collect()
+    }
+
+    fn page(layout: i64, children: &[&str]) -> Value {
+        let children: Vec<Value> = children.iter().map(|id| json!({"view_id": id})).collect();
+        json!({"view_id": "page", "layout": layout, "children": children})
+    }
+
+    #[test]
+    fn the_page_of_a_database_with_several_tabs_means_its_first_tab_as_the_web_app_opens_it() {
+        let views = views(&["grid", "second", "elsewhere"]);
+        let found = view_of_page(&page(1, &["grid", "second"]), &views);
+        assert_eq!(found.map(|view| view.id.as_str()), Some("grid"));
+    }
+
+    #[test]
+    fn the_page_of_a_database_with_one_tab_means_that_tab() {
+        let views = views(&["grid", "elsewhere"]);
+        let found = view_of_page(&page(2, &["grid"]), &views);
+        assert_eq!(found.map(|view| view.id.as_str()), Some("grid"));
+    }
+
+    #[test]
+    fn a_document_page_with_several_views_of_the_database_names_none_of_them() {
+        let views = views(&["grid", "second"]);
+        assert_eq!(view_of_page(&page(0, &["grid", "second"]), &views), None);
     }
 }
