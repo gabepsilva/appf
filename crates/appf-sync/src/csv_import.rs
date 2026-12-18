@@ -7,6 +7,11 @@ use appf_core::output::{print_json, str_field, term_safe_line};
 use appf_core::{Ctx, Error, Method, Result};
 use serde_json::{json, Value};
 
+use crate::import_retry::{
+    import_command, server_asks_to_retry, wait_after_failed_try, FailedTry, IMPORT_TRIES,
+};
+use crate::server_import::{child_ids, new_children};
+
 pub const POLL_EVERY: Duration = Duration::from_secs(1);
 pub const GIVE_UP_AFTER: Duration = Duration::from_secs(600);
 
@@ -71,6 +76,16 @@ pub fn create_request(content_length: usize, parent_view_id: &str, name: &str) -
 pub enum Progress {
     Waiting,
     Done(CsvImport),
+    KeptNothing(String),
+}
+
+enum Ending {
+    Imported(CsvImport),
+    KeptNothing(String),
+}
+
+fn has_id(status: &Value, key: &str) -> bool {
+    !str_field(status, key, "").is_empty()
 }
 
 pub fn read_status(status: &Value, name: &str) -> Result<Progress> {
@@ -101,6 +116,12 @@ pub fn read_status(status: &Value, name: &str) -> Result<Progress> {
                 "" => other.to_lowercase(),
                 error => error.to_string(),
             };
+            if server_asks_to_retry(&why)
+                && !has_id(status, "database_id")
+                && !has_id(status, "view_id")
+            {
+                return Ok(Progress::KeptNothing(why));
+            }
             Err(Error::Other(format!(
                 "The server did not import the CSV file: {why}"
             )))
@@ -119,6 +140,53 @@ pub async fn import_csv(
         Error::Validation(format!("{} was not imported: {refused}.", local.display()))
     })?;
     let name = database_name(local, title);
+    let title_options: Vec<&str> = title
+        .map(|title| vec!["--title", title])
+        .unwrap_or_default();
+    let before = child_ids(ctx, workspace_id, parent_view_id).await?;
+    let mut try_number = 1;
+    loop {
+        let why = match import_once(ctx, workspace_id, parent_view_id, &content, &name).await? {
+            Ending::Imported(mut done) => {
+                if let Some(page) = sidebar_page(ctx, workspace_id, &done.view_id).await {
+                    done.page_view_id = page;
+                }
+                return Ok(done);
+            }
+            Ending::KeptNothing(why) => why,
+        };
+        let failed = FailedTry {
+            what: "the CSV file",
+            why: &why,
+            try_number,
+        };
+        let command = import_command(workspace_id, parent_view_id, local, &title_options);
+        let after = child_ids(ctx, workspace_id, parent_view_id).await?;
+        let appeared = new_children(&before, &after);
+        if !appeared.is_empty() {
+            return Err(failed.may_have_left(parent_view_id, &appeared, &command));
+        }
+        if try_number >= IMPORT_TRIES {
+            return Err(failed.out_of_tries(&command));
+        }
+        eprintln!("{}", failed.trying_again_note());
+        tokio::time::sleep(wait_after_failed_try(try_number)).await;
+        let now = child_ids(ctx, workspace_id, parent_view_id).await?;
+        let appeared = new_children(&before, &now);
+        if !appeared.is_empty() {
+            return Err(failed.may_have_left(parent_view_id, &appeared, &command));
+        }
+        try_number += 1;
+    }
+}
+
+async fn import_once(
+    ctx: &Ctx,
+    workspace_id: &str,
+    parent_view_id: &str,
+    content: &[u8],
+    name: &str,
+) -> Result<Ending> {
     let base = format!(
         "/api/workspace/{}/database/import/csv",
         path_segment(workspace_id)?
@@ -127,7 +195,7 @@ pub async fn import_csv(
         .send(
             Method::POST,
             &base,
-            Some(create_request(content.len(), parent_view_id, &name)),
+            Some(create_request(content.len(), parent_view_id, name)),
         )
         .await?;
     let task_id = str_field(&task, "task_id", "").to_string();
@@ -138,20 +206,13 @@ pub async fn import_csv(
         ));
     }
     let status_path = format!("{base}/{}", path_segment(&task_id)?);
-    let outcome = upload_and_wait(ctx, upload_url, &content, &status_path, &name).await;
-    let mut done = match outcome {
-        Ok(done) => done,
-        Err(error) => {
-            let _ = ctx
-                .send(Method::POST, &format!("{status_path}/cancel"), None)
-                .await;
-            return Err(error);
-        }
-    };
-    if let Some(page) = sidebar_page(ctx, workspace_id, &done.view_id).await {
-        done.page_view_id = page;
+    let outcome = upload_and_wait(ctx, upload_url, content, &status_path, name).await;
+    if outcome.is_err() {
+        let _ = ctx
+            .send(Method::POST, &format!("{status_path}/cancel"), None)
+            .await;
     }
-    Ok(done)
+    outcome
 }
 
 async fn sidebar_page(ctx: &Ctx, workspace_id: &str, view_id: &str) -> Option<String> {
@@ -174,13 +235,15 @@ async fn upload_and_wait(
     content: &[u8],
     status_path: &str,
     name: &str,
-) -> Result<CsvImport> {
+) -> Result<Ending> {
     ctx.put_presigned(upload_url, content, "text/csv").await?;
     let started = Instant::now();
     loop {
         let status = ctx.get(status_path, &[]).await?;
-        if let Progress::Done(done) = read_status(&status, name)? {
-            return Ok(done);
+        match read_status(&status, name)? {
+            Progress::Done(done) => return Ok(Ending::Imported(done)),
+            Progress::KeptNothing(why) => return Ok(Ending::KeptNothing(why)),
+            Progress::Waiting => {}
         }
         if started.elapsed() >= GIVE_UP_AFTER {
             return Err(Error::Other(format!(

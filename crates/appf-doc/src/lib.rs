@@ -144,7 +144,8 @@ pub enum DocCmd {
     )]
     SetText(modify::SetTextArgs),
     #[command(
-        about = "Move one block, with the blocks inside it, to another place in the document"
+        about = "Move one block, with the blocks inside it, to another place in the document",
+        after_help = "The block and the blocks inside it keep their ids, so `appf doc link`, block mentions and comments still find them. The web app gives a dragged block new ids; appf does not."
     )]
     MoveBlock(modify::MoveArgs),
     #[command(

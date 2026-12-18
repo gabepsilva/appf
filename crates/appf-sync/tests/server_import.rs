@@ -8,7 +8,7 @@ use appf_sync::server_import::{
     ImportKind, UploadPart, ZipProgress, ZipSource,
 };
 use appf_sync::{cmd_import_document, cmd_import_zip};
-use common::{ctx, ok};
+use common::{counted_answers, ctx, ok};
 use httpmock::prelude::*;
 use serde_json::json;
 
@@ -139,7 +139,16 @@ fn a_zip_task_waits_until_the_server_lists_it_as_done_or_failed() {
         panic!("not done");
     };
     assert_eq!(report["imported_collabs"], 2);
-    for failed in [2, 3, 4] {
+    assert!(matches!(
+        read_zip_status(&tasks(2), TASK, source).unwrap(),
+        ZipProgress::FailedAfterImporting
+    ));
+    let nothing_imported = json!({"tasks": [{"task_id": TASK, "status": 2,
+        "import_report": {"imported_collabs": 0, "total_collabs": 0}}]});
+    assert!(read_zip_status(&nothing_imported, TASK, source).is_err());
+    let no_report = json!({"tasks": [{"task_id": TASK, "status": 2}]});
+    assert!(read_zip_status(&no_report, TASK, source).is_err());
+    for failed in [3, 4] {
         let error = read_zip_status(&tasks(failed), TASK, source)
             .err()
             .unwrap()
@@ -357,20 +366,6 @@ fn a_report_without_counts_or_with_no_items_for_new_pages_is_not_ready() {
     assert!(!report_is_ready(&json!({}), true));
 }
 
-fn counted_answers(
-    answers: Vec<serde_json::Value>,
-) -> impl Fn(&httpmock::HttpMockRequest) -> httpmock::HttpMockResponse {
-    let calls = std::sync::atomic::AtomicUsize::new(0);
-    move |_| {
-        let call = calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        httpmock::HttpMockResponse::builder()
-            .status(200)
-            .header("content-type", "application/json")
-            .body(ok(answers[call.min(answers.len() - 1)].clone()).to_string())
-            .build()
-    }
-}
-
 #[tokio::test]
 async fn a_report_the_server_fills_in_after_the_task_is_done_is_waited_for() {
     let server = MockServer::start_async().await;
@@ -481,4 +476,161 @@ async fn a_failed_read_while_waiting_for_the_report_keeps_the_finished_import() 
     assert_eq!(listed.calls(), 2);
     assert_eq!(done.pages, [(PAGE.to_string(), "Wiki".to_string())]);
     assert!(done.report.is_null());
+}
+
+const SECOND_TASK: &str = "d0000004-0000-4000-8000-000000000004";
+
+fn imported_then_undone() -> serde_json::Value {
+    json!({"imported_collabs": 2, "total_collabs": 2, "failed_collabs": 0, "skipped_collabs": 0})
+}
+
+fn confluence_tasks<'a>(server: &'a MockServer, tasks: &[&str]) -> httpmock::Mock<'a> {
+    let upload = server.url("/storage/zip");
+    let answers = tasks
+        .iter()
+        .map(|task| json!({"task_id": task, "presigned_url": upload}))
+        .collect();
+    server.mock(|when, then| {
+        when.method(PUT).path("/storage/zip");
+        then.status(200);
+    });
+    server.mock(|when, then| {
+        when.method(POST).path("/api/import/ws/confluence");
+        then.respond_with(counted_answers(answers));
+    })
+}
+
+fn children_of_the_parent(server: &MockServer, answers: Vec<serde_json::Value>) {
+    server.mock(|when, then| {
+        when.method(GET)
+            .path("/api/workspace/ws/folder")
+            .query_param("root_view_id", PARENT);
+        then.respond_with(counted_answers(answers));
+    });
+}
+
+fn listed_tasks(server: &MockServer, tasks: serde_json::Value) {
+    server.mock(|when, then| {
+        when.method(GET).path("/api/import");
+        then.status(200).json_body(ok(json!({ "tasks": tasks })));
+    });
+}
+
+async fn import_confluence(
+    server: &MockServer,
+) -> appf_core::Result<appf_sync::server_import::ZipImport> {
+    let folder = tempfile::tempdir().unwrap();
+    let local = file(folder.path(), "confluence.zip", b"zip bytes");
+    let c = ctx(server).await;
+    cmd_import_zip(
+        &c,
+        "ws",
+        "General",
+        &local,
+        ZipSource::Confluence,
+        false,
+        None,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_failed_export_import_that_left_no_page_is_tried_again_and_then_imported() {
+    let server = MockServer::start_async().await;
+    parent_lookup(&server);
+    let create = confluence_tasks(&server, &[TASK, SECOND_TASK]);
+    let none = json!({"view_id": PARENT, "children": []});
+    let made = json!({"view_id": PARENT, "children": [{"view_id": PAGE, "name": "Release notes"}]});
+    children_of_the_parent(&server, vec![none.clone(), none.clone(), none, made]);
+    listed_tasks(
+        &server,
+        json!([
+            {"task_id": TASK, "status": 2, "import_report": imported_then_undone()},
+            {"task_id": SECOND_TASK, "status": 1, "import_report": {
+                "imported_collabs": 2, "total_collabs": 2, "failed_collabs": 0, "skipped_collabs": 0}}
+        ]),
+    );
+    let done = import_confluence(&server).await.unwrap();
+    assert_eq!(create.calls(), 2);
+    assert_eq!(done.task_id, SECOND_TASK);
+    assert_eq!(
+        done.pages,
+        [(PAGE.to_string(), "Release notes".to_string())]
+    );
+}
+
+#[tokio::test]
+async fn a_failed_export_import_after_which_a_page_appeared_is_not_tried_again() {
+    let server = MockServer::start_async().await;
+    parent_lookup(&server);
+    let create = confluence_tasks(&server, &[TASK, SECOND_TASK]);
+    children_of_the_parent(
+        &server,
+        vec![
+            json!({"view_id": PARENT, "children": []}),
+            json!({"view_id": PARENT, "children": [{"view_id": PAGE, "name": "Release notes"}]}),
+        ],
+    );
+    listed_tasks(
+        &server,
+        json!([{"task_id": TASK, "status": 2, "import_report": imported_then_undone()}]),
+    );
+    let error = import_confluence(&server).await.unwrap_err().to_string();
+    assert_eq!(create.calls(), 1);
+    assert!(error.contains(&format!("{PAGE}  Release notes")), "{error}");
+    assert!(error.contains("appf did not try again"), "{error}");
+    assert!(error.contains("--from confluence"), "{error}");
+}
+
+#[tokio::test]
+async fn an_export_import_that_fails_every_time_stops_after_three_tries() {
+    let server = MockServer::start_async().await;
+    parent_lookup(&server);
+    let create = confluence_tasks(&server, &[TASK]);
+    children_of_the_parent(&server, vec![json!({"view_id": PARENT, "children": []})]);
+    listed_tasks(
+        &server,
+        json!([{"task_id": TASK, "status": 2, "import_report": imported_then_undone()}]),
+    );
+    let error = import_confluence(&server).await.unwrap_err().to_string();
+    assert_eq!(create.calls(), 3);
+    assert!(error.contains("Confluence export in 3 tries"), "{error}");
+    assert!(error.contains("--from confluence"), "{error}");
+}
+
+#[tokio::test]
+async fn an_export_the_server_fails_before_it_imports_an_item_is_not_tried_again() {
+    let server = MockServer::start_async().await;
+    parent_lookup(&server);
+    let create = confluence_tasks(&server, &[TASK, SECOND_TASK]);
+    children_of_the_parent(&server, vec![json!({"view_id": PARENT, "children": []})]);
+    listed_tasks(
+        &server,
+        json!([{"task_id": TASK, "status": 2, "import_report": {
+            "imported_collabs": 0, "total_collabs": 0, "failed_collabs": 0, "skipped_collabs": 0}}]),
+    );
+    let error = import_confluence(&server).await.unwrap_err().to_string();
+    assert_eq!(create.calls(), 1);
+    assert!(error.contains("Confluence export: it failed."), "{error}");
+}
+
+#[tokio::test]
+async fn a_page_of_a_failed_export_import_that_appears_during_the_wait_stops_the_next_try() {
+    let server = MockServer::start_async().await;
+    parent_lookup(&server);
+    let create = confluence_tasks(&server, &[TASK, SECOND_TASK]);
+    let none = json!({"view_id": PARENT, "children": []});
+    let late = json!({"view_id": PARENT, "children": [{"view_id": PAGE, "name": "Release notes"}]});
+    children_of_the_parent(&server, vec![none.clone(), none, late]);
+    listed_tasks(
+        &server,
+        json!([
+            {"task_id": TASK, "status": 2, "import_report": imported_then_undone()},
+            {"task_id": SECOND_TASK, "status": 1, "import_report": imported_then_undone()}
+        ]),
+    );
+    let error = import_confluence(&server).await.unwrap_err().to_string();
+    assert_eq!(create.calls(), 1);
+    assert!(error.contains(&format!("{PAGE}  Release notes")), "{error}");
+    assert!(error.contains("appf did not try again"), "{error}");
 }

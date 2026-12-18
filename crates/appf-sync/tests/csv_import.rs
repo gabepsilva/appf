@@ -4,7 +4,7 @@ use std::path::Path;
 
 use appf_sync::cmd_import_csv;
 use appf_sync::csv_import::{create_request, database_name, is_csv, read_status, Progress};
-use common::{ctx, ok};
+use common::{counted_answers, ctx, ok};
 use httpmock::prelude::*;
 use serde_json::json;
 
@@ -14,6 +14,10 @@ const GRID: &str = "c0000002-0000-4000-8000-000000000002";
 const PAGE: &str = "c0000003-0000-4000-8000-000000000003";
 const DATABASE: &str = "c0000004-0000-4000-8000-000000000004";
 const BASE: &str = "/api/workspace/ws/database/import/csv";
+const SECOND_TASK: &str = "c0000005-0000-4000-8000-000000000005";
+const LEFT_BEHIND: &str = "c0000006-0000-4000-8000-000000000006";
+const UNDONE: &str =
+    "Workspace changed during import; retry the import to include the latest pages";
 
 #[test]
 fn the_request_asks_for_a_new_grid_read_as_the_web_app_reads_a_file() {
@@ -181,4 +185,184 @@ async fn no_assets_and_the_workspace_root_are_refused_before_any_request() {
         .await
         .is_err());
     assert_eq!(any.calls(), 0);
+}
+
+#[test]
+fn a_failure_the_server_asks_to_retry_and_that_names_no_database_kept_nothing() {
+    let undone = json!({"task_id": TASK, "status": "Failed", "error": UNDONE,
+        "database_id": null, "view_id": null, "progress": {"rows_processed": 2}});
+    let Progress::KeptNothing(why) = read_status(&undone, "Fruit").unwrap() else {
+        panic!("not read as a failure that kept nothing");
+    };
+    assert_eq!(why, UNDONE);
+    let with_database = json!({"status": "Failed", "error": UNDONE, "database_id": DATABASE});
+    assert!(read_status(&with_database, "Fruit").is_err());
+    let with_view = json!({"status": "Failed", "error": UNDONE, "view_id": GRID});
+    assert!(read_status(&with_view, "Fruit").is_err());
+    let refused = json!({"status": "Failed", "error": "CSV column count mismatch"});
+    assert!(read_status(&refused, "Fruit").is_err());
+}
+
+fn import_tasks<'a>(server: &'a MockServer, tasks: &[&str]) -> httpmock::Mock<'a> {
+    let upload = server.url("/storage/upload");
+    let answers = tasks
+        .iter()
+        .map(|task| json!({"task_id": task, "presigned_url": upload}))
+        .collect();
+    server.mock(|when, then| {
+        when.method(POST).path(BASE);
+        then.respond_with(counted_answers(answers));
+    })
+}
+
+fn task_status(server: &MockServer, task: &str, status: serde_json::Value) {
+    server.mock(|when, then| {
+        when.method(GET).path(format!("{BASE}/{task}"));
+        then.status(200).json_body(ok(status));
+    });
+}
+
+fn undone(task: &str) -> serde_json::Value {
+    json!({"task_id": task, "status": "Failed", "error": UNDONE, "database_id": null,
+           "view_id": null, "progress": {"rows_processed": 1, "rows_total": 1}})
+}
+
+fn uploads_and_grid_page(server: &MockServer) {
+    server.mock(|when, then| {
+        when.method(PUT).path("/storage/upload");
+        then.status(200);
+    });
+    server.mock(|when, then| {
+        when.method(GET)
+            .path(format!("/api/workspace/ws/page-view/{GRID}"));
+        then.status(200).json_body(ok(json!({"view": {
+            "view_id": GRID, "name": "Grid", "parent_view_id": PAGE
+        }})));
+    });
+}
+
+#[tokio::test]
+async fn a_csv_import_the_server_undid_is_tried_again_and_then_imported() {
+    let server = MockServer::start_async().await;
+    parent_lookup(&server);
+    uploads_and_grid_page(&server);
+    let create = import_tasks(&server, &[TASK, SECOND_TASK]);
+    task_status(&server, TASK, undone(TASK));
+    task_status(
+        &server,
+        SECOND_TASK,
+        json!({"task_id": SECOND_TASK, "status": "Completed", "view_id": GRID,
+               "database_id": DATABASE, "progress": {"rows_processed": 1, "rows_total": 1}}),
+    );
+    let folder = tempfile::tempdir().unwrap();
+    let c = ctx(&server).await;
+    let done = cmd_import_csv(&c, "ws", "General", &write_csv(folder.path()), false, None)
+        .await
+        .unwrap();
+    assert_eq!(create.calls(), 2);
+    assert_eq!(
+        (
+            done.task_id.as_str(),
+            done.view_id.as_str(),
+            done.page_view_id.as_str()
+        ),
+        (SECOND_TASK, GRID, PAGE)
+    );
+}
+
+#[tokio::test]
+async fn a_csv_import_the_server_undoes_every_time_stops_after_three_tries_and_gives_the_command() {
+    let server = MockServer::start_async().await;
+    parent_lookup(&server);
+    uploads_and_grid_page(&server);
+    let create = import_tasks(&server, &[TASK]);
+    task_status(&server, TASK, undone(TASK));
+    let folder = tempfile::tempdir().unwrap();
+    let file = write_csv(folder.path());
+    let c = ctx(&server).await;
+    let error = cmd_import_csv(&c, "ws", "General", &file, false, Some("My fruit"))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert_eq!(create.calls(), 3);
+    assert!(error.contains("in 3 tries"), "{error}");
+    assert!(error.contains(UNDONE), "{error}");
+    assert!(
+        error.ends_with(&format!(
+            "appf --workspace ws import {PARENT} {file} --title 'My fruit'"
+        )),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_csv_import_after_which_a_page_appeared_is_not_tried_again() {
+    let server = MockServer::start_async().await;
+    server.mock(|when, then| {
+        when.method(GET)
+            .path("/api/workspace/ws/folder")
+            .query_param_missing("root_view_id");
+        then.status(200).json_body(ok(json!({
+            "view_id": "ws", "name": "Workspace", "layout": 0, "children": [
+                {"view_id": PARENT, "name": "General", "is_space": true, "layout": 0, "children": []}
+            ]
+        })));
+    });
+    server.mock(|when, then| {
+        when.method(GET)
+            .path("/api/workspace/ws/folder")
+            .query_param("root_view_id", PARENT);
+        then.respond_with(counted_answers(vec![
+            json!({"view_id": PARENT, "children": []}),
+            json!({"view_id": PARENT, "children": [{"view_id": LEFT_BEHIND, "name": "fruit"}]}),
+        ]));
+    });
+    uploads_and_grid_page(&server);
+    let create = import_tasks(&server, &[TASK, SECOND_TASK]);
+    task_status(&server, TASK, undone(TASK));
+    let folder = tempfile::tempdir().unwrap();
+    let c = ctx(&server).await;
+    let error = cmd_import_csv(&c, "ws", "General", &write_csv(folder.path()), false, None)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert_eq!(create.calls(), 1);
+    assert!(error.contains(&format!("{LEFT_BEHIND}  fruit")), "{error}");
+    assert!(error.contains(&format!("appf ls {PARENT}")), "{error}");
+    assert!(error.contains("appf did not try again"), "{error}");
+}
+
+#[tokio::test]
+async fn a_page_of_a_failed_csv_import_that_appears_during_the_wait_stops_the_next_try() {
+    let server = MockServer::start_async().await;
+    server.mock(|when, then| {
+        when.method(GET)
+            .path("/api/workspace/ws/folder")
+            .query_param_missing("root_view_id");
+        then.status(200).json_body(ok(json!({
+            "view_id": "ws", "name": "Workspace", "layout": 0, "children": [
+                {"view_id": PARENT, "name": "General", "is_space": true, "layout": 0, "children": []}
+            ]
+        })));
+    });
+    let none = json!({"view_id": PARENT, "children": []});
+    let late = json!({"view_id": PARENT, "children": [{"view_id": LEFT_BEHIND, "name": "fruit"}]});
+    server.mock(|when, then| {
+        when.method(GET)
+            .path("/api/workspace/ws/folder")
+            .query_param("root_view_id", PARENT);
+        then.respond_with(counted_answers(vec![none.clone(), none, late]));
+    });
+    uploads_and_grid_page(&server);
+    let create = import_tasks(&server, &[TASK, SECOND_TASK]);
+    task_status(&server, TASK, undone(TASK));
+    let folder = tempfile::tempdir().unwrap();
+    let c = ctx(&server).await;
+    let error = cmd_import_csv(&c, "ws", "General", &write_csv(folder.path()), false, None)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert_eq!(create.calls(), 1);
+    assert!(error.contains(&format!("{LEFT_BEHIND}  fruit")), "{error}");
+    assert!(error.contains("appf did not try again"), "{error}");
 }

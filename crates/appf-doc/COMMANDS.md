@@ -216,9 +216,22 @@ exactly one place:
     appf doc move-block "General/Notes/Meeting" MjMt60s-4r --into 0yYzpCzwQP
     appf --json doc move-block "General/Notes/Meeting" 7eecf53097 --after MjMt60s-4r
 
-- The moved block and the blocks inside it get new ids, because this is how the AppFlowy web app
-  moves a block. The command prints the new id of the block; with `--json`, `ids` maps each old id
-  to its new id.
+- The moved block and the blocks inside it keep their ids, so `doc link`, a block mention
+  `@[text](PAGE#BLOCK_ID)`, a comment on the block and a script that holds the id still find it. The
+  web app does not: when you drag a block or press Tab, it gives the block and the blocks inside it
+  new ids. With `--json`, `block_id` is the id of the block, and `ids` maps each moved id to itself.
+- The move is sent as two changes, one right after the other: the first takes the block and the
+  blocks inside it out, the second puts them back at the new place, with the same ids, text,
+  marks, comments and children. So the id is never in two places at once, and a web app that has
+  the page open redraws the block at its new place; the web app redraws only blocks that are added
+  or removed. If the server refuses the second change, the command says so and prints the missing
+  blocks; their text stays in the page.
+- If appf is stopped or loses the server between the two changes, the block is missing from the
+  page until it is put back. When appf can still answer, it prints the missing blocks as JSON (id,
+  type, parent, settings and the keys of their children and text) to add back by hand. A change to
+  a block's settings (not its text) made in the web app during the move can be lost.
+- When the same block is moved by two people at the same moment, the command checks the page
+  after its move and takes the block out of every list but the one of its parent.
 - Refused, with nothing changed: the page itself; a move of a block into itself or into a block
   inside it; a target that cannot hold blocks (a heading, an image, a code block); a row or a cell
   of a table and a column, which do not move on their own; the only block of a column.

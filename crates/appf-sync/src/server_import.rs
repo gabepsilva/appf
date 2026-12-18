@@ -11,6 +11,7 @@ use appf_core::{Ctx, Error, Method, Result};
 use serde_json::{json, Value};
 
 use crate::csv_import::{GIVE_UP_AFTER, POLL_EVERY};
+use crate::import_retry::{import_command, wait_after_failed_try, FailedTry, IMPORT_TRIES};
 
 const REPORT_GRACE: Duration = Duration::from_secs(15);
 
@@ -316,6 +317,17 @@ pub fn multipart_plan(multipart: &Value, total: usize) -> Result<Vec<UploadPart>
 pub enum ZipProgress {
     Waiting,
     Done(Value),
+    FailedAfterImporting,
+}
+
+pub const ZIP_FAILED_AFTER_IMPORTING: &str =
+    "it failed after it had imported the items (the server's import report, sent by email when \
+     the server can send mail, says why)";
+
+fn imported_items(task: &Value) -> u64 {
+    task.pointer("/import_report/imported_collabs")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
 }
 
 pub fn read_zip_status(tasks: &Value, task_id: &str, source: ZipSource) -> Result<ZipProgress> {
@@ -339,6 +351,7 @@ pub fn read_zip_status(tasks: &Value, task_id: &str, source: ZipSource) -> Resul
         Some(1) => Ok(ZipProgress::Done(
             task.get("import_report").cloned().unwrap_or(Value::Null),
         )),
+        Some(2) if imported_items(task) > 0 => Ok(ZipProgress::FailedAfterImporting),
         Some(2) => failed("it failed"),
         Some(3) => failed("the task expired"),
         Some(4) => failed("the task was cancelled"),
@@ -346,7 +359,11 @@ pub fn read_zip_status(tasks: &Value, task_id: &str, source: ZipSource) -> Resul
     }
 }
 
-async fn child_ids(ctx: &Ctx, workspace_id: &str, parent_view_id: &str) -> Result<Vec<Value>> {
+pub(crate) async fn child_ids(
+    ctx: &Ctx,
+    workspace_id: &str,
+    parent_view_id: &str,
+) -> Result<Vec<Value>> {
     let folder = ctx
         .get(
             &format!("/api/workspace/{}/folder", path_segment(workspace_id)?),
@@ -388,7 +405,55 @@ pub async fn import_zip(
     source: ZipSource,
 ) -> Result<ZipImport> {
     let content = read_local(local)?;
+    let from = ["--from", source.wire()];
     let before = child_ids(ctx, workspace_id, parent_view_id).await?;
+    let mut this_try_began = before.clone();
+    let mut try_number = 1;
+    loop {
+        let made = import_zip_once(ctx, workspace_id, parent_view_id, &content, source).await?;
+        let after = child_ids(ctx, workspace_id, parent_view_id).await?;
+        if let Some((task_id, report)) = made {
+            let pages = new_children(&this_try_began, &after);
+            let report = wait_for_report(ctx, &task_id, source, report, !pages.is_empty()).await;
+            return Ok(ZipImport {
+                task_id,
+                source,
+                pages,
+                report,
+            });
+        }
+        let what = format!("the {} export", source.label());
+        let failed = FailedTry {
+            what: &what,
+            why: ZIP_FAILED_AFTER_IMPORTING,
+            try_number,
+        };
+        let command = import_command(workspace_id, parent_view_id, local, &from);
+        let pages = new_children(&before, &after);
+        if !pages.is_empty() {
+            return Err(failed.may_have_left(parent_view_id, &pages, &command));
+        }
+        if try_number >= IMPORT_TRIES {
+            return Err(failed.out_of_tries(&command));
+        }
+        eprintln!("{}", failed.trying_again_note());
+        tokio::time::sleep(wait_after_failed_try(try_number)).await;
+        this_try_began = child_ids(ctx, workspace_id, parent_view_id).await?;
+        let pages = new_children(&before, &this_try_began);
+        if !pages.is_empty() {
+            return Err(failed.may_have_left(parent_view_id, &pages, &command));
+        }
+        try_number += 1;
+    }
+}
+
+async fn import_zip_once(
+    ctx: &Ctx,
+    workspace_id: &str,
+    parent_view_id: &str,
+    content: &[u8],
+    source: ZipSource,
+) -> Result<Option<(String, Value)>> {
     let path = format!(
         "/api/import/{}/{}",
         path_segment(workspace_id)?,
@@ -400,7 +465,7 @@ pub async fn import_zip(
             Method::POST,
             &path,
             Some(&[("page_id", parent_view_id.to_string())]),
-            Some(zip_request(&content)),
+            Some(zip_request(content)),
         )
         .await?;
     let task_id = str_field(&task, "task_id", "").to_string();
@@ -410,39 +475,43 @@ pub async fn import_zip(
         ));
     }
     let outcome = async {
-        upload_zip(ctx, &task, &content).await?;
+        upload_zip(ctx, &task, content).await?;
         wait_for(|| async {
             let tasks = ctx.get("/api/import", &[]).await?;
             Ok(match read_zip_status(&tasks, &task_id, source)? {
                 ZipProgress::Waiting => None,
-                ZipProgress::Done(report) => Some(report),
+                ZipProgress::Done(report) => Some(Some(report)),
+                ZipProgress::FailedAfterImporting => Some(None),
             })
         })
         .await
     }
     .await;
-    let mut report = cancel_on_error(ctx, &task_id, outcome).await?;
-    let after = child_ids(ctx, workspace_id, parent_view_id).await?;
-    let pages = new_children(&before, &after);
+    let report = cancel_on_error(ctx, &task_id, outcome).await?;
+    Ok(report.map(|report| (task_id, report)))
+}
+
+async fn wait_for_report(
+    ctx: &Ctx,
+    task_id: &str,
+    source: ZipSource,
+    mut report: Value,
+    made_pages: bool,
+) -> Value {
     let completed = Instant::now();
-    while !report_is_ready(&report, !pages.is_empty()) && completed.elapsed() < REPORT_GRACE {
+    while !report_is_ready(&report, made_pages) && completed.elapsed() < REPORT_GRACE {
         tokio::time::sleep(POLL_EVERY).await;
         let later = ctx
             .get("/api/import", &[])
             .await
-            .and_then(|tasks| read_zip_status(&tasks, &task_id, source));
+            .and_then(|tasks| read_zip_status(&tasks, task_id, source));
         match later {
             Ok(ZipProgress::Done(later)) => report = later,
             Ok(ZipProgress::Waiting) => {}
-            Err(_) => break,
+            Ok(ZipProgress::FailedAfterImporting) | Err(_) => break,
         }
     }
-    Ok(ZipImport {
-        task_id,
-        source,
-        pages,
-        report,
-    })
+    report
 }
 
 pub fn report_is_ready(report: &Value, made_pages: bool) -> bool {
