@@ -31,6 +31,14 @@ const BUSY_SERVER_WAITS: [Duration; 3] = [
     Duration::from_millis(1000),
 ];
 
+const RETRY_LATER: i64 = -5;
+const RETRY_LATER_WAITS: [Duration; 4] = [
+    Duration::from_millis(500),
+    Duration::from_millis(1000),
+    Duration::from_millis(2000),
+    Duration::from_millis(4000),
+];
+
 fn is_server_busy(error: &Error) -> bool {
     matches!(
         error,
@@ -38,6 +46,17 @@ fn is_server_busy(error: &Error) -> bool {
             code: Some(SERVER_BUSY),
             ..
         }
+    )
+}
+
+fn is_asked_to_retry_later(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::Api {
+            code: Some(RETRY_LATER),
+            message,
+            ..
+        } if message.contains("retry later")
     )
 }
 
@@ -1014,6 +1033,7 @@ impl AppFlowyClient {
         let json_payload = json_body.map(without_null_fields);
         let reads_only = matches!(method, Method::GET | Method::HEAD);
         let mut busy_waits = BUSY_SERVER_WAITS.iter();
+        let mut retry_later_waits = RETRY_LATER_WAITS.iter();
         loop {
             let response = self
                 .send(
@@ -1026,11 +1046,16 @@ impl AppFlowyClient {
                 )
                 .await?;
             let answer = Self::handle_response(response).await;
-            match (&answer, busy_waits.next()) {
-                (Err(error), Some(wait)) if reads_only && is_server_busy(error) => {
-                    tokio::time::sleep(*wait).await;
+            let wait = match &answer {
+                Err(error) if reads_only && is_server_busy(error) => busy_waits.next(),
+                Err(error) if reads_only && is_asked_to_retry_later(error) => {
+                    retry_later_waits.next()
                 }
-                _ => return answer,
+                _ => None,
+            };
+            match wait {
+                Some(wait) => tokio::time::sleep(*wait).await,
+                None => return answer,
             }
         }
     }

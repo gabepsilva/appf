@@ -2,6 +2,7 @@ mod about;
 mod block_tabs;
 mod board_columns;
 mod book;
+mod cell_keys;
 mod cells;
 mod cmds;
 mod columns;
@@ -13,6 +14,7 @@ mod held;
 mod kinds;
 mod links;
 mod open;
+mod options;
 mod order;
 mod retype;
 mod rollup;
@@ -487,6 +489,82 @@ pub enum OptionCmd {
             help = "Names of the new options"
         )]
         names: Vec<String>,
+    },
+    #[command(about = "List the options of a select or multi select field, in their order")]
+    List {
+        #[arg(
+            help = "Database id, or PATH / view id of a database view, such as a grid or a list"
+        )]
+        db: String,
+        #[arg(help = "Field name (case does not matter) or field id")]
+        field: String,
+    },
+    #[command(
+        about = "Move an option in the list of its field; a board grouped by the field moves its column too"
+    )]
+    Move {
+        #[arg(
+            help = "Database id, or PATH / view id of a database view, such as a grid or a list"
+        )]
+        db: String,
+        #[arg(help = "Field name (case does not matter) or field id")]
+        field: String,
+        #[arg(help = "The option: its id, or its name (case does not matter)")]
+        option: String,
+        #[command(flatten)]
+        place: options::OptionSpot,
+    },
+    #[command(
+        about = "Give an option a new name; it keeps its id and colour, so the cells keep it"
+    )]
+    Rename {
+        #[arg(
+            help = "Database id, or PATH / view id of a database view, such as a grid or a list"
+        )]
+        db: String,
+        #[arg(help = "Field name (case does not matter) or field id")]
+        field: String,
+        #[arg(help = "The option: its id, or its name (case does not matter)")]
+        option: String,
+        #[arg(allow_hyphen_values = true, help = "The new name")]
+        new_name: String,
+    },
+    #[command(about = "Give an option another colour")]
+    Color {
+        #[arg(
+            help = "Database id, or PATH / view id of a database view, such as a grid or a list"
+        )]
+        db: String,
+        #[arg(help = "Field name (case does not matter) or field id")]
+        field: String,
+        #[arg(help = "The option: its id, or its name (case does not matter)")]
+        option: String,
+        #[arg(
+            help = "purple, pink, light-pink, orange, yellow, lime, green, aqua, blue, cream, \
+                    mint, sky, lilac, pearl, sunset, coral, sapphire, moss, sand or charcoal"
+        )]
+        color: String,
+    },
+    #[command(
+        about = "Delete options of a field; cells that held one no longer do, and boards lose its column"
+    )]
+    Rm {
+        #[arg(
+            help = "Database id, or PATH / view id of a database view, such as a grid or a list"
+        )]
+        db: String,
+        #[arg(help = "Field name (case does not matter) or field id")]
+        field: String,
+        #[arg(
+            required = true,
+            help = "The options: each its id, or its name (case does not matter)"
+        )]
+        options: Vec<String>,
+        #[arg(
+            long,
+            help = "Really delete; without it the command only says what it would delete"
+        )]
+        yes: bool,
     },
 }
 

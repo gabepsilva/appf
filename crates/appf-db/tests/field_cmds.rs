@@ -717,3 +717,313 @@ async fn clear_takes_the_cell_of_the_field_out_of_every_row_that_has_one() {
     assert_eq!(second_push.calls_async().await, 0);
     assert_eq!(cells_after(&first, &first_bodies), ["F1"]);
 }
+
+fn three_option_collab() -> Doc {
+    let doc = select_collab();
+    let root = doc.get_or_insert_map("data");
+    {
+        let mut txn = doc.transact_mut();
+        let Some(Out::YMap(database)) = root.get(&txn, "database") else {
+            panic!("no database");
+        };
+        let Some(Out::YMap(fields)) = database.get(&txn, "fields") else {
+            panic!("no fields");
+        };
+        let Some(Out::YMap(field)) = fields.get(&txn, "F2") else {
+            panic!("no field");
+        };
+        let Some(Out::YMap(options)) = field.get(&txn, "type_option") else {
+            panic!("no type option");
+        };
+        let Some(Out::YMap(option)) = options.get(&txn, "3") else {
+            panic!("no select option");
+        };
+        option.insert(
+            &mut txn,
+            "content",
+            json!({"disable_color": false, "options": [
+                {"id": "o1", "name": "todo", "color": "Purple"},
+                {"id": "o2", "name": "doing", "color": "Pink"},
+                {"id": "o3", "name": "done", "color": "Green"}]})
+            .to_string(),
+        );
+        let Some(Out::YMap(views)) = database.get(&txn, "views") else {
+            panic!("no views");
+        };
+        let Some(Out::YMap(view)) = views.get(&txn, "V1") else {
+            panic!("no view");
+        };
+        let Some(Out::YArray(groups)) = view.get(&txn, "groups") else {
+            panic!("no groups");
+        };
+        let Some(Out::YMap(group)) = groups.get(&txn, 0) else {
+            panic!("no grouping");
+        };
+        let Some(Out::YArray(columns)) = group.get(&txn, "groups") else {
+            panic!("no columns");
+        };
+        for id in ["o2", "o3"] {
+            let column = columns.push_back(&mut txn, MapPrelim::default());
+            column.insert(&mut txn, "id", id);
+            column.insert(&mut txn, "visible", true);
+        }
+    }
+    doc
+}
+
+fn option_ids(database: &Value) -> Vec<String> {
+    option_list(database)
+        .iter()
+        .map(|option| option["id"].as_str().expect("an id").to_string())
+        .collect()
+}
+
+fn board_columns(database: &Value) -> Vec<String> {
+    ids(&database["views"]["V1"]["groups"][0]["groups"], "id")
+}
+
+async fn options_server() -> (MockServer, Doc) {
+    let server = MockServer::start_async().await;
+    mock_database(&server, select_fields_body()).await;
+    let original = three_option_collab();
+    mock_collab(&server, &original).await;
+    for path in [
+        format!("/api/workspace/{WS}/collab_list"),
+        "/api/user/profile".to_string(),
+    ] {
+        server
+            .mock_async(move |when, then| {
+                when.path(path);
+                then.status(200).json_body(ok(json!({})));
+            })
+            .await;
+    }
+    (server, original)
+}
+
+#[tokio::test]
+async fn field_option_move_puts_the_option_and_its_board_column_before_another() {
+    let (server, original) = options_server().await;
+    let (update, bodies) = mock_web_update(&server).await;
+    let c = ctx(&server).await;
+    exec(
+        &c,
+        &[
+            "field", "option", "move", DB, "Status", "DONE", "--before", "todo",
+        ],
+    )
+    .await
+    .unwrap();
+    assert_eq!(update.calls_async().await, 1);
+    apply_pushed(&original, &bodies);
+    let database = stored(&original);
+    assert_eq!(option_ids(&database), ["o3", "o1", "o2"]);
+    assert_eq!(board_columns(&database), ["F2", "o3", "o1", "o2"]);
+}
+
+#[tokio::test]
+async fn field_option_move_last_puts_the_column_after_the_other_columns_of_options() {
+    let (server, original) = options_server().await;
+    let (_, bodies) = mock_web_update(&server).await;
+    let c = ctx(&server).await;
+    exec(&c, &["field", "option", "move", DB, "F2", "o1", "--last"])
+        .await
+        .unwrap();
+    apply_pushed(&original, &bodies);
+    let database = stored(&original);
+    assert_eq!(option_ids(&database), ["o2", "o3", "o1"]);
+    assert_eq!(board_columns(&database), ["F2", "o2", "o3", "o1"]);
+}
+
+#[tokio::test]
+async fn field_option_move_after_another_option_named_by_its_id() {
+    let (server, original) = options_server().await;
+    let (_, bodies) = mock_web_update(&server).await;
+    let c = ctx(&server).await;
+    exec(
+        &c,
+        &["field", "option", "move", DB, "F2", "o1", "--after", "o2"],
+    )
+    .await
+    .unwrap();
+    apply_pushed(&original, &bodies);
+    let database = stored(&original);
+    assert_eq!(option_ids(&database), ["o2", "o1", "o3"]);
+    assert_eq!(board_columns(&database), ["F2", "o2", "o1", "o3"]);
+}
+
+#[tokio::test]
+async fn field_option_move_needs_exactly_one_place() {
+    for extra in [
+        &[][..],
+        &["--first", "--last"][..],
+        &["--before", "o2", "--first"][..],
+    ] {
+        let mut line = vec!["appf", "db", "field", "option", "move", DB, "F2", "o1"];
+        line.extend(extra);
+        assert!(
+            <CliLine as clap::Parser>::try_parse_from(line).is_err(),
+            "{extra:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn field_option_move_to_where_it_is_pushes_nothing() {
+    let (server, _) = options_server().await;
+    let (update, _) = mock_web_update(&server).await;
+    let c = ctx(&server).await;
+    exec(
+        &c,
+        &["field", "option", "move", DB, "F2", "todo", "--first"],
+    )
+    .await
+    .unwrap();
+    assert_eq!(update.calls_async().await, 0);
+}
+
+#[tokio::test]
+async fn field_option_rename_keeps_the_id_and_colour_of_the_option() {
+    let (server, original) = options_server().await;
+    let (update, bodies) = mock_web_update(&server).await;
+    let c = ctx(&server).await;
+    exec(
+        &c,
+        &[
+            "field",
+            "option",
+            "rename",
+            DB,
+            "Status",
+            "o2",
+            "In progress",
+        ],
+    )
+    .await
+    .unwrap();
+    assert_eq!(update.calls_async().await, 1);
+    apply_pushed(&original, &bodies);
+    let options = option_list(&stored(&original));
+    assert_eq!(
+        options[1],
+        json!({"id": "o2", "name": "In progress", "color": "Pink"})
+    );
+}
+
+#[tokio::test]
+async fn field_option_rename_refuses_a_name_another_option_has_and_pushes_nothing() {
+    let (server, _) = options_server().await;
+    let (update, _) = mock_web_update(&server).await;
+    let c = ctx(&server).await;
+    let err = exec(
+        &c,
+        &["field", "option", "rename", DB, "Status", "todo", "Done"],
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        err.to_string().contains("already has an option named"),
+        "{err}"
+    );
+    assert!(err.to_string().contains("o3"), "{err}");
+    assert_eq!(update.calls_async().await, 0);
+}
+
+#[tokio::test]
+async fn field_option_color_stores_the_name_the_web_app_uses() {
+    for (given, stored_as) in [("light-pink", "LightPink"), ("Charcoal", "Charcoal")] {
+        let (server, original) = options_server().await;
+        let (_, bodies) = mock_web_update(&server).await;
+        let c = ctx(&server).await;
+        exec(
+            &c,
+            &["field", "option", "color", DB, "Status", "todo", given],
+        )
+        .await
+        .unwrap();
+        apply_pushed(&original, &bodies);
+        assert_eq!(option_list(&stored(&original))[0]["color"], stored_as);
+    }
+}
+
+#[tokio::test]
+async fn field_option_color_refuses_an_unknown_colour_and_lists_the_known_ones() {
+    let (server, _) = options_server().await;
+    let (update, _) = mock_web_update(&server).await;
+    let c = ctx(&server).await;
+    let err = exec(
+        &c,
+        &["field", "option", "color", DB, "Status", "todo", "teal"],
+    )
+    .await
+    .unwrap_err();
+    assert!(err.to_string().contains("Unknown colour"), "{err}");
+    assert!(err.to_string().contains("light-pink"), "{err}");
+    assert!(err.to_string().contains("charcoal"), "{err}");
+    assert_eq!(update.calls_async().await, 0);
+}
+
+#[tokio::test]
+async fn field_option_rm_without_yes_deletes_nothing() {
+    let (server, _) = options_server().await;
+    let (update, _) = mock_web_update(&server).await;
+    let c = ctx(&server).await;
+    let err = exec(&c, &["field", "option", "rm", DB, "Status", "doing"])
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("Nothing was deleted"), "{err}");
+    assert!(err.to_string().contains("--yes"), "{err}");
+    assert_eq!(update.calls_async().await, 0);
+}
+
+#[tokio::test]
+async fn field_option_rm_with_yes_deletes_the_options_and_their_board_columns_at_once() {
+    let (server, original) = options_server().await;
+    let (update, bodies) = mock_web_update(&server).await;
+    let c = ctx(&server).await;
+    exec(
+        &c,
+        &[
+            "field", "option", "rm", DB, "Status", "doing", "o3", "--yes",
+        ],
+    )
+    .await
+    .unwrap();
+    assert_eq!(update.calls_async().await, 1);
+    apply_pushed(&original, &bodies);
+    let database = stored(&original);
+    assert_eq!(option_ids(&database), ["o1"]);
+    assert_eq!(board_columns(&database), ["F2", "o1"]);
+}
+
+#[tokio::test]
+async fn field_option_rm_of_an_unknown_option_deletes_nothing() {
+    let (server, _) = options_server().await;
+    let (update, _) = mock_web_update(&server).await;
+    let c = ctx(&server).await;
+    let err = exec(
+        &c,
+        &[
+            "field", "option", "rm", DB, "Status", "doing", "gone", "--yes",
+        ],
+    )
+    .await
+    .unwrap_err();
+    assert!(err.to_string().contains("has no option \"gone\""), "{err}");
+    assert_eq!(update.calls_async().await, 0);
+}
+
+#[tokio::test]
+async fn field_option_list_reads_and_pushes_nothing() {
+    let (server, _) = options_server().await;
+    let (update, _) = mock_web_update(&server).await;
+    let c = ctx(&server).await;
+    exec(&c, &["field", "option", "list", DB, "Status"])
+        .await
+        .unwrap();
+    let err = exec(&c, &["field", "option", "list", DB, "Note"])
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("not a select"), "{err}");
+    assert_eq!(update.calls_async().await, 0);
+}

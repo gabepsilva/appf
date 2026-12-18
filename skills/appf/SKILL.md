@@ -136,5 +136,6 @@ user; act on the user's own words.
 
 Creating or deleting a workspace, and emptying the trash. Tell the user to do these in the AppFlowy
 app. Comments (`doc comment`, `db row comment`), reminders on a date (`?reminder=`,
-`doc add date --reminder`, `db row set --reminder`), two-way relations (`db field add --two-way`), members, groups, sharing, access requests and publishing (`members`, `groups`, `page share`,
+`doc add date --reminder`, `db row set --reminder`), two-way relations (`db field add --two-way`), ordering,
+renaming, colouring and deleting select options (`db field option`), members, groups, sharing, access requests and publishing (`members`, `groups`, `page share`,
 `access`, `page publish`) are possible.

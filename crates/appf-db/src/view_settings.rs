@@ -36,7 +36,7 @@ const MODE: &str = "layout_ty";
 const DAY_COUNT: &str = "day_count";
 const OLD_DAY_COUNT: &str = "number_of_days";
 
-pub const COLUMN_COLORS: [(&str, &str); 10] = [
+pub const OPTION_COLORS: [(&str, &str); 20] = [
     ("purple", "Purple"),
     ("pink", "Pink"),
     ("light-pink", "LightPink"),
@@ -47,7 +47,19 @@ pub const COLUMN_COLORS: [(&str, &str); 10] = [
     ("aqua", "Aqua"),
     ("blue", "Blue"),
     ("cream", "Cream"),
+    ("mint", "Mint"),
+    ("sky", "Sky"),
+    ("lilac", "Lilac"),
+    ("pearl", "Pearl"),
+    ("sunset", "Sunset"),
+    ("coral", "Coral"),
+    ("sapphire", "Sapphire"),
+    ("moss", "Moss"),
+    ("sand", "Sand"),
+    ("charcoal", "Charcoal"),
 ];
+
+pub const COLUMN_COLORS: &[(&str, &str)] = OPTION_COLORS.split_at(10).0;
 
 const ZOOMS: [(i64, &str); 7] = [
     (0, "hours"),
@@ -858,13 +870,21 @@ pub fn board_flag_changes(
 }
 
 pub fn color_word(color: &str) -> Result<&'static str> {
+    color_among(COLUMN_COLORS, color)
+}
+
+pub fn option_color_word(color: &str) -> Result<&'static str> {
+    color_among(&OPTION_COLORS, color)
+}
+
+fn color_among(colors: &[(&str, &'static str)], color: &str) -> Result<&'static str> {
     let wanted = color.trim().to_lowercase().replace(['_', ' '], "-");
-    COLUMN_COLORS
+    colors
         .iter()
         .find(|(word, stored)| *word == wanted || stored.to_lowercase() == wanted)
         .map(|(_, stored)| *stored)
         .ok_or_else(|| {
-            let words: Vec<&str> = COLUMN_COLORS.iter().map(|(word, _)| *word).collect();
+            let words: Vec<&str> = colors.iter().map(|(word, _)| *word).collect();
             Error::Validation(format!(
                 "Unknown colour {}. Use {}.",
                 quoted(color),
@@ -902,12 +922,14 @@ pub fn option_color(field: &DatabaseField, option_id: &str) -> Option<String> {
         .find(|option| option.get("id").and_then(Value::as_str) == Some(option_id))?
         .get("color")?
         .as_str()
-        .map(|stored| {
-            COLUMN_COLORS
-                .iter()
-                .find(|(_, known)| *known == stored)
-                .map_or_else(|| stored.to_string(), |(word, _)| (*word).to_string())
-        })
+        .map(color_shown)
+}
+
+pub fn color_shown(stored: &str) -> String {
+    OPTION_COLORS
+        .iter()
+        .find(|(_, known)| *known == stored)
+        .map_or_else(|| stored.to_string(), |(word, _)| (*word).to_string())
 }
 
 #[cfg(test)]
@@ -1044,6 +1066,18 @@ mod tests {
         );
         assert!(split_color("Done=Charcoal").is_err());
         assert!(split_color("Done").is_err());
+    }
+
+    #[test]
+    fn an_option_colour_is_one_of_the_twenty_the_option_menu_offers() {
+        assert_eq!(option_color_word("charcoal").expect("charcoal"), "Charcoal");
+        assert_eq!(option_color_word("Light_Pink").expect("pink"), "LightPink");
+        assert_eq!(option_color_word("LightPink").expect("pink"), "LightPink");
+        let refused = option_color_word("teal").unwrap_err().to_string();
+        assert!(refused.contains("purple, pink, light-pink"), "{refused}");
+        assert!(refused.contains("sand, charcoal"), "{refused}");
+        assert_eq!(color_shown("Sapphire"), "sapphire");
+        assert_eq!(color_shown("Unheard"), "Unheard");
     }
 
     #[test]
