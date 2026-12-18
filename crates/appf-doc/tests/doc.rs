@@ -415,6 +415,14 @@ async fn append_rejects_empty_content() {
 }
 
 #[tokio::test]
+async fn append_of_a_lone_no_break_space_line_adds_a_paragraph() {
+    assert_eq!(
+        appended_texts("\u{a0}\n", false).await,
+        vec![json!([{"insert": "\u{a0}"}])]
+    );
+}
+
+#[tokio::test]
 async fn save_creates_a_page_with_blocks() {
     let server = MockServer::start_async().await;
     let parent = "33333333-3333-3333-3333-333333333333";

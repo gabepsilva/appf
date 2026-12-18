@@ -1774,3 +1774,23 @@ fn a_bookmark_refuses_text_that_is_no_address_and_does_not_mention_file() {
         }
     }
 }
+
+#[test]
+fn a_media_link_follows_the_web_address_rule_of_a_bookmark() {
+    for kind in [Kind::Image, Kind::Video, Kind::File, Kind::Gallery] {
+        let mut a = args(kind);
+        a.url = vec!["HTTPS://example.com/a.png".into()];
+        assert!(a.validate().is_ok(), "{kind:?}");
+        for wrong in [
+            "https://",
+            "https:///a.png",
+            "https://a b.png",
+            "ftp://example.com/a",
+        ] {
+            let mut a = args(kind);
+            a.url = vec![wrong.into()];
+            let err = a.validate().expect_err(wrong).to_string();
+            assert!(err.contains("not an http(s) link"), "{wrong}: {err}");
+        }
+    }
+}

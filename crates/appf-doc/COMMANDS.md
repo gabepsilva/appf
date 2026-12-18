@@ -124,11 +124,13 @@ Add Markdown at the end of a document. The text comes from `--file`,
   a line break.
 - Only spaces and tabs count as blank. A line that holds only a no-break space (U+00A0) is a
   paragraph, and a heading, a list item, a to-do or a quote keeps the spaces and no-break spaces at
-  its end, as a paragraph does. `#`, `-`, `1.` and the other markers must be followed by a space or a
-  tab, not a no-break space.
-- In a table cell, `<br>` splits the cell into lines. A line that starts with `- [ ] `, `- [x] `,
-  `- `, `* `, `+ ` or `1. ` is a to-do, a bulleted item or a numbered item in the cell, as
-  `doc get` writes them; the other lines are one paragraph. `\- ` keeps the dash as text, and a
+  its end, as a paragraph does. A heading's `#` and a numbered item's `1.` must be followed by a space
+  or a tab; `-`, `*`, `+`, `- [ ]` and `>` by a space. A no-break space does not count.
+- In a table cell, `<br>` splits the cell into lines. A line that starts with `- [ ]` or `- [x]` is
+  a to-do in the cell, also with no text after it. A line that starts with `- `, `* ` or `+ `, or
+  with digits, a dot and a space or a tab (`1. `), and has text after that, is a bulleted or a
+  numbered item, as `doc get` writes them. A line that is only a marker, such as `-`, `*` or `1.`,
+  stays text; the other lines are one paragraph. `\- ` keeps the dash as text, and a
   `<br>` inside inline code, a formula or a link stays text. `doc get` writes `\-`, `\+` and `1\.`
   for a paragraph line in a cell or block that starts like a list item. This holds for `doc add table`
   too. A block inside a list item in a cell cannot be written and is counted by `export` as "block
@@ -416,7 +418,7 @@ code block keeps its text as written.
 | `text`, `heading1`..`heading3`, `bulleted-list`, `numbered-list`, `quote` | TEXT | A block with that text. |
 | `todo` | TEXT, `--checked` | A to-do item, ticked with `--checked`. |
 | `toggle-list`, `toggle-heading1`..`toggle-heading3` | TEXT | A line that folds what is under it. |
-| `callout` | TEXT, `--icon EMOJI` | A callout. `--icon` is one emoji; other text is refused. |
+| `callout` | TEXT, `--icon EMOJI` | A callout. An `--icon` that is empty, longer than 32 characters, holds a space or a control character, or is only ASCII text (such as `:smile:`) is refused. |
 | `code` | TEXT, `--file F` or `-` for standard input; `--language LANG` | A code block. The text is kept as it is. |
 | `mermaid` | TEXT or `--file F` | A code block with the language `mermaid` (web app). |
 | `divider`, `outline` | none | A divider line; the table of contents of the page. |

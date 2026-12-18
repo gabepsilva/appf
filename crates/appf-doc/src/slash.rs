@@ -2,7 +2,7 @@ use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use appf_core::checks::{check_emoji, web_address_with_scheme};
+use appf_core::checks::{check_emoji, is_web_address, web_address_with_scheme};
 use appf_core::collab::refuse_nested_value;
 use appf_core::ctx::is_uuid;
 use appf_core::delta::DeltaOp;
@@ -1016,7 +1016,7 @@ fn local_today() -> (i64, i64, i64) {
 }
 
 pub(crate) fn check_link(url: &str) -> Result<()> {
-    if url.starts_with("http://") || url.starts_with("https://") {
+    if is_web_address(url) {
         Ok(())
     } else {
         Err(Error::Validation(format!(

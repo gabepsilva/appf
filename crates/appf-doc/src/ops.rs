@@ -10,7 +10,7 @@ use appf_core::collab_edit::{
     decode_doc_state, fetch_collab_doc, push_web_update, COLLAB_TYPE_DATABASE_ROW,
 };
 use appf_core::ctx::{is_uuid, resolve_in_tree, view_names};
-use appf_core::markdown::{parse_content_to_blocks, Block};
+use appf_core::markdown::{is_blank_text, parse_content_to_blocks};
 use appf_core::mention_lookup::Mentions;
 use appf_core::output::str_field;
 use appf_core::render::{document_to_markdown_with_names, names_other_views};
@@ -571,8 +571,8 @@ pub fn server_order(block: Value) -> Value {
     in_order(block)
 }
 
-fn parse_markdown(content: &str, smart_symbols: bool) -> Result<Vec<Block>> {
-    if content.trim().is_empty() {
+fn parse_markdown(content: &str, smart_symbols: bool) -> Result<Vec<Value>> {
+    if is_blank_text(content) {
         return Err(Error::Validation(
             "The content is empty. Give --content, --file, or text on standard input.".into(),
         ));
@@ -581,7 +581,10 @@ fn parse_markdown(content: &str, smart_symbols: bool) -> Result<Vec<Block>> {
     if smart_symbols {
         blocks_with_typed_symbols(&mut blocks);
     }
-    Ok(blocks)
+    Ok(blocks
+        .into_iter()
+        .map(|block| serde_json::to_value(block).map(server_order))
+        .collect::<std::result::Result<Vec<Value>, _>>()?)
 }
 
 pub async fn append(ctx: &Ctx, path: &str, content: &str) -> Result<Value> {
@@ -595,31 +598,120 @@ pub async fn append_with(
     smart_symbols: bool,
     notify: bool,
 ) -> Result<Value> {
-    let blocks = parse_markdown(content, smart_symbols)?;
+    let mut blocks = parse_markdown(content, smart_symbols)?;
     let ws = ctx.workspace_id().await?;
     let (id, _) = resolve_doc_for_write(ctx, &ws, path).await?;
     if row_id_of(path)?.is_none() {
         refuse_a_locked_page(ctx, &ws, &id).await?;
     }
-    let mut blocks = blocks
-        .into_iter()
-        .map(|block| serde_json::to_value(block).map(server_order))
-        .collect::<std::result::Result<Vec<Value>, _>>()?;
     let mut mentions = Mentions::new(ctx, &ws, Some(&id));
     mentions.resolve_blocks(&mut blocks).await?;
-    let first_read = lone_blank_paragraph(ctx, &ws, &id).await;
-    let count = match append_blocks(ctx, &ws, &id, blocks).await {
+    let text = ReadText {
+        ws,
+        blocks,
+        mentions,
+    };
+    append_read_text(ctx, path, &id, text, notify)
+        .await
+        .map_err(|failed| failed.error)
+}
+
+pub struct ReadText<'c> {
+    ws: String,
+    blocks: Vec<Value>,
+    mentions: Mentions<'c>,
+}
+
+pub async fn read_row_body<'c>(ctx: &'c Ctx, markdown: &str) -> Result<Option<ReadText<'c>>> {
+    if is_blank_text(markdown) {
+        return Ok(None);
+    }
+    let mut blocks = parse_markdown(markdown, false)?;
+    let ws = ctx.workspace_id().await?;
+    let mut mentions = Mentions::new(ctx, &ws, None);
+    mentions.resolve_blocks(&mut blocks).await?;
+    Ok(Some(ReadText {
+        ws,
+        blocks,
+        mentions,
+    }))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BodyWritten {
+    Nothing,
+    Part,
+    All,
+}
+
+#[derive(Debug)]
+pub struct AppendFailed {
+    pub written: BodyWritten,
+    pub error: Error,
+}
+
+impl AppendFailed {
+    fn before_writing(error: Error) -> Self {
+        AppendFailed {
+            written: BodyWritten::Nothing,
+            error,
+        }
+    }
+}
+
+pub async fn write_row_body(
+    ctx: &Ctx,
+    row_id: &str,
+    mut text: ReadText<'_>,
+) -> std::result::Result<Value, AppendFailed> {
+    let path = format!("{ROW_PREFIX}{row_id}");
+    let (id, _) = resolve_doc_for_write(ctx, &text.ws, &path)
+        .await
+        .map_err(AppendFailed::before_writing)?;
+    text.mentions.place_people(&id, &mut text.blocks);
+    append_read_text(ctx, &path, &id, text, false).await
+}
+
+async fn append_read_text(
+    ctx: &Ctx,
+    path: &str,
+    id: &str,
+    text: ReadText<'_>,
+    notify: bool,
+) -> std::result::Result<Value, AppendFailed> {
+    let ReadText {
+        ws,
+        blocks,
+        mentions,
+    } = text;
+    let ws = ws.as_str();
+    let on_a_page = row_id_of(path)
+        .map_err(AppendFailed::before_writing)?
+        .is_none();
+    let first_read = lone_blank_paragraph(ctx, ws, id).await;
+    let count = match append_blocks(ctx, ws, id, blocks).await {
         Ok(count) => count,
         Err(stopped) => {
-            if stopped.written > 0 {
-                finish_a_part(ctx, &ws, path, &id, first_read).await;
-            }
-            return Err(stopped.into_error());
+            let written = if stopped.written > 0 {
+                finish_a_part(ctx, ws, path, id, first_read).await;
+                BodyWritten::Part
+            } else {
+                BodyWritten::Nothing
+            };
+            return Err(AppendFailed {
+                written,
+                error: stopped.into_error(),
+            });
         }
     };
-    mark_row_body_filled(ctx, &ws, path).await?;
+    mark_row_body_filled(ctx, ws, path)
+        .await
+        .map_err(|error| AppendFailed {
+            written: BodyWritten::All,
+            error,
+        })?;
     let mut out = json!({"view_id": id, "block_count": count});
-    if row_id_of(path)?.is_none() {
+    if on_a_page {
         if let Some(warning) = mentions.tell_the_people_or_warn(None, notify).await {
             out["warning"] = json!(warning);
         }
@@ -629,7 +721,7 @@ pub async fn append_with(
     }
     let (key, value) = match first_read {
         Ok(None) => return Ok(out),
-        Ok(Some(blank)) => match remove_blank_above_content(ctx, &ws, &id, &blank).await {
+        Ok(Some(blank)) => match remove_blank_above_content(ctx, ws, id, &blank).await {
             Ok(true) => ("replaced_empty_paragraph", blank),
             Ok(false) => return Ok(out),
             Err(e) => ("note", format!(
