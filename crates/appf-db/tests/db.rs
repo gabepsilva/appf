@@ -1,3 +1,5 @@
+mod printed;
+
 use std::sync::{Arc, Mutex};
 
 use appf_core::collab::{decode_document, Document};
@@ -226,6 +228,110 @@ async fn rows_whose_batch_read_the_server_asks_to_retry_later_are_read_again() {
     let c = ctx(&server).await;
     exec(&c, &format!("db rows {DB}")).await.unwrap();
     assert_eq!(*calls.lock().unwrap(), 2);
+}
+
+const SNAPSHOT_ASKED: &str = "full-collab request replay budget exceeded (context=batch_full_collab, object_id=made-up-row, collab_type=DatabaseRow, reason=ScanLimited); snapshot requested, retry later";
+
+#[tokio::test]
+async fn a_row_the_server_does_not_read_alone_is_read_together_with_another_row() {
+    let server = MockServer::start_async().await;
+    mock_db_list(&server).await;
+    mock_fields(&server).await;
+    mock_raw_rows(&server).await;
+    let detail = format!("/api/workspace/{WS}/database/{DB}/row/detail");
+    let alone = server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(detail.clone())
+                .query_param("ids", ROW);
+            then.status(200)
+                .json_body(json!({"code": -5, "message": SNAPSHOT_ASKED}));
+        })
+        .await;
+    let with_another = server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(detail.clone())
+                .query_param("ids", format!("{ROW},r2"));
+            then.status(200).json_body(ok(json!([
+                {"id": "r2", "cells": {"Name": "another"}},
+                {"id": ROW, "cells": {"Name": "x"}}
+            ])));
+        })
+        .await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/database/{DB}/row"));
+            then.status(200)
+                .json_body(ok(json!([{"id": ROW}, {"id": "r2"}])));
+        })
+        .await;
+    let c = ctx(&server).await;
+    exec(&c, &format!("db row set {DB} {ROW} --cell Nope=1"))
+        .await
+        .expect_err("no such field, and the row was found");
+    assert_eq!(alone.calls_async().await, 5);
+    with_another.assert_async().await;
+}
+
+#[tokio::test]
+async fn a_row_the_batch_read_is_asked_to_retry_later_is_read_from_its_own_collab() {
+    let server = MockServer::start_async().await;
+    mock_db_list(&server).await;
+    mock_fields(&server).await;
+    mock_database_collab(&server).await;
+    server
+        .mock_async(|when, then| {
+            when.method(POST)
+                .path(format!("/api/workspace/{WS}/collab_list"));
+            then.status(200).json_body(ok(json!({
+                "r1": {"Failed": {"error": SNAPSHOT_ASKED}},
+                "r2": {"Failed": {"error": "Record not found"}}
+            })));
+        })
+        .await;
+    let own_collab = |id: &'static str| {
+        let row = Doc::new();
+        let data = row.get_or_insert_map("data");
+        data.insert(&mut row.transact_mut(), "data", MapPrelim::default());
+        let row_state = state_of(&row);
+        server.mock_async(move |when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/v1/{WS}/collab/{id}"))
+                .query_param("collab_type", "4");
+            then.status(200)
+                .json_body(ok(json!({"doc_state": row_state, "state_vector": []})));
+        })
+    };
+    let (asked_to_retry, not_found) = (own_collab("r1").await, own_collab("r2").await);
+    server
+        .mock_async(|when, then| {
+            when.path("/api/user/profile");
+            then.status(200).json_body(ok(json!({})));
+        })
+        .await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/database/{DB}/row"));
+            then.status(200)
+                .json_body(ok(json!([{"id": "r1"}, {"id": "r2"}])));
+        })
+        .await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/database/{DB}/row/detail"));
+            then.status(200).json_body(ok(json!([
+                {"id": "r1", "cells": {"Name": "a"}}, {"id": "r2", "cells": {"Name": "b"}}
+            ])));
+        })
+        .await;
+    let c = ctx(&server).await;
+    exec(&c, &format!("db rows {DB}")).await.unwrap();
+    asked_to_retry.assert_async().await;
+    assert_eq!(not_found.calls_async().await, 0);
 }
 
 #[tokio::test]
@@ -470,6 +576,87 @@ async fn mock_row_body(server: &MockServer, paragraphs: &[(&str, &str)]) -> RowB
         appends,
         pushes,
     }
+}
+
+async fn mock_row_body_nobody_can_read(server: &MockServer) {
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/v1/{WS}/collab/{}", row_doc()));
+            then.status(200)
+                .json_body(json!({"code": 1017, "message": "the document is broken"}));
+        })
+        .await;
+}
+
+async fn print_a_row_with_a_body_of_two_paragraphs(json: bool, readable: bool) {
+    let server = MockServer::start_async().await;
+    mock_db_list(&server).await;
+    mock_fields(&server).await;
+    mock_raw_rows(&server).await;
+    if readable {
+        mock_row_body(&server, &[("a", "First line."), ("b", "Second line.")]).await;
+    } else {
+        mock_row_body_nobody_can_read(&server).await;
+    }
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/database/{DB}/row/detail"));
+            then.status(200).json_body(ok(json!([{
+                "id": ROW, "cells": {"Name": "x"}, "has_doc": true, "doc": "First line.Second line."
+            }])));
+        })
+        .await;
+    let client = AppFlowyClient::new(None, None, server.base_url());
+    client.set_access_token(Some("t".into())).await;
+    let c = Ctx::for_test(client, json, Some(WS.into()));
+    exec(&c, &format!("db row get {DB} {ROW}")).await.unwrap();
+}
+
+#[tokio::test]
+async fn row_get_shows_the_body_of_a_row_block_by_block_as_doc_get_does() {
+    if let Some(json) = printed::json_wanted() {
+        print_a_row_with_a_body_of_two_paragraphs(json, true).await;
+        return;
+    }
+    let name = "row_get_shows_the_body_of_a_row_block_by_block_as_doc_get_does";
+    let text = printed::run_again(name, false);
+    assert!(text.stderr.is_empty(), "{}", text.stderr);
+    assert!(
+        text.stdout
+            .contains("document:\nFirst line.\n\nSecond line.\n"),
+        "{}",
+        text.stdout
+    );
+    assert_eq!(
+        printed::run_again(name, true).json()["doc"],
+        "First line.\n\nSecond line."
+    );
+}
+
+#[tokio::test]
+async fn row_get_shows_the_cells_and_the_text_the_server_sends_when_the_body_cannot_be_read() {
+    if let Some(json) = printed::json_wanted() {
+        print_a_row_with_a_body_of_two_paragraphs(json, false).await;
+        return;
+    }
+    let name = "row_get_shows_the_cells_and_the_text_the_server_sends_when_the_body_cannot_be_read";
+    let text = printed::run_again(name, false);
+    assert!(
+        text.stderr.contains("the document is broken"),
+        "{}",
+        text.stderr
+    );
+    assert!(text.stdout.contains("Name"), "{}", text.stdout);
+    assert!(
+        text.stdout.contains("document:\nFirst line.Second line.\n"),
+        "{}",
+        text.stdout
+    );
+    let as_json = printed::run_again(name, true).json();
+    assert_eq!(as_json["doc"], "First line.Second line.");
+    assert_eq!(as_json["cells"]["Name"], "x");
 }
 
 async fn mock_new_row(server: &MockServer) {
@@ -803,7 +990,7 @@ async fn row_set_stops_when_the_row_is_missing() {
         })
         .await;
     let c = ctx(&server).await;
-    let err = exec(&c, &format!("db row set {DB} r1 --cell Name=x"))
+    let err = exec(&c, &format!("db row set {DB} {ROW} --cell Name=x"))
         .await
         .unwrap_err();
     assert!(err.to_string().contains("was not found"), "{err}");
@@ -916,7 +1103,7 @@ async fn row_set_reports_an_unreadable_row_before_unreadable_fields() {
     )
     .await;
     let c = ctx(&server).await;
-    let err = exec(&c, &format!("db row set {DB} r1 --cell Name=x"))
+    let err = exec(&c, &format!("db row set {DB} {ROW} --cell Name=x"))
         .await
         .unwrap_err();
     assert!(err.to_string().contains("no row today"), "{err}");

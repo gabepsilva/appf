@@ -38,7 +38,8 @@ The type in `ls` and `tree` says how:
 for example `<!-- outline: ... -->`, so treat the Markdown as a view of the page and not as a
 perfect copy. Mentions print as `@[Name](VIEW_ID)`, `@[24 Dec](date:2026-12-24)` and so on, and
 formulas as `$a^2$`, the form that writes them back (see [write.md](write.md)). `--format json` gives the structure with plain text only: bold, links and mentions are
-missing there.
+missing there. `appf --json doc blocks <PATH> --all` gives every block with `text`, the pieces of its
+text with their marks and colours (see [write.md](write.md#style-copy-and-link-a-block)).
 
 The body of a database row is a document: `appf doc get row:<ROW_ID>`.
 
@@ -50,7 +51,8 @@ Editing one block needs its id.
 
 ```bash
 appf doc blocks "General/Notes/Meeting" --all          # nested blocks too, indented
-appf --json doc blocks "General/Notes/Meeting" --all   # index, depth, id, type, parent, preview
+appf --json doc blocks "General/Notes/Meeting" --all   # index, depth, id, type, parent, preview, text
 ```
 
-`preview` is cut at 60 characters. Take the full text from `doc get`.
+`preview` is cut at 60 characters. Take the full text from `doc get`, or from `text` in the JSON,
+which holds it in pieces with their marks and colours.

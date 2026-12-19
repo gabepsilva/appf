@@ -13,7 +13,7 @@ use futures::stream::{self, StreamExt, TryStreamExt};
 use serde_json::{json, Value};
 use yrs::Doc;
 
-use crate::cmds::resolve_database;
+use crate::columns::open_with_fields_in_view_order;
 use crate::kinds::field_type_name;
 use crate::links::linked_rows;
 use crate::open::OpenDatabase;
@@ -330,8 +330,7 @@ pub async fn set_two_way(
     token: &str,
     args: &TwoWayArgs,
 ) -> Result<()> {
-    let db = resolve_database(ctx, ws, db_arg).await?;
-    let open = OpenDatabase::open(ctx, ws, &db).await?;
+    let open = open_with_fields_in_view_order(ctx, ws, db_arg).await?;
     let field = relation_field(&open, token)?;
     let related_id = text_in(&field.option, "database_id");
     if related_id.is_empty() {
@@ -435,8 +434,7 @@ fn why_not_the_link_back(
 }
 
 pub async fn set_one_way(ctx: &Ctx, ws: &str, db_arg: &str, token: &str, yes: bool) -> Result<()> {
-    let db = resolve_database(ctx, ws, db_arg).await?;
-    let open = OpenDatabase::open(ctx, ws, &db).await?;
+    let open = open_with_fields_in_view_order(ctx, ws, db_arg).await?;
     let field = relation_field(&open, token)?;
     if !is_two_way(field) {
         if ctx.json {

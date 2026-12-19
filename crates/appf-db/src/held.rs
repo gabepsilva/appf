@@ -34,16 +34,16 @@ impl SelectOption {
     }
 }
 
+pub fn stored_content(option: &Value) -> Value {
+    match option.get("content") {
+        Some(Value::String(text)) => serde_json::from_str(text).unwrap_or_default(),
+        Some(content) => content.clone(),
+        None => Value::Null,
+    }
+}
+
 pub fn select_options(option: &Value) -> Vec<SelectOption> {
-    let parsed;
-    let content = match option.get("content") {
-        Some(Value::String(text)) => {
-            parsed = serde_json::from_str::<Value>(text).unwrap_or_default();
-            &parsed
-        }
-        Some(content) => content,
-        None => return Vec::new(),
-    };
+    let content = stored_content(option);
     let text = |item: &Value, key: &str| {
         item.get(key)
             .and_then(Value::as_str)

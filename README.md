@@ -272,18 +272,18 @@ the first write.
 | `space create/duplicate/delete/access` | Create a public, custom or private space, copy one, move one to the trash, change its access. | [folder](crates/appf-folder/COMMANDS.md) |
 | `space icon/color` | Set the icon of a space and the colour behind it. | [folder](crates/appf-folder/COMMANDS.md) |
 | `space group list/add/rm` | The groups of a space with custom access, and their role. | [share](crates/appf-share/COMMANDS.md) |
-| `doc get/blocks/append/rm-block` | Read and change a document. `doc blocks --all` lists nested blocks too. | [doc](crates/appf-doc/COMMANDS.md) |
+| `doc get/blocks/append/rm-block` | Read and change a document. `doc blocks --all` lists nested blocks too; with `--json` it shows the marks and colours of the text. | [doc](crates/appf-doc/COMMANDS.md) |
 | `doc set-text`, `doc move-block` | Change the text of one block (and the tick of a to-do); move a block with the blocks inside it. | [doc](crates/appf-doc/COMMANDS.md) |
-| `doc text-color`, `doc text-background`, `doc block-background`, `doc align` | Colour text or its background, give a block a background colour, align a line: the web app's colour names. | [doc](crates/appf-doc/COMMANDS.md) |
+| `doc text-color`, `doc text-background`, `doc block-background`, `doc callout-text-color`, `doc align` | Colour text or its background, give a block a background colour, give a callout its text colour, align a line: the web app's colour names. | [doc](crates/appf-doc/COMMANDS.md) |
 | `doc duplicate`, `doc turn-into`, `doc link` | Copy one block below itself; turn a block of text into another kind; print the link to a block. | [doc](crates/appf-doc/COMMANDS.md) |
-| `doc video`, `doc image` | Add a video or image block, from a link or an uploaded file. | [doc](crates/appf-doc/COMMANDS.md) |
+| `doc video`, `doc image`, `doc image-width` | Add a video or image block, from a link or an uploaded file; set the width of an image on the page. | [doc](crates/appf-doc/COMMANDS.md) |
 | `doc comment list/add/reply/resolve/delete` | Comments on a piece of text of a page, as the web app's Comments panel. | [doc](crates/appf-doc/COMMANDS.md) |
 | `doc add <KIND>` | Add a block of the kind a "/" menu item of the apps makes (50 kinds). A table takes a Markdown table or a size; columns take text per column. | [doc](crates/appf-doc/COMMANDS.md), [kinds](crates/appf-doc/SLASH.md) |
 | `note list/search/get/add/set/rm` | The quick notes of the pen button in the sidebar, as Markdown; search them. | [doc](crates/appf-doc/COMMANDS.md) |
 | `save` | Make a new page from Markdown. | [doc](crates/appf-doc/COMMANDS.md) |
 | `db list/fields/rows` | Read databases. `db rows` filters, sorts and searches, and shows formulas, rollups and linked titles. | [db](crates/appf-db/COMMANDS.md) |
 | `db row get/add/upsert/set/rm/move/duplicate/icon/cover/favorite` | Change rows: their cells, their place in a view, their icon and cover; copy them; add them to the Favorites. | [db](crates/appf-db/COMMANDS.md) |
-| `db template list` | The row templates of a database; `db row add --template` starts a row from one. | [db](crates/appf-db/COMMANDS.md) |
+| `db template list/add/duplicate/default/rm` | The row templates of a database: make one with its cells, copy it, set the default one, delete one; `db row add --template` starts a row from one. | [db](crates/appf-db/COMMANDS.md) |
 | `db row comment list/add/reply/resolve/edit/react/file/delete` | The comments of a row, with mentions and files, as the web app shows them when the row is open. | [db](crates/appf-db/COMMANDS.md) |
 | `db field add/set/type/rename/duplicate/clear/hide/show/rm`, `db field option add/list/move/rename/color/rm` | Make and change fields of every type, their formulas and formats, and the options of a select field: their order, names and colours; empty all cells of a field. | [db](crates/appf-db/COMMANDS.md) |
 | `db filter add/list/rm`, `db sort add/list/rm` | The saved filters and sorts of a view. | [db](crates/appf-db/COMMANDS.md) |
@@ -316,6 +316,11 @@ When the server answers a read with "retry later" (code -5, for example "snapsho
 later" after many changes to a row), appf sends the read again up to four times, about 7.5 seconds in
 all, and then fails with the server's message. This covers the batch read of database rows too, which
 appf sends as a POST but which changes nothing. A write is not sent again.
+After many writes, AppFlowy Cloud 0.22.6 can give this answer for minutes when it is asked for one row
+of a database alone, while it reads the same row at once together with another row, or as the collab
+of the row. So when the read of one row still gets this answer after those tries, appf asks for the row
+together with another row of the database, and a row the batch read refuses is read as its own collab.
+A database with one row has no other row to ask with: there the command fails with the server's message.
 
 When the server refuses a change to a page or a row because someone else wrote to it at the same
 moment ("document version fence changed before append", code -5), appf reads it again and sends only

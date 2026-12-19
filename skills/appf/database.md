@@ -8,10 +8,12 @@
 ```bash
 appf db fields "QA/Bugs"                       # names and types, in the order of the view's columns
 appf --json db rows "QA/Bugs" --limit 20       # [{"id": ..., "cells": {"Field": value}}]
-appf --json db row get "QA/Bugs" <ROW_ID>      # every cell and the row's body, in "doc"
+appf --json db row get "QA/Bugs" <ROW_ID>      # every cell and the row's body as Markdown, in "doc"
 ```
 
 Read the fields before you write a cell: the name must match exactly, upper and lower case too.
+When two fields have the same name, give the field id from `db fields`: a name means the first of them in
+that order. A row is named by its id, never by its title; `db rows` lists the ids.
 
 Filter and sort with `db rows`, not with `jq`:
 
@@ -46,9 +48,11 @@ field and the time zone of this computer; read `start` from `--json`, not the ta
 | Add a row | `db row add` |
 | Change a row you have the id of | `db row set` |
 | Write the same row again and again from a script | `db row upsert --key KEY` |
-| Add a row just above or below another one | `db row add --before ROW` / `--after ROW` |
+| Add a row just above or below another one | `db row add --before ROW_ID` / `--after ROW_ID` |
 | Change the order of the rows in one view | `db row move <VIEW> <ROW_ID> --before ROW` |
 | Copy a row, just below it | `db row duplicate` |
+| Start a row from a row template (the menu next to New) | `db row add --template NAME` |
+| Make, copy, delete a row template, or set the default one | `db template add` / `duplicate` / `rm --yes` / `default` |
 | Give a row an icon (one emoji) or a cover | `db row icon`, `db row cover` (`--remove` takes it away) |
 
 ```bash
@@ -56,6 +60,10 @@ appf db row add "QA/Bugs" --cell 'Title=Crash on start' --cell 'Tags=ui,startup'
 appf db row set "QA/Bugs" <ROW_ID> --cell 'Done=true'
 appf db row upsert "QA/Bugs" --key crash-on-start --cell 'Title=Crash on start'
 ```
+
+A row template has a name, which is also its primary cell, and the cells it fills:
+`appf db template add "QA/Bugs" 'Bug report' --cell 'Status=Open' --default`. `db template list` shows the
+templates. appf cannot write or copy the page of a template; that is done in the web app (Edit, Duplicate).
 
 `upsert` finds a row by its key, not by its title. A row made with `db row add` or in the app has no
 key, so `upsert` makes a second row. To change such a row, find its id and use `set`. An upsert of a
@@ -101,7 +109,7 @@ deleted row brings that row back with its old body and its old values in the cel
 |---|---|
 | relation | Titles or ids of rows of the related database: `Apple,Pear` |
 | person | Names, emails or ids of members |
-| media | Web addresses. Upload a local file first: `appf file upload` |
+| media | Local files, which appf uploads, or web addresses: `Photos=./shot.png,https://example.com/plan.pdf` |
 | time | `1h30m`, `45m` or `08:30` |
 
 Use a JSON list when a name holds a comma: `'Items=["Salt, fine"]'`. Formula, rollup, created and edited fields
@@ -151,10 +159,12 @@ appf db field add "QA/Orders" "Items" --type relation --relation "QA/Products"
 appf db field add "QA/Orders" "Buyers" --type relation --relation "QA/Products" --two-way --reciprocal-name "Bought by"
 appf db field set "QA/Orders" "Items" --two-way
 appf db field add "QA/Orders" "Weight" --type rollup --through Items --target Grams --calculate sum
+appf db field set "QA/Bugs" "Screenshots" --file-names show       # media field: show or hide the file names
 ```
 
 A formula is checked before it is stored, and the error says what is wrong. `appf db fields` shows the formulas
-and the other settings. `db field type` converts every cell and empties what does not fit: ask the user first, or
+and the other settings: the date and time format of a date field, the options a rollup counts, whether a media
+field shows its file names. `db field type` converts every cell and empties what does not fit: ask the user first, or
 make a copy with `db field duplicate`. `db field hide` and `show` change one view only.
 A relation is one-way unless you give `--two-way`: then the other database gets a field that links back, and a
 link set on either side shows on the other. `db field set ... --one-way --yes` deletes that field with its links:

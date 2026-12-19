@@ -18,6 +18,10 @@ pub struct Calculation {
     pub counted_options: Vec<String>,
 }
 
+pub fn counts_options(calculation: i64) -> bool {
+    matches!(calculation, 18 | 21)
+}
+
 impl Calculation {
     pub fn of(option: &Value) -> Calculation {
         let condition = text_in(option, "condition_value");

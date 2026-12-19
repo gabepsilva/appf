@@ -891,3 +891,50 @@ fn a_page_of_only_its_empty_first_paragraph_prints_as_an_empty_page() {
 fn an_empty_table_cell_still_prints_as_an_empty_cell() {
     assert_comes_back("| A | B |\n| --- | --- |\n| x |  |\n");
 }
+
+fn texts_of(markdown: &str) -> Vec<String> {
+    parse_markdown_to_blocks(markdown, None)
+        .iter()
+        .map(|block| {
+            block.data["delta"][0]["insert"]
+                .as_str()
+                .unwrap_or("")
+                .to_string()
+        })
+        .collect()
+}
+
+#[test]
+fn a_heading_and_a_numbered_item_keep_the_blanks_after_the_one_that_ends_the_marker() {
+    assert_eq!(
+        texts_of(
+            "##  Action steps\n\n1.  lead number\n\n# \ttab head\n\n###   three\n\n2.\t\ttabs\n"
+        ),
+        vec![
+            " Action steps",
+            " lead number",
+            "\ttab head",
+            "  three",
+            "\ttabs"
+        ]
+    );
+    assert_eq!(
+        texts_of("## Action steps\n\n1. lead number\n\n#\ttab head\n"),
+        vec!["Action steps", "lead number", "tab head"]
+    );
+}
+
+#[test]
+fn every_kind_of_block_that_starts_with_a_blank_comes_back() {
+    assert_comes_back(
+        "##  Action steps\n\n1.  lead number\n\n-  lead bullet\n\n- [ ]  lead todo\n\n>  lead quote\n\n# \ttab head\n",
+    );
+}
+
+#[test]
+fn a_heading_and_a_numbered_item_of_only_blanks_are_empty() {
+    let blocks = parse_markdown_to_blocks("##   \n\n1.   \n", None);
+    assert_eq!(blocks[0].ty, "heading");
+    assert_eq!(blocks[1].ty, "numbered_list");
+    assert_eq!(texts_of("##   \n\n1.   \n"), vec!["", ""]);
+}

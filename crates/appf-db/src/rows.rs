@@ -5,8 +5,9 @@ use appf_core::collab_fields::DatabaseField;
 use appf_core::output::{print_json, print_table, str_field, term_safe, term_safe_line};
 use appf_core::reminders::local_zone;
 use appf_core::{Ctx, Error, Result};
+use appf_doc::ops::ROW_PREFIX;
 use appf_formula::{Clock, Moment, NumberFormat};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use crate::book::{Answer, Book, Meaning};
 use crate::cell_keys::CellKeys;
@@ -389,7 +390,7 @@ pub(crate) async fn rows_of_view(
     Ok((found.ids, found.book))
 }
 
-fn ids_of(fields: &[DatabaseField]) -> Vec<String> {
+pub(crate) fn ids_of(fields: &[DatabaseField]) -> Vec<String> {
     fields.iter().map(|field| field.id.clone()).collect()
 }
 
@@ -539,12 +540,32 @@ async fn show_reminders(ctx: &Ctx, ws: &str, row: &mut Value) {
     }
 }
 
-pub async fn get(ctx: &Ctx, ws: &str, db: &str, row_id: &str) -> Result<()> {
+fn has_a_body(row: &Value) -> bool {
+    row.get("has_doc").and_then(Value::as_bool) == Some(true)
+        || !str_field(row, "doc", "").is_empty()
+}
+
+async fn body_as_doc_get_prints_it(ctx: &Ctx, row_id: &str) -> Result<String> {
+    let read = appf_doc::ops::get_markdown(ctx, &format!("{ROW_PREFIX}{row_id}")).await?;
+    Ok(str_field(&read, "markdown", "").trim_end().to_string())
+}
+
+fn cells_in_the_order_of(keys: &[String], cells: &Map<String, Value>) -> Vec<Vec<String>> {
+    let known = keys.iter().filter(|key| cells.contains_key(*key));
+    let others = cells.keys().filter(|key| !keys.contains(key));
+    known
+        .chain(others)
+        .map(|key| vec![key.clone(), display_cell(&cells[key])])
+        .collect()
+}
+
+pub async fn get(ctx: &Ctx, ws: &str, db: &str, view: &str, row_id: &str) -> Result<()> {
     let ids = [row_id.to_string()];
-    let (fields, found, look) = tokio::join!(
+    let (fields, found, look, open) = tokio::join!(
         fetch_fields(ctx, ws, db),
         details(ctx, ws, db, &ids, true),
-        read_look(ctx, ws, row_id)
+        read_look(ctx, ws, row_id),
+        OpenDatabase::open(ctx, ws, db)
     );
     let Some(mut row) = found?.into_iter().next() else {
         return Err(Error::Other(format!(
@@ -556,7 +577,8 @@ pub async fn get(ctx: &Ctx, ws: &str, db: &str, row_id: &str) -> Result<()> {
     keys.settle(&mut row);
     let shown = fields_to_work_out(&raw_fields, ctx.json);
     let ids = [str_field(&row, "id", row_id).to_string()];
-    let open = OpenDatabase::open(ctx, ws, db).await?;
+    let open = open?;
+    let order = ids_of(&fields_in_view_order(&open, view).await);
     let book = Book::load(ctx, ws, open, &ids, &shown).await?;
     Shown {
         book: &book,
@@ -567,6 +589,15 @@ pub async fn get(ctx: &Ctx, ws: &str, db: &str, row_id: &str) -> Result<()> {
     }
     .put_into(&mut row);
     show_reminders(ctx, ws, &mut row).await;
+    if has_a_body(&row) {
+        match body_as_doc_get_prints_it(ctx, row_id).await {
+            Ok(body) => row["doc"] = json!(body),
+            Err(e) => eprintln!(
+                "note: the body of this row could not be read block by block ({e}); \
+                 it is shown as the text the server sends"
+            ),
+        }
+    }
     let look = look.unwrap_or_default();
     if ctx.json {
         let (icon, cover) = look_json(&look);
@@ -582,11 +613,8 @@ pub async fn get(ctx: &Ctx, ws: &str, db: &str, row_id: &str) -> Result<()> {
         println!("{line}");
     }
     if let Some(cells) = row.get("cells").and_then(Value::as_object) {
-        let table: Vec<Vec<String>> = cells
-            .iter()
-            .map(|(k, v)| vec![k.clone(), display_cell(v)])
-            .collect();
-        print_table(&["FIELD", "VALUE"], &table);
+        let in_view = cell_keys_of(&fields_of(&raw_fields, &order), &keys);
+        print_table(&["FIELD", "VALUE"], &cells_in_the_order_of(&in_view, cells));
     }
     if let Some(doc) = row
         .get("doc")
@@ -615,6 +643,25 @@ mod tests {
 
     fn strings(ids: &[&str]) -> Vec<String> {
         ids.iter().map(|id| id.to_string()).collect()
+    }
+
+    #[test]
+    fn one_row_lists_its_cells_in_the_order_of_the_view_and_then_any_cell_of_no_known_field() {
+        let cells = json!({"Done": false, "Due": "", "Name": "a", "Stray": 1, "Type": ""});
+        let listed = cells_in_the_order_of(
+            &strings(&["Name", "Due", "Type", "Done", "Gone"]),
+            cells.as_object().expect("cells"),
+        );
+        let names: Vec<&str> = listed.iter().map(|line| line[0].as_str()).collect();
+        assert_eq!(names, ["Name", "Due", "Type", "Done", "Stray"]);
+    }
+
+    #[test]
+    fn a_row_has_a_body_to_read_when_the_server_says_so_or_sends_text_of_it() {
+        assert!(has_a_body(&json!({"has_doc": true, "doc": ""})));
+        assert!(has_a_body(&json!({"has_doc": false, "doc": "First line."})));
+        assert!(!has_a_body(&json!({"has_doc": false, "doc": ""})));
+        assert!(!has_a_body(&json!({"doc": null})));
     }
 
     #[test]

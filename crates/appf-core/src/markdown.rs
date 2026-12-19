@@ -36,14 +36,12 @@ pub fn parse_rich_text_checked(text: &str) -> Result<Vec<DeltaOp>, String> {
 
 fn heading_pattern() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"^(#{1,6})[ \t]+(.+)$").expect("HEADING_PATTERN must compile"))
+    RE.get_or_init(|| Regex::new(r"^(#{1,6})[ \t](.+)$").expect("HEADING_PATTERN must compile"))
 }
 
 fn ordered_list_pattern() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r"^(\d+)\.[ \t]+(.+)$").expect("ORDERED_LIST_PATTERN must compile")
-    })
+    RE.get_or_init(|| Regex::new(r"^(\d+)\.[ \t](.+)$").expect("ORDERED_LIST_PATTERN must compile"))
 }
 
 fn image_pattern() -> &'static Regex {

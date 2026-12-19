@@ -9,6 +9,7 @@ use appf_core::collab_rows::{
     copy_row, creation_bytes, place_row, row_document_id, row_look, set_row_meta, views_with_row,
     InViews, RowCopy, RowLook, Spot, META_COVER, META_ICON,
 };
+use appf_core::ctx::is_uuid;
 use appf_core::output::{print_json, str_field, term_safe_line};
 use appf_core::view_create::{delay_before_repeat, is_retry_later, new_id, restore_id};
 use appf_core::{Ctx, Error, Method, Result};
@@ -18,7 +19,7 @@ use serde_json::{json, Value};
 use tokio::time::Instant;
 use yrs::{Doc, ReadTxn, Transact};
 
-use crate::cmds::{details, resolve_database};
+use crate::cmds::{details, resolve_database, shell_word};
 use crate::open::OpenDatabase;
 
 const COLOR_COVER: i64 = 0;
@@ -33,13 +34,13 @@ pub struct SpotArgs {
     #[arg(
         long,
         value_name = "ROW",
-        help = "Put the row just above this row, as \"Insert record above\" does"
+        help = "Put the row just above the row with this id, as \"Insert record above\" does"
     )]
     pub before: Option<String>,
     #[arg(
         long,
         value_name = "ROW",
-        help = "Put the row just below this row, as \"Insert record below\" does"
+        help = "Put the row just below the row with this id, as \"Insert record below\" does"
     )]
     pub after: Option<String>,
 }
@@ -544,6 +545,17 @@ pub async fn row_move(ctx: &Ctx, ws: &str, args: &MoveArgs) -> Result<()> {
     Ok(())
 }
 
+pub fn need_a_row_id(db_arg: &str, row: &str) -> Result<()> {
+    if is_uuid(row) {
+        return Ok(());
+    }
+    Err(Error::Validation(format!(
+        "'{}' is not a row id. A row is named by its id, not by its title; `appf db rows {}` lists the ids.",
+        term_safe_line(row),
+        shell_word(db_arg)
+    )))
+}
+
 pub async fn check_anchor(ctx: &Ctx, ws: &str, db: &str, spot: &Spot) -> Result<()> {
     let found = details(ctx, ws, db, &[spot.anchor().to_string()], false).await?;
     if found
@@ -617,6 +629,7 @@ async fn send_new_row(ctx: &Ctx, ws: &str, db: &str, body: &Value) -> Result<Val
 }
 
 pub async fn row_duplicate(ctx: &Ctx, ws: &str, db_arg: &str, source_id: &str) -> Result<()> {
+    need_a_row_id(db_arg, source_id)?;
     let db = resolve_database(ctx, ws, db_arg).await?;
     let (source, open, document, uid, restore) = tokio::join!(
         row_of_database(ctx, ws, &db, source_id),

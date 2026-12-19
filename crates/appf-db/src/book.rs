@@ -20,7 +20,7 @@ use crate::held::{
 };
 use crate::open::OpenDatabase;
 use crate::rollup::{roll_up, Calculation};
-use crate::values::{content_of, formula_source, number_in, text_in};
+use crate::values::{content_of, first_number_in, formula_source, number_in, text_in};
 
 const ROWS_PER_REQUEST: usize = 100;
 const REQUESTS_AT_ONCE: usize = 4;
@@ -78,6 +78,7 @@ struct Member {
 pub struct Sheet {
     pub fields: Vec<DatabaseField>,
     rows: HashMap<String, Value>,
+    live_rows: Option<HashSet<String>>,
     table: Table,
 }
 
@@ -88,6 +89,12 @@ impl Sheet {
 
     fn primary(&self) -> Option<&DatabaseField> {
         self.fields.iter().find(|field| field.primary)
+    }
+
+    fn still_has(&self, row: &str) -> bool {
+        self.live_rows
+            .as_ref()
+            .is_none_or(|live| live.contains(row))
     }
 }
 
@@ -154,10 +161,12 @@ impl<'a> Loader<'a> {
     }
 
     fn add(&mut self, open: OpenDatabase<'a>) {
+        let live_rows = (!open.views.is_empty()).then(|| open.row_ids().into_iter().collect());
         self.sheets.insert(
             open.id,
             Sheet {
                 table: table_of(&open.fields),
+                live_rows,
                 fields: open.fields,
                 rows: HashMap::new(),
             },
@@ -278,7 +287,7 @@ async fn fetch_rows(ctx: &Ctx, ws: &str, ids: &[String]) -> Result<HashMap<Strin
             "The server did not answer with a list of rows.".into(),
         ));
     };
-    on_decode_thread(|| {
+    let mut rows = on_decode_thread(|| {
         let mut rows = HashMap::new();
         for (id, entry) in &found {
             let Some(encoded) = entry.get("Success") else {
@@ -290,7 +299,17 @@ async fn fetch_rows(ctx: &Ctx, ws: &str, ids: &[String]) -> Result<HashMap<Strin
             rows.insert(id.clone(), row_json(&doc, id)?);
         }
         Ok(rows)
-    })
+    })?;
+    for id in found.iter().filter_map(asked_to_retry_later) {
+        let doc = fetch_collab_doc(&ctx.client, ws, id, COLLAB_TYPE_DATABASE_ROW).await?;
+        rows.insert(id.clone(), row_json(&doc, id)?);
+    }
+    Ok(rows)
+}
+
+fn asked_to_retry_later<'a>((id, entry): (&'a String, &Value)) -> Option<&'a String> {
+    let refusal = entry.pointer("/Failed/error")?.as_str()?;
+    appf_core::error::asks_to_retry_later(refusal).then_some(id)
 }
 
 fn state_in_encoded_collab(bytes: Option<&Value>) -> Option<Vec<u8>> {
@@ -427,9 +446,9 @@ impl Book {
         day: DateStyle,
         time: TimeStyle,
     ) -> String {
-        let first_of = |keys: [&str; 2]| keys.into_iter().find_map(|key| number_in(option, key));
-        let field_day = first_of(FIELD_DATE_STYLE_KEYS).and_then(DateStyle::from_id);
-        let field_time = first_of(FIELD_TIME_STYLE_KEYS).and_then(TimeStyle::from_id);
+        let field_day = first_number_in(option, FIELD_DATE_STYLE_KEYS).and_then(DateStyle::from_id);
+        let field_time =
+            first_number_in(option, FIELD_TIME_STYLE_KEYS).and_then(TimeStyle::from_id);
         self.clock
             .styled(date, field_day.unwrap_or(day), field_time.unwrap_or(time))
     }
@@ -472,8 +491,9 @@ impl Book {
     }
 
     fn title(&self, db: &str, row: &str, path: &RefCell<Vec<Place>>) -> Option<String> {
-        let primary = self.sheets.get(db)?.primary()?;
-        self.row(db, row)?;
+        let sheet = self.sheets.get(db)?;
+        let primary = sheet.primary()?;
+        self.row(db, row).filter(|_| sheet.still_has(row))?;
         Some(self.answer_below(db, row, primary, path).text)
     }
 
@@ -812,6 +832,7 @@ mod tests {
     fn sheet(fields: Vec<DatabaseField>, rows: &[(&str, Value)]) -> Sheet {
         Sheet {
             table: table_of(&fields),
+            live_rows: None,
             fields,
             rows: rows
                 .iter()
@@ -914,6 +935,62 @@ mod tests {
         );
         assert_eq!(rolled, "08/23/2026 2:00 PM");
         assert_eq!(book.text_of_date(&date, &Value::Null), "2026-08-23 14:00");
+    }
+
+    fn projects_linked_to_tasks(live: &[&str]) -> Book {
+        let linked = json!({"field_type": FIELD_TYPE_RELATION, "data": ["t1", "t2", "t3"]});
+        let projects = sheet(
+            vec![
+                field("name", FIELD_TYPE_RICH_TEXT, Value::Null),
+                field(
+                    "tasks",
+                    FIELD_TYPE_RELATION,
+                    json!({"database_id": "tasks-db"}),
+                ),
+                field(
+                    "via",
+                    FIELD_TYPE_FORMULA,
+                    json!({"expression": "prop(\"tasks\")"}),
+                ),
+                rollup("count", "name", 5, ""),
+                rollup("listed", "name", 10, ""),
+            ],
+            &[("p1", json!({"id": "p1", "cells": {"tasks": linked}}))],
+        );
+        let task = |id: &str| {
+            let name = json!({"field_type": FIELD_TYPE_RICH_TEXT, "data": id});
+            (id.to_string(), json!({"id": id, "cells": {"name": name}}))
+        };
+        let mut tasks = sheet(vec![field("name", FIELD_TYPE_RICH_TEXT, Value::Null)], &[]);
+        tasks.rows = ["t1", "t2", "t3"].into_iter().map(task).collect();
+        tasks.live_rows = Some(live.iter().map(|id| id.to_string()).collect());
+        book_of(HashMap::from([
+            ("projects".into(), projects),
+            ("tasks-db".into(), tasks),
+        ]))
+    }
+
+    #[test]
+    fn a_relation_cell_and_a_formula_over_it_leave_out_a_row_deleted_from_its_database() {
+        let book = projects_linked_to_tasks(&["t1", "t3"]);
+        assert_eq!(book.answer("projects", "p1", "tasks").text, "t1, t3");
+        assert_eq!(book.answer("projects", "p1", "via").text, "t1, t3");
+        let none_left = projects_linked_to_tasks(&[]);
+        assert_eq!(none_left.answer("projects", "p1", "tasks").text, "");
+        assert_eq!(none_left.answer("projects", "p1", "via").text, "");
+    }
+
+    #[test]
+    fn a_rollup_still_counts_a_deleted_linked_row_as_the_web_app_does() {
+        let book = projects_linked_to_tasks(&["t1", "t3"]);
+        assert_eq!(book.answer("projects", "p1", "count").text, "3");
+    }
+
+    #[test]
+    fn a_related_database_whose_views_were_not_read_shows_every_linked_row() {
+        let mut book = projects_linked_to_tasks(&[]);
+        book.sheets.get_mut("tasks-db").expect("tasks").live_rows = None;
+        assert_eq!(book.answer("projects", "p1", "tasks").text, "t1, t2, t3");
     }
 
     fn rollup(id: &str, target: &str, calculation: i64, condition: &str) -> DatabaseField {

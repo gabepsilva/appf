@@ -18,6 +18,10 @@ database with several tabs, its first tab, as for every `db` command), or else t
 place it; a field the view does not list comes last. `--json` gives the same list in the same order.
 The settings are the expression of a formula, the options of a select field, the database a relation links
 to, what a rollup works out, and the formats. With `--json` the expression is also in `formula`, with field names.
+A date, created-time or edited-time field shows the date and time format it stores, such as `friendly, 24-hour`,
+and nothing when it stores none. A rollup with `count-value` or `percent-value` names the options it counts:
+`count-value of Status (Done, Blocked) through Tasks`. A media field shows `file names shown` or
+`file names hidden`.
 
     appf db fields QA/Bugs
 
@@ -35,7 +39,9 @@ Formula and rollup fields show their value, worked out by `appf` as the web app 
 time zone of this computer. A number field with a currency or percent format shows as the web app writes it,
 with at most two decimals and no trailing zeros (`$10,000`, `$1,234.5`); a plain number keeps its digits. A count
 rollup of a row with no linked rows is `0`; a percent, sum or date rollup of it stays empty. An earliest, latest or date-range rollup shows its dates in the format of the field it rolls up, or else as `MM/DD/YYYY` with a 12-hour clock, as the web app does (not in the account's style). A relation shows the
-titles of its rows and a person field shows names. A formula that
+titles of its rows and a person field shows names. A linked row that was deleted from its database is left
+out of the relation cell and of a formula over it, as in the web app; a rollup still counts it, as the web app does,
+and `--json` keeps the stored ids. A formula that
 does not work shows as `error: ...`; with `--json` the reason is in `cell_errors` of the row.
 `--limit N` shows the first N rows. `--updated-after` keeps rows changed after an ISO time.
 
@@ -65,7 +71,13 @@ When a field name is not known, the error lists the fields in the order of the v
 Field names and select options do not need the same upper and lower case. A field name can have spaces.
 
 ## appf db row get
-Shows one row with all cells and its document text. Formulas, rollups, names and dates show as in `db rows`.
+Shows one row with all cells and its body. The fields come in the order of the view's columns, as in
+`db fields` and `db rows`. Formulas, rollups, names and dates show as in `db rows`.
+The body shows as `appf doc get row:<ROW_ID>` prints it, as Markdown, one block after the other; `--json` has
+the same text in `doc`. When the body cannot be read, the cells still show, with the body as the plain text the
+server sends and a note on stderr.
+The row is given by its id; `appf db rows <DB>` lists the ids. A title is refused: `db row get`, `set`, `rm`,
+`duplicate` and `add --before/--after` say that it is not a row id, and ask nothing of the server.
 It also shows the row's icon and cover; `--json` has them as `icon` and `cover`.
 A date cell with a reminder shows it after the date: `(reminder oneDayBefore, at 2026-12-23T09:00:00+01:00)`,
 in the time zone of this computer. With `--json` the cell has `reminder_id` and a `reminder` object with
@@ -83,7 +95,12 @@ the first one) under its name and each other one as `NAME-FIELD_ID`, the same in
 ## appf db row add
 Creates a row. Give cells as `--cell 'Field name=value'` (a field id works too).
 A field id always names that field. When two fields have the same name, give the field id: a name
-names the first field that has it, as in `db row set`. The same holds for `db row upsert` and `--template`.
+names the first field that has it in the order of the view's columns (the order of `db fields`), the same in
+every run, as in `db row set`. The same holds for `db row upsert` and `--template`.
+When a field name is not known, the error lists the fields in that order; so do `db row set`, `db row upsert`
+and `db field option add`.
+When the view cannot be read, the row commands still work and that list comes as the server sends it; but when
+two fields have the same name they stop before any write, because a name could mean either field.
 Values: multi select `a,b`; checkbox `true` or `false`; date `2026-12-24` or
 `2026-12-24T10:00:00Z`; checklist `a,b`, or a JSON list to tick tasks:
 `Tasks=["a", {"name": "b", "done": true}]`. `--doc TEXT` or `--doc-file F` sets the row's body (Markdown).
@@ -98,7 +115,16 @@ When that second step fails, the row exists: the error gives its id, the cells t
 `appf db row set` command that sets them. Run that command, not `db row add`, which would make a second row.
 A relation takes titles or ids of rows of the related database, `Apple,Pear`. A person field takes the names,
 emails or ids of members. Write a name that holds a comma in a JSON list: `["Salt, fine"]`.
-A media field takes web addresses; upload a local file first with `appf file upload`.
+A media field takes local files and web addresses, `Photos=./shot.png,https://example.com/plan.pdf`. appf uploads
+a local file and stores it with its name and its kind (image, video, document and so on), as the web app does,
+so an image can be the cover of the row (`db row cover --media`). appf checks every cell of the command before
+it uploads a file: a file that is not there, a person or a row nobody knows, or a value its field refuses uploads
+nothing. The files are uploaded before the row is written: when a later upload or the write of the row fails,
+the files uploaded so far stay in storage. An uploaded file belongs to the view the command names, so
+`appf file ls` of that grid lists it. For an address the name is its last
+part and the kind follows the ending of that name; for an address of a file stored on this server without an
+ending, as `appf file upload` prints it, the kind is the type the server holds for the file. Write a path that
+holds a comma in a JSON list: `["a,b.png"]`.
 A time field takes a length of time: `1h30m`, `45m` or `08:30`.
 Formula, rollup, created and edited fields have no value to set.
 When a relation is two-way, appf changes the rows on the other side too.
@@ -113,7 +139,7 @@ made. When none of it could be written, the row exists: the error gives its id a
 When only part of it, or all of it, was written, the error says so and does not give that command:
 look at the body with `appf doc get row:<ROW_ID>` first.
 
-`--before ROW` or `--after ROW` puts the new row just above or below that row, as the row menu's
+`--before ROW` or `--after ROW` (a row id) puts the new row just above or below that row, as the row menu's
 "Insert record above" and "Insert record below" do. It goes there in every view that has that row; a view
 without it gets the new row at the end. appf makes the row at the end and then moves it.
 
@@ -136,9 +162,57 @@ AppFlowy desktop app does; the date must be given with `--cell` too. See `db row
 ## appf db template list
 Usage: `appf db template list <DB>`.
 Lists the row templates of a database: id, name, whether it is the default, whether it has a page, and the
-fields it fills. Templates are made, changed and deleted in the web app.
+fields it fills, in the order of the menu next to New. A record the web app does not show there (one without
+a name, or without a page id) is not listed. `<TEMPLATE>` in the commands below is the name of a template
+(case does not matter) or its id; when two templates have the same name, give the id.
 
     appf db template list QA/Bugs
+
+## appf db template add
+Usage: `appf db template add <DB> <NAME> [--cell 'Field name=value']... [--default]`.
+Makes a row template, as New template in the menu next to New does. The name is also the primary cell of the
+template, as in the web app, so a row made from it starts with this title; a `--cell` for the primary field
+is refused. `--cell` fills a text, URL, number, checkbox, select, multi select or date cell: the cells that
+`db row add --template` copies. A select cell takes the names or ids of options, a date cell one day
+(`2026-12-24`): a template keeps no time and no end of a date. A cell without a value and a cell of another
+type (person, relation, time, checklist, media) are refused; set those in the web app with Edit, in the menu
+of the template. `--default` also makes it the default template. Two templates may have the same name.
+
+The template starts without a page. appf cannot write the page of a template: the web app keeps it in a
+hidden row of the database that only its live connection makes. Open Edit in the web app to write the page;
+`db row add --template` then copies it.
+
+    appf db template add QA/Bugs 'Bug report' --cell 'Status=Open' --cell 'Points=3' --default
+
+## appf db template duplicate
+Usage: `appf db template duplicate <DB> <TEMPLATE>`.
+Copies a template as `NAME (Copy)`, right after it in the list, as Duplicate in the menu of a template does:
+the same cells, icon and cover, with the new name in the primary cell. The copy is not the default. A template
+with a page is refused, for the reason given under `db template add`; duplicate that one in the web app.
+
+    appf db template duplicate QA/Bugs 'Bug report'
+
+## appf db template default
+Usage: `appf db template default <DB> <TEMPLATE>`, or `appf db template default <DB> --clear`.
+Sets the default template, as Set as default does: New in the web app then starts a row from it. `--clear`
+leaves the database without a default, as Clear default does. `db row add` without `--template` makes an
+empty row either way.
+
+    appf db template default QA/Bugs 'Bug report'
+    appf db template default QA/Bugs --clear
+
+## appf db template rm
+Usage: `appf db template rm <DB> <TEMPLATE> --yes`.
+Deletes a template, as Delete in the menu of a template does. Rows made from it stay. When it was the default,
+the database has no default afterwards. Without `--yes` the command only says what it would delete.
+
+    appf db template rm QA/Bugs 'Bug report (Copy)' --yes
+
+How the templates are stored: in `metas` of the database collab, as the web and desktop apps store them. The
+list `row_templates` holds every record and gives the order; a changed template also has a record of its own
+under `row_template_v2:<id>` (the text `null` when deleted), and `row_templates_projection_sha256` holds the
+SHA-256 of the list. When that fingerprint does not match the list, an older app wrote the list last and the
+list alone counts. appf reads and writes all three as the web app does.
 
 ## appf db row upsert
 Creates or updates a row by its key. The same key twice gives one row, updated.
@@ -349,6 +423,7 @@ shows both, as Insert left and Insert right of the column menu do, also left of 
 | `--option` | rollup | The option that `count-value` and `percent-value` count |
 | `--show-as` | rollup | `value`, `list` or `unique` |
 | `--language` | translate | `english`, `german`, `french`, `spanish`, `portuguese`, `hindi`, `arabic`, `simplified-chinese`, `traditional-chinese` |
+| `--file-names` | media | `show` or `hide`: "Show file names" in the menu of the field. A new media field hides them, as in the web app |
 
 `--date-format` and `--time-format` are stored under the keys the web app reads (`date_format_v2`,
 `time_format_v2`) and under the older keys (`date_format`, `time_format`) that the server and the desktop app read.
@@ -356,8 +431,10 @@ shows both, as Insert left and Insert right of the column menu do, also left of 
 ## appf db field set
 Usage: `appf db field set <DB> <FIELD> <SETTINGS>`.
 Changes the settings in the table above. A setting you leave out stays. `appf db fields` shows them.
+When the field name is not known, the error lists the fields in the order of the view's columns.
 
     appf db field set QA/Orders Total --formula 'round(prop("Price") * 1.19, 2)' --number-format eur
+    appf db field set QA/Bugs Screenshots --file-names show
 
 ### Two-way relations
 `--two-way` does what the "Two-way relation" switch of a relation field does in the web app. The related

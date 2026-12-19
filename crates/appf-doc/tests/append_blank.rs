@@ -120,7 +120,8 @@ async fn serve(server: &MockServer, doc_id: &str, answers: Answers) -> Calls {
                 .query_param("collab_type", "0");
             then.respond_with(move |req| {
                 note_read(req);
-                let (status, body) = if names(&seen).contains(&"append") {
+                let written = names(&seen);
+                let (status, body) = if written.contains(&"append") || written.contains(&"push") {
                     &later
                 } else {
                     &first
@@ -470,4 +471,128 @@ async fn append_to_a_new_row_body_takes_the_place_of_its_empty_paragraph() {
     assert_eq!(names(&calls), ["read", "append", "read", "push"]);
     assert_blank_is_gone(&after_push(&answers, &calls));
     marked.assert_async().await;
+}
+
+fn after_pushes(answers: &Answers, calls: &Calls) -> Document {
+    let after = Doc::new();
+    let mut txn = after.transact_mut();
+    let pushed = calls.lock().unwrap();
+    let pushes = pushed
+        .iter()
+        .filter(|(name, _)| *name == "push")
+        .map(|(_, body)| bytes_in(body));
+    let served = bytes_in(&answers.read_before_append.1["data"]);
+    for update in std::iter::once(served).chain(pushes) {
+        txn.apply_update(Update::decode_v1(&update).unwrap())
+            .unwrap();
+    }
+    drop(txn);
+    decode_document(&full_state(&after)).expect("decode")
+}
+
+fn outline(document: &Document, id: &str) -> String {
+    let block = &document.blocks[id];
+    let text: String = block
+        .external_id
+        .as_ref()
+        .and_then(|key| document.text_map.get(key))
+        .map(|ops| ops.iter().map(|op| op.insert.as_str()).collect())
+        .unwrap_or_default();
+    let inside: Vec<String> = document.children_map[&block.children]
+        .iter()
+        .map(|child| outline(document, child))
+        .collect();
+    if inside.is_empty() {
+        text
+    } else {
+        format!("{text}({})", inside.join(" "))
+    }
+}
+
+const KEPT: Paragraph = ("first", "Keep me");
+
+#[tokio::test]
+async fn a_list_the_endpoint_would_reorder_is_written_in_order_by_an_edit_of_the_document() {
+    for (markdown, kind) in [
+        ("- a\n  - a1\n    - a1x\n  - a2\n  - a3\n", "bulleted_list"),
+        (
+            "1. a\n  1. a1\n    1. a1x\n  2. a2\n  3. a3\n",
+            "numbered_list",
+        ),
+        (
+            "- [ ] a\n  - [ ] a1\n    - [x] a1x\n  - [ ] a2\n  - [ ] a3\n",
+            "todo_list",
+        ),
+    ] {
+        let server = MockServer::start_async().await;
+        let answers = page_changes(&[KEPT], &[KEPT]);
+        let calls = serve(&server, DOC, answers.clone()).await;
+        let ctx = ctx_for(&server).await;
+        let out = ops::append(&ctx, DOC, &format!("before\n\n{markdown}\nafter\n"))
+            .await
+            .expect("append");
+        assert_eq!(out, json!({"view_id": DOC, "block_count": 3}), "{kind}");
+        assert_eq!(
+            names(&calls),
+            ["read", "read", "push", "push", "push"],
+            "{kind}"
+        );
+        let document = after_pushes(&answers, &calls);
+        assert_eq!(
+            outline(&document, "page"),
+            "(Keep me before a(a1(a1x) a2 a3) after)",
+            "{kind}"
+        );
+        let list = &document.children_map["page"][2];
+        assert_eq!(document.blocks[list].ty, kind);
+        assert!(dangling_ids(&document).is_empty(), "{kind}");
+    }
+}
+
+#[tokio::test]
+async fn a_list_the_endpoint_keeps_in_order_still_goes_through_the_endpoint() {
+    let server = MockServer::start_async().await;
+    let calls = serve(&server, DOC, page_changes(&[KEPT], &[KEPT])).await;
+    let ctx = ctx_for(&server).await;
+    let out = ops::append(&ctx, DOC, "- a\n  - a1\n  - a2\n    - a2x\n")
+        .await
+        .expect("append");
+    assert_eq!(out["block_count"], 1);
+    assert_eq!(names(&calls), ["read", "append"]);
+}
+
+#[tokio::test]
+async fn a_nested_list_on_a_blank_page_takes_the_place_of_the_empty_paragraph() {
+    let server = MockServer::start_async().await;
+    let list: Paragraph = ("added", "a");
+    let answers = page_changes(&[BLANK], &[BLANK, list]);
+    let calls = serve(&server, DOC, answers.clone()).await;
+    let ctx = ctx_for(&server).await;
+    let out = ops::append(&ctx, DOC, "- a\n  - a1\n    - a1x\n  - a2\n")
+        .await
+        .expect("append");
+    assert_eq!(out["replaced_empty_paragraph"], "first");
+    assert_eq!(names(&calls), ["read", "read", "push", "read", "push"]);
+    let list = outline(&after_pushes(&answers, &calls), "page");
+    assert!(list.ends_with("a(a1(a1x) a2))"), "{list}");
+}
+
+#[tokio::test]
+async fn a_refused_edit_of_the_document_is_an_append_that_stopped() {
+    let server = MockServer::start_async().await;
+    let answers = Answers {
+        push: refused(),
+        ..page_changes(&[KEPT], &[KEPT])
+    };
+    let calls = serve(&server, DOC, answers).await;
+    let ctx = ctx_for(&server).await;
+    let error = ops::append(&ctx, DOC, "- a\n  - a1\n    - a1x\n  - a2\n")
+        .await
+        .expect_err("the edit is refused")
+        .to_string();
+    assert!(
+        error.contains("Append stopped after 0 of 1 block(s)"),
+        "{error}"
+    );
+    assert_eq!(names(&calls), ["read", "read", "push"]);
 }

@@ -31,7 +31,6 @@ const BUSY_SERVER_WAITS: [Duration; 3] = [
     Duration::from_millis(1000),
 ];
 
-const RETRY_LATER: i64 = -5;
 const RETRY_LATER_WAITS: [Duration; 4] = [
     Duration::from_millis(500),
     Duration::from_millis(1000),
@@ -46,17 +45,6 @@ fn is_server_busy(error: &Error) -> bool {
             code: Some(SERVER_BUSY),
             ..
         }
-    )
-}
-
-fn is_asked_to_retry_later(error: &Error) -> bool {
-    matches!(
-        error,
-        Error::Api {
-            code: Some(RETRY_LATER),
-            message,
-            ..
-        } if message.contains("retry later")
     )
 }
 
@@ -1076,9 +1064,7 @@ impl AppFlowyClient {
             let answer = Self::handle_response(response).await;
             let wait = match &answer {
                 Err(error) if reads_only && is_server_busy(error) => busy_waits.next(),
-                Err(error) if reads_only && is_asked_to_retry_later(error) => {
-                    retry_later_waits.next()
-                }
+                Err(error) if reads_only && error.asks_to_retry_later() => retry_later_waits.next(),
                 _ => None,
             };
             match wait {

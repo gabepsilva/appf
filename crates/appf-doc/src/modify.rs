@@ -19,6 +19,7 @@ use yrs::{
     Transact, TransactionMut,
 };
 
+use crate::actions::with_runs;
 use crate::comment::COMMENT_IDS_KEY;
 use crate::edit::{self, block_id as plain_id, map_str, parts, Parts};
 use crate::ops;
@@ -1153,10 +1154,13 @@ pub async fn blocks_all(ctx: &Ctx, path: &str) -> Result<Value> {
         edit::all_blocks(document)
             .into_iter()
             .map(|r| {
-                json!({
-                    "index": r.index, "depth": r.depth, "id": r.id, "type": r.ty,
-                    "parent": r.parent, "preview": r.preview,
-                })
+                with_runs(
+                    json!({
+                        "index": r.index, "depth": r.depth, "id": r.id, "type": r.ty,
+                        "parent": r.parent, "preview": r.preview,
+                    }),
+                    &r.text,
+                )
             })
             .collect()
     })

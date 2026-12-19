@@ -272,6 +272,31 @@ async fn one_row_shows_its_formula() {
 }
 
 #[tokio::test]
+async fn one_row_lists_its_fields_in_the_order_of_the_view() {
+    printed_by(
+        "one_row_lists_its_fields_in_the_order_of_the_view",
+        |json| Box::pin(print(json, &["row", "get", DB, CHEAP])),
+        |text, _| {
+            let names: Vec<&str> = text
+                .stdout
+                .lines()
+                .skip_while(|line| !line.starts_with("FIELD"))
+                .skip(1)
+                .filter_map(|line| line.split_whitespace().next())
+                .take(5)
+                .collect();
+            assert_eq!(
+                names,
+                ["Name", "Price", "Twice", "State", "Loop"],
+                "{}",
+                text.stdout
+            );
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn a_currency_number_cell_reads_as_the_web_app_writes_it_without_trailing_zeros() {
     printed_by(
         "a_currency_number_cell_reads_as_the_web_app_writes_it_without_trailing_zeros",

@@ -498,6 +498,24 @@ async fn mock_new_text_field(server: &MockServer) -> httpmock::Mock<'_> {
 }
 
 #[tokio::test]
+async fn a_field_the_server_makes_is_reported_with_the_name_of_its_type() {
+    let name = "a_field_the_server_makes_is_reported_with_the_name_of_its_type";
+    if let Some(json) = printed::json_wanted() {
+        let server = MockServer::start_async().await;
+        mock_database(&server, fields_body()).await;
+        mock_new_text_field(&server).await;
+        let client = AppFlowyClient::new(None, None, server.base_url());
+        client.set_access_token(Some("t".into())).await;
+        let c = Ctx::for_test(client, json, Some(WS.into()));
+        exec(&c, &["field", "add", DB, "Text"]).await.unwrap();
+        return;
+    }
+    let text = printed::run_again(name, false).stdout;
+    assert!(text.contains("Added field \"Text\" (text) F9"), "{text}");
+    assert!(!text.contains("type 0"), "{text}");
+}
+
+#[tokio::test]
 async fn a_field_added_before_another_goes_left_of_it_in_every_view() {
     let server = MockServer::start_async().await;
     mock_database(&server, fields_body()).await;
@@ -1182,6 +1200,57 @@ async fn db_fields_lists_the_fields_in_the_order_of_the_view_primary_first() {
 }
 
 #[tokio::test]
+async fn db_fields_of_a_database_whose_views_cannot_be_read_lists_the_fields_as_the_server_sends_them(
+) {
+    if printed::json_wanted().is_some() {
+        let server = MockServer::start_async().await;
+        mock_database(&server, fields_as_the_server_mixes_them()).await;
+        exec(&ctx(&server).await, &["fields", DB]).await.unwrap();
+        return;
+    }
+    let name =
+        "db_fields_of_a_database_whose_views_cannot_be_read_lists_the_fields_as_the_server_sends_them";
+    assert_eq!(
+        listed_ids(&printed::run_again(name, true)),
+        ["F2", "F3", "F1"]
+    );
+}
+
+fn two_fields_of_one_name() -> Value {
+    let mut listed = fields_as_the_server_mixes_them();
+    listed[1]["name"] = json!("Count");
+    listed
+}
+
+#[tokio::test]
+async fn db_fields_lists_two_fields_of_one_name_as_the_server_sends_them_when_the_views_cannot_be_read(
+) {
+    if printed::json_wanted().is_some() {
+        let server = MockServer::start_async().await;
+        mock_database(&server, two_fields_of_one_name()).await;
+        exec(&ctx(&server).await, &["fields", DB]).await.unwrap();
+        return;
+    }
+    let name =
+        "db_fields_lists_two_fields_of_one_name_as_the_server_sends_them_when_the_views_cannot_be_read";
+    assert_eq!(
+        listed_ids(&printed::run_again(name, true)),
+        ["F2", "F3", "F1"]
+    );
+}
+
+#[tokio::test]
+async fn a_row_is_not_added_under_a_name_two_fields_share_when_the_views_cannot_be_read() {
+    let server = MockServer::start_async().await;
+    mock_database(&server, two_fields_of_one_name()).await;
+    let c = ctx(&server).await;
+    let err = exec(&c, &["row", "add", DB, "--cell", "Count=1"])
+        .await
+        .expect_err("refused");
+    assert!(err.to_string().ends_with("Nothing was written."), "{err}");
+}
+
+#[tokio::test]
 async fn db_fields_of_a_view_path_follows_that_views_order() {
     if let Some(json) = printed::json_wanted() {
         fields_to_print(json, VIEW).await;
@@ -1192,4 +1261,29 @@ async fn db_fields_of_a_view_path_follows_that_views_order() {
         listed_ids(&printed::run_again(name, true)),
         ["F3", "F1", "F2"]
     );
+}
+
+#[tokio::test]
+async fn field_set_lists_the_fields_in_the_order_of_the_view_when_no_field_has_the_name() {
+    let server = MockServer::start_async().await;
+    mock_database(&server, fields_as_the_server_mixes_them()).await;
+    mock_collab(&server, &two_views_and_a_grid()).await;
+    let c = ctx(&server).await;
+    for (database, listed) in [
+        (DB, "\"Name\", \"Note\", \"Count\""),
+        (VIEW, "\"Note\", \"Name\", \"Count\""),
+    ] {
+        for setting in [
+            &["--date-format", "friendly"][..],
+            &["--two-way"],
+            &["--one-way"],
+        ] {
+            let args = [&["field", "set", database, "Nope"], setting].concat();
+            let err = exec(&c, &args).await.expect_err("refused").to_string();
+            assert!(
+                err.contains(&format!("No field \"Nope\" (fields: {listed}).")),
+                "{args:?}: {err}"
+            );
+        }
+    }
 }

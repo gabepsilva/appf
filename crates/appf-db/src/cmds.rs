@@ -33,7 +33,12 @@ pub async fn run(ctx: &Ctx, cmd: DbCmd) -> Result<()> {
         DbCmd::List => list(ctx, &ws).await,
         DbCmd::Fields(a) => {
             let (db, view) = database_and_view(ctx, &ws, &a.db).await?;
-            show_fields(ctx, &ws, &db, &view).await
+            let place = InView {
+                ws: &ws,
+                db: &db,
+                view: &view,
+            };
+            show_fields(ctx, &place).await
         }
         DbCmd::Rows(a) => rows::list(ctx, &ws, &a).await,
         DbCmd::Filter(filter) => views::run_filter(ctx, &ws, filter).await,
@@ -43,8 +48,9 @@ pub async fn run(ctx: &Ctx, cmd: DbCmd) -> Result<()> {
         DbCmd::Template(cmd) => crate::templates::run(ctx, &ws, cmd).await,
         DbCmd::Row(row) => match row {
             RowCmd::Get { db, row_id } => {
-                let db = resolve_database(ctx, &ws, &db).await?;
-                rows::get(ctx, &ws, &db, &row_id).await
+                row_actions::need_a_row_id(&db, &row_id)?;
+                let (db, view) = database_and_view(ctx, &ws, &db).await?;
+                rows::get(ctx, &ws, &db, &view, &row_id).await
             }
             RowCmd::Add {
                 db: db_arg,
@@ -55,12 +61,16 @@ pub async fn run(ctx: &Ctx, cmd: DbCmd) -> Result<()> {
                 template,
                 spot,
             } => {
-                let db = resolve_database(ctx, &ws, &db_arg).await?;
+                if let Some(spot) = spot.spot() {
+                    row_actions::need_a_row_id(&db_arg, spot.anchor())?;
+                }
+                let (db, view) = database_and_view(ctx, &ws, &db_arg).await?;
                 let doc = read_doc(doc_file, doc)?;
                 let target = RowTarget {
                     ws: &ws,
                     db: &db,
                     db_arg: &db_arg,
+                    view: &view,
                 };
                 match template {
                     Some(template) => {
@@ -88,9 +98,14 @@ pub async fn run(ctx: &Ctx, cmd: DbCmd) -> Result<()> {
                 doc_file,
                 doc,
             } => {
-                let db = resolve_database(ctx, &ws, &db).await?;
+                let (db, view) = database_and_view(ctx, &ws, &db).await?;
                 let doc = read_doc(doc_file, doc)?;
-                row_upsert(ctx, &ws, &db, &key, raw_key, &cells, doc).await
+                let place = InView {
+                    ws: &ws,
+                    db: &db,
+                    view: &view,
+                };
+                row_upsert(ctx, &place, &key, raw_key, &cells, doc).await
             }
             RowCmd::Set {
                 db: db_arg,
@@ -98,15 +113,20 @@ pub async fn run(ctx: &Ctx, cmd: DbCmd) -> Result<()> {
                 cells,
                 reminders,
             } => {
-                let db = resolve_database(ctx, &ws, &db_arg).await?;
+                row_actions::need_a_row_id(&db_arg, &row_id)?;
+                let (db, view) = database_and_view(ctx, &ws, &db_arg).await?;
                 let target = RowTarget {
                     ws: &ws,
                     db: &db,
                     db_arg: &db_arg,
+                    view: &view,
                 };
                 row_set(ctx, &target, &row_id, &cells, &reminders).await
             }
             RowCmd::Rm { db, row_ids, yes } => {
+                for row in &row_ids {
+                    row_actions::need_a_row_id(&db, row)?;
+                }
                 let db = resolve_database(ctx, &ws, &db).await?;
                 row_rm(ctx, &ws, &db, &row_ids, yes).await
             }
@@ -207,8 +227,13 @@ pub async fn run(ctx: &Ctx, cmd: DbCmd) -> Result<()> {
                 field_rm(ctx, &ws, &db, &field, yes).await
             }
             FieldCmd::Option(OptionCmd::Add { db, field, names }) => {
-                let db = resolve_database(ctx, &ws, &db).await?;
-                option_add(ctx, &ws, &db, &field, &names).await
+                let (db, view) = database_and_view(ctx, &ws, &db).await?;
+                let place = InView {
+                    ws: &ws,
+                    db: &db,
+                    view: &view,
+                };
+                option_add(ctx, &place, &field, &names).await
             }
             FieldCmd::Option(OptionCmd::List { db, field }) => {
                 crate::options::list(ctx, &ws, &db, &field).await
@@ -266,7 +291,7 @@ pub async fn resolve_database(ctx: &Ctx, ws: &str, arg: &str) -> Result<String> 
     Ok(database_and_view(ctx, ws, arg).await?.0)
 }
 
-async fn database_and_view(ctx: &Ctx, ws: &str, arg: &str) -> Result<(String, String)> {
+pub(crate) async fn database_and_view(ctx: &Ctx, ws: &str, arg: &str) -> Result<(String, String)> {
     let (id, view) = find_database(ctx, ws, arg).await?;
     if !path_segment(&id).is_ok_and(|encoded| encoded == id) {
         return Err(Error::Other(format!(
@@ -359,10 +384,63 @@ async fn list(ctx: &Ctx, ws: &str) -> Result<()> {
     Ok(())
 }
 
+fn with_cell_fields(raw: Value) -> (Value, Vec<CellField>) {
+    let parsed = collab_edit::parse_fields(&normalize_fields(&raw));
+    (raw, parsed)
+}
+
 pub(crate) async fn fetch_fields(ctx: &Ctx, ws: &str, db: &str) -> Result<(Value, Vec<CellField>)> {
     let raw = ctx.client.get_database_fields(ws, db).await?;
-    let parsed = collab_edit::parse_fields(&normalize_fields(&raw));
-    Ok((raw, parsed))
+    Ok(with_cell_fields(raw))
+}
+
+pub(crate) struct InView<'a> {
+    pub ws: &'a str,
+    pub db: &'a str,
+    pub view: &'a str,
+}
+
+pub(crate) async fn fetch_fields_of_view(
+    ctx: &Ctx,
+    place: &InView<'_>,
+) -> Result<(Value, Vec<CellField>)> {
+    let (raw, order) = fields_and_view_order(ctx, place).await;
+    Ok(with_cell_fields(in_the_order_of_the_view(raw?, order)?))
+}
+
+async fn fields_to_list(ctx: &Ctx, place: &InView<'_>) -> Result<Value> {
+    let (raw, order) = fields_and_view_order(ctx, place).await;
+    Ok(in_order(raw?, &order.unwrap_or_default()))
+}
+
+async fn fields_and_view_order(
+    ctx: &Ctx,
+    place: &InView<'_>,
+) -> (Result<Value>, Result<Vec<String>>) {
+    let (ws, db) = (place.ws, place.db);
+    tokio::join!(
+        ctx.client.get_database_fields(ws, db),
+        crate::columns::field_ids_in_view_order(ctx, ws, db, place.view),
+    )
+}
+
+fn two_fields_share_a_name(raw: &Value) -> bool {
+    let names: Vec<&str> = items(raw)
+        .iter()
+        .map(|field| str_field(field, "name", "").trim())
+        .collect();
+    (1..names.len()).any(|at| names[..at].contains(&names[at]))
+}
+
+fn in_the_order_of_the_view(raw: Value, order: Result<Vec<String>>) -> Result<Value> {
+    match order {
+        Ok(order) => Ok(in_order(raw, &order)),
+        Err(_) if !two_fields_share_a_name(&raw) => Ok(raw),
+        Err(e) => Err(Error::Other(format!(
+            "Two fields of this database have the same name, and the order of the fields in the view, \
+             which says what a name means, could not be read: {e}. Nothing was written."
+        ))),
+    }
 }
 
 fn type_name(field: &Value) -> String {
@@ -390,10 +468,9 @@ fn in_order(raw: Value, order: &[String]) -> Value {
     Value::Array(listed)
 }
 
-async fn show_fields(ctx: &Ctx, ws: &str, db: &str, view: &str) -> Result<()> {
-    let (raw, _) = fetch_fields(ctx, ws, db).await?;
-    let order = crate::columns::field_ids_in_view_order(ctx, ws, db, view).await?;
-    let raw = in_order(raw, &order);
+async fn show_fields(ctx: &Ctx, place: &InView<'_>) -> Result<()> {
+    let ws = place.ws;
+    let raw = fields_to_list(ctx, place).await?;
     if ctx.json {
         print_json(&about::with_readable_formulas(raw));
         return Ok(());
@@ -430,6 +507,25 @@ pub(crate) async fn details(
     ids: &[String],
     with_doc: bool,
 ) -> Result<Vec<Value>> {
+    let place = (ctx, ws, db);
+    match (details_asked(place, ids, with_doc).await, ids) {
+        (Err(alone_refused), [alone]) if alone_refused.asks_to_retry_later() => {
+            let Some(another) = another_row(ctx, ws, db, alone).await else {
+                return Err(alone_refused);
+            };
+            let mut rows = details_asked(place, &[alone.clone(), another], with_doc).await?;
+            rows.retain(|row| str_field(row, "id", "") == alone);
+            Ok(rows)
+        }
+        (rows, _) => rows,
+    }
+}
+
+async fn details_asked(
+    (ctx, ws, db): (&Ctx, &str, &str),
+    ids: &[String],
+    with_doc: bool,
+) -> Result<Vec<Value>> {
     if ids.is_empty() {
         return Ok(Vec::new());
     }
@@ -441,6 +537,11 @@ pub(crate) async fn details(
         Value::Array(rows) => Ok(rows),
         _ => Ok(Vec::new()),
     }
+}
+
+async fn another_row(ctx: &Ctx, ws: &str, db: &str, row: &str) -> Option<String> {
+    let ids = all_row_ids(ctx, ws, db).await.ok()?;
+    ids.into_iter().find(|id| id != row)
 }
 
 pub(crate) async fn all_row_ids(ctx: &Ctx, ws: &str, db: &str) -> Result<Vec<String>> {
@@ -578,6 +679,17 @@ struct RowTarget<'a> {
     ws: &'a str,
     db: &'a str,
     db_arg: &'a str,
+    view: &'a str,
+}
+
+impl<'a> RowTarget<'a> {
+    fn place(&self) -> InView<'a> {
+        InView {
+            ws: self.ws,
+            db: self.db,
+            view: self.view,
+        }
+    }
 }
 
 struct Written {
@@ -692,7 +804,7 @@ async fn write_cells(
     })
 }
 
-fn shell_word(text: &str) -> String {
+pub(crate) fn shell_word(text: &str) -> String {
     let plain = |ch: char| ch.is_ascii_alphanumeric() || "-_./".contains(ch);
     if !text.is_empty() && text.chars().all(plain) {
         text.to_string()
@@ -805,14 +917,19 @@ async fn row_add(
     if let Some(spot) = &spot {
         row_actions::check_anchor(ctx, ws, db, spot).await?;
     }
-    let (raw_fields, fields) = fetch_fields(ctx, ws, db).await?;
-    let args = &links::with_ids(ctx, ws, &raw_fields, &fields, args).await?;
-    let mut cells = new_row_cells(&fields, args)?;
-    know_the_other_side(&raw_fields, &mut cells.through_collab);
-    cells.through_collab.retain(|cell| !is_empty_date(cell));
+    let (raw_fields, fields) = fetch_fields_of_view(ctx, &target.place()).await?;
+    let linked = links::with_ids(ctx, ws, &raw_fields, &fields, args).await?;
     let asked = date_reminders::asked_reminders(&fields, reminders)?;
-    check_reminders_of_a_new_row(&cells.through_collab, &asked)?;
+    let checked = |args: &CellArgs| {
+        let mut cells = new_row_cells(&fields, args)?;
+        know_the_other_side(&raw_fields, &mut cells.through_collab);
+        cells.through_collab.retain(|cell| !is_empty_date(cell));
+        check_reminders_of_a_new_row(&cells.through_collab, &asked)?;
+        Ok::<_, Error>(cells)
+    };
+    checked(linked.before_upload())?;
     let body = read_row_body(ctx, doc.as_deref()).await?;
+    let cells = checked(&linked.uploaded(ctx, ws, target.view).await?)?;
     let initialized = body.is_some();
     let by_name = Value::Object(cells.by_name);
     let answer = ctx
@@ -1030,13 +1147,13 @@ fn raw_key_note(row_id: &str) -> Option<String> {
 
 async fn row_upsert(
     ctx: &Ctx,
-    ws: &str,
-    db: &str,
+    place: &InView<'_>,
     key: &str,
     raw: bool,
     args: &CellArgs,
     doc: Option<String>,
 ) -> Result<()> {
+    let (ws, db) = (place.ws, place.db);
     let target = if raw {
         if key.is_empty() {
             return Err(Error::Validation(upsert_key::EMPTY_KEY.into()));
@@ -1046,15 +1163,18 @@ async fn row_upsert(
         Some(upsert_key::web_safe_key(ws, db, key)?)
     };
     let pre_hash = target.as_ref().map_or(key, |t| t.pre_hash.as_str());
-    let (raw_fields, fields) = fetch_fields(ctx, ws, db).await?;
+    let (raw_fields, fields) = fetch_fields_of_view(ctx, place).await?;
     let row_id = match &target {
         Some(target) => target.row_id,
         None => upsert_key::raw_key_row_id(ws, db, key)?,
     };
-    let args = &links::with_ids(ctx, ws, &raw_fields, &fields, args).await?;
-    let mut cells = upsert_cells(ctx, ws, db, &row_id.to_string(), &fields, args).await?;
-    know_the_other_side(&raw_fields, &mut cells.through_collab);
+    let linked = links::with_ids(ctx, ws, &raw_fields, &fields, args).await?;
+    let row = row_id.to_string();
+    upsert_cells(ctx, ws, db, &row, &fields, linked.before_upload()).await?;
     let body = read_row_body(ctx, doc.as_deref()).await?;
+    let args = &linked.uploaded(ctx, ws, place.view).await?;
+    let mut cells = upsert_cells(ctx, ws, db, &row, &fields, args).await?;
+    know_the_other_side(&raw_fields, &mut cells.through_collab);
     let initialized = body.is_some();
     let by_name = Value::Object(cells.by_name);
     let answer = ctx
@@ -1076,7 +1196,12 @@ async fn row_upsert(
     let unset = if rest.is_empty() {
         None
     } else {
-        let target = RowTarget { ws, db, db_arg: db };
+        let target = RowTarget {
+            ws,
+            db,
+            db_arg: db,
+            view: place.view,
+        };
         write_cells(ctx, &target, &id, &rest, &[]).await.err()
     };
     let unset = unset.map(|unwritten| match unwritten {
@@ -1169,8 +1294,11 @@ async fn row_set(
         ));
     }
     let ids = [row_id.to_string()];
-    let (found, fields) =
-        tokio::join!(details(ctx, ws, db, &ids, false), fetch_fields(ctx, ws, db));
+    let place = target.place();
+    let (found, fields) = tokio::join!(
+        details(ctx, ws, db, &ids, false),
+        fetch_fields_of_view(ctx, &place)
+    );
     if found?.is_empty() {
         return Err(Error::Other(format!(
             "Row {row_id} was not found in database {db}."
@@ -1181,7 +1309,9 @@ async fn row_set(
         return Err(Error::Other(format!("Database {db} has no fields.")));
     }
     let asked = date_reminders::asked_reminders(&fields, reminders)?;
-    let args = &links::with_ids(ctx, ws, &raw_fields, &fields, args).await?;
+    let linked = links::with_ids(ctx, ws, &raw_fields, &fields, args).await?;
+    given_cells(&fields, linked.before_upload())?;
+    let args = &linked.uploaded(ctx, ws, target.view).await?;
     let mut cells = given_cells(&fields, args)?;
     know_the_other_side(&raw_fields, &mut cells);
     let written = match write_cells(ctx, target, row_id, &cells, &asked).await {
@@ -1357,10 +1487,7 @@ async fn field_add(
     if ctx.json {
         print_json(&data);
     } else {
-        println!(
-            "Added field {name:?} (type {type_id}) {}",
-            term_safe_line(&id_text(&data))
-        );
+        println!("{}", fields::added_line(name, type_id, &id_text(&data)));
     }
     Ok(id_text(&data))
 }
@@ -1576,14 +1703,22 @@ async fn field_rename(ctx: &Ctx, ws: &str, db: &str, token: &str, new_name: &str
     Ok(())
 }
 
-async fn option_add(ctx: &Ctx, ws: &str, db: &str, token: &str, names: &[String]) -> Result<()> {
-    let (fields, doc) = tokio::join!(
+async fn option_add(ctx: &Ctx, place: &InView<'_>, token: &str, names: &[String]) -> Result<()> {
+    let (ws, db) = (place.ws, place.db);
+    let (fields, open) = tokio::join!(
         fetch_fields(ctx, ws, db),
-        collab_edit::fetch_collab_doc(&ctx.client, ws, db, collab_edit::COLLAB_TYPE_DATABASE),
+        crate::open::OpenDatabase::open(ctx, ws, db),
     );
     let (raw_fields, _) = fields?;
+    let raw_fields = match &open {
+        Ok(open) => {
+            let order = crate::columns::fields_in_view_order(open, place.view).await;
+            in_order(raw_fields, &rows::ids_of(&order))
+        }
+        Err(_) => raw_fields,
+    };
     let field = pick_field(&raw_fields, token)?;
-    let doc = doc?;
+    let doc = open?.doc;
     let since = doc.transact().state_vector();
     let outcome = collab_edit::add_select_options(&doc, db, &field.id, names)?;
     let mut bytes = 0;
@@ -1711,6 +1846,50 @@ mod tests {
         let mut by_name: Vec<&String> = cells.by_name.keys().collect();
         by_name.sort();
         assert_eq!(by_name, vec!["Extra", "Notes"]);
+    }
+
+    #[test]
+    fn a_cell_given_by_a_name_two_fields_share_goes_to_the_first_of_them_in_the_order_of_the_view()
+    {
+        let field = |id: &str, name: &str| json!({"id": id, "name": name, "field_type_id": 0});
+        let as_the_server_sends_them = json!([
+            field("second", "Description"),
+            field("other1", "Notes"),
+            field("first1", "Description"),
+        ]);
+        let order = ["first1", "second", "other1"].map(str::to_string);
+        let (_, fields) = with_cell_fields(in_order(as_the_server_sends_them, &order));
+        for given in [
+            ["Description=Title", "second=Body"],
+            ["second=Body", "Description=Title"],
+        ] {
+            let cells = new_row_cells(&fields, &cells_of(&given)).unwrap();
+            assert_eq!(
+                written_to(&cells, &fields),
+                vec![
+                    ("first1".to_string(), json!("Title")),
+                    ("second".to_string(), json!("Body")),
+                ],
+                "{given:?}"
+            );
+        }
+        let named: Vec<&str> = fields.iter().map(|field| field.id.as_str()).collect();
+        assert_eq!(named, ["first1", "second", "other1"]);
+    }
+
+    #[test]
+    fn fields_whose_view_cannot_be_read_are_used_as_the_server_sends_them_unless_two_share_a_name()
+    {
+        let field = |id: &str, name: &str| json!({"id": id, "name": name});
+        let unreadable = || Err(Error::Other("no view today".into()));
+        let plain = json!([field("b", "Notes"), field("a", "Name")]);
+        assert_eq!(
+            in_the_order_of_the_view(plain.clone(), unreadable()).unwrap(),
+            plain
+        );
+        let shared = json!([field("b", "Name "), field("a", "Name")]);
+        let refused = in_the_order_of_the_view(shared, unreadable()).unwrap_err();
+        assert!(refused.to_string().contains("no view today"), "{refused}");
     }
 
     #[test]
