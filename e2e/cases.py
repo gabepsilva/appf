@@ -4699,3 +4699,149 @@ def row_get_lists_the_fields_in_the_order_of_the_grid(page):
 
 case(430, "appf db row get lists the fields of a row in the order of the grid, as db rows and db fields do",
      row_get_lists_the_fields_in_the_order_of_the_grid)
+
+
+def field_line(appf, database, name):
+    lines = appf.run("db", "fields", database).splitlines()
+    return next(line for line in lines if line.split()[1:2] == [name])
+
+
+def fields_show_the_date_and_time_format_of_a_date_field(page):
+    grid = page.sibling("TC-416 grid", "grid")
+    page.appf.run("db", "field", "add", grid, "Due", "--type", "date", "--date-format", "friendly",
+                  "--time-format", "24")
+    page.appf.run("db", "field", "add", grid, "Made", "--type", "created-time", "--date-format", "iso")
+    need(field_line(page.appf, grid, "Due").endswith("friendly, 24-hour"), field_line(page.appf, grid, "Due"))
+    need(field_line(page.appf, grid, "Made").endswith("iso"), field_line(page.appf, grid, "Made"))
+    page.appf.run("db", "field", "set", grid, "Due", "--date-format", "iso", "--time-format", "12")
+    need(field_line(page.appf, grid, "Due").endswith("iso, 12-hour"), field_line(page.appf, grid, "Due"))
+
+
+case(416, "appf db fields shows the date and time format of a date and a created-time field, also after "
+     "db field set changes it", fields_show_the_date_and_time_format_of_a_date_field)
+
+
+def fields_name_the_options_a_rollup_counts(page):
+    orders = page.sibling("TC-419 orders", "grid")
+    items = page.sibling("TC-419 items", "grid")
+    page.appf.run("db", "field", "option", "add", items, "Type", "Red", "Green", "Blue")
+    page.appf.run("db", "field", "add", orders, "Items", "--type", "relation", "--relation", items)
+    rollup = ("--type", "rollup", "--through", "Items", "--target", "Type", "--calculate")
+    page.appf.run("db", "field", "add", orders, "One", *rollup, "count-value", "--option", "Red")
+    page.appf.run("db", "field", "add", orders, "Two", *rollup, "percent-value", "--option", "Red",
+                  "--option", "Green")
+    page.appf.run("db", "field", "add", orders, "All", *rollup, "count")
+
+    def shows(field, text):
+        need(field_line(page.appf, orders, field).endswith(text), field_line(page.appf, orders, field))
+
+    shows("One", "count-value of Type (Red) through Items")
+    shows("Two", "percent-value of Type (Red, Green) through Items")
+    shows("All", "count of Type through Items")
+    page.appf.run("db", "field", "set", orders, "One", "--option", "Blue")
+    shows("One", "count-value of Type (Blue) through Items")
+
+
+case(419, "appf db fields names the options that a count-value or percent-value rollup counts, also after "
+     "db field set changes them", fields_name_the_options_a_rollup_counts)
+
+
+def a_local_file_goes_into_a_media_cell_with_its_name_and_kind(page):
+    grid = page.sibling("TC-423 grid", "grid")
+    page.appf.run("db", "field", "add", grid, "Photos", "--type", "media")
+    photo = page.appf.file("TC-423/photo.png", PHOTO)
+    paper = page.appf.file("TC-423/paper.pdf", PAPER)
+
+    def files(row):
+        return json.loads(page.appf.run("--json", "db", "row", "get", grid, row))["cells"]["Photos"]["files"]
+
+    def shown(row):
+        return [(file["name"], file["file_type"], file["upload_type"]) for file in files(row)]
+
+    one = json.loads(page.appf.run("--json", "db", "row", "add", grid, "--cell", "Name=one", "--cell",
+                                   f"Photos={paper},{photo}"))["id"]
+    same(shown(one), [("paper.pdf", 3, 2), ("photo.png", 1, 2)])
+    page.appf.run("db", "row", "cover", grid, one, "--media", "Photos")
+    address = files(one)[1]["url"]
+    same(json.loads(page.appf.run("--json", "db", "row", "get", grid, one))["cover"]["data"], address)
+    copy = page.appf.file("TC-423/back.png", b"")
+    page.appf.run("file", "download", address, "--output", copy, "--force")
+    with open(copy, "rb") as file:
+        same(file.read(), PHOTO)
+    two = json.loads(page.appf.run("--json", "db", "row", "add", grid, "--cell", "Name=two"))["id"]
+    stored = json.loads(page.appf.run("--json", "file", "upload", photo, "--to", grid))["url"]
+    page.appf.run("db", "row", "set", grid, two, "--cell", f"Photos={stored}")
+    same([(file["file_type"], file["upload_type"], file["url"]) for file in files(two)], [(1, 2, stored)])
+    page.appf.run("db", "row", "cover", grid, two, "--media", "Photos")
+    page.appf.refuses("db", "row", "set", grid, two, "--cell", "Photos=TC-423/none.png",
+                      because="no such local file")
+    same(len(files(two)), 1)
+
+
+case(423, "appf db row add and db row set upload a local file into a media cell with its name and kind, "
+     "as the web app does, and an image stored with appf file upload can be the cover of the row",
+     a_local_file_goes_into_a_media_cell_with_its_name_and_kind)
+
+
+def a_media_field_shows_or_hides_its_file_names(page):
+    grid = page.sibling("TC-424 grid", "grid")
+
+    def hidden(field):
+        fields = json.loads(page.appf.run("--json", "db", "fields", grid))
+        content = next(item for item in fields if item["name"] == field)["type_option"]["content"]
+        return (json.loads(content) if isinstance(content, str) else content)["hide_file_names"]
+
+    def shows(field, text):
+        need(field_line(page.appf, grid, field).endswith(text), field_line(page.appf, grid, field))
+
+    page.appf.run("db", "field", "add", grid, "Images", "--type", "media")
+    same(hidden("Images"), True)
+    shows("Images", "file names hidden")
+    page.appf.run("db", "field", "set", grid, "Images", "--file-names", "show")
+    same(hidden("Images"), False)
+    shows("Images", "file names shown")
+    page.appf.run("db", "field", "set", grid, "Images", "--file-names", "hide")
+    same(hidden("Images"), True)
+    page.appf.run("db", "field", "add", grid, "More", "--type", "media", "--file-names", "show")
+    same(hidden("More"), False)
+    page.appf.refuses("db", "field", "set", grid, "Name", "--file-names", "show",
+                      because="--file-names is for a media field")
+
+
+case(424, "appf db field set --file-names and db field add --file-names show or hide the file names of a "
+     "media field, as the switch in the menu of the field does, and db fields shows which",
+     a_media_field_shows_or_hides_its_file_names)
+
+
+def a_wrap_switch_that_changes_nothing_says_so_in_words_that_fit(page):
+    grid = page.sibling("TC-425 grid", "grid")
+
+    def wrap(switch):
+        return page.appf.run("db", "field", "wrap", grid, "Type", switch)
+
+    wrap("on")
+    same(wrap("off"), 'Field "Type" does not wrap its text in "Grid"')
+    same(wrap("off"), 'Field "Type" does not wrap its text in "Grid" (it already did not)')
+    same(wrap("on"), 'Field "Type" wraps its text in "Grid"')
+    same(wrap("on"), 'Field "Type" wraps its text in "Grid" (it already did)')
+
+
+case(425, "appf db field wrap says that nothing changed in words that fit the switch: it already did, "
+     "or it already did not", a_wrap_switch_that_changes_nothing_says_so_in_words_that_fit)
+
+
+def field_add_names_the_type_of_every_new_field(page):
+    grid = page.sibling("TC-431 grid", "grid")
+    kinds = ("text", "number", "date", "select", "multiselect", "checkbox", "url", "checklist",
+             "person", "media", "time", "created-time", "edited-time", "created-by", "edited-by")
+    for kind in kinds:
+        said = page.appf.run("db", "field", "add", grid, f"F {kind}", "--type", kind)
+        need(said.startswith(f'Added field "F {kind}" ({kind}) '), said)
+    said = page.appf.run("db", "field", "add", grid, "F plain")
+    need(said.startswith('Added field "F plain" (text) '), said)
+    said = page.appf.run("db", "field", "add", grid, "F euro", "--type", "number", "--number-format", "eur")
+    need(said.startswith('Added field "F euro" (number) '), said)
+
+
+case(431, "appf db field add names the type of the new field, also for the types the server makes and "
+     "for a field added with no --type", field_add_names_the_type_of_every_new_field)

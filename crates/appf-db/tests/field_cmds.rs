@@ -498,6 +498,24 @@ async fn mock_new_text_field(server: &MockServer) -> httpmock::Mock<'_> {
 }
 
 #[tokio::test]
+async fn a_field_the_server_makes_is_reported_with_the_name_of_its_type() {
+    let name = "a_field_the_server_makes_is_reported_with_the_name_of_its_type";
+    if let Some(json) = printed::json_wanted() {
+        let server = MockServer::start_async().await;
+        mock_database(&server, fields_body()).await;
+        mock_new_text_field(&server).await;
+        let client = AppFlowyClient::new(None, None, server.base_url());
+        client.set_access_token(Some("t".into())).await;
+        let c = Ctx::for_test(client, json, Some(WS.into()));
+        exec(&c, &["field", "add", DB, "Text"]).await.unwrap();
+        return;
+    }
+    let text = printed::run_again(name, false).stdout;
+    assert!(text.contains("Added field \"Text\" (text) F9"), "{text}");
+    assert!(!text.contains("type 0"), "{text}");
+}
+
+#[tokio::test]
 async fn a_field_added_before_another_goes_left_of_it_in_every_view() {
     let server = MockServer::start_async().await;
     mock_database(&server, fields_body()).await;

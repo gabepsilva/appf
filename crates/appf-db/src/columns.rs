@@ -588,23 +588,43 @@ pub async fn wrap(ctx: &Ctx, ws: &str, arg: &str, token: &str, switch: Switch) -
         }));
         return Ok(());
     }
-    println!(
-        "Field {} {} its text in {}{}",
-        quoted(&field.name),
-        if on { "wraps" } else { "does not wrap" },
-        quoted(&view.name),
-        if changed == 0 {
-            " (it already did)"
-        } else {
-            ""
-        }
-    );
+    println!("{}", wrap_line(&field.name, &view.name, on, changed > 0));
     Ok(())
+}
+
+fn wrap_line(field: &str, view: &str, on: bool, changed: bool) -> String {
+    format!(
+        "Field {} {} its text in {}{}",
+        quoted(field),
+        if on { "wraps" } else { "does not wrap" },
+        quoted(view),
+        match (changed, on) {
+            (true, _) => "",
+            (false, true) => " (it already did)",
+            (false, false) => " (it already did not)",
+        }
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wrap_switch_that_changes_nothing_says_so_in_words_that_fit_the_switch() {
+        assert_eq!(
+            wrap_line("Type", "Grid", true, false),
+            "Field \"Type\" wraps its text in \"Grid\" (it already did)"
+        );
+        assert_eq!(
+            wrap_line("Type", "Grid", false, false),
+            "Field \"Type\" does not wrap its text in \"Grid\" (it already did not)"
+        );
+        assert_eq!(
+            wrap_line("Type", "Grid", false, true),
+            "Field \"Type\" does not wrap its text in \"Grid\""
+        );
+    }
 
     fn field(field_type: i64) -> DatabaseField {
         DatabaseField {

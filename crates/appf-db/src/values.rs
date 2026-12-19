@@ -19,6 +19,10 @@ pub fn number_in(option: &Value, key: &str) -> Option<i64> {
         .or_else(|| value.as_str()?.trim().parse().ok())
 }
 
+pub fn first_number_in(option: &Value, keys: [&str; 2]) -> Option<i64> {
+    keys.into_iter().find_map(|key| number_in(option, key))
+}
+
 pub fn text_in<'v>(option: &'v Value, key: &str) -> &'v str {
     option.get(key).and_then(Value::as_str).unwrap_or_default()
 }

@@ -63,13 +63,18 @@ pub async fn add(
             &json!({"id": id, "name": name, "field_type_id": field_type, "update_bytes": bytes}),
         );
     } else {
-        println!(
-            "Added field {} ({}) {id}",
-            quoted(name),
-            field_type_name(field_type)
-        );
+        println!("{}", added_line(name, field_type, &id));
     }
     Ok(id)
+}
+
+pub fn added_line(name: &str, field_type: i64, id: &str) -> String {
+    format!(
+        "Added field {} ({}) {}",
+        quoted(name),
+        field_type_name(field_type),
+        term_safe_line(id)
+    )
 }
 
 async fn add_two_way(

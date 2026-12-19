@@ -20,7 +20,7 @@ use crate::held::{
 };
 use crate::open::OpenDatabase;
 use crate::rollup::{roll_up, Calculation};
-use crate::values::{content_of, formula_source, number_in, text_in};
+use crate::values::{content_of, first_number_in, formula_source, number_in, text_in};
 
 const ROWS_PER_REQUEST: usize = 100;
 const REQUESTS_AT_ONCE: usize = 4;
@@ -436,9 +436,9 @@ impl Book {
         day: DateStyle,
         time: TimeStyle,
     ) -> String {
-        let first_of = |keys: [&str; 2]| keys.into_iter().find_map(|key| number_in(option, key));
-        let field_day = first_of(FIELD_DATE_STYLE_KEYS).and_then(DateStyle::from_id);
-        let field_time = first_of(FIELD_TIME_STYLE_KEYS).and_then(TimeStyle::from_id);
+        let field_day = first_number_in(option, FIELD_DATE_STYLE_KEYS).and_then(DateStyle::from_id);
+        let field_time =
+            first_number_in(option, FIELD_TIME_STYLE_KEYS).and_then(TimeStyle::from_id);
         self.clock
             .styled(date, field_day.unwrap_or(day), field_time.unwrap_or(time))
     }

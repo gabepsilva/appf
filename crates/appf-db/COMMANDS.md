@@ -18,6 +18,10 @@ database with several tabs, its first tab, as for every `db` command), or else t
 place it; a field the view does not list comes last. `--json` gives the same list in the same order.
 The settings are the expression of a formula, the options of a select field, the database a relation links
 to, what a rollup works out, and the formats. With `--json` the expression is also in `formula`, with field names.
+A date, created-time or edited-time field shows the date and time format it stores, such as `friendly, 24-hour`,
+and nothing when it stores none. A rollup with `count-value` or `percent-value` names the options it counts:
+`count-value of Status (Done, Blocked) through Tasks`. A media field shows `file names shown` or
+`file names hidden`.
 
     appf db fields QA/Bugs
 
@@ -110,7 +114,13 @@ When that second step fails, the row exists: the error gives its id, the cells t
 `appf db row set` command that sets them. Run that command, not `db row add`, which would make a second row.
 A relation takes titles or ids of rows of the related database, `Apple,Pear`. A person field takes the names,
 emails or ids of members. Write a name that holds a comma in a JSON list: `["Salt, fine"]`.
-A media field takes web addresses; upload a local file first with `appf file upload`.
+A media field takes local files and web addresses, `Photos=./shot.png,https://example.com/plan.pdf`. appf uploads
+a local file and stores it with its name and its kind (image, video, document and so on), as the web app does,
+so an image can be the cover of the row (`db row cover --media`). The file is uploaded before the row is
+written: when the row command fails after that, the file stays in storage. For an address the name is its last
+part and the kind follows the ending of that name; for an address of a file stored on this server without an
+ending, as `appf file upload` prints it, the kind is the type the server holds for the file. Write a path that
+holds a comma in a JSON list: `["a,b.png"]`.
 A time field takes a length of time: `1h30m`, `45m` or `08:30`.
 Formula, rollup, created and edited fields have no value to set.
 When a relation is two-way, appf changes the rows on the other side too.
@@ -361,6 +371,7 @@ shows both, as Insert left and Insert right of the column menu do, also left of 
 | `--option` | rollup | The option that `count-value` and `percent-value` count |
 | `--show-as` | rollup | `value`, `list` or `unique` |
 | `--language` | translate | `english`, `german`, `french`, `spanish`, `portuguese`, `hindi`, `arabic`, `simplified-chinese`, `traditional-chinese` |
+| `--file-names` | media | `show` or `hide`: "Show file names" in the menu of the field. A new media field hides them, as in the web app |
 
 `--date-format` and `--time-format` are stored under the keys the web app reads (`date_format_v2`,
 `time_format_v2`) and under the older keys (`date_format`, `time_format`) that the server and the desktop app read.
@@ -370,6 +381,7 @@ Usage: `appf db field set <DB> <FIELD> <SETTINGS>`.
 Changes the settings in the table above. A setting you leave out stays. `appf db fields` shows them.
 
     appf db field set QA/Orders Total --formula 'round(prop("Price") * 1.19, 2)' --number-format eur
+    appf db field set QA/Bugs Screenshots --file-names show
 
 ### Two-way relations
 `--two-way` does what the "Two-way relation" switch of a relation field does in the web app. The related

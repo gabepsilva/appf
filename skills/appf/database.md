@@ -103,7 +103,7 @@ deleted row brings that row back with its old body and its old values in the cel
 |---|---|
 | relation | Titles or ids of rows of the related database: `Apple,Pear` |
 | person | Names, emails or ids of members |
-| media | Web addresses. Upload a local file first: `appf file upload` |
+| media | Local files, which appf uploads, or web addresses: `Photos=./shot.png,https://example.com/plan.pdf` |
 | time | `1h30m`, `45m` or `08:30` |
 
 Use a JSON list when a name holds a comma: `'Items=["Salt, fine"]'`. Formula, rollup, created and edited fields
@@ -153,10 +153,12 @@ appf db field add "QA/Orders" "Items" --type relation --relation "QA/Products"
 appf db field add "QA/Orders" "Buyers" --type relation --relation "QA/Products" --two-way --reciprocal-name "Bought by"
 appf db field set "QA/Orders" "Items" --two-way
 appf db field add "QA/Orders" "Weight" --type rollup --through Items --target Grams --calculate sum
+appf db field set "QA/Bugs" "Screenshots" --file-names show       # media field: show or hide the file names
 ```
 
 A formula is checked before it is stored, and the error says what is wrong. `appf db fields` shows the formulas
-and the other settings. `db field type` converts every cell and empties what does not fit: ask the user first, or
+and the other settings: the date and time format of a date field, the options a rollup counts, whether a media
+field shows its file names. `db field type` converts every cell and empties what does not fit: ask the user first, or
 make a copy with `db field duplicate`. `db field hide` and `show` change one view only.
 A relation is one-way unless you give `--two-way`: then the other database gets a field that links back, and a
 link set on either side shows on the other. `db field set ... --one-way --yes` deletes that field with its links:

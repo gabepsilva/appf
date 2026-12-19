@@ -878,7 +878,7 @@ async fn row_add(
         row_actions::check_anchor(ctx, ws, db, spot).await?;
     }
     let (raw_fields, fields) = fetch_fields_of_view(ctx, &target.place()).await?;
-    let args = &links::with_ids(ctx, ws, &raw_fields, &fields, args).await?;
+    let args = &links::with_ids(ctx, ws, db, &raw_fields, &fields, args).await?;
     let mut cells = new_row_cells(&fields, args)?;
     know_the_other_side(&raw_fields, &mut cells.through_collab);
     cells.through_collab.retain(|cell| !is_empty_date(cell));
@@ -1123,7 +1123,7 @@ async fn row_upsert(
         Some(target) => target.row_id,
         None => upsert_key::raw_key_row_id(ws, db, key)?,
     };
-    let args = &links::with_ids(ctx, ws, &raw_fields, &fields, args).await?;
+    let args = &links::with_ids(ctx, ws, db, &raw_fields, &fields, args).await?;
     let mut cells = upsert_cells(ctx, ws, db, &row_id.to_string(), &fields, args).await?;
     know_the_other_side(&raw_fields, &mut cells.through_collab);
     let body = read_row_body(ctx, doc.as_deref()).await?;
@@ -1261,7 +1261,7 @@ async fn row_set(
         return Err(Error::Other(format!("Database {db} has no fields.")));
     }
     let asked = date_reminders::asked_reminders(&fields, reminders)?;
-    let args = &links::with_ids(ctx, ws, &raw_fields, &fields, args).await?;
+    let args = &links::with_ids(ctx, ws, db, &raw_fields, &fields, args).await?;
     let mut cells = given_cells(&fields, args)?;
     know_the_other_side(&raw_fields, &mut cells);
     let written = match write_cells(ctx, target, row_id, &cells, &asked).await {
@@ -1437,10 +1437,7 @@ async fn field_add(
     if ctx.json {
         print_json(&data);
     } else {
-        println!(
-            "Added field {name:?} (type {type_id}) {}",
-            term_safe_line(&id_text(&data))
-        );
+        println!("{}", fields::added_line(name, type_id, &id_text(&data)));
     }
     Ok(id_text(&data))
 }
