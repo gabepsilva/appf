@@ -10,7 +10,7 @@ use appf_core::collab_edit::{
     decode_doc_state, fetch_collab_doc, push_web_update, COLLAB_TYPE_DATABASE_ROW,
 };
 use appf_core::ctx::{is_uuid, resolve_in_tree, view_names};
-use appf_core::markdown::{is_blank_text, parse_content_to_blocks};
+use appf_core::markdown::{is_blank_text, parse_content_to_blocks, Block};
 use appf_core::mention_lookup::Mentions;
 use appf_core::output::str_field;
 use appf_core::render::{document_to_markdown_with_names, names_other_views};
@@ -20,7 +20,10 @@ use serde_json::{json, Value};
 use yrs::{Any, Doc, In, Map, MapPrelim, MapRef, Out, ReadTxn, StateVector, Transact};
 
 use crate::edit;
-use crate::slash::{check_file, check_link, insert_in_place_of_blank_start, BlankState, BlockSpec};
+use crate::slash::{
+    check_file, check_link, insert_in_place_of_blank_start, insert_tree, spec_of, BlankState,
+    BlockSpec,
+};
 
 pub const MULTIPART_THRESHOLD: usize = 5 * 1024 * 1024;
 
@@ -524,6 +527,19 @@ async fn append_blocks(
     page_id: &str,
     blocks: Vec<Value>,
 ) -> std::result::Result<usize, Stopped> {
+    let in_server_order: Option<Vec<Value>> = blocks.iter().map(server_order).collect();
+    match in_server_order {
+        Some(blocks) => send_to_the_append_endpoint(ctx, ws, page_id, blocks).await,
+        None => write_by_document_edit(ctx, ws, page_id, blocks).await,
+    }
+}
+
+async fn send_to_the_append_endpoint(
+    ctx: &Ctx,
+    ws: &str,
+    page_id: &str,
+    blocks: Vec<Value>,
+) -> std::result::Result<usize, Stopped> {
     let total = blocks.len();
     for (written, block) in blocks.into_iter().enumerate() {
         let mut body = json!({ "blocks": [block] });
@@ -545,30 +561,69 @@ async fn append_blocks(
     Ok(total)
 }
 
-pub fn server_order(block: Value) -> Value {
-    fn reverse_all(mut block: Value) -> Value {
-        if block.get("type").and_then(Value::as_str) == Some("simple_table_cell") {
-            return in_order(block);
+async fn write_by_document_edit(
+    ctx: &Ctx,
+    ws: &str,
+    page_id: &str,
+    blocks: Vec<Value>,
+) -> std::result::Result<usize, Stopped> {
+    let total = blocks.len();
+    let after = |written: usize| {
+        move |cause: Error| Stopped {
+            written,
+            total,
+            cause,
         }
-        if let Some(children) = block.get_mut("children").and_then(Value::as_array_mut) {
-            *children = children.drain(..).rev().map(reverse_all).collect();
+    };
+    let mut open = OpenDoc::fetch(ctx, ws.to_string(), page_id.to_string())
+        .await
+        .map_err(after(0))?;
+    for (written, block) in blocks.into_iter().enumerate() {
+        let block: Block = serde_json::from_value(block)
+            .map_err(Error::from)
+            .map_err(after(written))?;
+        insert_tree(&open.doc, &spec_of(&block), None).map_err(after(written))?;
+        open.push_step(ctx).await.map_err(after(written))?;
+    }
+    Ok(total)
+}
+
+fn holds_blocks(block: &Value) -> bool {
+    block
+        .get("children")
+        .and_then(Value::as_array)
+        .is_some_and(|children| !children.is_empty())
+}
+
+fn in_server_order(mut block: Value) -> Option<Value> {
+    let Some(children) = block.get_mut("children").and_then(Value::as_array_mut) else {
+        return Some(block);
+    };
+    let written = std::mem::take(children)
+        .into_iter()
+        .map(in_server_order)
+        .collect::<Option<Vec<Value>>>()?;
+    let mut groups_last_first: Vec<Vec<Value>> = Vec::new();
+    let mut group: Vec<Value> = Vec::new();
+    for child in written {
+        let closes_the_group = holds_blocks(&child);
+        group.push(child);
+        if closes_the_group {
+            groups_last_first.push(std::mem::take(&mut group));
         }
-        block
     }
-    fn in_order(mut block: Value) -> Value {
-        if let Some(children) = block.get_mut("children").and_then(Value::as_array_mut) {
-            *children = children.drain(..).map(server_order).collect();
+    if !group.is_empty() {
+        if !groups_last_first.is_empty() {
+            return None;
         }
-        block
+        groups_last_first.push(group);
     }
-    let is_table = block
-        .get("type")
-        .and_then(Value::as_str)
-        .is_some_and(|t| t.starts_with("simple_table") || t == "table");
-    if is_table {
-        return reverse_all(block);
-    }
-    in_order(block)
+    children.extend(groups_last_first.into_iter().rev().flatten());
+    Some(block)
+}
+
+pub fn server_order(block: &Value) -> Option<Value> {
+    in_server_order(block.clone())
 }
 
 fn parse_markdown(content: &str, smart_symbols: bool) -> Result<Vec<Value>> {
@@ -583,7 +638,7 @@ fn parse_markdown(content: &str, smart_symbols: bool) -> Result<Vec<Value>> {
     }
     Ok(blocks
         .into_iter()
-        .map(|block| serde_json::to_value(block).map(server_order))
+        .map(serde_json::to_value)
         .collect::<std::result::Result<Vec<Value>, _>>()?)
 }
 
@@ -793,12 +848,8 @@ pub async fn save_with(
     if title.trim().is_empty() {
         return Err(Error::Validation("The title is empty.".into()));
     }
-    let blocks = parse_markdown(content, smart_symbols)?;
+    let mut blocks = parse_markdown(content, smart_symbols)?;
     let ws = ctx.workspace_id().await?;
-    let mut blocks = blocks
-        .into_iter()
-        .map(serde_json::to_value)
-        .collect::<std::result::Result<Vec<Value>, _>>()?;
     let view_id = uuid::Uuid::new_v4().to_string();
     let mut mentions = Mentions::new(ctx, &ws, Some(&view_id));
     mentions.resolve_blocks(&mut blocks).await?;

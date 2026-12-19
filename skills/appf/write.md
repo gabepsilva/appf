@@ -21,6 +21,8 @@ not upload local images: use `appf import` for Markdown with images, or [files.m
 Lines with no blank line between them make one paragraph (consecutive `> ` lines one quote); put a
 blank line between blocks. Only spaces and tabs are blank: a line of a no-break space is a paragraph.
 A line of only `&nbsp;` is an empty paragraph; `doc get` writes empty paragraphs so.
+One space after `#`, `1.`, `-`, `- [ ]` or `>` ends the marker (a tab too after `#` and `1.`); more
+spaces or tabs are the start of the text: `##  Title` is the heading ` Title`.
 In a table cell, `<br>` splits lines, and `- [ ] task`, `- item` or `1. item` after `<br>` is a to-do
 or list item in the cell: `| Mon | - [ ] call<br>- [ ] write |`.
 

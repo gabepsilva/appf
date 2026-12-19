@@ -458,54 +458,196 @@ async fn save_refuses_the_workspace_root() {
     assert!(ops::save(&ctx, WS, "T", "hi").await.is_err());
 }
 
-#[test]
-fn server_order_reverses_only_tables() {
-    let blocks = appf_core::markdown::parse_content_to_blocks(
-        "| A | B |\n|---|---|\n| 1 | 2 |\n\n- x\n  - y\n  - z\n",
-        "markdown",
-    )
-    .unwrap();
-    let text = |v: &Value| {
-        v["data"]["delta"][0]["insert"]
-            .as_str()
-            .unwrap_or("")
-            .to_string()
+fn first_text(block: &Value) -> String {
+    block["data"]["delta"][0]["insert"]
+        .as_str()
+        .unwrap_or("")
+        .to_string()
+}
+
+fn outline(block: &Value) -> String {
+    let inside: Vec<String> = block["children"]
+        .as_array()
+        .map(|children| children.iter().map(outline).collect())
+        .unwrap_or_default();
+    let name = match first_text(block) {
+        text if text.is_empty() => block["type"].as_str().unwrap_or("").to_string(),
+        text => text,
     };
-    let table = ops::server_order(serde_json::to_value(&blocks[0]).unwrap());
-    let rows = table["children"].as_array().unwrap();
-    let first_row_cells: Vec<String> = rows[0]["children"]
+    if inside.is_empty() {
+        name
+    } else {
+        format!("{name}({})", inside.join(" "))
+    }
+}
+
+fn holds_blocks(block: &Value) -> bool {
+    block["children"]
         .as_array()
+        .is_some_and(|children| !children.is_empty())
+}
+
+fn as_the_endpoint_stores(sent: &Value) -> Value {
+    let mut stored = sent.clone();
+    let Some(children) = sent["children"].as_array() else {
+        return stored;
+    };
+    let mut kept: Vec<Value> = Vec::new();
+    let mut last_place = None;
+    for (at, child) in children.iter().enumerate() {
+        let after_a_sibling = at > 0 && !holds_blocks(&children[at - 1]);
+        let place = match (after_a_sibling, last_place) {
+            (true, Some(place)) => place + 1,
+            _ => 0,
+        };
+        kept.insert(place, as_the_endpoint_stores(child));
+        last_place = Some(place);
+    }
+    stored["children"] = Value::Array(kept);
+    stored
+}
+
+fn read(markdown: &str) -> Vec<Value> {
+    appf_core::markdown::parse_content_to_blocks(markdown, "markdown")
         .unwrap()
         .iter()
-        .map(|cell| text(&cell["children"][0]))
-        .collect();
-    assert_eq!(first_row_cells, vec!["2", "1"]);
-    let list = ops::server_order(serde_json::to_value(&blocks[1]).unwrap());
-    let kids: Vec<String> = list["children"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(text)
-        .collect();
-    assert_eq!(kids, vec!["y", "z"]);
+        .map(|block| serde_json::to_value(block).unwrap())
+        .collect()
+}
+
+fn of_kind(ty: &str, text: &str, children: Vec<Value>) -> Value {
+    json!({"type": ty, "data": {"delta": [{"insert": text}]}, "children": children})
+}
+
+#[test]
+fn the_endpoint_model_stores_what_the_server_was_seen_to_store() {
+    let stored = |markdown: &str| outline(&as_the_endpoint_stores(&read(markdown)[0]));
+    assert_eq!(
+        stored("- a\n  - a1\n    - a1x\n  - a2\n  - a3\n"),
+        "a(a2 a3 a1(a1x))"
+    );
+    assert_eq!(
+        stored("- a\n  - a1\n  - a2\n    - a2x\n  - a3\n"),
+        "a(a3 a1 a2(a2x))"
+    );
+    assert_eq!(
+        stored("- a\n  - a1\n    - x\n  - a2\n    - y\n  - a3\n  - a4\n"),
+        "a(a3 a4 a2(y) a1(x))"
+    );
+    assert_eq!(
+        stored("- a\n  - a1\n  - a2\n  - a3\n    - a3x\n"),
+        "a(a1 a2 a3(a3x))"
+    );
+}
+
+#[test]
+fn a_block_sent_in_server_order_is_stored_in_the_order_written() {
+    for markdown in [
+        "plain\n",
+        "- a\n  - a1\n  - a2\n  - a3\n",
+        "- a\n  - a1\n  - a2\n  - a3\n    - a3x\n",
+        "- a\n  - a1\n    - x\n  - a2\n    - y\n",
+        "1. a\n  1. a1\n  2. a2\n    1. deep\n    2. deeper\n      - [ ] last\n",
+        "| A | B | C |\n|---|---|---|\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |\n",
+        "| A |\n|---|\n| - [ ] call<br>- write<br>x |\n",
+    ] {
+        let written = &read(markdown)[0];
+        let sent = ops::server_order(written).expect(markdown);
+        assert_eq!(
+            outline(&as_the_endpoint_stores(&sent)),
+            outline(written),
+            "{markdown}"
+        );
+    }
+}
+
+#[test]
+fn server_order_sends_the_rows_and_cells_of_a_table_last_first_and_a_list_as_written() {
+    let blocks = read("| A | B |\n|---|---|\n| 1 | 2 |\n\n- x\n  - y\n  - z\n");
+    assert_eq!(
+        outline(&ops::server_order(&blocks[0]).unwrap()),
+        "simple_table(simple_table_row(simple_table_cell(2) simple_table_cell(1)) \
+         simple_table_row(simple_table_cell(B) simple_table_cell(A)))"
+    );
+    assert_eq!(outline(&ops::server_order(&blocks[1]).unwrap()), "x(y z)");
 }
 
 #[test]
 fn server_order_keeps_the_blocks_inside_a_table_cell_in_order() {
-    let blocks = appf_core::markdown::parse_content_to_blocks(
-        "| A |\n|---|\n| - [ ] call<br>- write<br>x |\n",
-        "markdown",
-    )
-    .unwrap();
-    let table = ops::server_order(serde_json::to_value(&blocks[0]).unwrap());
-    let cell = &table["children"][0]["children"][0];
-    let inside: Vec<&str> = cell["children"]
+    let table = ops::server_order(&read("| A |\n|---|\n| - [ ] call<br>- write<br>x |\n")[0]);
+    let cell = &table.unwrap()["children"][0]["children"][0];
+    assert_eq!(outline(cell), "simple_table_cell(call write x)");
+}
+
+#[test]
+fn no_order_sent_to_the_endpoint_keeps_a_block_after_a_sibling_that_holds_blocks() {
+    for markdown in [
+        "- a\n  - a1\n    - a1x\n  - a2\n  - a3\n",
+        "- a\n  - a1\n  - a2\n    - a2x\n  - a3\n",
+        "1. a\n  1. a1\n    1. a1x\n  2. a2\n",
+        "- [ ] a\n  - [ ] a1\n    - [x] a1x\n  - [ ] a2\n",
+        "- top\n  - a\n    - a1\n      - a1x\n    - a2\n",
+        "- a\n  - a1\n    > quoted\n  plain under a\n",
+    ] {
+        assert_eq!(ops::server_order(&read(markdown)[0]), None, "{markdown}");
+    }
+    for ty in ["toggle_list", "quote", "callout", "bulleted_list"] {
+        let leaf = |text: &str| of_kind("paragraph", text, vec![]);
+        let first = of_kind(ty, "inner", vec![leaf("deep")]);
+        let block = of_kind(ty, "outer", vec![first.clone(), leaf("after")]);
+        assert_eq!(ops::server_order(&block), None, "{ty}");
+        let last = of_kind(ty, "outer", vec![leaf("before"), first]);
+        assert_eq!(ops::server_order(&last), Some(last.clone()), "{ty}");
+    }
+}
+
+#[tokio::test]
+async fn save_sends_a_table_and_a_nested_list_in_the_order_written() {
+    let server = MockServer::start_async().await;
+    let parent = "33333333-3333-3333-3333-333333333333";
+    let bodies = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let keep = bodies.clone();
+    server
+        .mock_async(|when, then| {
+            when.method(POST)
+                .path(format!("/api/workspace/{WS}/page-view"))
+                .is_true(move |req| {
+                    if let Ok(v) = serde_json::from_slice::<Value>(req.body().as_ref()) {
+                        keep.lock().unwrap().push(v);
+                    }
+                    true
+                });
+            then.status(200)
+                .json_body(ok(json!({"view_id": "new-view"})));
+        })
+        .await;
+    let ctx = ctx_for(&server).await;
+    let markdown = "| A | B | C |\n| --- | --- | --- |\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |\n\n\
+                    - a\n  - a1\n    - a1x\n  - a2\n";
+    ops::save(&ctx, parent, "Notes", markdown).await.unwrap();
+    let bodies = bodies.lock().unwrap().clone();
+    let sent: Vec<String> = bodies[0]["page_data"]["children"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|block| block["data"]["delta"][0]["insert"].as_str().unwrap_or(""))
+        .map(outline)
         .collect();
-    assert_eq!(inside, vec!["call", "write", "x"]);
+    let cells = |texts: [&str; 3]| {
+        let cells = texts.map(|text| format!("simple_table_cell({text})"));
+        format!("simple_table_row({})", cells.join(" "))
+    };
+    assert_eq!(
+        sent,
+        vec![
+            format!(
+                "simple_table({} {} {})",
+                cells(["A", "B", "C"]),
+                cells(["1", "2", "3"]),
+                cells(["4", "5", "6"])
+            ),
+            "a(a1(a1x) a2)".to_string(),
+        ]
+    );
 }
 
 #[tokio::test]
