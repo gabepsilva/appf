@@ -19,6 +19,7 @@ use appf_core::{Ctx, Error, Method, Result};
 use serde_json::{json, Value};
 use yrs::{Any, Doc, In, Map, MapPrelim, MapRef, Out, ReadTxn, StateVector, Transact};
 
+use crate::actions::with_runs;
 use crate::edit;
 use crate::slash::{
     check_file, check_link, insert_in_place_of_blank_start, insert_tree, spec_of, BlankState,
@@ -492,7 +493,12 @@ pub async fn blocks(ctx: &Ctx, path: &str) -> Result<Value> {
     block_listing(ctx, path, |document| {
         edit::top_level_blocks(document)
             .into_iter()
-            .map(|r| json!({"index": r.index, "id": r.id, "type": r.ty, "preview": r.preview}))
+            .map(|r| {
+                with_runs(
+                    json!({"index": r.index, "id": r.id, "type": r.ty, "preview": r.preview}),
+                    &r.text,
+                )
+            })
             .collect()
     })
     .await
@@ -959,7 +965,7 @@ pub fn video_data(url: &str, name: &str, uploaded_size: Option<usize>) -> Value 
     }
 }
 
-fn width_value(width: f64) -> Value {
+pub(crate) fn width_value(width: f64) -> Value {
     if width.fract() == 0.0 && width <= u32::MAX as f64 {
         json!(width as u64)
     } else {

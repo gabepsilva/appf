@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
 use appf_core::collab::{refuse_nested_value, Document};
+use appf_core::delta::DeltaOp;
 use appf_core::{Error, Result};
 use serde_json::Value;
 use yrs::{
@@ -202,6 +203,7 @@ pub struct BlockRow {
     pub id: String,
     pub ty: String,
     pub preview: String,
+    pub text: Vec<DeltaOp>,
 }
 
 pub fn top_level_blocks(document: &Document) -> Vec<BlockRow> {
@@ -221,6 +223,9 @@ pub fn top_level_blocks(document: &Document) -> Vec<BlockRow> {
                 id: id.clone(),
                 ty,
                 preview,
+                text: block
+                    .map(|b| runs_of(document, b).to_vec())
+                    .unwrap_or_default(),
             }
         })
         .collect()
@@ -234,6 +239,7 @@ pub struct TreeRow {
     pub ty: String,
     pub parent: String,
     pub preview: String,
+    pub text: Vec<DeltaOp>,
 }
 
 pub fn all_blocks(document: &Document) -> Vec<TreeRow> {
@@ -264,6 +270,9 @@ pub fn all_blocks(document: &Document) -> Vec<TreeRow> {
             ty: block.map_or("(missing)", |b| b.ty.as_str()).to_string(),
             parent: parent.to_string(),
             preview: block.map(|b| preview_of(document, b)).unwrap_or_default(),
+            text: block
+                .map(|b| runs_of(document, b).to_vec())
+                .unwrap_or_default(),
         });
         stack.extend(
             kids_of(id)
@@ -276,13 +285,19 @@ pub fn all_blocks(document: &Document) -> Vec<TreeRow> {
     rows
 }
 
-fn preview_of(document: &Document, block: &appf_core::collab::BlockEntry) -> String {
-    let mut text: String = block
+fn runs_of<'a>(document: &'a Document, block: &appf_core::collab::BlockEntry) -> &'a [DeltaOp] {
+    block
         .external_id
         .as_deref()
         .and_then(|ext| document.text_map.get(ext))
-        .map(|ops| ops.iter().map(|op| op.insert.as_str()).collect())
-        .unwrap_or_default();
+        .map_or(&[], Vec::as_slice)
+}
+
+fn preview_of(document: &Document, block: &appf_core::collab::BlockEntry) -> String {
+    let mut text: String = runs_of(document, block)
+        .iter()
+        .map(|op| op.insert.as_str())
+        .collect();
     if text.trim().is_empty() {
         for key in ["name", "url", "formula", "caption"] {
             if let Some(s) = block

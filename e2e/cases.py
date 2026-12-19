@@ -4992,3 +4992,91 @@ def doc_append_keeps_the_order_of_a_nested_list(page):
 case(428, "appf doc append stores a nested list, bulleted, numbered or to-do, in the order of the "
      "Markdown, as save does, also when an item comes after one that has items of its own",
      doc_append_keeps_the_order_of_a_nested_list)
+
+
+def a_read_shows_the_colour_and_the_marks_of_text(page):
+    page.add("text", "Welcome to the [Insert Your Company Name] **community**.")
+    page.add("text", "Welcome to the [Insert Your Company Name] **community**.")
+    first, second = page.blocks()
+    page.appf.run("doc", "text-color", page.id, "--match", "[Insert Your Company Name]", "--", first.id, "#9e9e9e")
+    page.appf.run("doc", "text-background", page.id, "--match", "Welcome", "--", first.id, "mango")
+
+    def texts(*extra):
+        listed = json.loads(page.appf.run("--json", "doc", "blocks", page.id, *extra))["blocks"]
+        return [block.get("text") for block in listed]
+
+    same(texts()[0], [
+        {"insert": "Welcome", "attributes": {"bg_color": "#fae9c3", "af_background_color": "bg-color-4"},
+         "text_background": "mango"},
+        {"insert": " to the "},
+        {"insert": "[Insert Your Company Name]", "attributes": {"font_color": "0xff9e9e9e"},
+         "text_color": "#9e9e9e"},
+        {"insert": " "},
+        {"insert": "community", "attributes": {"bold": True}},
+        {"insert": "."},
+    ])
+    same(texts("--all"), texts())
+    for run in texts()[0]:
+        for key, command in (("text_color", "text-color"), ("text_background", "text-background")):
+            if key in run:
+                page.appf.run("doc", command, page.id, "--match", run["insert"], "--", second.id, run[key])
+    copy = texts()
+    same(copy[1], copy[0])
+
+
+def an_image_on_the_page_takes_a_width(page):
+    page.append(f"Before\n\n![]({SITE}/a.png)\n\nAfter")
+    image = page.block("image")
+    need("width" not in image.data, image)
+    page.appf.run("doc", "align", page.id, "--", image.id, "left")
+    page.appf.run("doc", "image-width", page.id, "--", image.id, "347.6484375")
+    resized = page.block("image")
+    same((resized.id, resized.data.get("width"), resized.data.get("align"), resized.data.get("url")),
+         (image.id, 347.6484375, "left", f"{SITE}/a.png"))
+    page.appf.run("doc", "image-width", page.id, "--", image.id, "300")
+    same(page.block("image").data.get("width"), 300)
+    page.appf.run("doc", "image-width", page.id, "--", image.id, "default")
+    need("width" not in page.block("image").data, page.block("image"))
+    page.appf.refuses("doc", "image-width", page.id, "--", image.id, "0", because="width in pixels")
+    page.appf.refuses("doc", "image-width", page.id, "--", page.block("paragraph").id, "300",
+                      because="Nothing was changed")
+    same([block.kind for block in page.blocks()], ["paragraph", "image", "paragraph"])
+
+
+def the_help_names_underline_and_strikethrough(page):
+    for command in (("save",), ("doc", "append"), ("doc", "add"), ("doc", "set-text")):
+        shown = page.appf.run(*command, "--help")
+        for mark in ("<u>underline</u>", "~~strikethrough~~"):
+            need(mark in shown, f"appf {' '.join(command)} --help does not name {mark}")
+    page.append("Get <u>in line</u> now, ~~not later~~")
+    same(page.only_block().text, "Get in line now, not later")
+    need("Get <u>in line</u> now, ~~not later~~" in page.markdown(), page.markdown())
+
+
+def a_callout_takes_a_text_colour_of_its_own(page):
+    page.add("callout", "Remember: a line")
+    page.add("text", "plain")
+    callout = page.block("callout")
+    page.appf.run("doc", "block-background", page.id, "--", callout.id, "olive")
+    page.appf.run("doc", "callout-text-color", page.id, "--", callout.id, "jade")
+    holds(page.block("callout"), "Remember: a line",
+          {"bgColor": "appflowy_them_color_tint6", "textColor": "appflowy_them_color_tint8"})
+    listed = json.loads(page.appf.run("--json", "doc", "blocks", page.id))["blocks"]
+    same(listed[0]["text"], [{"insert": "Remember: a line"}])
+    page.appf.run("doc", "callout-text-color", page.id, "--", callout.id, "default")
+    holds(page.block("callout"), None,
+          {"bgColor": "appflowy_them_color_tint6", "textColor": "appflowy_them_color_tint10"})
+    page.appf.refuses("doc", "callout-text-color", page.id, "--", callout.id, "#123456", because="by name")
+    page.appf.refuses("doc", "callout-text-color", page.id, "--", page.block("paragraph").id, "jade",
+                      because="Nothing was changed")
+
+
+case(411, "appf --json doc blocks shows the marks of each piece of text, and its text colour and "
+     "background as doc text-color and doc text-background take them, so a copy can be checked",
+     a_read_shows_the_colour_and_the_marks_of_text)
+case(412, "appf doc image-width sets and takes away the width of an image that is on the page, and "
+     "the block keeps its id", an_image_on_the_page_takes_a_width)
+case(413, "the help of save, doc append, doc add and doc set-text names <u>underline</u> and "
+     "~~strikethrough~~", the_help_names_underline_and_strikethrough)
+case(422, "appf doc callout-text-color sets the text colour of a callout, as the callout menu of the "
+     "web app does", a_callout_takes_a_text_colour_of_its_own)

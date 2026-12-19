@@ -70,6 +70,32 @@ fn a_usage_error_is_json_when_json_is_asked_for() {
 }
 
 #[test]
+fn the_help_of_each_command_that_reads_a_line_of_text_names_underline_and_strikethrough() {
+    let home = tempfile::tempdir().unwrap();
+    for command in [
+        &["save"][..],
+        &["doc", "append"],
+        &["doc", "add"],
+        &["doc", "set-text"],
+    ] {
+        let output = appf(home.path())
+            .args(command)
+            .arg("--help")
+            .output()
+            .unwrap();
+        let help = String::from_utf8_lossy(&output.stdout);
+        for mark in [
+            "<u>underline</u>",
+            "~~strikethrough~~",
+            "**bold**",
+            "*italic*",
+        ] {
+            assert!(help.contains(mark), "{command:?} does not name {mark}");
+        }
+    }
+}
+
+#[test]
 fn a_byte_order_mark_does_not_reach_the_document() {
     let home = tempfile::tempdir().unwrap();
     let server = MockServer::start();

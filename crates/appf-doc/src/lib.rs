@@ -44,7 +44,11 @@ pub enum Cmd {
     },
 }
 
-pub const INLINE_ITEMS_HELP: &str = "Inside a line of text, as `appf doc get` prints them:
+pub const INLINE_ITEMS_HELP: &str = "The marks of a line of text, as `appf doc get` prints them:
+  **bold**  *italic*  <u>underline</u>  ~~strikethrough~~  `code`  [a link](https://example.com)
+__bold__ and _italic_ work too. The colour of text has no mark: see `appf doc text-color`.
+
+Inside a line of text, as `appf doc get` prints them:
   @[Plan](Space/Plan)                   a mention of a page, by path or id; ID#BLOCK for a block of it
   @[Example](https://example.com)       a mention of a web address
   @[Ada](person:ada@example.com)        a mention of a member, by email, name or id
@@ -58,6 +62,13 @@ pub const INLINE_ITEMS_HELP: &str = "Inside a line of text, as `appf doc get` pr
 The text in [ ] is only a label: the app shows the page's name, the date or the member's name.
 Write \\@ or \\$ for the sign itself.";
 
+pub const BLOCK_RUNS_HELP: &str =
+    "With --json, a block that has text also has `text`: its pieces in order, each with
+`insert` (the characters) and `attributes` (the marks as they are stored: bold, italic,
+underline, strikethrough, code, href, font_color, bg_color and so on). A piece with a text
+colour or a text background that `appf doc text-color` or `appf doc text-background` can
+write also has `text_color` or `text_background`: the colour as those commands take it.";
+
 pub const NOTIFY_HELP: &str = "Send a notification to the members the text mentions, as the switch \"Send notification\" of the web app's @ menu. Without it they only see the mention";
 
 #[derive(Debug, Subcommand)]
@@ -69,7 +80,10 @@ pub enum DocCmd {
         #[arg(long, value_enum, default_value_t = Format::Markdown, help = "Output form")]
         format: Format,
     },
-    #[command(about = "List the top-level blocks: index, block id, type and a text preview")]
+    #[command(
+        about = "List the top-level blocks: index, block id, type and a text preview",
+        after_help = BLOCK_RUNS_HELP
+    )]
     Blocks {
         #[arg(help = "Space/Page path or document id")]
         path: String,
@@ -166,6 +180,16 @@ pub enum DocCmd {
         about = "Give one block a background colour (web app: block menu, Background color)"
     )]
     BlockBackground(actions::BlockColourArgs),
+    #[command(
+        about = "Give a callout its own text colour (web app: block menu of a callout, Text color)",
+        after_help = "Without it, the text of a callout has the colour that goes with its background. To colour only some characters, use `appf doc text-color`."
+    )]
+    CalloutTextColor(actions::CalloutTextColourArgs),
+    #[command(
+        about = "Set the width of an image that is on the page (web app: drag the edge of the image)",
+        after_help = "The height follows the width. The block keeps its id, its file and its alignment."
+    )]
+    ImageWidth(actions::ImageWidthArgs),
     #[command(
         about = "Align one block of text, an image, a video or a PDF to the left, the centre or the right (web app: Align in the block's toolbar)"
     )]
@@ -404,6 +428,8 @@ async fn run_doc(ctx: &Ctx, cmd: DocCmd) -> Result<()> {
             actions::run_text_colour(ctx, args, actions::Layer::Background).await?
         }
         DocCmd::BlockBackground(args) => actions::run_block_background(ctx, args).await?,
+        DocCmd::CalloutTextColor(args) => actions::run_callout_text_colour(ctx, args).await?,
+        DocCmd::ImageWidth(args) => actions::run_image_width(ctx, args).await?,
         DocCmd::Align(args) => actions::run_align(ctx, args).await?,
         DocCmd::Duplicate(args) => actions::run_duplicate(ctx, args).await?,
         DocCmd::TurnInto(args) => actions::run_turn_into(ctx, args).await?,

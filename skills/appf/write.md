@@ -11,13 +11,17 @@
 | Move a block | `appf doc move-block` |
 | Copy a block below itself; change its kind; get its link | `appf doc duplicate`, `doc turn-into`, `doc link` |
 | Colour text, colour a block, align a line, an image, a video or a PDF | `appf doc text-color`, `doc text-background`, `doc block-background`, `doc align` |
+| Give a callout its own text colour | `appf doc callout-text-color` |
+| Read the colours and marks of text back | `appf --json doc blocks <PATH> --all` |
+| Change the width of an image on the page | `appf doc image-width`, see [files.md](files.md) |
 | Remove blocks | `appf doc rm-block` |
 | Make an empty page or a new database | `appf page create <PARENT> <NAME> --layout grid` |
 
 `save` and `doc append` read Markdown from `--file F`, `--content TEXT` or standard input. They do
 not upload local images: use `appf import` for Markdown with images, or [files.md](files.md).
 `_italic_` and `__bold__` work as `*italic*` and `**bold**`, and `+ ` starts a bulleted item as
-`- ` does. Write `\_` for an underscore that must stay text where it could read as a mark.
+`- ` does. `<u>text</u>` underlines and `~~text~~` strikes through; `` `code` `` and
+`[text](https://example.com)` work too. Other spellings of underline (`++text++`, `<ins>`) stay text. Write `\_` for an underscore that must stay text where it could read as a mark.
 Lines with no blank line between them make one paragraph (consecutive `> ` lines one quote); put a
 blank line between blocks. Only spaces and tabs are blank: a line of a no-break space is a paragraph.
 A line of only `&nbsp;` is an empty paragraph; `doc get` writes empty paragraphs so.
@@ -93,6 +97,7 @@ children) before you go on. Do not run the move again: the block is no longer at
 appf doc text-color "General/Notes/Meeting" 7eecf53097 rose --match "urgent"   # or the whole text
 appf doc text-background "General/Notes/Meeting" 7eecf53097 mango
 appf doc block-background "General/Notes/Meeting" 7eecf53097 azure
+appf doc callout-text-color "General/Notes/Meeting" Yq3vLk0aPd jade            # a callout only
 appf doc align "General/Notes/Meeting" 7eecf53097 center
 appf doc turn-into "General/Notes/Meeting" 7eecf53097 heading1
 appf --json doc duplicate "General/Notes/Meeting" 7eecf53097
@@ -103,11 +108,26 @@ appf doc link "General/Notes/Meeting" 7eecf53097
   `camellia`, `rose`, `papaya`, `mango`, `lemon`, `olive`, `grass`, `jade`, `azure`, `iron`. The two
   text commands also take `#RRGGBB`.
 - `--match` is exact, with capitals, and colours every place the text is in the block.
+- `doc callout-text-color` sets the text colour of a whole callout (`textColor` in its data), by
+  name only; `default` is the grey of a new callout. Without it the text follows the background.
 - `doc get` does not show colours or alignment. `appf doc get <PATH> --format json` shows the
-  alignment and the block background (`align` and `bgColor` in the `data` of the block), but not
-  the colours of text: it holds the text without its marks. appf cannot read text colours back;
-  `appf --json export <PAGE> -o FILE` only counts them, as `colour` under `losses`. Ask the user to
-  look in the AppFlowy app.
+  alignment, the block background and a callout's text colour (`align`, `bgColor` and `textColor`
+  in the `data` of the block), but not the colours of text: it holds the text without its marks.
+- Read the colours of text with `appf --json doc blocks <PATH> --all`. A block with text has `text`,
+  its pieces in order: `insert` is the characters, `attributes` the stored marks (`bold`, `italic`,
+  `underline`, `strikethrough`, `code`, `href`, `font_color`, `bg_color`, ...). A coloured piece also
+  has `text_color` or `text_background`, the colour as the two text commands take it:
+
+  ```bash
+  appf --json doc blocks "General/Notes/Meeting" --all |
+    jq -r '.blocks[] | .id as $id | .text[]? | select(.text_color or .text_background)
+           | [$id, .insert, .text_color // "", .text_background // ""] | @tsv'
+  ```
+
+  To copy a colour, run `appf doc text-color <PATH> <BLOCK_ID> <text_color> --match <insert>` on the
+  copy, then read the copy the same way and compare. A colour that has neither key was stored by
+  another app in a form appf cannot write: its value is in `attributes`.
+  `appf --json export <PAGE> -o FILE` only counts colours, as `colour` under `losses`.
 - `doc align` also puts an image, a video or a PDF left, centre or right. `doc image` and
   `doc add image` make a centred image; align it after.
 - `doc duplicate` gives the copy and the blocks inside it new ids: take `block_id` and `ids`.
