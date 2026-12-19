@@ -309,6 +309,17 @@ pub(crate) async fn fields_in_view_order(
     }
 }
 
+pub(crate) async fn open_with_fields_in_view_order<'a>(
+    ctx: &'a Ctx,
+    ws: &'a str,
+    arg: &str,
+) -> Result<OpenDatabase<'a>> {
+    let (db, view) = crate::cmds::database_and_view(ctx, ws, arg).await?;
+    let mut open = OpenDatabase::open(ctx, ws, &db).await?;
+    open.fields = fields_in_view_order(&open, &view).await;
+    Ok(open)
+}
+
 pub(crate) async fn field_ids_in_view_order(
     ctx: &Ctx,
     ws: &str,

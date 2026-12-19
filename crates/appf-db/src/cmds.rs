@@ -291,7 +291,7 @@ pub async fn resolve_database(ctx: &Ctx, ws: &str, arg: &str) -> Result<String> 
     Ok(database_and_view(ctx, ws, arg).await?.0)
 }
 
-async fn database_and_view(ctx: &Ctx, ws: &str, arg: &str) -> Result<(String, String)> {
+pub(crate) async fn database_and_view(ctx: &Ctx, ws: &str, arg: &str) -> Result<(String, String)> {
     let (id, view) = find_database(ctx, ws, arg).await?;
     if !path_segment(&id).is_ok_and(|encoded| encoded == id) {
         return Err(Error::Other(format!(

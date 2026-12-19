@@ -1228,3 +1228,28 @@ async fn db_fields_of_a_view_path_follows_that_views_order() {
         ["F3", "F1", "F2"]
     );
 }
+
+#[tokio::test]
+async fn field_set_lists_the_fields_in_the_order_of_the_view_when_no_field_has_the_name() {
+    let server = MockServer::start_async().await;
+    mock_database(&server, fields_as_the_server_mixes_them()).await;
+    mock_collab(&server, &two_views_and_a_grid()).await;
+    let c = ctx(&server).await;
+    for (database, listed) in [
+        (DB, "\"Name\", \"Note\", \"Count\""),
+        (VIEW, "\"Note\", \"Name\", \"Count\""),
+    ] {
+        for setting in [
+            &["--date-format", "friendly"][..],
+            &["--two-way"],
+            &["--one-way"],
+        ] {
+            let args = [&["field", "set", database, "Nope"], setting].concat();
+            let err = exec(&c, &args).await.expect_err("refused").to_string();
+            assert!(
+                err.contains(&format!("No field \"Nope\" (fields: {listed}).")),
+                "{args:?}: {err}"
+            );
+        }
+    }
+}

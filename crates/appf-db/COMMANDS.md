@@ -427,6 +427,7 @@ shows both, as Insert left and Insert right of the column menu do, also left of 
 ## appf db field set
 Usage: `appf db field set <DB> <FIELD> <SETTINGS>`.
 Changes the settings in the table above. A setting you leave out stays. `appf db fields` shows them.
+When the field name is not known, the error lists the fields in the order of the view's columns.
 
     appf db field set QA/Orders Total --formula 'round(prop("Price") * 1.19, 2)' --number-format eur
     appf db field set QA/Bugs Screenshots --file-names show

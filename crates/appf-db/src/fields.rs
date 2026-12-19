@@ -8,6 +8,7 @@ use appf_core::{Ctx, Error, Result};
 use serde_json::{json, Value};
 
 use crate::cmds::resolve_database;
+use crate::columns::open_with_fields_in_view_order;
 use crate::kinds::{field_type_id, field_type_name};
 use crate::open::OpenDatabase;
 use crate::setup::{type_option, SetupArgs, Wanted};
@@ -122,8 +123,7 @@ pub async fn set(ctx: &Ctx, ws: &str, db_arg: &str, token: &str, setup: &SetupAr
                 .into(),
         ));
     }
-    let db = resolve_database(ctx, ws, db_arg).await?;
-    let open = OpenDatabase::open(ctx, ws, &db).await?;
+    let open = open_with_fields_in_view_order(ctx, ws, db_arg).await?;
     let field = open.field(token)?;
     let wanted = Wanted {
         id: &field.id,
@@ -133,7 +133,7 @@ pub async fn set(ctx: &Ctx, ws: &str, db_arg: &str, token: &str, setup: &SetupAr
     let option = type_option(&open, &wanted, setup).await?;
     change_type_option(
         &open.doc,
-        &db,
+        &open.id,
         &field.id,
         &TypeOptionChange {
             field_type: field.field_type,
