@@ -49,6 +49,8 @@ field and the time zone of this computer; read `start` from `--json`, not the ta
 | Add a row just above or below another one | `db row add --before ROW` / `--after ROW` |
 | Change the order of the rows in one view | `db row move <VIEW> <ROW_ID> --before ROW` |
 | Copy a row, just below it | `db row duplicate` |
+| Start a row from a row template (the menu next to New) | `db row add --template NAME` |
+| Make, copy, delete a row template, or set the default one | `db template add` / `duplicate` / `rm --yes` / `default` |
 | Give a row an icon (one emoji) or a cover | `db row icon`, `db row cover` (`--remove` takes it away) |
 
 ```bash
@@ -56,6 +58,10 @@ appf db row add "QA/Bugs" --cell 'Title=Crash on start' --cell 'Tags=ui,startup'
 appf db row set "QA/Bugs" <ROW_ID> --cell 'Done=true'
 appf db row upsert "QA/Bugs" --key crash-on-start --cell 'Title=Crash on start'
 ```
+
+A row template has a name, which is also its primary cell, and the cells it fills:
+`appf db template add "QA/Bugs" 'Bug report' --cell 'Status=Open' --default`. `db template list` shows the
+templates. appf cannot write or copy the page of a template; that is done in the web app (Edit, Duplicate).
 
 `upsert` finds a row by its key, not by its title. A row made with `db row add` or in the app has no
 key, so `upsert` makes a second row. To change such a row, find its id and use `set`. An upsert of a

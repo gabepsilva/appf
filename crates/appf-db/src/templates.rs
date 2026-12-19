@@ -8,10 +8,17 @@ use appf_core::{Ctx, Error, Result};
 use appf_formula::{Clock, Moment};
 use clap::Subcommand;
 use serde_json::{json, Value};
-use yrs::{Doc, Map, Out, Transact};
+use yrs::Doc;
 
 use crate::cmds::resolve_database;
+use crate::template_edit::{self, AddArgs, DefaultArgs};
+use crate::template_store::{id_of, Registry};
 use crate::CellArgs;
+
+pub const DB_HELP: &str =
+    "Database id, or PATH / view id of a database view, such as a grid or a list";
+pub const TEMPLATE_HELP: &str =
+    "The template: its name or its id; `appf db template list` shows both";
 
 #[derive(Debug, Subcommand)]
 pub enum TemplateCmd {
@@ -19,11 +26,42 @@ pub enum TemplateCmd {
         about = "List the row templates of a database, as Templates in the menu next to New shows them"
     )]
     List {
-        #[arg(
-            help = "Database id, or PATH / view id of a database view, such as a grid or a list"
-        )]
+        #[arg(help = DB_HELP)]
         db: String,
     },
+    #[command(
+        about = "Make a row template, as New template in the menu next to New does: its name, \
+                 which is also its primary cell, and the cells it fills"
+    )]
+    Add(AddArgs),
+    #[command(
+        about = "Copy a row template as \"NAME (Copy)\" right after it, as Duplicate in the menu of a template does"
+    )]
+    Duplicate {
+        #[arg(help = DB_HELP)]
+        db: String,
+        #[arg(help = TEMPLATE_HELP)]
+        template: String,
+    },
+    #[command(
+        about = "Delete a row template, as Delete in the menu of a template does; rows made from it stay"
+    )]
+    Rm {
+        #[arg(help = DB_HELP)]
+        db: String,
+        #[arg(help = TEMPLATE_HELP)]
+        template: String,
+        #[arg(
+            long,
+            help = "Really delete; without it the command only says what it would delete"
+        )]
+        yes: bool,
+    },
+    #[command(
+        about = "Set the default row template, which New in the web app starts a row from, as Set as default does, \
+                 or clear it"
+    )]
+    Default(DefaultArgs),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -36,33 +74,41 @@ pub struct RowTemplate {
     pub is_default: bool,
 }
 
-fn metas_text(doc: &Doc, key: &str) -> Option<String> {
-    let root = doc.get_or_insert_map("data");
-    let txn = doc.transact();
-    let Some(Out::YMap(database)) = root.get(&txn, "database") else {
-        return None;
-    };
-    let Some(Out::YMap(metas)) = database.get(&txn, "metas") else {
-        return None;
-    };
-    match metas.get(&txn, key) {
-        Some(Out::Any(yrs::Any::String(text))) => Some(text.to_string()),
-        _ => None,
-    }
+fn has_items(record: &Value, key: &str) -> bool {
+    record
+        .get(key)
+        .and_then(Value::as_array)
+        .is_some_and(|items| !items.is_empty())
 }
 
-pub fn read_templates(stored: Option<&str>, default: Option<&str>) -> Vec<RowTemplate> {
-    let listed: Vec<Value> = stored
-        .and_then(|text| serde_json::from_str(text).ok())
-        .unwrap_or_default();
+pub fn has_page(record: &Value) -> bool {
+    record.get("is_document_empty").and_then(Value::as_bool) == Some(false)
+        || has_items(record, "doc_data")
+        || has_items(record, "embedded_databases")
+}
+
+fn is_shown(record: &Value) -> bool {
+    let has_text = |key: &str| {
+        record
+            .get(key)
+            .and_then(Value::as_str)
+            .is_some_and(|text| !text.is_empty())
+    };
+    !id_of(record).is_empty()
+        && has_text("name")
+        && (has_text("doc_view_id") || has_items(record, "doc_data"))
+}
+
+pub fn read_templates(records: &[Value], default: &str) -> Vec<RowTemplate> {
     let text = |item: &Value, key: &str| {
         item.get(key)
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string()
     };
-    listed
+    records
         .iter()
+        .filter(|item| is_shown(item))
         .map(|item| RowTemplate {
             id: text(item, "template_id"),
             name: text(item, "name"),
@@ -73,16 +119,14 @@ pub fn read_templates(stored: Option<&str>, default: Option<&str>) -> Vec<RowTem
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default(),
-            is_default: default == Some(text(item, "template_id").as_str()),
+            is_default: default == id_of(item),
         })
         .collect()
 }
 
-fn templates_of(doc: &Doc) -> Vec<RowTemplate> {
-    read_templates(
-        metas_text(doc, "row_templates").as_deref(),
-        metas_text(doc, "default_row_template").as_deref(),
-    )
+pub fn templates_of(doc: &Doc) -> Vec<RowTemplate> {
+    let registry = Registry::read(doc);
+    read_templates(&registry.records(), registry.default_id())
 }
 
 pub fn pick_template<'t>(templates: &'t [RowTemplate], token: &str) -> Result<&'t RowTemplate> {
@@ -220,6 +264,14 @@ pub async fn from_template(
 pub async fn run(ctx: &Ctx, ws: &str, cmd: TemplateCmd) -> Result<()> {
     match cmd {
         TemplateCmd::List { db } => list(ctx, ws, &db).await,
+        TemplateCmd::Add(args) => template_edit::add(ctx, ws, &args).await,
+        TemplateCmd::Duplicate { db, template } => {
+            template_edit::duplicate(ctx, ws, &db, &template).await
+        }
+        TemplateCmd::Rm { db, template, yes } => {
+            template_edit::remove(ctx, ws, &db, &template, yes).await
+        }
+        TemplateCmd::Default(args) => template_edit::set_default(ctx, ws, &args).await,
     }
 }
 
@@ -287,6 +339,10 @@ mod tests {
         "icon":"","cover":"","created_at_ms":1,"updated_at_ms":2},
         {"template_id":"t2","name":"Empty","doc_view_id":"d2","is_document_empty":true,"default_cells":[]}]"#;
 
+    fn stored(text: &str) -> Vec<Value> {
+        serde_json::from_str(text).unwrap()
+    }
+
     fn field(id: &str) -> DatabaseField {
         DatabaseField {
             id: id.into(),
@@ -300,18 +356,54 @@ mod tests {
 
     #[test]
     fn the_templates_are_read_as_the_web_app_stores_them_in_the_metas() {
-        let templates = read_templates(Some(STORED), Some("t2"));
+        let templates = read_templates(&stored(STORED), "t2");
         assert_eq!(templates.len(), 2);
         assert_eq!(templates[0].name, "Bug report");
         assert!(templates[0].has_body && !templates[1].has_body);
         assert!(!templates[0].is_default && templates[1].is_default);
-        assert!(read_templates(None, None).is_empty());
-        assert!(read_templates(Some("not json"), None).is_empty());
+        assert!(read_templates(&[], "").is_empty());
+    }
+
+    #[test]
+    fn a_record_the_web_app_does_not_show_is_not_a_template() {
+        let records = stored(
+            r#"[{"template_id":"t1","name":"","doc_view_id":"d1"},
+                {"template_id":"t2","name":"No page"},
+                {"template_id":"","name":"No id","doc_view_id":"d3"},
+                {"template_id":"t4","name":"Saved page","doc_data":[1,2]},
+                {"template_id":"t5","name":"Shown","doc_view_id":"d5"}]"#,
+        );
+        let names: Vec<String> = read_templates(&records, "")
+            .into_iter()
+            .map(|template| template.name)
+            .collect();
+        assert_eq!(names, ["Saved page", "Shown"]);
+    }
+
+    #[test]
+    fn a_template_has_a_page_when_its_document_its_saved_page_or_a_database_in_it_says_so() {
+        let page = |extra: Value| {
+            let mut record = json!({"template_id": "t", "name": "T", "doc_view_id": "d"});
+            record
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            has_page(&record)
+        };
+        assert!(!page(json!({})));
+        assert!(!page(
+            json!({"is_document_empty": true, "doc_data": [], "embedded_databases": []})
+        ));
+        assert!(page(json!({"is_document_empty": false})));
+        assert!(page(json!({"is_document_empty": true, "doc_data": [8]})));
+        assert!(page(
+            json!({"embedded_databases": [{"source_view_id": "v"}]})
+        ));
     }
 
     #[test]
     fn the_cells_of_a_template_become_cells_of_the_new_row() {
-        let templates = read_templates(Some(STORED), None);
+        let templates = read_templates(&stored(STORED), "");
         let fields: Vec<DatabaseField> = ["name", "kind", "done", "points", "due", "link"]
             .into_iter()
             .map(field)
@@ -331,15 +423,16 @@ mod tests {
 
     #[test]
     fn a_cell_appf_cannot_copy_is_refused() {
-        let stored = r#"[{"template_id":"t","name":"T","default_cells":[{"field_id":"p","type":"person","value":["u"]}]}]"#;
-        let templates = read_templates(Some(stored), None);
+        let person = r#"[{"template_id":"t","name":"T","doc_view_id":"d",
+            "default_cells":[{"field_id":"p","type":"person","value":["u"]}]}]"#;
+        let templates = read_templates(&stored(person), "");
         let refused = template_cells(&templates[0], &[field("p")]).unwrap_err();
         assert!(refused.to_string().contains("person cell"));
     }
 
     #[test]
     fn a_template_is_picked_by_its_name_or_its_id() {
-        let templates = read_templates(Some(STORED), None);
+        let templates = read_templates(&stored(STORED), "");
         assert_eq!(pick_template(&templates, "bug report").unwrap().id, "t1");
         assert_eq!(pick_template(&templates, "t2").unwrap().name, "Empty");
         let missing = pick_template(&templates, "Nope").unwrap_err().to_string();
