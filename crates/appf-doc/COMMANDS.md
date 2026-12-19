@@ -106,6 +106,12 @@ Add Markdown at the end of a document. The text comes from `--file`,
 - Text that somebody types into the empty paragraph at the very moment it is removed is lost.
 - The blocks are sent one by one. When one is refused, the command fails and says how many are in
   the document. Do not run the same command again: append only the rest.
+- Blocks inside a block (the items under a list item, the rows of a table) are stored in the order
+  of the Markdown, as `save` stores them. The server's append call puts a block that comes after a
+  sibling with blocks of its own in front of that sibling, and no order sent to it keeps such a
+  block in place. When the text holds one, `doc append` reads the document and writes every block
+  of the text as an edit of the document, the way `doc add` writes a block, one block at a time.
+  The document must then be readable.
 - A byte order mark at the start of a file or of standard input is dropped. This holds for `save`,
   `doc add` and `doc set-text` too.
 - A numbered list keeps its first number: `5. Item` starts the list at 5. Each item stores its
@@ -125,7 +131,10 @@ Add Markdown at the end of a document. The text comes from `--file`,
 - Only spaces and tabs count as blank. A line that holds only a no-break space (U+00A0) is a
   paragraph, and a heading, a list item, a to-do or a quote keeps the spaces and no-break spaces at
   its end, as a paragraph does. A heading's `#` and a numbered item's `1.` must be followed by a space
-  or a tab; `-`, `*`, `+`, `- [ ]` and `>` by a space. A no-break space does not count.
+  or a tab; `-`, `*`, `+`, `- [ ]` and `>` by a space. A no-break space does not count. Only that
+  one space or tab ends the marker: more spaces or tabs after it are the start of the text, so
+  `##  Title` is the heading ` Title` and `1.  Item` the item ` Item`. `doc get` writes them so, and
+  they read back the same.
 - A line of only `&nbsp;` is one empty paragraph. `doc get` writes an empty paragraph so, at the top
   level and under a list item, so `doc get` and then `doc append` or `save` keep the empty lines. The
   web app's Markdown paste reads `&nbsp;` as a line that looks empty (it holds a no-break space). A

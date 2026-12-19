@@ -4905,3 +4905,90 @@ def a_row_template_is_made_copied_set_as_default_and_deleted(page):
 case(417, "appf makes a row template with its cells, copies it, sets and clears the default one and deletes "
      "one, as the menu next to New does, and a row starts from a template appf made",
      a_row_template_is_made_copied_set_as_default_and_deleted)
+
+
+def saved(page, name, markdown):
+    made = json.loads(page.appf.run("--json", "save", page.parent, name, "--file",
+                                    page.appf.file(f"{name}.md", markdown)))
+    return made["page"]["view_id"]
+
+
+def save_writes_a_table_in_the_order_of_the_markdown(page):
+    table = "| A | B | C |\n| --- | --- | --- |\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |"
+    same(page.appf.run("doc", "get", saved(page, "TC-414 table", table + "\n")), table)
+    among = f"Intro\n\n{table}\n\n- a\n  - a1\n    - a1x\n  - a2\n\n> quote\n\nend"
+    same(page.appf.run("doc", "get", saved(page, "TC-414 among", among + "\n")), among)
+    page.append(table)
+    same(page.markdown(), table)
+
+
+case(414, "appf save writes a Markdown table with its rows and cells in the order of the Markdown, as "
+     "doc append does", save_writes_a_table_in_the_order_of_the_markdown)
+
+
+def a_heading_and_a_numbered_item_keep_the_blanks_at_their_start(page):
+    page.add("heading2", " Action steps")
+    page.add("numbered-list", " lead number")
+    page.add("bulleted-list", " lead bullet")
+    page.add("todo", " lead todo")
+    page.add("quote", " lead quote")
+    page.add("heading1", "\ttab head")
+    texts = [" Action steps", " lead number", " lead bullet", " lead todo", " lead quote", "\ttab head"]
+    written = [(block.kind, block.text) for block in page.blocks()]
+    same([text for _, text in written], texts)
+    markdown = page.appf.file("TC-426.md", page.markdown() + "\n")
+    copy = json.loads(page.appf.run("--json", "save", page.parent, "TC-426 copy", "--file", markdown))
+    answer = json.loads(page.appf.run("--json", "doc", "blocks", copy["page"]["view_id"], "--all"))
+    same(len(answer["blocks"]), len(texts))
+    same(page.appf.run("doc", "get", copy["page"]["view_id"]), page.markdown())
+    page.appf.run("doc", "append", page.id, "--file", markdown)
+    same([(block.kind, block.text) for block in page.blocks()], written + written)
+
+
+case(426, "appf doc append and save keep the spaces and tabs at the start of a heading and of a "
+     "numbered list item, so doc get and then save or doc append give the same page",
+     a_heading_and_a_numbered_item_keep_the_blanks_at_their_start)
+
+
+def levels(page, view_id):
+    other = type(page).__new__(type(page))
+    other.appf, other.parent, other.id = page.appf, page.parent, view_id
+    return [(block.kind, block.text, block.depth) for block in other.blocks()]
+
+
+def doc_append_keeps_the_order_of_a_nested_list(page):
+    lists = {
+        "bulleted_list": "- a\n  - a1\n    - a1x\n  - a2\n  - a3",
+        "numbered_list": "1. b\n  1. b1\n    1. b1x\n  2. b2\n  3. b3",
+        "todo_list": "- [ ] c\n  - [ ] c1\n    - [x] c1x\n  - [ ] c2\n  - [ ] c3",
+    }
+    shapes = [
+        "- d\n  - d1\n  - d2\n    - d2x\n  - d3",
+        "- e\n  - e1\n    - e1x\n    - e1y\n    - e1z\n  - e2\n    - e2x\n  - e3\n  - e4",
+        "- f\n  - f1\n    - f1x\n      - deep1\n        - deeper\n      - deep2\n      - deep3\n    - f1y\n  - f2",
+        "- g\n  - g1\n    > quoted\n    under g1\n  - g2\n  under g",
+        "- p\n  - p1\n- q\n- r\n  - r1\n- s",
+    ]
+    written = ["before", *lists.values(), *shapes, "after"]
+    for markdown in written:
+        page.appf.run("doc", "append", page.id, "--file", page.appf.file("TC-428.md", markdown + "\n"))
+    whole = "\n\n".join(written) + "\n"
+    at_once = page.sibling("TC-428 at once")
+    page.appf.run("doc", "append", at_once, "--file", page.appf.file("TC-428 whole.md", whole))
+    as_saved = levels(page, saved(page, "TC-428 saved", whole))
+    same(levels(page, page.id), as_saved)
+    same(levels(page, at_once), as_saved)
+    wanted = [("paragraph", "before", 0)]
+    for kind, name in zip(lists, "abc"):
+        wanted += [(kind, name, 0), (kind, name + "1", 1), (kind, name + "1x", 2),
+                   (kind, name + "2", 1), (kind, name + "3", 1)]
+    same(as_saved[:16], wanted)
+    same(as_saved[39:45], [("bulleted_list", "g", 0), ("bulleted_list", "g1", 1), ("quote", "quoted", 2),
+                           ("paragraph", "under g1", 2), ("bulleted_list", "g2", 1),
+                           ("paragraph", "under g", 1)])
+    same(page.markdown(), page.appf.run("doc", "get", at_once))
+
+
+case(428, "appf doc append stores a nested list, bulleted, numbered or to-do, in the order of the "
+     "Markdown, as save does, also when an item comes after one that has items of its own",
+     doc_append_keeps_the_order_of_a_nested_list)
