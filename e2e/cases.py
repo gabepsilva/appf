@@ -5052,9 +5052,18 @@ def a_deleted_row_is_left_out_of_a_relation_cell_and_of_a_formula_over_it(page):
     need("t1" not in line and "t3" not in line, line)
     same(cells, ("", "", "3"))
 
+    def names(condition):
+        found = json.loads(appf.run("--json", "db", "rows", projects, "--filter", condition))
+        return sorted(row["cells"]["Name"] for row in found if row["cells"].get("Name"))
+
+    new_row(appf, projects, "--cell", "Name=p2")
+    same(names("Tasks is not empty"), ["p1"])
+    same(names("Tasks is empty"), ["p2"])
+
 
 case(429, "appf db rows and db row get leave a row that was deleted from its database out of a relation "
-     "cell and of a formula over it, as the web app does, and a rollup still counts it",
+     "cell and of a formula over it, as the web app does, and a rollup and a filter on the relation "
+     "still count it, as the web app does",
      a_deleted_row_is_left_out_of_a_relation_cell_and_of_a_formula_over_it)
 
 

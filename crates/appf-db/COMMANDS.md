@@ -41,7 +41,9 @@ with at most two decimals and no trailing zeros (`$10,000`, `$1,234.5`); a plain
 rollup of a row with no linked rows is `0`; a percent, sum or date rollup of it stays empty. An earliest, latest or date-range rollup shows its dates in the format of the field it rolls up, or else as `MM/DD/YYYY` with a 12-hour clock, as the web app does (not in the account's style). A relation shows the
 titles of its rows and a person field shows names. A linked row that was deleted from its database is left
 out of the relation cell and of a formula over it, as in the web app; a rollup still counts it, as the web app does,
-and `--json` keeps the stored ids. A formula that
+and so does a filter on the relation: `is empty`, `is not empty`, `contains` and `does not contain` judge the rows
+the cell stores, so a cell whose linked rows were all deleted shows empty and is still `not empty`, as in the web
+app. `--json` keeps the stored ids. A formula that
 does not work shows as `error: ...`; with `--json` the reason is in `cell_errors` of the row.
 `--limit N` shows the first N rows. `--updated-after` keeps rows changed after an ISO time.
 
