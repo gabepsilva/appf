@@ -44,6 +44,18 @@ pub enum TemplateCmd {
         template: String,
     },
     #[command(
+        about = "Rename a row template, as the web app does: its name and its primary cell, so a row made \
+                 from it starts with the new title"
+    )]
+    Rename {
+        #[arg(help = DB_HELP)]
+        db: String,
+        #[arg(help = TEMPLATE_HELP)]
+        template: String,
+        #[arg(help = "The new name of the template")]
+        new_name: String,
+    },
+    #[command(
         about = "Delete a row template, as Delete in the menu of a template does; rows made from it stay"
     )]
     Rm {
@@ -268,6 +280,11 @@ pub async fn run(ctx: &Ctx, ws: &str, cmd: TemplateCmd) -> Result<()> {
         TemplateCmd::Duplicate { db, template } => {
             template_edit::duplicate(ctx, ws, &db, &template).await
         }
+        TemplateCmd::Rename {
+            db,
+            template,
+            new_name,
+        } => template_edit::rename(ctx, ws, &db, &template, &new_name).await,
         TemplateCmd::Rm { db, template, yes } => {
             template_edit::remove(ctx, ws, &db, &template, yes).await
         }

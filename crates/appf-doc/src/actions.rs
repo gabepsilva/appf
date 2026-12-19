@@ -474,27 +474,62 @@ pub fn colour_block(doc: &Doc, id: &str, colour: &Colour) -> Result<DataChange> 
 
 const CALLOUT_TYPES: [&str; 1] = ["callout"];
 
-pub fn callout_text_colour(doc: &Doc, id: &str, colour: &Colour) -> Result<DataChange> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CalloutTextColour(Colour);
+
+impl CalloutTextColour {
+    fn tint(&self) -> u8 {
+        self.0.swatch().map_or(IRON_TINT, |swatch| swatch.tint)
+    }
+}
+
+impl fmt::Display for CalloutTextColour {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+pub fn callout_text_colour_names() -> String {
+    std::iter::once("default")
+        .chain(
+            SWATCHES
+                .iter()
+                .filter(|swatch| swatch.tint != IRON_TINT)
+                .map(|swatch| swatch.name),
+        )
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+impl FromStr for CalloutTextColour {
+    type Err = String;
+
+    fn from_str(raw: &str) -> std::result::Result<Self, Self::Err> {
+        let taken = match raw.parse::<Colour>() {
+            Ok(Colour::Default) => Some(Colour::Default),
+            Ok(named) => named
+                .swatch()
+                .is_some_and(|swatch| swatch.tint != IRON_TINT)
+                .then_some(named),
+            Err(_) => None,
+        };
+        taken.map(CalloutTextColour).ok_or_else(|| {
+            format!(
+                "'{raw}' is not a text colour of a callout. Give one of {}",
+                callout_text_colour_names()
+            )
+        })
+    }
+}
+
+pub fn callout_text_colour(doc: &Doc, id: &str, colour: &CalloutTextColour) -> Result<DataChange> {
     change_data(
         doc,
         id,
         &CALLOUT_TYPES,
         "text colour of its own",
         |_, data| {
-            let number = match colour {
-                Colour::Custom { .. } => return Err(a_block_colour_has_a_name()),
-                Colour::Default => IRON_TINT,
-                Colour::Named(_) => {
-                    let swatch = colour.swatch().expect("a named colour has a swatch");
-                    if swatch.tint == IRON_TINT {
-                        return Err(Error::Validation(format!(
-                        "A callout has no Iron text colour in the web app; `default` is that grey. {UNCHANGED}"
-                    )));
-                    }
-                    swatch.tint
-                }
-            };
-            data.insert("textColor".into(), Value::from(tint(number)));
+            data.insert("textColor".into(), Value::from(tint(colour.tint())));
             Ok(())
         },
     )
@@ -956,7 +991,12 @@ pub async fn block_background(
     }))
 }
 
-pub async fn callout_text(ctx: &Ctx, path: &str, block_id: &str, colour: &Colour) -> Result<Value> {
+pub async fn callout_text(
+    ctx: &Ctx,
+    path: &str,
+    block_id: &str,
+    colour: &CalloutTextColour,
+) -> Result<Value> {
     let open = ops::OpenDoc::to_change(ctx, path).await?;
     let done = callout_text_colour(&open.doc, block_id, colour)?;
     let bytes = push_changed(ctx, &open, done.changed).await?;
@@ -1073,7 +1113,7 @@ pub struct CalloutTextColourArgs {
         value_name = "COLOR",
         help = "default (the grey of a new callout), mauve, lavender, lilac, mallow, camellia, rose, papaya, mango, lemon, olive, grass, jade, azure"
     )]
-    colour: Colour,
+    colour: CalloutTextColour,
 }
 
 #[derive(Debug, Args)]

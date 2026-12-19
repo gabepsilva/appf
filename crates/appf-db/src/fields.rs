@@ -7,7 +7,6 @@ use appf_core::output::{print_json, term_safe_line};
 use appf_core::{Ctx, Error, Result};
 use serde_json::{json, Value};
 
-use crate::cmds::resolve_database;
 use crate::columns::open_with_fields_in_view_order;
 use crate::kinds::{field_type_id, field_type_name};
 use crate::open::OpenDatabase;
@@ -176,8 +175,8 @@ pub async fn set_visible(
     all_views: bool,
     visible: bool,
 ) -> Result<()> {
-    let db = resolve_database(ctx, ws, db_arg).await?;
-    let open = OpenDatabase::open(ctx, ws, &db).await?;
+    let open = open_with_fields_in_view_order(ctx, ws, db_arg).await?;
+    let db = open.id.clone();
     let field = open.field(token)?;
     if field.primary && !visible {
         return Err(Error::Validation(format!(
@@ -232,8 +231,8 @@ pub async fn duplicate(
     token: &str,
     new_name: Option<&str>,
 ) -> Result<()> {
-    let db = resolve_database(ctx, ws, db_arg).await?;
-    let open = OpenDatabase::open(ctx, ws, &db).await?;
+    let open = open_with_fields_in_view_order(ctx, ws, db_arg).await?;
+    let db = open.id.clone();
     let field = open.field(token)?;
     let name = match new_name.map(str::trim) {
         Some("") => {
@@ -290,8 +289,7 @@ pub async fn duplicate(
 }
 
 pub async fn clear(ctx: &Ctx, ws: &str, db_arg: &str, token: &str, yes: bool) -> Result<()> {
-    let db = resolve_database(ctx, ws, db_arg).await?;
-    let open = OpenDatabase::open(ctx, ws, &db).await?;
+    let open = open_with_fields_in_view_order(ctx, ws, db_arg).await?;
     let field = open.field(token)?;
     let rows = open.row_ids();
     if !yes {
@@ -341,8 +339,8 @@ pub async fn change_type(
     setup: &SetupArgs,
 ) -> Result<()> {
     let new_type = field_type_id(new_type)?;
-    let db = resolve_database(ctx, ws, db_arg).await?;
-    let open = OpenDatabase::open(ctx, ws, &db).await?;
+    let open = open_with_fields_in_view_order(ctx, ws, db_arg).await?;
+    let db = open.id.clone();
     let field = open.field(token)?;
     crate::retype::check(field, new_type)?;
     let used_before = field

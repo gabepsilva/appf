@@ -4652,7 +4652,13 @@ def a_callout_takes_a_text_colour_of_its_own(page):
     page.appf.run("doc", "callout-text-color", page.id, "--", callout.id, "default")
     holds(page.block("callout"), None,
           {"bgColor": "appflowy_them_color_tint6", "textColor": "appflowy_them_color_tint10"})
-    page.appf.refuses("doc", "callout-text-color", page.id, "--", callout.id, "#123456", because="by name")
+    taken = ("Give one of default, mauve, lavender, lilac, mallow, camellia, rose, papaya, mango, lemon, "
+             "olive, grass, jade, azure\n")
+    for colour in ("purple", "iron", "#123456"):
+        page.appf.refuses("doc", "callout-text-color", page.id, "--", callout.id, colour,
+                          because=f"'{colour}' is not a text colour of a callout. {taken}")
+    holds(page.block("callout"), None,
+          {"bgColor": "appflowy_them_color_tint6", "textColor": "appflowy_them_color_tint10"})
     page.appf.refuses("doc", "callout-text-color", page.id, "--", page.block("paragraph").id, "jade",
                       because="Nothing was changed")
 
@@ -4771,6 +4777,18 @@ def a_row_template_is_made_copied_set_as_default_and_deleted(page):
     shop.run("row", "add", shop.id, "--template", copy["id"])
     same(float({row["cells"]["Name"]: row["cells"] for row in shop.rows()}["Bug report (Copy)"]["Price"]), 7.0)
 
+    renamed = template("rename", shop.id, "Bug report (Copy)", "Defect")
+    same((renamed["id"], renamed["old_name"], renamed["name"], renamed["changed"]),
+         (copy["id"], "Bug report (Copy)", "Defect", True))
+    same(listed(), [("Bug report", False), ("Defect", False), ("Chore", True)])
+    same(template("rename", shop.id, copy["id"], "Defect")["changed"], False)
+    shop.run("row", "add", shop.id, "--template", "Defect")
+    same(float({row["cells"]["Name"]: row["cells"] for row in shop.rows()}["Defect"]["Price"]), 7.0)
+    shop.appf.refuses("db", "template", "rename", shop.id, "Bug report (Copy)", "Other",
+                      because="No row template")
+    shop.appf.refuses("db", "template", "rename", shop.id, "Defect", " ", because="needs a name")
+    template("rename", shop.id, "defect", "Bug report (Copy)")
+
     same(template("default", shop.id, copy["id"])["default"], copy["id"])
     same(listed(), [("Bug report", False), ("Bug report (Copy)", True), ("Chore", False)])
     same(template("default", shop.id, "--clear")["default"], None)
@@ -4795,8 +4813,8 @@ def a_row_template_is_made_copied_set_as_default_and_deleted(page):
     same((listed(), len(shop.rows())), ([("Bug report (Copy)", False)], before))
 
 
-case(417, "appf makes a row template with its cells, copies it, sets and clears the default one and deletes "
-     "one, as the menu next to New does, and a row starts from a template appf made",
+case(417, "appf makes a row template with its cells, copies it, renames it, sets and clears the default one "
+     "and deletes one, as the menu next to New does, and a row starts from a template appf made",
      a_row_template_is_made_copied_set_as_default_and_deleted)
 
 
@@ -4814,10 +4832,16 @@ def an_unknown_field_of_a_cell_lists_the_fields_in_the_order_of_the_grid(page):
         appf.refuses("db", "row", "set", grid, row, "--cell", "Nope=1", because=listed)
         appf.refuses("db", "row", "upsert", grid, "--key", "k1", "--cell", "Nope=1", because=listed)
         appf.refuses("db", "field", "option", "add", grid, "Nope", "x", because=listed)
+        appf.refuses("db", "field", "option", "list", grid, "Nope", because=listed)
+        for command, *rest in (("rename", "Y"), ("rm", "--yes"), ("type", "number"), ("hide",), ("show",),
+                               ("move", "--before", "Name"), ("width", "200"), ("wrap", "on"),
+                               ("clear", "--yes"), ("duplicate",)):
+            appf.refuses("db", "field", command, grid, "Nope", *rest, because=listed)
 
 
-case(418, "appf db row add, set, upsert and db field option add list the fields in the order of the grid "
-     "when a field name is not known", an_unknown_field_of_a_cell_lists_the_fields_in_the_order_of_the_grid)
+case(418, "appf db row add, set, upsert and every db field command that names a field list the fields in "
+     "the order of the grid when a field name is not known",
+     an_unknown_field_of_a_cell_lists_the_fields_in_the_order_of_the_grid)
 
 
 def fields_name_the_options_a_rollup_counts(page):
@@ -4864,7 +4888,8 @@ case(420, "appf db row get shows the body of a row block by block, as doc get ro
 
 
 case(422, "appf doc callout-text-color sets the text colour of a callout, as the callout menu of the "
-     "web app does", a_callout_takes_a_text_colour_of_its_own)
+     "web app does, and a colour it does not take is refused with the colours it takes",
+     a_callout_takes_a_text_colour_of_its_own)
 
 
 def a_local_file_goes_into_a_media_cell_with_its_name_and_kind(page):
@@ -4900,10 +4925,27 @@ def a_local_file_goes_into_a_media_cell_with_its_name_and_kind(page):
                       because="no such local file")
     same(len(files(two)), 1)
 
+    def stored_files():
+        return sorted(file["file_id"] for file in json.loads(page.appf.run("--json", "file", "ls", grid)))
+
+    page.appf.run("db", "field", "add", grid, "Due", "--type", "date")
+    page.appf.run("db", "row", "upsert", grid, "--key", "TC-423 key", "--cell", "Name=three")
+    extra = page.appf.file("TC-423/extra.bin", b"a file that is not stored")
+    before = stored_files()
+    for cell, reason in (("Type=NoSuchOption", "NoSuchOption"), ("Due=no day", "no day")):
+        page.appf.refuses("db", "row", "set", grid, two, "--cell", f"Photos={extra}", "--cell", cell,
+                          because=reason)
+        page.appf.refuses("db", "row", "upsert", grid, "--key", "TC-423 key", "--cell", f"Photos={extra}",
+                          "--cell", cell, because=reason)
+        page.appf.refuses("db", "row", "add", grid, "--cell", f"Photos={extra}", "--cell", cell,
+                          because=reason)
+        same(stored_files(), before)
+    same(len(files(two)), 1)
+
 
 case(423, "appf db row add and db row set upload a local file into a media cell with its name and kind, "
-     "as the web app does, appf file ls lists it as a file of the grid, and an image stored with appf file "
-     "upload can be the cover of the row",
+     "as the web app does, appf file ls lists it as a file of the grid, an image stored with appf file "
+     "upload can be the cover of the row, and no file is uploaded when the row refuses another cell",
      a_local_file_goes_into_a_media_cell_with_its_name_and_kind)
 
 
@@ -5052,9 +5094,18 @@ def a_deleted_row_is_left_out_of_a_relation_cell_and_of_a_formula_over_it(page):
     need("t1" not in line and "t3" not in line, line)
     same(cells, ("", "", "3"))
 
+    def names(condition):
+        found = json.loads(appf.run("--json", "db", "rows", projects, "--filter", condition))
+        return sorted(row["cells"]["Name"] for row in found if row["cells"].get("Name"))
+
+    new_row(appf, projects, "--cell", "Name=p2")
+    same(names("Tasks is not empty"), ["p1"])
+    same(names("Tasks is empty"), ["p2"])
+
 
 case(429, "appf db rows and db row get leave a row that was deleted from its database out of a relation "
-     "cell and of a formula over it, as the web app does, and a rollup still counts it",
+     "cell and of a formula over it, as the web app does, and a rollup and a filter on the relation "
+     "still count it, as the web app does",
      a_deleted_row_is_left_out_of_a_relation_cell_and_of_a_formula_over_it)
 
 

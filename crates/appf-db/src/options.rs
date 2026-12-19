@@ -9,7 +9,7 @@ use clap::{ArgGroup, Args};
 use serde_json::{json, Value};
 
 use crate::book::{Book, Meaning};
-use crate::cmds::resolve_database;
+use crate::columns::open_with_fields_in_view_order;
 use crate::open::OpenDatabase;
 use crate::view_settings::{color_shown, option_color_word};
 
@@ -175,8 +175,7 @@ async fn open_field<'a>(
     db_arg: &str,
     token: &str,
 ) -> Result<Opened<'a>> {
-    let db = resolve_database(ctx, ws, db_arg).await?;
-    let open = OpenDatabase::open(ctx, ws, &db).await?;
+    let open = open_with_fields_in_view_order(ctx, ws, db_arg).await?;
     let field = open.field(token)?.clone();
     need_a_select(&field)?;
     let choices = choices(&field);

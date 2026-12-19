@@ -981,6 +981,29 @@ mod tests {
     }
 
     #[test]
+    fn a_relation_filter_still_counts_a_deleted_linked_row_as_the_web_app_does() {
+        let none_left = projects_linked_to_tasks(&[]);
+        let fits = |number: i64, content: &str| {
+            let condition = crate::filter::Condition {
+                field_id: "tasks".into(),
+                family: crate::filter::Family::Relation,
+                number,
+                content: content.into(),
+                hangs_on_today: false,
+            };
+            let test = condition.test(&none_left.clock).expect("a test");
+            test.fits(&none_left.clock, &|field| {
+                none_left.answer("projects", "p1", field)
+            })
+        };
+        assert_eq!(none_left.answer("projects", "p1", "tasks").text, "");
+        assert!(!fits(0, ""));
+        assert!(fits(1, ""));
+        assert!(fits(2, "[\"t2\"]"));
+        assert!(!fits(3, "[\"t2\"]"));
+    }
+
+    #[test]
     fn a_rollup_still_counts_a_deleted_linked_row_as_the_web_app_does() {
         let book = projects_linked_to_tasks(&["t1", "t3"]);
         assert_eq!(book.answer("projects", "p1", "count").text, "3");

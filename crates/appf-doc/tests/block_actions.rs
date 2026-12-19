@@ -4,8 +4,8 @@ use appf_core::collab::Document;
 use appf_core::delta::DeltaOp;
 use appf_doc::actions::{
     self, align_block, block_link, callout_text_colour, colour_block, colour_of_marks, colour_text,
-    duplicate_block, resize_image, turn_into, web_app_origin, Align, Colour, ImageWidth, Layer,
-    TurnKind, SWATCHES,
+    duplicate_block, resize_image, turn_into, web_app_origin, Align, CalloutTextColour, Colour,
+    ImageWidth, Layer, TurnKind, SWATCHES,
 };
 use appf_doc::edit::{all_blocks, dangling_ids, insert_media_block, top_level_blocks};
 use appf_doc::modify;
@@ -146,6 +146,10 @@ fn refused<T: std::fmt::Debug>(
 }
 
 fn colour(name: &str) -> Colour {
+    name.parse().unwrap()
+}
+
+fn callout_colour(name: &str) -> CalloutTextColour {
     name.parse().unwrap()
 }
 
@@ -612,7 +616,7 @@ fn image_width_is_refused_for_a_block_that_is_no_image_and_a_width_that_is_no_wi
 fn callout_text_colour_writes_text_color_as_the_web_apps_callout_menu_and_keeps_the_background() {
     let doc = sample_doc();
     assert!(
-        callout_text_colour(&doc, "note", &colour("jade"))
+        callout_text_colour(&doc, "note", &callout_colour("jade"))
             .unwrap()
             .changed
     );
@@ -624,7 +628,7 @@ fn callout_text_colour_writes_text_color_as_the_web_apps_callout_menu_and_keeps_
         })
     );
     assert!(
-        !callout_text_colour(&doc, "note", &colour("jade"))
+        !callout_text_colour(&doc, "note", &callout_colour("jade"))
             .unwrap()
             .changed
     );
@@ -634,8 +638,8 @@ fn callout_text_colour_writes_text_color_as_the_web_apps_callout_menu_and_keeps_
 #[test]
 fn callout_text_colour_default_is_the_grey_tint_the_web_apps_default_writes() {
     let doc = sample_doc();
-    callout_text_colour(&doc, "note", &colour("olive")).unwrap();
-    callout_text_colour(&doc, "note", &Colour::Default).unwrap();
+    callout_text_colour(&doc, "note", &callout_colour("olive")).unwrap();
+    callout_text_colour(&doc, "note", &callout_colour("default")).unwrap();
     assert_eq!(
         decoded(&doc).blocks["note"].data["textColor"],
         "appflowy_them_color_tint10"
@@ -643,13 +647,25 @@ fn callout_text_colour_default_is_the_grey_tint_the_web_apps_default_writes() {
 }
 
 #[test]
-fn callout_text_colour_is_refused_for_iron_a_custom_colour_and_a_block_that_is_no_callout() {
+fn a_colour_a_callout_does_not_take_as_its_text_colour_is_refused_with_the_colours_it_takes() {
+    for bad in ["purple", "iron", "Iron", "#123456", "#12345678"] {
+        let m = bad.parse::<CalloutTextColour>().expect_err(bad);
+        assert_eq!(
+            m,
+            format!(
+                "'{bad}' is not a text colour of a callout. Give one of default, mauve, lavender, \
+                 lilac, mallow, camellia, rose, papaya, mango, lemon, olive, grass, jade, azure"
+            )
+        );
+    }
+}
+
+#[test]
+fn callout_text_colour_is_refused_for_a_block_that_is_no_callout() {
     let doc = sample_doc();
-    let m = refused(&doc, |d| callout_text_colour(d, "note", &colour("iron")));
-    assert!(m.contains("Iron") && m.contains("default"), "{m}");
-    let m = refused(&doc, |d| callout_text_colour(d, "note", &colour("#123456")));
-    assert!(m.contains("by name"), "{m}");
-    let m = refused(&doc, |d| callout_text_colour(d, "para", &colour("jade")));
+    let m = refused(&doc, |d| {
+        callout_text_colour(d, "para", &callout_colour("jade"))
+    });
     assert!(m.contains("callout"), "{m}");
 }
 

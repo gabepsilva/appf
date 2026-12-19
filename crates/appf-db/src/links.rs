@@ -70,6 +70,13 @@ impl Linked {
         &self.checked
     }
 
+    pub fn uploads_a_file(&self) -> bool {
+        self.media
+            .iter()
+            .flat_map(|cell| &cell.files)
+            .any(|file| matches!(file, MediaFile::Local(_)))
+    }
+
     pub async fn uploaded(mut self, ctx: &Ctx, ws: &str, view: &str) -> Result<CellArgs> {
         for cell in &self.media {
             let mut files = Vec::with_capacity(cell.files.len());

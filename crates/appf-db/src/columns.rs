@@ -178,8 +178,12 @@ async fn open_view<'a>(
     arg: &str,
 ) -> Result<(OpenDatabase<'a>, DatabaseView)> {
     let db = resolve_database(ctx, ws, arg).await?;
-    let open = OpenDatabase::open(ctx, ws, &db).await?;
+    let mut open = OpenDatabase::open(ctx, ws, &db).await?;
     let view = open.view_named(arg).await?.clone();
+    open.fields = in_view_order(&open.fields, &view)
+        .into_iter()
+        .cloned()
+        .collect();
     Ok((open, view))
 }
 

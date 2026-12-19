@@ -982,6 +982,70 @@ async fn no_file_is_uploaded_when_another_cell_of_the_command_has_a_value_its_fi
 }
 
 #[tokio::test]
+async fn no_file_is_uploaded_when_the_row_refuses_another_cell_of_the_command() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let photo = folder.path().join("photo.png");
+    std::fs::write(&photo, "a photo").expect("written");
+    let files = format!("Files={}", photo.display());
+    for (command, row_id) in [
+        (vec!["set", DB, ROW], ROW),
+        (vec!["upsert", DB, "--key", "k1"], ROW_OF_KEY_K1),
+    ] {
+        for refused in [
+            &["--cell", "Tags=green"][..],
+            &["--cell", "Due=no day"],
+            &["--cell", r#"Tasks={"check": ["z"]}"#],
+            &["--cell", "Tags=red", "--cell", "Tags=green"],
+        ] {
+            let server = MockServer::start_async().await;
+            mock_database(&server).await;
+            let doc = row_collab(&[("f4", tasks_a_and_b())]);
+            let pushed = mock_row_of_key(&server, row_id, true, &doc).await;
+            let (put, _) = mock_row_write(&server, PUT).await;
+            let upload = server
+                .mock_async(|when, then| {
+                    when.method(PUT).path_includes("/api/file_storage/");
+                    then.status(200).json_body(ok(json!({"file_id": "abc123"})));
+                })
+                .await;
+            let args = [&command[..], &["--cell", &files], refused].concat();
+            exec(&server, &args).await.expect_err("refused");
+            assert_eq!(upload.calls_async().await, 0, "{args:?}");
+            assert_eq!(put.calls_async().await, 0, "{args:?}");
+            assert!(pushed.lock().expect("lock").is_empty(), "{args:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn set_does_not_upload_a_file_when_the_reminder_of_the_command_is_refused() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let photo = folder.path().join("photo.png");
+    std::fs::write(&photo, "a photo").expect("written");
+    let files = format!("Files={}", photo.display());
+    let server = MockServer::start_async().await;
+    mock_database(&server).await;
+    mock_row_collab(&server, &row_collab(&[])).await;
+    let upload = server
+        .mock_async(|when, then| {
+            when.method(PUT).path_includes("/api/file_storage/");
+            then.status(200).json_body(ok(json!({"file_id": "abc123"})));
+        })
+        .await;
+    let args = [
+        "set",
+        DB,
+        ROW,
+        "--cell",
+        &files,
+        "--reminder",
+        "Due=oneDayBefore",
+    ];
+    exec(&server, &args).await.expect_err("refused");
+    assert_eq!(upload.calls_async().await, 0);
+}
+
+#[tokio::test]
 async fn a_local_file_of_a_media_cell_is_uploaded_under_the_view_the_command_names() {
     let folder = tempfile::tempdir().expect("a folder");
     let photo = folder.path().join("photo.png");
@@ -1001,6 +1065,7 @@ async fn a_local_file_of_a_media_cell_is_uploaded_under_the_view_the_command_nam
                 then.status(200).json_body(ok(json!({"file_id": "abc123"})));
             })
             .await;
+        mock_row_collab(&server, &row_collab(&[])).await;
         let mut args = command.clone();
         args.extend(["--cell", &files]);
         let _ = exec(&server, &args).await;
