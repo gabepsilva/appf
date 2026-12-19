@@ -158,9 +158,57 @@ AppFlowy desktop app does; the date must be given with `--cell` too. See `db row
 ## appf db template list
 Usage: `appf db template list <DB>`.
 Lists the row templates of a database: id, name, whether it is the default, whether it has a page, and the
-fields it fills. Templates are made, changed and deleted in the web app.
+fields it fills, in the order of the menu next to New. A record the web app does not show there (one without
+a name, or without a page id) is not listed. `<TEMPLATE>` in the commands below is the name of a template
+(case does not matter) or its id; when two templates have the same name, give the id.
 
     appf db template list QA/Bugs
+
+## appf db template add
+Usage: `appf db template add <DB> <NAME> [--cell 'Field name=value']... [--default]`.
+Makes a row template, as New template in the menu next to New does. The name is also the primary cell of the
+template, as in the web app, so a row made from it starts with this title; a `--cell` for the primary field
+is refused. `--cell` fills a text, URL, number, checkbox, select, multi select or date cell: the cells that
+`db row add --template` copies. A select cell takes the names or ids of options, a date cell one day
+(`2026-12-24`): a template keeps no time and no end of a date. A cell without a value and a cell of another
+type (person, relation, time, checklist, media) are refused; set those in the web app with Edit, in the menu
+of the template. `--default` also makes it the default template. Two templates may have the same name.
+
+The template starts without a page. appf cannot write the page of a template: the web app keeps it in a
+hidden row of the database that only its live connection makes. Open Edit in the web app to write the page;
+`db row add --template` then copies it.
+
+    appf db template add QA/Bugs 'Bug report' --cell 'Status=Open' --cell 'Points=3' --default
+
+## appf db template duplicate
+Usage: `appf db template duplicate <DB> <TEMPLATE>`.
+Copies a template as `NAME (Copy)`, right after it in the list, as Duplicate in the menu of a template does:
+the same cells, icon and cover, with the new name in the primary cell. The copy is not the default. A template
+with a page is refused, for the reason given under `db template add`; duplicate that one in the web app.
+
+    appf db template duplicate QA/Bugs 'Bug report'
+
+## appf db template default
+Usage: `appf db template default <DB> <TEMPLATE>`, or `appf db template default <DB> --clear`.
+Sets the default template, as Set as default does: New in the web app then starts a row from it. `--clear`
+leaves the database without a default, as Clear default does. `db row add` without `--template` makes an
+empty row either way.
+
+    appf db template default QA/Bugs 'Bug report'
+    appf db template default QA/Bugs --clear
+
+## appf db template rm
+Usage: `appf db template rm <DB> <TEMPLATE> --yes`.
+Deletes a template, as Delete in the menu of a template does. Rows made from it stay. When it was the default,
+the database has no default afterwards. Without `--yes` the command only says what it would delete.
+
+    appf db template rm QA/Bugs 'Bug report (Copy)' --yes
+
+How the templates are stored: in `metas` of the database collab, as the web and desktop apps store them. The
+list `row_templates` holds every record and gives the order; a changed template also has a record of its own
+under `row_template_v2:<id>` (the text `null` when deleted), and `row_templates_projection_sha256` holds the
+SHA-256 of the list. When that fingerprint does not match the list, an older app wrote the list last and the
+list alone counts. appf reads and writes all three as the web app does.
 
 ## appf db row upsert
 Creates or updates a row by its key. The same key twice gives one row, updated.

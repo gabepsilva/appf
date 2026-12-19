@@ -4845,3 +4845,63 @@ def field_add_names_the_type_of_every_new_field(page):
 
 case(431, "appf db field add names the type of the new field, also for the types the server makes and "
      "for a field added with no --type", field_add_names_the_type_of_every_new_field)
+
+
+def a_row_template_is_made_copied_set_as_default_and_deleted(page):
+    shop = Shop(page, "TC-417 shop")
+
+    def template(*arguments):
+        return json.loads(shop.appf.run("--json", "db", "template", *arguments))
+
+    def listed():
+        return [(found["name"], found["default"]) for found in template("list", shop.id)["templates"]]
+
+    made = template("add", shop.id, "Bug report", "--cell", "Price=7", "--cell", "Due=2026-12-20",
+                    "--cell", "Paid=true")
+    found = template("list", shop.id)["templates"]
+    same([(one["id"], one["name"], one["default"], one["has_body"], one["fields"]) for one in found],
+         [(made["id"], "Bug report", False, False, ["Name", "Price", "Due", "Paid"])])
+    shop.run("row", "add", shop.id, "--template", "Bug report")
+    shop.run("row", "add", shop.id, "--template", made["id"], "--cell", "Name=Crash", "--cell", "Price=9")
+    rows = {row["cells"]["Name"]: row["cells"] for row in shop.rows()}
+    apple = rows["Apple"]
+    same((rows["Bug report"]["Paid"], rows["Crash"]["Paid"]), (apple["Paid"], apple["Paid"]))
+    same(float(rows["Bug report"]["Price"]), 7.0)
+    same(float(rows["Crash"]["Price"]), 9.0)
+    need(rows["Bug report"]["Due"]["start"].startswith("2026-12-20"), rows["Bug report"]["Due"])
+
+    template("add", shop.id, "Chore", "--default")
+    same(listed(), [("Bug report", False), ("Chore", True)])
+    copy = template("duplicate", shop.id, "Bug report")
+    same((copy["name"], copy["source_id"]), ("Bug report (Copy)", made["id"]))
+    same(listed(), [("Bug report", False), ("Bug report (Copy)", False), ("Chore", True)])
+    shop.run("row", "add", shop.id, "--template", copy["id"])
+    same(float({row["cells"]["Name"]: row["cells"] for row in shop.rows()}["Bug report (Copy)"]["Price"]), 7.0)
+
+    same(template("default", shop.id, copy["id"])["default"], copy["id"])
+    same(listed(), [("Bug report", False), ("Bug report (Copy)", True), ("Chore", False)])
+    same(template("default", shop.id, "--clear")["default"], None)
+    same(listed(), [("Bug report", False), ("Bug report (Copy)", False), ("Chore", False)])
+    shop.run("template", "default", shop.id, "chore")
+
+    shop.appf.refuses("db", "template", "rm", shop.id, "Chore", because="Run it again with --yes")
+    same(len(listed()), 3)
+    same(template("rm", shop.id, "Chore", "--yes")["was_default"], True)
+    same(listed(), [("Bug report", False), ("Bug report (Copy)", False)])
+    shop.run("template", "rm", shop.id, made["id"], "--yes")
+    same(listed(), [("Bug report (Copy)", False)])
+
+    before = len(shop.rows())
+    shop.appf.refuses("db", "template", "add", shop.id, "Named twice", "--cell", "Name=Other",
+                      because="the primary cell of a template is its name")
+    shop.appf.refuses("db", "template", "add", shop.id, "With a time", "--cell", "Due=2026-12-20T10:00:00Z",
+                      because="one day")
+    shop.appf.refuses("db", "template", "duplicate", shop.id, "Chore", because="No row template")
+    shop.appf.refuses("db", "template", "default", shop.id, "Chore", because="No row template")
+    shop.appf.refuses("db", "row", "add", shop.id, "--template", "Chore", because="No row template")
+    same((listed(), len(shop.rows())), ([("Bug report (Copy)", False)], before))
+
+
+case(417, "appf makes a row template with its cells, copies it, sets and clears the default one and deletes "
+     "one, as the menu next to New does, and a row starts from a template appf made",
+     a_row_template_is_made_copied_set_as_default_and_deleted)

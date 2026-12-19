@@ -23,6 +23,8 @@ mod row_comments;
 mod rows;
 mod setup;
 mod tabs;
+mod template_edit;
+mod template_store;
 mod templates;
 mod two_way;
 mod upsert_key;
