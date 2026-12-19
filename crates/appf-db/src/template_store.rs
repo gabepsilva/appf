@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use appf_core::sha256::sha256;
 use appf_core::{Error, Result};
 use serde_json::Value;
-use yrs::{Any, Doc, Map, MapPrelim, MapRef, Out, ReadTxn, Transact};
+use yrs::{Any, Doc, Map, MapPrelim, MapRef, Out, ReadTxn, Transact, TransactionMut};
 
 const PROJECTION: &str = "row_templates";
 const PROJECTION_HASH: &str = "row_templates_projection_sha256";
@@ -132,6 +132,25 @@ impl Registry {
     }
 }
 
+fn metas_to_write(root: &MapRef, txn: &mut TransactionMut) -> Result<MapRef> {
+    let Some(Out::YMap(database)) = root.get(txn, "database") else {
+        return Err(Error::Other(
+            "The collab holds no database, so appf cannot write its row templates.".into(),
+        ));
+    };
+    Ok(match database.get(txn, "metas") {
+        Some(Out::YMap(metas)) => metas,
+        _ => database.insert(txn, "metas", MapPrelim::default()),
+    })
+}
+
+pub fn write_default(doc: &Doc, default: &str) -> Result<()> {
+    let root = doc.get_or_insert_map("data");
+    let mut txn = doc.transact_mut();
+    metas_to_write(&root, &mut txn)?.insert(&mut txn, DEFAULT_TEMPLATE, default);
+    Ok(())
+}
+
 pub fn write_records(doc: &Doc, records: &[Value], default: Option<&str>) -> Result<()> {
     let registry = Registry::read(doc);
     let mut previous = registry.before_writing();
@@ -139,15 +158,7 @@ pub fn write_records(doc: &Doc, records: &[Value], default: Option<&str>) -> Res
         .map_err(|e| Error::Other(format!("The row templates cannot be written: {e}")))?;
     let root = doc.get_or_insert_map("data");
     let mut txn = doc.transact_mut();
-    let Some(Out::YMap(database)) = root.get(&txn, "database") else {
-        return Err(Error::Other(
-            "The collab holds no database, so appf cannot write its row templates.".into(),
-        ));
-    };
-    let metas = match database.get(&txn, "metas") {
-        Some(Out::YMap(metas)) => metas,
-        _ => database.insert(&mut txn, "metas", MapPrelim::default()),
-    };
+    let metas = metas_to_write(&root, &mut txn)?;
     for record in records {
         let id = id_of(record);
         if previous.remove(id).flatten().as_ref() != Some(record) {
@@ -331,6 +342,26 @@ mod tests {
         assert_eq!(Registry::read(&doc).default_id(), "a");
         write_records(&doc, &[record("a", "A")], Some("")).unwrap();
         assert_eq!(meta(&doc, DEFAULT_TEMPLATE).as_deref(), Some(""));
+    }
+
+    #[test]
+    fn setting_the_default_template_writes_its_key_and_no_other_as_the_web_app_does() {
+        let listed = "[ {\"template_id\": \"a\", \"name\": \"A\"} ]";
+        let kept = [
+            (PROJECTION, listed.to_string()),
+            (PROJECTION_HASH, hash_of("[]")),
+            ("row_template_v2:b", record("b", "B").to_string()),
+        ];
+        let metas: Vec<(&str, &str)> = kept.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let doc = database(&metas);
+        write_default(&doc, "a").unwrap();
+        assert_eq!(Registry::read(&doc).default_id(), "a");
+        for (key, value) in &kept {
+            assert_eq!(meta(&doc, key).as_ref(), Some(value), "{key}");
+        }
+        write_default(&doc, "").unwrap();
+        assert_eq!(meta(&doc, DEFAULT_TEMPLATE).as_deref(), Some(""));
+        assert!(write_default(&Doc::new(), "a").is_err());
     }
 
     #[test]

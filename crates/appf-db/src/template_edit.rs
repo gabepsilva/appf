@@ -14,7 +14,7 @@ use crate::cells::{cell_value, parse_cell_arg};
 use crate::cmds::resolve_database;
 use crate::kinds::field_type_name;
 use crate::open::OpenDatabase;
-use crate::template_store::{id_of, write_records, Registry};
+use crate::template_store::{id_of, write_default, write_records, Registry};
 use crate::templates::{has_page, pick_template, read_templates, DB_HELP, TEMPLATE_HELP};
 use crate::values::cell_field;
 
@@ -273,6 +273,12 @@ impl<'a> Templates<'a> {
         self.open.save().await?;
         Ok(())
     }
+
+    async fn save_default(&self, default: &str) -> Result<()> {
+        write_default(&self.open.doc, default)?;
+        self.open.save().await?;
+        Ok(())
+    }
 }
 
 fn print_done(ctx: &Ctx, value: &Value, line: String) {
@@ -369,7 +375,7 @@ pub async fn set_default(ctx: &Ctx, ws: &str, args: &DefaultArgs) -> Result<()> 
     let db = &templates.open.id;
     let Some(token) = &args.template else {
         if !templates.default.is_empty() {
-            templates.save(&templates.records, Some("")).await?;
+            templates.save_default("").await?;
         }
         print_done(
             ctx,
@@ -380,7 +386,7 @@ pub async fn set_default(ctx: &Ctx, ws: &str, args: &DefaultArgs) -> Result<()> 
     };
     let (id, name) = templates.picked(token)?;
     if templates.default != id {
-        templates.save(&templates.records, Some(&id)).await?;
+        templates.save_default(&id).await?;
     }
     print_done(
         ctx,

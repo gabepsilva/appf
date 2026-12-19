@@ -325,25 +325,26 @@ fn media_item(name: &str, url: &str, kind: i64) -> Value {
     })
 }
 
-fn file_at_an_address(url: &str, stored_type: Option<&str>) -> Value {
+async fn file_at_an_address(ctx: &Ctx, ws: &str, url: &str) -> Value {
     let path = url.split(['?', '#']).next().unwrap_or(url);
     let name = path.rsplit('/').next().filter(|name| !name.is_empty());
     let name = name.unwrap_or(url);
     let kind = match media_kind(name) {
-        ANOTHER_KIND_OF_FILE => stored_type
-            .and_then(|kind| kind.parse::<Mime>().ok())
+        ANOTHER_KIND_OF_FILE => type_of_a_file_stored_here(ctx, ws, url)
+            .await
             .map_or(ANOTHER_KIND_OF_FILE, |kind| media_kind_of(&kind)),
         kind => kind,
     };
     media_item(name, url, kind)
 }
 
-async fn type_of_a_file_stored_here(ctx: &Ctx, ws: &str, url: &str) -> Option<String> {
+async fn type_of_a_file_stored_here(ctx: &Ctx, ws: &str, url: &str) -> Option<Mime> {
     let (workspace, page, file_id) = appf_file::parse_file_url(url)?;
     if workspace != ws {
         return None;
     }
-    appf_file::stored_type(ctx, ws, &page, &file_id).await
+    let stored = appf_file::stored_type(ctx, ws, &page, &file_id).await?;
+    stored.parse().ok()
 }
 
 fn local_file(path: &Path, url: &str) -> Value {
@@ -356,8 +357,7 @@ async fn media_files(ctx: &Ctx, ws: &str, field: &CellField, raw: &str) -> Resul
     for given in names_in(raw, |_| false)? {
         let is_an_address = given.starts_with("https://") || given.starts_with("http://");
         files.push(if is_an_address {
-            let stored_type = type_of_a_file_stored_here(ctx, ws, &given).await;
-            MediaFile::Listed(file_at_an_address(&given, stored_type.as_deref()))
+            MediaFile::Listed(file_at_an_address(ctx, ws, &given).await)
         } else if Path::new(&given).is_file() {
             MediaFile::Local(PathBuf::from(given))
         } else {
@@ -638,13 +638,39 @@ mod tests {
         assert_eq!(stored[0]["url"], json!(address));
     }
 
-    #[test]
-    fn a_file_of_a_kind_nobody_knows_is_another_kind_of_file() {
-        let address = "https://b.example/api/file_storage/w/v1/blob/p/abc123%3D.";
-        assert_eq!(file_at_an_address(address, None)["file_type"], json!(0));
-        let odd = file_at_an_address(address, Some("application/octet-stream"));
-        assert_eq!(odd["file_type"], json!(0));
-        let named = file_at_an_address("https://a.example/notes.pdf", Some("image/png"));
-        assert_eq!(named["file_type"], json!(3));
+    #[tokio::test]
+    async fn a_stored_file_whose_name_gives_the_kind_asks_nothing_of_the_server() {
+        let server = httpmock::MockServer::start_async().await;
+        let any_request = server.mock_async(|_, then| {
+            then.status(200)
+                .json_body(json!({"code": 0, "data": {"file_type": "image/png"}}));
+        });
+        let any_request = any_request.await;
+        let address = server.url(format!("/api/file_storage/{WS}/v1/blob/{VIEW}/notes.pdf"));
+        let stored = files(&server, &address).await.expect("files");
+        assert_eq!(stored[0]["file_type"], json!(3));
+        assert_eq!(any_request.calls_async().await, 0);
+    }
+
+    #[tokio::test]
+    async fn a_file_of_a_kind_nobody_knows_is_another_kind_of_file() {
+        let server = httpmock::MockServer::start_async().await;
+        let odd = server
+            .mock_async(|when, then| {
+                when.method(httpmock::Method::GET)
+                    .path_includes("/metadata/");
+                then.status(200).json_body(
+                    json!({"code": 0, "data": {"file_type": "application/octet-stream"}}),
+                );
+            })
+            .await;
+        let here = server.url(format!("/api/file_storage/{WS}/v1/blob/{VIEW}/abc123"));
+        let elsewhere = "https://b.example/api/file_storage/w/v1/blob/p/abc123%3D.";
+        let stored = files(&server, &format!("{here},{elsewhere}"))
+            .await
+            .expect("files");
+        assert_eq!(stored[0]["file_type"], json!(0));
+        assert_eq!(stored[1]["file_type"], json!(0));
+        assert_eq!(odd.calls_async().await, 1);
     }
 }
