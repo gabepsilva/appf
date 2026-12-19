@@ -1,3 +1,5 @@
+mod printed;
+
 use std::sync::{Arc, Mutex};
 
 use appf_core::collab::{decode_document, Document};
@@ -472,6 +474,48 @@ async fn mock_row_body(server: &MockServer, paragraphs: &[(&str, &str)]) -> RowB
     }
 }
 
+async fn print_a_row_with_a_body_of_two_paragraphs(json: bool) {
+    let server = MockServer::start_async().await;
+    mock_db_list(&server).await;
+    mock_fields(&server).await;
+    mock_raw_rows(&server).await;
+    mock_row_body(&server, &[("a", "First line."), ("b", "Second line.")]).await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/database/{DB}/row/detail"));
+            then.status(200).json_body(ok(json!([{
+                "id": ROW, "cells": {"Name": "x"}, "has_doc": true, "doc": "First line.Second line."
+            }])));
+        })
+        .await;
+    let client = AppFlowyClient::new(None, None, server.base_url());
+    client.set_access_token(Some("t".into())).await;
+    let c = Ctx::for_test(client, json, Some(WS.into()));
+    exec(&c, &format!("db row get {DB} {ROW}")).await.unwrap();
+}
+
+#[tokio::test]
+async fn row_get_shows_the_body_of_a_row_block_by_block_as_doc_get_does() {
+    if let Some(json) = printed::json_wanted() {
+        print_a_row_with_a_body_of_two_paragraphs(json).await;
+        return;
+    }
+    let name = "row_get_shows_the_body_of_a_row_block_by_block_as_doc_get_does";
+    let text = printed::run_again(name, false);
+    assert!(text.stderr.is_empty(), "{}", text.stderr);
+    assert!(
+        text.stdout
+            .contains("document:\nFirst line.\n\nSecond line.\n"),
+        "{}",
+        text.stdout
+    );
+    assert_eq!(
+        printed::run_again(name, true).json()["doc"],
+        "First line.\n\nSecond line."
+    );
+}
+
 async fn mock_new_row(server: &MockServer) {
     server
         .mock_async(|when, then| {
@@ -803,7 +847,7 @@ async fn row_set_stops_when_the_row_is_missing() {
         })
         .await;
     let c = ctx(&server).await;
-    let err = exec(&c, &format!("db row set {DB} r1 --cell Name=x"))
+    let err = exec(&c, &format!("db row set {DB} {ROW} --cell Name=x"))
         .await
         .unwrap_err();
     assert!(err.to_string().contains("was not found"), "{err}");
@@ -916,7 +960,7 @@ async fn row_set_reports_an_unreadable_row_before_unreadable_fields() {
     )
     .await;
     let c = ctx(&server).await;
-    let err = exec(&c, &format!("db row set {DB} r1 --cell Name=x"))
+    let err = exec(&c, &format!("db row set {DB} {ROW} --cell Name=x"))
         .await
         .unwrap_err();
     assert!(err.to_string().contains("no row today"), "{err}");

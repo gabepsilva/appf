@@ -8,10 +8,12 @@
 ```bash
 appf db fields "QA/Bugs"                       # names and types, in the order of the view's columns
 appf --json db rows "QA/Bugs" --limit 20       # [{"id": ..., "cells": {"Field": value}}]
-appf --json db row get "QA/Bugs" <ROW_ID>      # every cell and the row's body, in "doc"
+appf --json db row get "QA/Bugs" <ROW_ID>      # every cell and the row's body as Markdown, in "doc"
 ```
 
 Read the fields before you write a cell: the name must match exactly, upper and lower case too.
+When two fields have the same name, give the field id from `db fields`: a name means the first of them in
+that order. A row is named by its id, never by its title; `db rows` lists the ids.
 
 Filter and sort with `db rows`, not with `jq`:
 
@@ -46,7 +48,7 @@ field and the time zone of this computer; read `start` from `--json`, not the ta
 | Add a row | `db row add` |
 | Change a row you have the id of | `db row set` |
 | Write the same row again and again from a script | `db row upsert --key KEY` |
-| Add a row just above or below another one | `db row add --before ROW` / `--after ROW` |
+| Add a row just above or below another one | `db row add --before ROW_ID` / `--after ROW_ID` |
 | Change the order of the rows in one view | `db row move <VIEW> <ROW_ID> --before ROW` |
 | Copy a row, just below it | `db row duplicate` |
 | Give a row an icon (one emoji) or a cover | `db row icon`, `db row cover` (`--remove` takes it away) |

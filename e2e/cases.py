@@ -4546,3 +4546,156 @@ case(408, "appf db rows shows the columns in the order of the grid, with and wit
 case(409, "appf db rows and db row get show a date cell in the date and time format of its field and "
      "the local time zone, and --json keeps the stored value",
      a_date_cell_shows_in_the_format_of_its_field_and_the_local_time)
+
+
+def new_row(appf, grid, *arguments):
+    return json.loads(appf.run("--json", "db", "row", "add", grid, *arguments))["id"]
+
+
+def rows_of(appf, grid):
+    return json.loads(appf.run("--json", "db", "rows", grid))
+
+
+def a_row_given_by_its_title_is_refused_in_the_words_of_appf(page):
+    grid = page.sibling("TC-410 grid", "grid")
+    first = new_row(page.appf, grid, "--cell", "Name=First")
+    before = rows_of(page.appf, grid)
+    for arguments in (("get", grid, "First"),
+                      ("set", grid, "First", "--cell", "Name=x"),
+                      ("rm", grid, "First", "--yes"),
+                      ("rm", grid, first, "First", "--yes"),
+                      ("duplicate", grid, "First"),
+                      ("add", grid, "--cell", "Name=Second", "--before", "First"),
+                      ("add", grid, "--cell", "Name=Second", "--after", "First")):
+        result = page.appf.start(("db", "row", *arguments))
+        need(result.returncode != 0, f"accepted: db row {' '.join(arguments)}")
+        told = result.stderr
+        need("'First' is not a row id" in told and "appf db rows" in told, told)
+        need("uuid" not in told and "HTTP" not in told, told)
+    same(rows_of(page.appf, grid), before)
+
+
+case(410, "appf db row get, set, rm, duplicate and add --before/--after refuse the title of a row in "
+     "their own words, say where the ids are and write nothing",
+     a_row_given_by_its_title_is_refused_in_the_words_of_appf)
+
+
+def a_name_two_fields_share_always_means_the_first_field_of_the_view(page):
+    grid = page.sibling("TC-415 grid", "grid")
+    appf = page.appf
+    appf.run("db", "field", "add", grid, "Name", "--type", "text")
+    fields = json.loads(appf.run("--json", "db", "fields", grid))
+    first, second = [field["id"] for field in fields if field["name"] == "Name"]
+    need(fields[0]["id"] == first and fields[0]["is_primary"], fields)
+    other = f"Name-{second}"
+    wanted = {}
+    for number in range(6):
+        wanted[new_row(appf, grid, "--cell", f"Name=Added{number}")] = (f"Added{number}", "")
+    wanted[new_row(appf, grid, "--cell", "Name=Title", "--cell", f"{second}=Body")] = ("Title", "Body")
+    wanted[new_row(appf, grid, "--cell", f"{second}=Body", "--cell", "Name=Title")] = ("Title", "Body")
+    wanted[new_row(appf, grid, "--cell", f"{first}=ById", "--cell", f"{second}=Other")] = ("ById", "Other")
+    for number, row in enumerate(list(wanted)[:4]):
+        appf.run("db", "row", "set", grid, row, "--cell", f"Name=Set{number}")
+        wanted[row] = (f"Set{number}", wanted[row][1])
+    for number in range(4):
+        made = json.loads(appf.run("--json", "db", "row", "upsert", grid, "--key", f"key{number}",
+                                   "--cell", f"Name=Upserted{number}"))
+        wanted[made["id"]] = (f"Upserted{number}", "")
+    found = {row["id"]: (row["cells"].get("Name") or "", row["cells"].get(other) or "")
+             for row in rows_of(appf, grid) if row["id"] in wanted}
+    same(found, wanted)
+
+
+case(415, "appf db row add, set and upsert put a cell given by a name that two fields share into the "
+     "first of them in the order of the view, in every run, and a field id names its field",
+     a_name_two_fields_share_always_means_the_first_field_of_the_view)
+
+
+def an_unknown_field_of_a_cell_lists_the_fields_in_the_order_of_the_grid(page):
+    grid = page.sibling("TC-418 grid", "grid")
+    appf = page.appf
+    for name in ("Alpha", "Beta", "Gamma", "Delta", "Epsilon"):
+        appf.run("db", "field", "add", grid, name)
+    appf.run("db", "field", "move", grid, "Epsilon", "--after", "Name")
+    row = new_row(appf, grid, "--cell", "Name=A")
+    order = ["Name", "Epsilon", "Type", "Done", "Alpha", "Beta", "Gamma", "Delta"]
+    listed = '(fields: ' + ", ".join(f'"{name}"' for name in order) + ')'
+    for _ in range(2):
+        appf.refuses("db", "row", "add", grid, "--cell", "Nope=1", because=listed)
+        appf.refuses("db", "row", "set", grid, row, "--cell", "Nope=1", because=listed)
+        appf.refuses("db", "row", "upsert", grid, "--key", "k1", "--cell", "Nope=1", because=listed)
+        appf.refuses("db", "field", "option", "add", grid, "Nope", "x", because=listed)
+
+
+case(418, "appf db row add, set, upsert and db field option add list the fields in the order of the grid "
+     "when a field name is not known", an_unknown_field_of_a_cell_lists_the_fields_in_the_order_of_the_grid)
+
+
+def row_get_shows_the_body_of_a_row_as_doc_get_does(page):
+    grid = page.sibling("TC-420 grid", "grid")
+    appf = page.appf
+    body = "First line.\n\nSecond line.\n\n- [ ] task"
+    row = new_row(appf, grid, "--cell", "Name=a", "--doc", body)
+    same(appf.run("doc", "get", f"row:{row}"), body)
+    shown = appf.run("db", "row", "get", grid, row)
+    need(shown.endswith(f"document:\n{body}"), shown)
+    same(json.loads(appf.run("--json", "db", "row", "get", grid, row))["doc"], body)
+    plain = new_row(appf, grid, "--cell", "Name=b")
+    need("document:" not in appf.run("db", "row", "get", grid, plain), "a row with no body shows one")
+    need(not json.loads(appf.run("--json", "db", "row", "get", grid, plain)).get("doc"), "a body")
+
+
+case(420, "appf db row get shows the body of a row block by block, as doc get row:ROW prints it, in the "
+     "text and in doc of --json", row_get_shows_the_body_of_a_row_as_doc_get_does)
+
+
+def a_deleted_row_is_left_out_of_a_relation_cell_and_of_a_formula_over_it(page):
+    appf = page.appf
+    tasks = page.sibling("TC-429 tasks", "grid")
+    projects = page.sibling("TC-429 projects", "grid")
+    made = {name: new_row(appf, tasks, "--cell", f"Name={name}") for name in ("t1", "t2", "t3")}
+    appf.run("db", "field", "add", projects, "Tasks", "--type", "relation", "--relation", tasks)
+    appf.run("db", "field", "add", projects, "Via", "--type", "formula", "--formula", 'prop("Tasks")')
+    appf.run("db", "field", "add", projects, "Count", "--type", "rollup", "--through", "Tasks",
+             "--target", "Name", "--calculate", "count")
+    project = new_row(appf, projects, "--cell", "Name=p1", "--cell", "Tasks=t1,t2,t3")
+
+    def shown():
+        table = appf.run("db", "rows", projects, "--filter", "Name is p1").splitlines()
+        need(len(table) == 3, table)
+        one = appf.run("db", "row", "get", projects, project).splitlines()
+        cell = {line.split()[0]: " ".join(line.split()[1:]) for line in one if line[:1].isupper()}
+        return table[1], (cell["Tasks"], cell["Via"], cell["Count"])
+
+    line, cells = shown()
+    need(line.count("t1, t2, t3") == 2, line)
+    same(cells, ("t1, t2, t3", "t1, t2, t3", "3"))
+    appf.run("db", "row", "rm", tasks, made["t2"], "--yes")
+    line, cells = shown()
+    need(line.count("t1, t3") == 2 and "t2" not in line, line)
+    same(cells, ("t1, t3", "t1, t3", "3"))
+    appf.run("db", "row", "rm", tasks, made["t1"], made["t3"], "--yes")
+    line, cells = shown()
+    need("t1" not in line and "t3" not in line, line)
+    same(cells, ("", "", "3"))
+
+
+case(429, "appf db rows and db row get leave a row that was deleted from its database out of a relation "
+     "cell and of a formula over it, as the web app does, and a rollup still counts it",
+     a_deleted_row_is_left_out_of_a_relation_cell_and_of_a_formula_over_it)
+
+
+def row_get_lists_the_fields_in_the_order_of_the_grid(page):
+    grid = page.sibling("TC-430 grid", "grid")
+    appf = page.appf
+    appf.run("db", "field", "add", grid, "Due", "--type", "date")
+    appf.run("db", "field", "add", grid, "Amount", "--type", "number")
+    appf.run("db", "field", "move", grid, "Due", "--after", "Name")
+    row = new_row(appf, grid, "--cell", "Name=A")
+    shown = appf.run("db", "row", "get", grid, row).splitlines()
+    names = [line.split()[0] for line in shown[shown.index(next(l for l in shown if l.startswith("FIELD"))) + 1:]]
+    same(names, ["Name", "Due", "Type", "Done", "Amount"])
+
+
+case(430, "appf db row get lists the fields of a row in the order of the grid, as db rows and db fields do",
+     row_get_lists_the_fields_in_the_order_of_the_grid)
