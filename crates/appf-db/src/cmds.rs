@@ -33,7 +33,12 @@ pub async fn run(ctx: &Ctx, cmd: DbCmd) -> Result<()> {
         DbCmd::List => list(ctx, &ws).await,
         DbCmd::Fields(a) => {
             let (db, view) = database_and_view(ctx, &ws, &a.db).await?;
-            show_fields(ctx, &ws, &db, &view).await
+            let place = InView {
+                ws: &ws,
+                db: &db,
+                view: &view,
+            };
+            show_fields(ctx, &place).await
         }
         DbCmd::Rows(a) => rows::list(ctx, &ws, &a).await,
         DbCmd::Filter(filter) => views::run_filter(ctx, &ws, filter).await,
@@ -451,10 +456,9 @@ fn in_order(raw: Value, order: &[String]) -> Value {
     Value::Array(listed)
 }
 
-async fn show_fields(ctx: &Ctx, ws: &str, db: &str, view: &str) -> Result<()> {
-    let (raw, _) = fetch_fields(ctx, ws, db).await?;
-    let order = crate::columns::field_ids_in_view_order(ctx, ws, db, view).await?;
-    let raw = in_order(raw, &order);
+async fn show_fields(ctx: &Ctx, place: &InView<'_>) -> Result<()> {
+    let ws = place.ws;
+    let (raw, _) = fetch_fields_of_view(ctx, place).await?;
     if ctx.json {
         print_json(&about::with_readable_formulas(raw));
         return Ok(());

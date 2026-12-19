@@ -1200,6 +1200,23 @@ async fn db_fields_lists_the_fields_in_the_order_of_the_view_primary_first() {
 }
 
 #[tokio::test]
+async fn db_fields_of_a_database_whose_views_cannot_be_read_lists_the_fields_as_the_server_sends_them(
+) {
+    if printed::json_wanted().is_some() {
+        let server = MockServer::start_async().await;
+        mock_database(&server, fields_as_the_server_mixes_them()).await;
+        exec(&ctx(&server).await, &["fields", DB]).await.unwrap();
+        return;
+    }
+    let name =
+        "db_fields_of_a_database_whose_views_cannot_be_read_lists_the_fields_as_the_server_sends_them";
+    assert_eq!(
+        listed_ids(&printed::run_again(name, true)),
+        ["F2", "F3", "F1"]
+    );
+}
+
+#[tokio::test]
 async fn db_fields_of_a_view_path_follows_that_views_order() {
     if let Some(json) = printed::json_wanted() {
         fields_to_print(json, VIEW).await;
