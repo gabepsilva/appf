@@ -4882,6 +4882,8 @@ def a_local_file_goes_into_a_media_cell_with_its_name_and_kind(page):
     one = json.loads(page.appf.run("--json", "db", "row", "add", grid, "--cell", "Name=one", "--cell",
                                    f"Photos={paper},{photo}"))["id"]
     same(shown(one), [("paper.pdf", 3, 2), ("photo.png", 1, 2)])
+    of_the_grid = [file["file_id"] for file in json.loads(page.appf.run("--json", "file", "ls", grid))]
+    same(sorted(of_the_grid), sorted(file["url"].rsplit("/", 1)[1] for file in files(one)))
     page.appf.run("db", "row", "cover", grid, one, "--media", "Photos")
     address = files(one)[1]["url"]
     same(json.loads(page.appf.run("--json", "db", "row", "get", grid, one))["cover"]["data"], address)
@@ -4900,7 +4902,8 @@ def a_local_file_goes_into_a_media_cell_with_its_name_and_kind(page):
 
 
 case(423, "appf db row add and db row set upload a local file into a media cell with its name and kind, "
-     "as the web app does, and an image stored with appf file upload can be the cover of the row",
+     "as the web app does, appf file ls lists it as a file of the grid, and an image stored with appf file "
+     "upload can be the cover of the row",
      a_local_file_goes_into_a_media_cell_with_its_name_and_kind)
 
 

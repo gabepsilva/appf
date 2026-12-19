@@ -119,7 +119,8 @@ a local file and stores it with its name and its kind (image, video, document an
 so an image can be the cover of the row (`db row cover --media`). appf checks every cell of the command before
 it uploads a file: a file that is not there, a person or a row nobody knows, or a value its field refuses uploads
 nothing. The files are uploaded before the row is written: when a later upload or the write of the row fails,
-the files uploaded so far stay in storage. For an address the name is its last
+the files uploaded so far stay in storage. An uploaded file belongs to the view the command names, so
+`appf file ls` of that grid lists it. For an address the name is its last
 part and the kind follows the ending of that name; for an address of a file stored on this server without an
 ending, as `appf file upload` prints it, the kind is the type the server holds for the file. Write a path that
 holds a comma in a JSON list: `["a,b.png"]`.

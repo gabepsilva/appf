@@ -70,14 +70,14 @@ impl Linked {
         &self.checked
     }
 
-    pub async fn uploaded(mut self, ctx: &Ctx, ws: &str, db: &str) -> Result<CellArgs> {
+    pub async fn uploaded(mut self, ctx: &Ctx, ws: &str, view: &str) -> Result<CellArgs> {
         for cell in &self.media {
             let mut files = Vec::with_capacity(cell.files.len());
             for file in &cell.files {
                 files.push(match file {
                     MediaFile::Listed(item) => item.clone(),
                     MediaFile::Local(path) => {
-                        let (url, _) = appf_doc::ops::upload(ctx, ws, db, path).await?;
+                        let (url, _) = appf_doc::ops::upload(ctx, ws, view, path).await?;
                         local_file(path, &url)
                     }
                 });
@@ -482,7 +482,7 @@ mod tests {
     }
 
     const WS: &str = "a0000001-0000-4000-8000-000000000001";
-    const DB: &str = "a0000002-0000-4000-8000-000000000002";
+    const VIEW: &str = "a0000002-0000-4000-8000-000000000002";
 
     async fn ctx(server: &httpmock::MockServer) -> Ctx {
         let client = appf_core::AppFlowyClient::new(None, None, server.base_url());
@@ -505,7 +505,7 @@ mod tests {
             cell: cells.to_vec(),
         };
         let linked = with_ids(&ctx, WS, &Value::Null, &[media(), person()], &args).await?;
-        Ok(linked.uploaded(&ctx, WS, DB).await?.cell)
+        Ok(linked.uploaded(&ctx, WS, VIEW).await?.cell)
     }
 
     async fn files(server: &httpmock::MockServer, raw: &str) -> Result<Value> {
@@ -584,7 +584,7 @@ mod tests {
         let upload = server
             .mock_async(|when, then| {
                 when.method(httpmock::Method::PUT)
-                    .path(format!("/api/file_storage/{WS}/v1/blob/{DB}"))
+                    .path(format!("/api/file_storage/{WS}/v1/blob/{VIEW}"))
                     .header("content-type", "image/jpeg")
                     .body("a photo");
                 then.status(200)
@@ -594,7 +594,7 @@ mod tests {
         let folder = tempfile::tempdir().expect("a folder");
         let stored = files(&server, &a_photo(&folder)).await.expect("files");
         upload.assert_async().await;
-        let address = format!("/api/file_storage/{WS}/v1/blob/{DB}/abc123=.");
+        let address = format!("/api/file_storage/{WS}/v1/blob/{VIEW}/abc123=.");
         assert_eq!(stored.as_array().map(Vec::len), Some(1));
         assert_eq!(stored[0]["name"], json!("photo.jpg"));
         assert_eq!(stored[0]["file_type"], json!(1));

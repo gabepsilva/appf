@@ -905,7 +905,7 @@ async fn row_add(
     };
     checked(linked.before_upload())?;
     let body = read_row_body(ctx, doc.as_deref()).await?;
-    let cells = checked(&linked.uploaded(ctx, ws, db).await?)?;
+    let cells = checked(&linked.uploaded(ctx, ws, target.view).await?)?;
     let initialized = body.is_some();
     let by_name = Value::Object(cells.by_name);
     let answer = ctx
@@ -1148,7 +1148,7 @@ async fn row_upsert(
     let row = row_id.to_string();
     upsert_cells(ctx, ws, db, &row, &fields, linked.before_upload()).await?;
     let body = read_row_body(ctx, doc.as_deref()).await?;
-    let args = &linked.uploaded(ctx, ws, db).await?;
+    let args = &linked.uploaded(ctx, ws, place.view).await?;
     let mut cells = upsert_cells(ctx, ws, db, &row, &fields, args).await?;
     know_the_other_side(&raw_fields, &mut cells.through_collab);
     let initialized = body.is_some();
@@ -1287,7 +1287,7 @@ async fn row_set(
     let asked = date_reminders::asked_reminders(&fields, reminders)?;
     let linked = links::with_ids(ctx, ws, &raw_fields, &fields, args).await?;
     given_cells(&fields, linked.before_upload())?;
-    let args = &linked.uploaded(ctx, ws, db).await?;
+    let args = &linked.uploaded(ctx, ws, target.view).await?;
     let mut cells = given_cells(&fields, args)?;
     know_the_other_side(&raw_fields, &mut cells);
     let written = match write_cells(ctx, target, row_id, &cells, &asked).await {

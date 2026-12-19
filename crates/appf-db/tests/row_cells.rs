@@ -980,3 +980,30 @@ async fn no_file_is_uploaded_when_another_cell_of_the_command_has_a_value_its_fi
         assert_eq!(upload.calls_async().await, 0, "{command:?}");
     }
 }
+
+#[tokio::test]
+async fn a_local_file_of_a_media_cell_is_uploaded_under_the_view_the_command_names() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let photo = folder.path().join("photo.png");
+    std::fs::write(&photo, "a photo").expect("written");
+    let files = format!("Files={}", photo.display());
+    for command in [
+        vec!["add", VIEW],
+        vec!["upsert", VIEW, "--key", "k1"],
+        vec!["set", VIEW, ROW],
+    ] {
+        let server = MockServer::start_async().await;
+        mock_database(&server).await;
+        let upload = server
+            .mock_async(|when, then| {
+                when.method(PUT)
+                    .path(format!("/api/file_storage/{WS}/v1/blob/{VIEW}"));
+                then.status(200).json_body(ok(json!({"file_id": "abc123"})));
+            })
+            .await;
+        let mut args = command.clone();
+        args.extend(["--cell", &files]);
+        let _ = exec(&server, &args).await;
+        assert_eq!(upload.calls_async().await, 1, "{command:?}");
+    }
+}
