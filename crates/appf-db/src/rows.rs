@@ -590,7 +590,13 @@ pub async fn get(ctx: &Ctx, ws: &str, db: &str, view: &str, row_id: &str) -> Res
     .put_into(&mut row);
     show_reminders(ctx, ws, &mut row).await;
     if has_a_body(&row) {
-        row["doc"] = json!(body_as_doc_get_prints_it(ctx, row_id).await?);
+        match body_as_doc_get_prints_it(ctx, row_id).await {
+            Ok(body) => row["doc"] = json!(body),
+            Err(e) => eprintln!(
+                "note: the body of this row could not be read block by block ({e}); \
+                 it is shown as the text the server sends"
+            ),
+        }
     }
     let look = look.unwrap_or_default();
     if ctx.json {

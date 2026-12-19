@@ -74,7 +74,8 @@ Field names and select options do not need the same upper and lower case. A fiel
 Shows one row with all cells and its body. The fields come in the order of the view's columns, as in
 `db fields` and `db rows`. Formulas, rollups, names and dates show as in `db rows`.
 The body shows as `appf doc get row:<ROW_ID>` prints it, as Markdown, one block after the other; `--json` has
-the same text in `doc`.
+the same text in `doc`. When the body cannot be read, the cells still show, with the body as the plain text the
+server sends and a note on stderr.
 The row is given by its id; `appf db rows <DB>` lists the ids. A title is refused: `db row get`, `set`, `rm`,
 `duplicate` and `add --before/--after` say that it is not a row id, and ask nothing of the server.
 It also shows the row's icon and cover; `--json` has them as `icon` and `cover`.

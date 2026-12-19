@@ -474,12 +474,27 @@ async fn mock_row_body(server: &MockServer, paragraphs: &[(&str, &str)]) -> RowB
     }
 }
 
-async fn print_a_row_with_a_body_of_two_paragraphs(json: bool) {
+async fn mock_row_body_nobody_can_read(server: &MockServer) {
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/v1/{WS}/collab/{}", row_doc()));
+            then.status(200)
+                .json_body(json!({"code": 1017, "message": "the document is broken"}));
+        })
+        .await;
+}
+
+async fn print_a_row_with_a_body_of_two_paragraphs(json: bool, readable: bool) {
     let server = MockServer::start_async().await;
     mock_db_list(&server).await;
     mock_fields(&server).await;
     mock_raw_rows(&server).await;
-    mock_row_body(&server, &[("a", "First line."), ("b", "Second line.")]).await;
+    if readable {
+        mock_row_body(&server, &[("a", "First line."), ("b", "Second line.")]).await;
+    } else {
+        mock_row_body_nobody_can_read(&server).await;
+    }
     server
         .mock_async(|when, then| {
             when.method(GET)
@@ -498,7 +513,7 @@ async fn print_a_row_with_a_body_of_two_paragraphs(json: bool) {
 #[tokio::test]
 async fn row_get_shows_the_body_of_a_row_block_by_block_as_doc_get_does() {
     if let Some(json) = printed::json_wanted() {
-        print_a_row_with_a_body_of_two_paragraphs(json).await;
+        print_a_row_with_a_body_of_two_paragraphs(json, true).await;
         return;
     }
     let name = "row_get_shows_the_body_of_a_row_block_by_block_as_doc_get_does";
@@ -514,6 +529,30 @@ async fn row_get_shows_the_body_of_a_row_block_by_block_as_doc_get_does() {
         printed::run_again(name, true).json()["doc"],
         "First line.\n\nSecond line."
     );
+}
+
+#[tokio::test]
+async fn row_get_shows_the_cells_and_the_text_the_server_sends_when_the_body_cannot_be_read() {
+    if let Some(json) = printed::json_wanted() {
+        print_a_row_with_a_body_of_two_paragraphs(json, false).await;
+        return;
+    }
+    let name = "row_get_shows_the_cells_and_the_text_the_server_sends_when_the_body_cannot_be_read";
+    let text = printed::run_again(name, false);
+    assert!(
+        text.stderr.contains("the document is broken"),
+        "{}",
+        text.stderr
+    );
+    assert!(text.stdout.contains("Name"), "{}", text.stdout);
+    assert!(
+        text.stdout.contains("document:\nFirst line.Second line.\n"),
+        "{}",
+        text.stdout
+    );
+    let as_json = printed::run_again(name, true).json();
+    assert_eq!(as_json["doc"], "First line.Second line.");
+    assert_eq!(as_json["cells"]["Name"], "x");
 }
 
 async fn mock_new_row(server: &MockServer) {
