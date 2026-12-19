@@ -4652,7 +4652,13 @@ def a_callout_takes_a_text_colour_of_its_own(page):
     page.appf.run("doc", "callout-text-color", page.id, "--", callout.id, "default")
     holds(page.block("callout"), None,
           {"bgColor": "appflowy_them_color_tint6", "textColor": "appflowy_them_color_tint10"})
-    page.appf.refuses("doc", "callout-text-color", page.id, "--", callout.id, "#123456", because="by name")
+    taken = ("Give one of default, mauve, lavender, lilac, mallow, camellia, rose, papaya, mango, lemon, "
+             "olive, grass, jade, azure\n")
+    for colour in ("purple", "iron", "#123456"):
+        page.appf.refuses("doc", "callout-text-color", page.id, "--", callout.id, colour,
+                          because=f"'{colour}' is not a text colour of a callout. {taken}")
+    holds(page.block("callout"), None,
+          {"bgColor": "appflowy_them_color_tint6", "textColor": "appflowy_them_color_tint10"})
     page.appf.refuses("doc", "callout-text-color", page.id, "--", page.block("paragraph").id, "jade",
                       because="Nothing was changed")
 
@@ -4870,7 +4876,8 @@ case(420, "appf db row get shows the body of a row block by block, as doc get ro
 
 
 case(422, "appf doc callout-text-color sets the text colour of a callout, as the callout menu of the "
-     "web app does", a_callout_takes_a_text_colour_of_its_own)
+     "web app does, and a colour it does not take is refused with the colours it takes",
+     a_callout_takes_a_text_colour_of_its_own)
 
 
 def a_local_file_goes_into_a_media_cell_with_its_name_and_kind(page):
