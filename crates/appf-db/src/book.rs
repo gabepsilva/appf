@@ -287,7 +287,7 @@ async fn fetch_rows(ctx: &Ctx, ws: &str, ids: &[String]) -> Result<HashMap<Strin
             "The server did not answer with a list of rows.".into(),
         ));
     };
-    on_decode_thread(|| {
+    let mut rows = on_decode_thread(|| {
         let mut rows = HashMap::new();
         for (id, entry) in &found {
             let Some(encoded) = entry.get("Success") else {
@@ -299,7 +299,17 @@ async fn fetch_rows(ctx: &Ctx, ws: &str, ids: &[String]) -> Result<HashMap<Strin
             rows.insert(id.clone(), row_json(&doc, id)?);
         }
         Ok(rows)
-    })
+    })?;
+    for id in found.iter().filter_map(asked_to_retry_later) {
+        let doc = fetch_collab_doc(&ctx.client, ws, id, COLLAB_TYPE_DATABASE_ROW).await?;
+        rows.insert(id.clone(), row_json(&doc, id)?);
+    }
+    Ok(rows)
+}
+
+fn asked_to_retry_later<'a>((id, entry): (&'a String, &Value)) -> Option<&'a String> {
+    let refusal = entry.pointer("/Failed/error")?.as_str()?;
+    appf_core::error::asks_to_retry_later(refusal).then_some(id)
 }
 
 fn state_in_encoded_collab(bytes: Option<&Value>) -> Option<Vec<u8>> {

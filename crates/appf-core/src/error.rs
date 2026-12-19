@@ -56,8 +56,24 @@ impl Error {
 }
 
 const RECORD_NOT_FOUND: i64 = -2;
+const RETRY_LATER: i64 = -5;
+
+pub fn asks_to_retry_later(message: &str) -> bool {
+    message.contains("retry later")
+}
 
 impl Error {
+    pub fn asks_to_retry_later(&self) -> bool {
+        matches!(
+            self,
+            Self::Api {
+                code: Some(RETRY_LATER),
+                message,
+                ..
+            } if asks_to_retry_later(message)
+        )
+    }
+
     pub fn is_not_found(&self) -> bool {
         self.status() == Some(404)
             || matches!(

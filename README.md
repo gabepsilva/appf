@@ -316,6 +316,11 @@ When the server answers a read with "retry later" (code -5, for example "snapsho
 later" after many changes to a row), appf sends the read again up to four times, about 7.5 seconds in
 all, and then fails with the server's message. This covers the batch read of database rows too, which
 appf sends as a POST but which changes nothing. A write is not sent again.
+After many writes, AppFlowy Cloud 0.22.6 can give this answer for minutes when it is asked for one row
+of a database alone, while it reads the same row at once together with another row, or as the collab
+of the row. So when the read of one row still gets this answer after those tries, appf asks for the row
+together with another row of the database, and a row the batch read refuses is read as its own collab.
+A database with one row has no other row to ask with: there the command fails with the server's message.
 
 When the server refuses a change to a page or a row because someone else wrote to it at the same
 moment ("document version fence changed before append", code -5), appf reads it again and sends only

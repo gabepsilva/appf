@@ -507,6 +507,25 @@ pub(crate) async fn details(
     ids: &[String],
     with_doc: bool,
 ) -> Result<Vec<Value>> {
+    let place = (ctx, ws, db);
+    match (details_asked(place, ids, with_doc).await, ids) {
+        (Err(alone_refused), [alone]) if alone_refused.asks_to_retry_later() => {
+            let Some(another) = another_row(ctx, ws, db, alone).await else {
+                return Err(alone_refused);
+            };
+            let mut rows = details_asked(place, &[alone.clone(), another], with_doc).await?;
+            rows.retain(|row| str_field(row, "id", "") == alone);
+            Ok(rows)
+        }
+        (rows, _) => rows,
+    }
+}
+
+async fn details_asked(
+    (ctx, ws, db): (&Ctx, &str, &str),
+    ids: &[String],
+    with_doc: bool,
+) -> Result<Vec<Value>> {
     if ids.is_empty() {
         return Ok(Vec::new());
     }
@@ -518,6 +537,11 @@ pub(crate) async fn details(
         Value::Array(rows) => Ok(rows),
         _ => Ok(Vec::new()),
     }
+}
+
+async fn another_row(ctx: &Ctx, ws: &str, db: &str, row: &str) -> Option<String> {
+    let ids = all_row_ids(ctx, ws, db).await.ok()?;
+    ids.into_iter().find(|id| id != row)
 }
 
 pub(crate) async fn all_row_ids(ctx: &Ctx, ws: &str, db: &str) -> Result<Vec<String>> {
