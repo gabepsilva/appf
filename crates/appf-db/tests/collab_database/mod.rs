@@ -91,6 +91,10 @@ pub fn put_rule(txn: &mut TransactionMut, view: &MapRef, list: &str, rules: &[(&
 }
 
 pub fn database_collab() -> Doc {
+    database_collab_of_rows(["R1", "R2"])
+}
+
+pub fn database_collab_of_rows(row_ids: [&str; 2]) -> Doc {
     let doc = Doc::new();
     let root = doc.get_or_insert_map("data");
     {
@@ -125,8 +129,9 @@ pub fn database_collab() -> Doc {
                 &[("sort-1", "F1"), ("sort-2", "F2")],
             );
             let rows = view.insert(&mut txn, "row_orders", ArrayPrelim::default());
-            rows.push_back(&mut txn, plain(json!({"id": "R1", "height": 30})));
-            rows.push_back(&mut txn, plain(json!({"id": "R2", "height": 30})));
+            for row in row_ids {
+                rows.push_back(&mut txn, plain(json!({"id": row, "height": 30})));
+            }
         }
     }
     doc

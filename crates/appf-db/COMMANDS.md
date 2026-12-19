@@ -35,7 +35,9 @@ Formula and rollup fields show their value, worked out by `appf` as the web app 
 time zone of this computer. A number field with a currency or percent format shows as the web app writes it,
 with at most two decimals and no trailing zeros (`$10,000`, `$1,234.5`); a plain number keeps its digits. A count
 rollup of a row with no linked rows is `0`; a percent, sum or date rollup of it stays empty. An earliest, latest or date-range rollup shows its dates in the format of the field it rolls up, or else as `MM/DD/YYYY` with a 12-hour clock, as the web app does (not in the account's style). A relation shows the
-titles of its rows and a person field shows names. A formula that
+titles of its rows and a person field shows names. A linked row that was deleted from its database is left
+out of the relation cell and of a formula over it, as in the web app; a rollup still counts it, as the web app does,
+and `--json` keeps the stored ids. A formula that
 does not work shows as `error: ...`; with `--json` the reason is in `cell_errors` of the row.
 `--limit N` shows the first N rows. `--updated-after` keeps rows changed after an ISO time.
 
@@ -65,7 +67,12 @@ When a field name is not known, the error lists the fields in the order of the v
 Field names and select options do not need the same upper and lower case. A field name can have spaces.
 
 ## appf db row get
-Shows one row with all cells and its document text. Formulas, rollups, names and dates show as in `db rows`.
+Shows one row with all cells and its body. The fields come in the order of the view's columns, as in
+`db fields` and `db rows`. Formulas, rollups, names and dates show as in `db rows`.
+The body shows as `appf doc get row:<ROW_ID>` prints it, as Markdown, one block after the other; `--json` has
+the same text in `doc`.
+The row is given by its id; `appf db rows <DB>` lists the ids. A title is refused: `db row get`, `set`, `rm`,
+`duplicate` and `add --before/--after` say that it is not a row id, and ask nothing of the server.
 It also shows the row's icon and cover; `--json` has them as `icon` and `cover`.
 A date cell with a reminder shows it after the date: `(reminder oneDayBefore, at 2026-12-23T09:00:00+01:00)`,
 in the time zone of this computer. With `--json` the cell has `reminder_id` and a `reminder` object with
@@ -83,7 +90,12 @@ the first one) under its name and each other one as `NAME-FIELD_ID`, the same in
 ## appf db row add
 Creates a row. Give cells as `--cell 'Field name=value'` (a field id works too).
 A field id always names that field. When two fields have the same name, give the field id: a name
-names the first field that has it, as in `db row set`. The same holds for `db row upsert` and `--template`.
+names the first field that has it in the order of the view's columns (the order of `db fields`), the same in
+every run, as in `db row set`. The same holds for `db row upsert` and `--template`.
+When a field name is not known, the error lists the fields in that order; so do `db row set`, `db row upsert`
+and `db field option add`.
+When the view cannot be read, the row commands still work and that list comes as the server sends it; but when
+two fields have the same name they stop before any write, because a name could mean either field.
 Values: multi select `a,b`; checkbox `true` or `false`; date `2026-12-24` or
 `2026-12-24T10:00:00Z`; checklist `a,b`, or a JSON list to tick tasks:
 `Tasks=["a", {"name": "b", "done": true}]`. `--doc TEXT` or `--doc-file F` sets the row's body (Markdown).
@@ -113,7 +125,7 @@ made. When none of it could be written, the row exists: the error gives its id a
 When only part of it, or all of it, was written, the error says so and does not give that command:
 look at the body with `appf doc get row:<ROW_ID>` first.
 
-`--before ROW` or `--after ROW` puts the new row just above or below that row, as the row menu's
+`--before ROW` or `--after ROW` (a row id) puts the new row just above or below that row, as the row menu's
 "Insert record above" and "Insert record below" do. It goes there in every view that has that row; a view
 without it gets the new row at the end. appf makes the row at the end and then moves it.
 
