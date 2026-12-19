@@ -116,8 +116,10 @@ A relation takes titles or ids of rows of the related database, `Apple,Pear`. A 
 emails or ids of members. Write a name that holds a comma in a JSON list: `["Salt, fine"]`.
 A media field takes local files and web addresses, `Photos=./shot.png,https://example.com/plan.pdf`. appf uploads
 a local file and stores it with its name and its kind (image, video, document and so on), as the web app does,
-so an image can be the cover of the row (`db row cover --media`). The file is uploaded before the row is
-written: when the row command fails after that, the file stays in storage. For an address the name is its last
+so an image can be the cover of the row (`db row cover --media`). appf checks every cell of the command before
+it uploads a file: a file that is not there, a person or a row nobody knows, or a value its field refuses uploads
+nothing. The files are uploaded before the row is written: when a later upload or the write of the row fails,
+the files uploaded so far stay in storage. For an address the name is its last
 part and the kind follows the ending of that name; for an address of a file stored on this server without an
 ending, as `appf file upload` prints it, the kind is the type the server holds for the file. Write a path that
 holds a comma in a JSON list: `["a,b.png"]`.

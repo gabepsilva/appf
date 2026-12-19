@@ -61,7 +61,8 @@ async fn mock_database(server: &MockServer) {
                 {"id": "f5", "name": "Tags", "field_type": "MultiSelect", "field_type_id": 4,
                  "type_option": {"content": {"options": [{"id": "o1", "name": "red"}, {"id": "o2", "name": "blue"}]}}, "is_primary": false},
                 {"id": "f6", "name": "Done", "field_type": "Checkbox", "field_type_id": 5, "type_option": {}, "is_primary": false},
-                {"id": "f7", "name": "Made", "field_type": "CreatedTime", "field_type_id": 9, "type_option": {}, "is_primary": false}
+                {"id": "f7", "name": "Made", "field_type": "CreatedTime", "field_type_id": 9, "type_option": {}, "is_primary": false},
+                {"id": "f8", "name": "Files", "field_type": "Media", "field_type_id": 14, "type_option": {}, "is_primary": false}
             ])));
         })
         .await;
@@ -950,5 +951,32 @@ async fn upsert_refuses_a_change_of_a_task_that_does_not_exist_before_any_write(
         let reason = format!("no checklist task \"z\" (tasks: {tasks}). Nothing was written.");
         assert!(err.ends_with(&reason), "{err}");
         assert_eq!(put.calls_async().await, 0);
+    }
+}
+
+#[tokio::test]
+async fn no_file_is_uploaded_when_another_cell_of_the_command_has_a_value_its_field_refuses() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let photo = folder.path().join("photo.png");
+    std::fs::write(&photo, "a photo").expect("written");
+    let files = format!("Files={}", photo.display());
+    for command in [
+        vec!["add", DB],
+        vec!["upsert", DB, "--key", "k1"],
+        vec!["set", DB, ROW],
+    ] {
+        let server = MockServer::start_async().await;
+        mock_database(&server).await;
+        let upload = server
+            .mock_async(|when, then| {
+                when.method(PUT).path_includes("/api/file_storage/");
+                then.status(200).json_body(ok(json!({"file_id": "abc123"})));
+            })
+            .await;
+        let mut args = command.clone();
+        args.extend(["--cell", &files, "--cell", "N=many"]);
+        let err = exec(&server, &args).await.expect_err("refused").to_string();
+        assert!(err.contains("\"N\""), "{command:?}: {err}");
+        assert_eq!(upload.calls_async().await, 0, "{command:?}");
     }
 }

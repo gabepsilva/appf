@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use appf_core::collab_edit::*;
 use appf_core::collab_fields::{row_json, CellChange, DatabaseField, NewCell};
@@ -40,15 +40,63 @@ pub fn two_way_of(raw_fields: &Value, field_id: &str) -> Option<TwoWay> {
     })
 }
 
+enum MediaFile {
+    Listed(Value),
+    Local(PathBuf),
+}
+
+impl MediaFile {
+    fn before_upload(&self) -> Value {
+        match self {
+            MediaFile::Listed(item) => item.clone(),
+            MediaFile::Local(path) => local_file(path, ""),
+        }
+    }
+}
+
+struct MediaCell {
+    at: usize,
+    field_id: String,
+    files: Vec<MediaFile>,
+}
+
+pub struct Linked {
+    checked: CellArgs,
+    media: Vec<MediaCell>,
+}
+
+impl Linked {
+    pub fn before_upload(&self) -> &CellArgs {
+        &self.checked
+    }
+
+    pub async fn uploaded(mut self, ctx: &Ctx, ws: &str, db: &str) -> Result<CellArgs> {
+        for cell in &self.media {
+            let mut files = Vec::with_capacity(cell.files.len());
+            for file in &cell.files {
+                files.push(match file {
+                    MediaFile::Listed(item) => item.clone(),
+                    MediaFile::Local(path) => {
+                        let (url, _) = appf_doc::ops::upload(ctx, ws, db, path).await?;
+                        local_file(path, &url)
+                    }
+                });
+            }
+            self.checked.cell[cell.at] = format!("{}={}", cell.field_id, json!(files));
+        }
+        Ok(self.checked)
+    }
+}
+
 pub async fn with_ids(
     ctx: &Ctx,
     ws: &str,
-    db: &str,
     raw_fields: &Value,
     fields: &[CellField],
     args: &CellArgs,
-) -> Result<CellArgs> {
+) -> Result<Linked> {
     let mut people: Option<Vec<Person>> = None;
+    let mut media = Vec::new();
     let mut rows: HashMap<String, Vec<(String, String)>> = HashMap::new();
     let mut cell = Vec::with_capacity(args.cell.len());
     for arg in &args.cell {
@@ -91,7 +139,20 @@ pub async fn with_ids(
                 }
                 json!(ids)
             }
-            FIELD_TYPE_MEDIA => media_items(ctx, ws, db, field, &raw).await?,
+            FIELD_TYPE_MEDIA if raw.trim().starts_with("[{") => serde_json::from_str(raw.trim())
+                .map_err(|e| {
+                    Error::Validation(format!("Field {:?}: bad JSON ({e}).", field.name))
+                })?,
+            FIELD_TYPE_MEDIA => {
+                let files = media_files(ctx, ws, field, &raw).await?;
+                let shown: Vec<Value> = files.iter().map(MediaFile::before_upload).collect();
+                media.push(MediaCell {
+                    at: cell.len(),
+                    field_id: field.id.clone(),
+                    files,
+                });
+                json!(shown)
+            }
             _ => {
                 cell.push(arg.clone());
                 continue;
@@ -99,7 +160,10 @@ pub async fn with_ids(
         };
         cell.push(format!("{}={value}", field.id));
     }
-    Ok(CellArgs { cell })
+    Ok(Linked {
+        checked: CellArgs { cell },
+        media,
+    })
 }
 
 pub fn names_in(raw: &str, is_known: impl Fn(&str) -> bool) -> Result<Vec<String>> {
@@ -282,43 +346,29 @@ async fn type_of_a_file_stored_here(ctx: &Ctx, ws: &str, url: &str) -> Option<St
     appf_file::stored_type(ctx, ws, &page, &file_id).await
 }
 
-async fn uploaded_file(
-    ctx: &Ctx,
-    ws: &str,
-    db: &str,
-    field: &CellField,
-    given: &str,
-) -> Result<Value> {
-    let path = Path::new(given);
-    if !path.is_file() {
-        return Err(Error::Validation(format!(
-            "Field {:?} takes a local file or the web address of a file, and {given:?} is neither: \
-             no such local file. Nothing was changed.",
-            field.name
-        )));
-    }
-    let (url, _) = appf_doc::ops::upload(ctx, ws, db, path).await?;
+fn local_file(path: &Path, url: &str) -> Value {
     let name = file_name(path);
-    Ok(media_item(&name, &url, media_kind(&name)))
+    media_item(&name, url, media_kind(&name))
 }
 
-async fn media_items(ctx: &Ctx, ws: &str, db: &str, field: &CellField, raw: &str) -> Result<Value> {
-    let raw = raw.trim();
-    if raw.starts_with("[{") {
-        return serde_json::from_str(raw)
-            .map_err(|e| Error::Validation(format!("Field {:?}: bad JSON ({e}).", field.name)));
-    }
+async fn media_files(ctx: &Ctx, ws: &str, field: &CellField, raw: &str) -> Result<Vec<MediaFile>> {
     let mut files = Vec::new();
     for given in names_in(raw, |_| false)? {
         let is_an_address = given.starts_with("https://") || given.starts_with("http://");
         files.push(if is_an_address {
             let stored_type = type_of_a_file_stored_here(ctx, ws, &given).await;
-            file_at_an_address(&given, stored_type.as_deref())
+            MediaFile::Listed(file_at_an_address(&given, stored_type.as_deref()))
+        } else if Path::new(&given).is_file() {
+            MediaFile::Local(PathBuf::from(given))
         } else {
-            uploaded_file(ctx, ws, db, field, &given).await?
+            return Err(Error::Validation(format!(
+                "Field {:?} takes a local file or the web address of a file, and {given:?} is neither: \
+                 no such local file. Nothing was changed.",
+                field.name
+            )));
         });
     }
-    Ok(json!(files))
+    Ok(files)
 }
 
 pub async fn change_other_side(
@@ -440,8 +490,74 @@ mod tests {
         Ctx::for_test(client, false, Some(WS.into()))
     }
 
+    fn person() -> CellField {
+        CellField {
+            id: "p".into(),
+            field_type: FIELD_TYPE_PERSON,
+            name: "Owner".into(),
+            ..relation()
+        }
+    }
+
+    async fn linked(server: &httpmock::MockServer, cells: &[String]) -> Result<Vec<String>> {
+        let ctx = ctx(server).await;
+        let args = CellArgs {
+            cell: cells.to_vec(),
+        };
+        let linked = with_ids(&ctx, WS, &Value::Null, &[media(), person()], &args).await?;
+        Ok(linked.uploaded(&ctx, WS, DB).await?.cell)
+    }
+
     async fn files(server: &httpmock::MockServer, raw: &str) -> Result<Value> {
-        media_items(&ctx(server).await, WS, DB, &media(), raw).await
+        let cells = linked(server, &[format!("Files={raw}")]).await?;
+        let stored = cells[0].strip_prefix("r=").expect("the id of the field");
+        Ok(serde_json::from_str(stored).expect("a JSON list"))
+    }
+
+    async fn any_upload(server: &httpmock::MockServer) -> httpmock::Mock<'_> {
+        server
+            .mock_async(|when, then| {
+                when.method(httpmock::Method::PUT);
+                then.status(200)
+                    .json_body(json!({"code": 0, "data": {"file_id": "abc123"}}));
+            })
+            .await
+    }
+
+    fn a_photo(folder: &tempfile::TempDir) -> String {
+        let photo = folder.path().join("photo.jpg");
+        std::fs::write(&photo, "a photo").expect("written");
+        photo.to_string_lossy().into_owned()
+    }
+
+    #[tokio::test]
+    async fn no_file_is_uploaded_when_a_later_file_of_the_cell_is_no_local_file() {
+        let server = httpmock::MockServer::start_async().await;
+        let upload = any_upload(&server).await;
+        let folder = tempfile::tempdir().expect("a folder");
+        let fault = files(&server, &format!("{},no-such-photo.png", a_photo(&folder)))
+            .await
+            .expect_err("refused");
+        assert!(fault.to_string().contains("no such local file"), "{fault}");
+        assert_eq!(upload.calls_async().await, 0);
+    }
+
+    #[tokio::test]
+    async fn no_file_is_uploaded_when_a_later_cell_names_a_person_nobody_is() {
+        let server = httpmock::MockServer::start_async().await;
+        let upload = any_upload(&server).await;
+        server
+            .mock_async(|when, then| {
+                when.method(httpmock::Method::GET)
+                    .path(format!("/api/workspace/{WS}/mentionable-person"));
+                then.status(200)
+                    .json_body(json!({"code": 0, "data": {"persons": []}}));
+            })
+            .await;
+        let folder = tempfile::tempdir().expect("a folder");
+        let cells = [format!("Files={}", a_photo(&folder)), "Owner=Nobody".into()];
+        linked(&server, &cells).await.expect_err("refused");
+        assert_eq!(upload.calls_async().await, 0);
     }
 
     #[tokio::test]
@@ -476,11 +592,7 @@ mod tests {
             })
             .await;
         let folder = tempfile::tempdir().expect("a folder");
-        let photo = folder.path().join("photo.jpg");
-        std::fs::write(&photo, "a photo").expect("written");
-        let stored = files(&server, &photo.to_string_lossy())
-            .await
-            .expect("files");
+        let stored = files(&server, &a_photo(&folder)).await.expect("files");
         upload.assert_async().await;
         let address = format!("/api/file_storage/{WS}/v1/blob/{DB}/abc123=.");
         assert_eq!(stored.as_array().map(Vec::len), Some(1));
