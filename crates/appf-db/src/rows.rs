@@ -12,6 +12,7 @@ use crate::book::{Answer, Book, Meaning};
 use crate::cell_keys::CellKeys;
 use crate::cells::{display_cell, short};
 use crate::cmds::{all_row_ids, details, fetch_fields, items, resolve_database};
+use crate::columns::fields_in_view_order;
 use crate::date_reminders::{shown_reminder, YourReminders};
 use crate::filter::{condition_in, stored_rules, Rule};
 use crate::held::number_format;
@@ -35,6 +36,13 @@ fn shows_names(field_type: i64) -> bool {
             | FIELD_TYPE_TIME
             | FIELD_TYPE_CREATED_BY
             | FIELD_TYPE_LAST_EDITED_BY
+    )
+}
+
+fn is_dated(field_type: i64) -> bool {
+    matches!(
+        field_type,
+        FIELD_TYPE_DATE_TIME | FIELD_TYPE_CREATED_TIME | FIELD_TYPE_LAST_EDITED_TIME
     )
 }
 
@@ -68,7 +76,7 @@ fn fields_to_work_out(raw_fields: &Value, as_json: bool) -> Vec<String> {
         .filter(|field| {
             is_worked_out(type_of(field))
                 || is_formatted_number(field)
-                || (!as_json && shows_names(type_of(field)))
+                || (!as_json && (shows_names(type_of(field)) || is_dated(type_of(field))))
         })
         .map(|field| str_field(field, "id", "").to_string())
         .collect()
@@ -89,7 +97,11 @@ impl Shown<'_> {
             return;
         };
         let mut faults = serde_json::Map::new();
+        let row_was_read = self.book.has_row(self.db, &row_id);
         for field in self.fields.iter().filter_map(|id| sheet.field(id)) {
+            if is_dated(field.field_type) && !row_was_read {
+                continue;
+            }
             let answer = self.book.answer(self.db, &row_id, &field.id);
             let text = match answer.fault {
                 Some(fault) if self.as_json => {
@@ -100,7 +112,12 @@ impl Shown<'_> {
                 None => answer.text,
             };
             if let Some(cells) = row.get_mut("cells").and_then(Value::as_object_mut) {
-                cells.insert(self.keys.of(&field.id, &field.name), json!(text));
+                let key = self.keys.of(&field.id, &field.name);
+                if self.as_json {
+                    cells.insert(key, json!(text));
+                } else {
+                    put_text(cells, &key, text);
+                }
             }
         }
         for field in &sheet.fields {
@@ -108,7 +125,11 @@ impl Shown<'_> {
                 let answer = self.book.answer(self.db, &row_id, &field.id);
                 let cell = json_of(field, &answer);
                 if let Some(cells) = row.get_mut("cells").and_then(Value::as_object_mut) {
-                    cells.insert(self.keys.of(&field.id, &field.name), cell);
+                    let key = self.keys.of(&field.id, &field.name);
+                    cells.insert(key.clone(), cell);
+                    if !self.as_json && is_dated(field.field_type) {
+                        put_text(cells, &key, answer.text);
+                    }
                 }
             }
         }
@@ -116,6 +137,17 @@ impl Shown<'_> {
             if let Some(row) = row.as_object_mut() {
                 row.insert("cell_errors".into(), Value::Object(faults));
             }
+        }
+    }
+}
+
+fn put_text(cells: &mut serde_json::Map<String, Value>, key: &str, text: String) {
+    match cells.get_mut(key).and_then(Value::as_object_mut) {
+        Some(date) if date.contains_key("start") => {
+            date.insert("shown".into(), json!(text));
+        }
+        _ => {
+            cells.insert(key.to_string(), json!(text));
         }
     }
 }
@@ -180,8 +212,12 @@ fn columns_of(fields: &[DatabaseField], order: &[String], hidden: &[String]) -> 
     ids
 }
 
-async fn query_in(open: &OpenDatabase<'_>, clock: &Clock, args: &RowsArgs) -> Result<Query> {
-    let fields = &open.fields;
+async fn query_in(
+    open: &OpenDatabase<'_>,
+    fields: &[DatabaseField],
+    clock: &Clock,
+    args: &RowsArgs,
+) -> Result<Query> {
     let mut query = Query::default();
     if args.as_view {
         let view = open.view_named(&args.db).await?;
@@ -245,6 +281,7 @@ struct Found {
     ids: Vec<String>,
     book: Option<Book>,
     columns: Option<Vec<String>>,
+    order: Vec<String>,
 }
 
 async fn find(
@@ -266,19 +303,23 @@ async fn find(
                 ids,
                 book: None,
                 columns: None,
+                order: Vec::new(),
             });
         }
         let open = OpenDatabase::open(ctx, ws, db).await?;
+        let order = ids_of(&fields_in_view_order(&open, &args.db).await);
         let book = Book::load(ctx, ws, open, &ids, shown).await?;
         return Ok(Found {
             ids,
             book: Some(book),
             columns: None,
+            order,
         });
     }
     let open = OpenDatabase::open(ctx, ws, db).await?;
+    let fields = fields_in_view_order(&open, &args.db).await;
     let clock = Clock::here();
-    let query = query_in(&open, &clock, args).await?;
+    let query = query_in(&open, &fields, &clock, args).await?;
     if let Some(in_view) = query.row_ids {
         let known: HashSet<String> = ids.into_iter().collect();
         ids = in_view;
@@ -322,6 +363,7 @@ async fn find(
         ids,
         book: Some(book),
         columns: query.columns,
+        order: ids_of(&fields),
     })
 }
 
@@ -345,6 +387,10 @@ pub(crate) async fn rows_of_view(
     let ids = all_row_ids(ctx, ws, db).await?;
     let found = find(ctx, ws, db, &args, field_ids, ids).await?;
     Ok((found.ids, found.book))
+}
+
+fn ids_of(fields: &[DatabaseField]) -> Vec<String> {
+    fields.iter().map(|field| field.id.clone()).collect()
 }
 
 fn searched_text(answer: &Answer) -> &str {
@@ -397,7 +443,8 @@ pub async fn list(ctx: &Ctx, ws: &str, args: &RowsArgs) -> Result<()> {
         println!("No rows.");
         return Ok(());
     }
-    print_rows(&raw_fields, &keys, found.columns.as_deref(), &rows);
+    let columns = found.columns.as_deref().unwrap_or(&found.order);
+    print_rows(&raw_fields, &keys, columns, &rows);
     Ok(())
 }
 
@@ -427,7 +474,7 @@ fn keep_cells(row: &mut Value, keys: &[String]) {
     }
 }
 
-fn print_rows(raw_fields: &Value, keys: &CellKeys, columns: Option<&[String]>, rows: &[Value]) {
+fn print_rows(raw_fields: &Value, keys: &CellKeys, columns: &[String], rows: &[Value]) {
     let (headers, table) = rows_table(raw_fields, keys, columns, rows);
     let headers: Vec<&str> = headers.iter().map(String::as_str).collect();
     print_table(&headers, &table);
@@ -437,23 +484,10 @@ fn print_rows(raw_fields: &Value, keys: &CellKeys, columns: Option<&[String]>, r
 fn rows_table(
     raw_fields: &Value,
     keys: &CellKeys,
-    columns: Option<&[String]>,
+    columns: &[String],
     rows: &[Value],
 ) -> (Vec<String>, Vec<Vec<String>>) {
-    let shown: Vec<&Value> = match columns {
-        Some(columns) => fields_of(raw_fields, columns),
-        None => {
-            let mut sorted: Vec<&Value> = items(raw_fields).iter().collect();
-            sorted.sort_by_key(|f| {
-                let primary = f
-                    .get("is_primary")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                (!primary, str_field(f, "name", "").to_lowercase())
-            });
-            sorted
-        }
-    };
+    let shown = fields_of(raw_fields, columns);
     let keys = cell_keys_of(&shown, keys);
     let mut headers = vec!["ROW".to_string()];
     headers.extend(keys.iter().cloned());
@@ -618,6 +652,51 @@ mod tests {
         );
     }
 
+    #[test]
+    fn dates_and_times_are_worked_out_for_the_table_and_left_raw_in_json() {
+        let raw = json!([
+            {"id": "due", "field_type_id": FIELD_TYPE_DATE_TIME},
+            {"id": "made", "field_type_id": FIELD_TYPE_CREATED_TIME},
+            {"id": "edited", "field_type_id": FIELD_TYPE_LAST_EDITED_TIME},
+            {"id": "text", "field_type_id": FIELD_TYPE_RICH_TEXT}
+        ]);
+        assert_eq!(fields_to_work_out(&raw, false), ["due", "made", "edited"]);
+        assert!(fields_to_work_out(&raw, true).is_empty());
+    }
+
+    #[test]
+    fn a_date_cell_keeps_its_reminder_and_takes_the_text_of_the_web_app() {
+        let mut cells = serde_json::Map::new();
+        cells.insert(
+            "Due".into(),
+            json!({"start": "2026-12-18T15:30:00+00:00", "reminder_id": "r1"}),
+        );
+        cells.insert("Made".into(), json!("1787493600"));
+        put_text(&mut cells, "Due", "Dec 18, 2026 15:30".into());
+        put_text(&mut cells, "Made", "Aug 23, 2026".into());
+        assert_eq!(
+            cells["Due"],
+            json!({"start": "2026-12-18T15:30:00+00:00", "reminder_id": "r1",
+                "shown": "Dec 18, 2026 15:30"})
+        );
+        assert_eq!(cells["Made"], json!("Aug 23, 2026"));
+    }
+
+    #[test]
+    fn the_table_shows_the_columns_in_the_order_it_is_given() {
+        let fields = json!([
+            {"id": "name", "name": "Name", "is_primary": true},
+            {"id": "done", "name": "Done"},
+            {"id": "due", "name": "Due"}
+        ]);
+        let keys = CellKeys::of_fields(&fields);
+        let rows = [json!({"id": "row-1", "cells": {"Name": "A", "Done": true, "Due": "Dec 18"}})];
+        let (headers, table) =
+            rows_table(&fields, &keys, &strings(&["name", "due", "done"]), &rows);
+        assert_eq!(headers, ["ROW", "Name", "Due", "Done"]);
+        assert_eq!(table, [["row-1", "A", "Dec 18", "true"]]);
+    }
+
     fn two_description_fields() -> Value {
         json!([
             {"id": "first1", "name": "Description", "is_primary": true},
@@ -645,7 +724,12 @@ mod tests {
     fn the_table_shows_each_of_two_fields_of_the_same_name_with_its_own_value_in_every_row() {
         let fields = two_description_fields();
         let keys = CellKeys::of_fields(&fields);
-        let (headers, table) = rows_table(&fields, &keys, None, &rows_keyed_both_ways());
+        let (headers, table) = rows_table(
+            &fields,
+            &keys,
+            &strings(&["first1", "second", "status"]),
+            &rows_keyed_both_ways(),
+        );
         assert_eq!(
             headers,
             ["ROW", "Description", "Description-second", "Status"]
@@ -666,7 +750,7 @@ mod tests {
         let (headers, table) = rows_table(
             &fields,
             &keys,
-            Some(&strings(&["second", "status"])),
+            &strings(&["second", "status"]),
             &rows_keyed_both_ways(),
         );
         assert_eq!(headers, ["ROW", "Description-second", "Status"]);

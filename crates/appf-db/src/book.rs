@@ -6,7 +6,7 @@ use appf_core::collab_edit::*;
 use appf_core::collab_fields::{
     row_json, DatabaseField, FIELD_DATE_STYLE_KEYS, FIELD_TIME_STYLE_KEYS,
 };
-use appf_core::{Ctx, Error, Method, Result};
+use appf_core::{Ctx, Error, Result};
 use appf_formula::{
     plain_number, Clock, Column, Content, DateStyle, DateValue, Table, TimeStyle,
     Value as FormulaValue,
@@ -271,12 +271,7 @@ async fn fetch_rows(ctx: &Ctx, ws: &str, ids: &[String]) -> Result<HashMap<Strin
         .collect();
     let answer = ctx
         .client
-        .request(
-            Method::POST,
-            &format!("/api/workspace/{ws}/collab_list"),
-            None,
-            Some(json!(wanted)),
-        )
+        .read_by_post(&format!("/api/workspace/{ws}/collab_list"), json!(wanted))
         .await?;
     let Value::Object(found) = answer else {
         return Err(Error::Other(
@@ -422,11 +417,21 @@ impl Book {
     }
 
     fn text_of_date(&self, date: &DateValue, option: &Value) -> String {
+        self.text_of_date_or(date, option, self.day, self.time)
+    }
+
+    fn text_of_date_or(
+        &self,
+        date: &DateValue,
+        option: &Value,
+        day: DateStyle,
+        time: TimeStyle,
+    ) -> String {
         let first_of = |keys: [&str; 2]| keys.into_iter().find_map(|key| number_in(option, key));
-        let day = first_of(FIELD_DATE_STYLE_KEYS).and_then(DateStyle::from_id);
-        let time = first_of(FIELD_TIME_STYLE_KEYS).and_then(TimeStyle::from_id);
+        let field_day = first_of(FIELD_DATE_STYLE_KEYS).and_then(DateStyle::from_id);
+        let field_time = first_of(FIELD_TIME_STYLE_KEYS).and_then(TimeStyle::from_id);
         self.clock
-            .styled(date, day.unwrap_or(self.day), time.unwrap_or(self.time))
+            .styled(date, field_day.unwrap_or(day), field_time.unwrap_or(time))
     }
 
     fn held(&self, field: &DatabaseField, row: &Value) -> Held {
@@ -519,9 +524,10 @@ impl Book {
                 Answer::new(number_format(&field.option).write_text(&text), meaning)
             }
             Held::Check(flag) => Answer::new(if flag { "Yes" } else { "No" }, Meaning::Check(flag)),
-            Held::Date(date) => {
-                Answer::new(self.text_of_date(&date, &field.option), Meaning::Date(date))
-            }
+            Held::Date(date) => Answer::new(
+                self.text_of_date(&as_its_field_shows_it(field, date), &field.option),
+                Meaning::Date(date),
+            ),
             Held::Options(ids) => {
                 let options: Vec<SelectOption> = select_options(&field.option);
                 Answer::new(
@@ -753,8 +759,18 @@ impl Book {
             target,
             linked,
             answers,
-            &|date| self.text_of_date(date, option),
+            &|date| self.text_of_date_or(date, option, DateStyle::default(), TimeStyle::default()),
         )
+    }
+}
+
+fn as_its_field_shows_it(field: &DatabaseField, date: DateValue) -> DateValue {
+    match field.field_type {
+        FIELD_TYPE_CREATED_TIME | FIELD_TYPE_LAST_EDITED_TIME => DateValue {
+            with_time: field.option.get("include_time") == Some(&Value::Bool(true)),
+            ..date
+        },
+        _ => date,
     }
 }
 
@@ -836,6 +852,68 @@ mod tests {
         let option =
             json!({"date_format_v2": 2, "date_format": 3, "time_format_v2": 1, "time_format": 0});
         assert_eq!(date_in(option), "2026-08-23 14:00");
+    }
+
+    #[test]
+    fn a_created_or_edited_time_shows_its_time_only_when_its_field_includes_the_time() {
+        let made = field(
+            "made",
+            FIELD_TYPE_CREATED_TIME,
+            json!({"include_time": true, "date_format_v2": 3, "time_format_v2": 1}),
+        );
+        let edited = field(
+            "edited",
+            FIELD_TYPE_LAST_EDITED_TIME,
+            json!({"date_format_v2": 3}),
+        );
+        let row = json!({"id": "r", "created_at": 1_787_493_600, "last_modified": 1_787_493_600});
+        let book = book_of(HashMap::from([(
+            "db".into(),
+            sheet(vec![made, edited], &[("r", row)]),
+        )]));
+        assert_eq!(book.answer("db", "r", "made").text, "Aug 23, 2026 14:00");
+        assert_eq!(book.answer("db", "r", "edited").text, "Aug 23, 2026");
+        assert_eq!(
+            book.answer("db", "r", "edited").meaning,
+            Meaning::Date(DateValue::single(Moment::from_seconds(1_787_493_600), true))
+        );
+    }
+
+    #[test]
+    fn a_date_range_shows_both_ends_in_the_style_of_its_field() {
+        let due = field(
+            "due",
+            FIELD_TYPE_DATE_TIME,
+            json!({"date_format_v2": 3, "time_format_v2": 0}),
+        );
+        let cell = json!({"field_type": FIELD_TYPE_DATE_TIME, "data": "1787493600",
+            "end_timestamp": "1787580000", "is_range": true, "include_time": true});
+        let row = json!({"id": "r", "cells": {"due": cell}});
+        let book = book_of(HashMap::from([(
+            "db".into(),
+            sheet(vec![due], &[("r", row)]),
+        )]));
+        assert_eq!(
+            book.answer("db", "r", "due").text,
+            "Aug 23, 2026 2:00 PM → Aug 24, 2026 2:00 PM"
+        );
+    }
+
+    #[test]
+    fn a_rollup_date_of_a_target_with_no_format_reads_as_the_web_app_default_not_the_account_style()
+    {
+        let mut book = book_of(HashMap::new());
+        book.day = DateStyle::Iso;
+        book.time = TimeStyle::TwentyFourHours;
+        let date = DateValue::single(Moment::from_seconds(1_787_493_600), true);
+        let rolled = book.text_of_date_or(
+            &date,
+            &Value::Null,
+            DateStyle::default(),
+            TimeStyle::default(),
+        );
+        assert_eq!(rolled, "08/23/2026 2:00 PM");
+        assert_eq!(book.text_of_date(&date, &Value::Null), "2026-08-23 14:00");
     }
 
     fn rollup(id: &str, target: &str, calculation: i64, condition: &str) -> DatabaseField {

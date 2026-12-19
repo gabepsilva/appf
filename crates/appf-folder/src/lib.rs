@@ -102,7 +102,7 @@ pub enum PageCmd {
         #[arg(
             long,
             value_name = "VIEW",
-            help = "Put the page right after this sibling (path or view id). Without it the page goes first"
+            help = "Put the page right after this page under the new parent: its name among the parent's pages, its full path or its view id. Without it the page goes first"
         )]
         after: Option<String>,
     },
@@ -352,7 +352,7 @@ pub struct CreateArgs {
     #[arg(
         long,
         value_name = "PAGE",
-        help = "Put the page right after this page under the same parent (path or view id). Without it the page goes first, as the web app puts a new page"
+        help = "Put the page right after this page under the same parent: its name among the parent's pages, its full path or its view id. Without it the page goes first, as the web app puts a new page"
     )]
     pub after: Option<String>,
 }

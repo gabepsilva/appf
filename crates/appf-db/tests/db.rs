@@ -175,6 +175,60 @@ async fn list_and_fields_read_the_database_endpoints() {
 }
 
 #[tokio::test]
+async fn rows_whose_batch_read_the_server_asks_to_retry_later_are_read_again() {
+    let server = MockServer::start_async().await;
+    mock_db_list(&server).await;
+    mock_fields(&server).await;
+    mock_database_collab(&server).await;
+    let calls = Arc::new(Mutex::new(0usize));
+    let seen = Arc::clone(&calls);
+    server
+        .mock_async(move |when, then| {
+            when.method(POST)
+                .path(format!("/api/workspace/{WS}/collab_list"));
+            then.respond_with(move |_: &HttpMockRequest| {
+                let mut count = seen.lock().unwrap();
+                *count += 1;
+                let body = if *count == 1 {
+                    json!({"code": -5, "message": "full-collab request replay budget exceeded (context=batch_full_collab, object_id=r1, collab_type=DatabaseRow, reason=ScanLimited); snapshot requested, retry later"})
+                } else {
+                    ok(json!({}))
+                };
+                httpmock::HttpMockResponse::builder()
+                    .status(200)
+                    .header("content-type", "application/json")
+                    .body(body.to_string())
+                    .build()
+            });
+        })
+        .await;
+    server
+        .mock_async(|when, then| {
+            when.path("/api/user/profile");
+            then.status(200).json_body(ok(json!({})));
+        })
+        .await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/database/{DB}/row"));
+            then.status(200).json_body(ok(json!([{"id": "r1"}])));
+        })
+        .await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/database/{DB}/row/detail"));
+            then.status(200)
+                .json_body(ok(json!([{"id": "r1", "cells": {"Name": "a"}}])));
+        })
+        .await;
+    let c = ctx(&server).await;
+    exec(&c, &format!("db rows {DB}")).await.unwrap();
+    assert_eq!(*calls.lock().unwrap(), 2);
+}
+
+#[tokio::test]
 async fn rows_asks_for_details_of_the_limited_ids() {
     let server = MockServer::start_async().await;
     mock_db_list(&server).await;
