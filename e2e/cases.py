@@ -4580,6 +4580,115 @@ case(410, "appf db row get, set, rm, duplicate and add --before/--after refuse t
      a_row_given_by_its_title_is_refused_in_the_words_of_appf)
 
 
+def a_read_shows_the_colour_and_the_marks_of_text(page):
+    page.add("text", "Welcome to the [Insert Your Company Name] **community**.")
+    page.add("text", "Welcome to the [Insert Your Company Name] **community**.")
+    first, second = page.blocks()
+    page.appf.run("doc", "text-color", page.id, "--match", "[Insert Your Company Name]", "--", first.id, "#9e9e9e")
+    page.appf.run("doc", "text-background", page.id, "--match", "Welcome", "--", first.id, "mango")
+
+    def texts(*extra):
+        listed = json.loads(page.appf.run("--json", "doc", "blocks", page.id, *extra))["blocks"]
+        return [block.get("text") for block in listed]
+
+    same(texts()[0], [
+        {"insert": "Welcome", "attributes": {"bg_color": "#fae9c3", "af_background_color": "bg-color-4"},
+         "text_background": "mango"},
+        {"insert": " to the "},
+        {"insert": "[Insert Your Company Name]", "attributes": {"font_color": "0xff9e9e9e"},
+         "text_color": "#9e9e9e"},
+        {"insert": " "},
+        {"insert": "community", "attributes": {"bold": True}},
+        {"insert": "."},
+    ])
+    same(texts("--all"), texts())
+    for run in texts()[0]:
+        for key, command in (("text_color", "text-color"), ("text_background", "text-background")):
+            if key in run:
+                page.appf.run("doc", command, page.id, "--match", run["insert"], "--", second.id, run[key])
+    copy = texts()
+    same(copy[1], copy[0])
+
+
+def an_image_on_the_page_takes_a_width(page):
+    page.append(f"Before\n\n![]({SITE}/a.png)\n\nAfter")
+    image = page.block("image")
+    need("width" not in image.data, image)
+    page.appf.run("doc", "align", page.id, "--", image.id, "left")
+    page.appf.run("doc", "image-width", page.id, "--", image.id, "347.6484375")
+    resized = page.block("image")
+    same((resized.id, resized.data.get("width"), resized.data.get("align"), resized.data.get("url")),
+         (image.id, 347.6484375, "left", f"{SITE}/a.png"))
+    page.appf.run("doc", "image-width", page.id, "--", image.id, "300")
+    same(page.block("image").data.get("width"), 300)
+    page.appf.run("doc", "image-width", page.id, "--", image.id, "default")
+    need("width" not in page.block("image").data, page.block("image"))
+    page.appf.refuses("doc", "image-width", page.id, "--", image.id, "0", because="width in pixels")
+    page.appf.refuses("doc", "image-width", page.id, "--", page.block("paragraph").id, "300",
+                      because="Nothing was changed")
+    same([block.kind for block in page.blocks()], ["paragraph", "image", "paragraph"])
+
+
+def the_help_names_underline_and_strikethrough(page):
+    for command in (("save",), ("doc", "append"), ("doc", "add"), ("doc", "set-text")):
+        shown = page.appf.run(*command, "--help")
+        for mark in ("<u>underline</u>", "~~strikethrough~~"):
+            need(mark in shown, f"appf {' '.join(command)} --help does not name {mark}")
+    page.append("Get <u>in line</u> now, ~~not later~~")
+    same(page.only_block().text, "Get in line now, not later")
+    need("Get <u>in line</u> now, ~~not later~~" in page.markdown(), page.markdown())
+
+
+def a_callout_takes_a_text_colour_of_its_own(page):
+    page.add("callout", "Remember: a line")
+    page.add("text", "plain")
+    callout = page.block("callout")
+    page.appf.run("doc", "block-background", page.id, "--", callout.id, "olive")
+    page.appf.run("doc", "callout-text-color", page.id, "--", callout.id, "jade")
+    holds(page.block("callout"), "Remember: a line",
+          {"bgColor": "appflowy_them_color_tint6", "textColor": "appflowy_them_color_tint8"})
+    listed = json.loads(page.appf.run("--json", "doc", "blocks", page.id))["blocks"]
+    same(listed[0]["text"], [{"insert": "Remember: a line"}])
+    page.appf.run("doc", "callout-text-color", page.id, "--", callout.id, "default")
+    holds(page.block("callout"), None,
+          {"bgColor": "appflowy_them_color_tint6", "textColor": "appflowy_them_color_tint10"})
+    page.appf.refuses("doc", "callout-text-color", page.id, "--", callout.id, "#123456", because="by name")
+    page.appf.refuses("doc", "callout-text-color", page.id, "--", page.block("paragraph").id, "jade",
+                      because="Nothing was changed")
+
+
+case(411, "appf --json doc blocks shows the marks of each piece of text, and its text colour and "
+     "background as doc text-color and doc text-background take them, so a copy can be checked",
+     a_read_shows_the_colour_and_the_marks_of_text)
+
+
+case(412, "appf doc image-width sets and takes away the width of an image that is on the page, and "
+     "the block keeps its id", an_image_on_the_page_takes_a_width)
+
+
+case(413, "the help of save, doc append, doc add and doc set-text names <u>underline</u> and "
+     "~~strikethrough~~", the_help_names_underline_and_strikethrough)
+
+
+def saved(page, name, markdown):
+    made = json.loads(page.appf.run("--json", "save", page.parent, name, "--file",
+                                    page.appf.file(f"{name}.md", markdown)))
+    return made["page"]["view_id"]
+
+
+def save_writes_a_table_in_the_order_of_the_markdown(page):
+    table = "| A | B | C |\n| --- | --- | --- |\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |"
+    same(page.appf.run("doc", "get", saved(page, "TC-414 table", table + "\n")), table)
+    among = f"Intro\n\n{table}\n\n- a\n  - a1\n    - a1x\n  - a2\n\n> quote\n\nend"
+    same(page.appf.run("doc", "get", saved(page, "TC-414 among", among + "\n")), among)
+    page.append(table)
+    same(page.markdown(), table)
+
+
+case(414, "appf save writes a Markdown table with its rows and cells in the order of the Markdown, as "
+     "doc append does", save_writes_a_table_in_the_order_of_the_markdown)
+
+
 def a_name_two_fields_share_always_means_the_first_field_of_the_view(page):
     grid = page.sibling("TC-415 grid", "grid")
     appf = page.appf
@@ -4611,96 +4720,6 @@ case(415, "appf db row add, set and upsert put a cell given by a name that two f
      a_name_two_fields_share_always_means_the_first_field_of_the_view)
 
 
-def an_unknown_field_of_a_cell_lists_the_fields_in_the_order_of_the_grid(page):
-    grid = page.sibling("TC-418 grid", "grid")
-    appf = page.appf
-    for name in ("Alpha", "Beta", "Gamma", "Delta", "Epsilon"):
-        appf.run("db", "field", "add", grid, name)
-    appf.run("db", "field", "move", grid, "Epsilon", "--after", "Name")
-    row = new_row(appf, grid, "--cell", "Name=A")
-    order = ["Name", "Epsilon", "Type", "Done", "Alpha", "Beta", "Gamma", "Delta"]
-    listed = '(fields: ' + ", ".join(f'"{name}"' for name in order) + ')'
-    for _ in range(2):
-        appf.refuses("db", "row", "add", grid, "--cell", "Nope=1", because=listed)
-        appf.refuses("db", "row", "set", grid, row, "--cell", "Nope=1", because=listed)
-        appf.refuses("db", "row", "upsert", grid, "--key", "k1", "--cell", "Nope=1", because=listed)
-        appf.refuses("db", "field", "option", "add", grid, "Nope", "x", because=listed)
-
-
-case(418, "appf db row add, set, upsert and db field option add list the fields in the order of the grid "
-     "when a field name is not known", an_unknown_field_of_a_cell_lists_the_fields_in_the_order_of_the_grid)
-
-
-def row_get_shows_the_body_of_a_row_as_doc_get_does(page):
-    grid = page.sibling("TC-420 grid", "grid")
-    appf = page.appf
-    body = "First line.\n\nSecond line.\n\n- [ ] task"
-    row = new_row(appf, grid, "--cell", "Name=a", "--doc", body)
-    same(appf.run("doc", "get", f"row:{row}"), body)
-    shown = appf.run("db", "row", "get", grid, row)
-    need(shown.endswith(f"document:\n{body}"), shown)
-    same(json.loads(appf.run("--json", "db", "row", "get", grid, row))["doc"], body)
-    plain = new_row(appf, grid, "--cell", "Name=b")
-    need("document:" not in appf.run("db", "row", "get", grid, plain), "a row with no body shows one")
-    need(not json.loads(appf.run("--json", "db", "row", "get", grid, plain)).get("doc"), "a body")
-
-
-case(420, "appf db row get shows the body of a row block by block, as doc get row:ROW prints it, in the "
-     "text and in doc of --json", row_get_shows_the_body_of_a_row_as_doc_get_does)
-
-
-def a_deleted_row_is_left_out_of_a_relation_cell_and_of_a_formula_over_it(page):
-    appf = page.appf
-    tasks = page.sibling("TC-429 tasks", "grid")
-    projects = page.sibling("TC-429 projects", "grid")
-    made = {name: new_row(appf, tasks, "--cell", f"Name={name}") for name in ("t1", "t2", "t3")}
-    appf.run("db", "field", "add", projects, "Tasks", "--type", "relation", "--relation", tasks)
-    appf.run("db", "field", "add", projects, "Via", "--type", "formula", "--formula", 'prop("Tasks")')
-    appf.run("db", "field", "add", projects, "Count", "--type", "rollup", "--through", "Tasks",
-             "--target", "Name", "--calculate", "count")
-    project = new_row(appf, projects, "--cell", "Name=p1", "--cell", "Tasks=t1,t2,t3")
-
-    def shown():
-        table = appf.run("db", "rows", projects, "--filter", "Name is p1").splitlines()
-        need(len(table) == 3, table)
-        one = appf.run("db", "row", "get", projects, project).splitlines()
-        cell = {line.split()[0]: " ".join(line.split()[1:]) for line in one if line[:1].isupper()}
-        return table[1], (cell["Tasks"], cell["Via"], cell["Count"])
-
-    line, cells = shown()
-    need(line.count("t1, t2, t3") == 2, line)
-    same(cells, ("t1, t2, t3", "t1, t2, t3", "3"))
-    appf.run("db", "row", "rm", tasks, made["t2"], "--yes")
-    line, cells = shown()
-    need(line.count("t1, t3") == 2 and "t2" not in line, line)
-    same(cells, ("t1, t3", "t1, t3", "3"))
-    appf.run("db", "row", "rm", tasks, made["t1"], made["t3"], "--yes")
-    line, cells = shown()
-    need("t1" not in line and "t3" not in line, line)
-    same(cells, ("", "", "3"))
-
-
-case(429, "appf db rows and db row get leave a row that was deleted from its database out of a relation "
-     "cell and of a formula over it, as the web app does, and a rollup still counts it",
-     a_deleted_row_is_left_out_of_a_relation_cell_and_of_a_formula_over_it)
-
-
-def row_get_lists_the_fields_in_the_order_of_the_grid(page):
-    grid = page.sibling("TC-430 grid", "grid")
-    appf = page.appf
-    appf.run("db", "field", "add", grid, "Due", "--type", "date")
-    appf.run("db", "field", "add", grid, "Amount", "--type", "number")
-    appf.run("db", "field", "move", grid, "Due", "--after", "Name")
-    row = new_row(appf, grid, "--cell", "Name=A")
-    shown = appf.run("db", "row", "get", grid, row).splitlines()
-    names = [line.split()[0] for line in shown[shown.index(next(l for l in shown if l.startswith("FIELD"))) + 1:]]
-    same(names, ["Name", "Due", "Type", "Done", "Amount"])
-
-
-case(430, "appf db row get lists the fields of a row in the order of the grid, as db rows and db fields do",
-     row_get_lists_the_fields_in_the_order_of_the_grid)
-
-
 def field_line(appf, database, name):
     lines = appf.run("db", "fields", database).splitlines()
     return next(line for line in lines if line.split()[1:2] == [name])
@@ -4719,6 +4738,86 @@ def fields_show_the_date_and_time_format_of_a_date_field(page):
 
 case(416, "appf db fields shows the date and time format of a date and a created-time field, also after "
      "db field set changes it", fields_show_the_date_and_time_format_of_a_date_field)
+
+
+def a_row_template_is_made_copied_set_as_default_and_deleted(page):
+    shop = Shop(page, "TC-417 shop")
+
+    def template(*arguments):
+        return json.loads(shop.appf.run("--json", "db", "template", *arguments))
+
+    def listed():
+        return [(found["name"], found["default"]) for found in template("list", shop.id)["templates"]]
+
+    made = template("add", shop.id, "Bug report", "--cell", "Price=7", "--cell", "Due=2026-12-20",
+                    "--cell", "Paid=true")
+    found = template("list", shop.id)["templates"]
+    same([(one["id"], one["name"], one["default"], one["has_body"], one["fields"]) for one in found],
+         [(made["id"], "Bug report", False, False, ["Name", "Price", "Due", "Paid"])])
+    shop.run("row", "add", shop.id, "--template", "Bug report")
+    shop.run("row", "add", shop.id, "--template", made["id"], "--cell", "Name=Crash", "--cell", "Price=9")
+    rows = {row["cells"]["Name"]: row["cells"] for row in shop.rows()}
+    apple = rows["Apple"]
+    same((rows["Bug report"]["Paid"], rows["Crash"]["Paid"]), (apple["Paid"], apple["Paid"]))
+    same(float(rows["Bug report"]["Price"]), 7.0)
+    same(float(rows["Crash"]["Price"]), 9.0)
+    need(rows["Bug report"]["Due"]["start"].startswith("2026-12-20"), rows["Bug report"]["Due"])
+
+    template("add", shop.id, "Chore", "--default")
+    same(listed(), [("Bug report", False), ("Chore", True)])
+    copy = template("duplicate", shop.id, "Bug report")
+    same((copy["name"], copy["source_id"]), ("Bug report (Copy)", made["id"]))
+    same(listed(), [("Bug report", False), ("Bug report (Copy)", False), ("Chore", True)])
+    shop.run("row", "add", shop.id, "--template", copy["id"])
+    same(float({row["cells"]["Name"]: row["cells"] for row in shop.rows()}["Bug report (Copy)"]["Price"]), 7.0)
+
+    same(template("default", shop.id, copy["id"])["default"], copy["id"])
+    same(listed(), [("Bug report", False), ("Bug report (Copy)", True), ("Chore", False)])
+    same(template("default", shop.id, "--clear")["default"], None)
+    same(listed(), [("Bug report", False), ("Bug report (Copy)", False), ("Chore", False)])
+    shop.run("template", "default", shop.id, "chore")
+
+    shop.appf.refuses("db", "template", "rm", shop.id, "Chore", because="Run it again with --yes")
+    same(len(listed()), 3)
+    same(template("rm", shop.id, "Chore", "--yes")["was_default"], True)
+    same(listed(), [("Bug report", False), ("Bug report (Copy)", False)])
+    shop.run("template", "rm", shop.id, made["id"], "--yes")
+    same(listed(), [("Bug report (Copy)", False)])
+
+    before = len(shop.rows())
+    shop.appf.refuses("db", "template", "add", shop.id, "Named twice", "--cell", "Name=Other",
+                      because="the primary cell of a template is its name")
+    shop.appf.refuses("db", "template", "add", shop.id, "With a time", "--cell", "Due=2026-12-20T10:00:00Z",
+                      because="one day")
+    shop.appf.refuses("db", "template", "duplicate", shop.id, "Chore", because="No row template")
+    shop.appf.refuses("db", "template", "default", shop.id, "Chore", because="No row template")
+    shop.appf.refuses("db", "row", "add", shop.id, "--template", "Chore", because="No row template")
+    same((listed(), len(shop.rows())), ([("Bug report (Copy)", False)], before))
+
+
+case(417, "appf makes a row template with its cells, copies it, sets and clears the default one and deletes "
+     "one, as the menu next to New does, and a row starts from a template appf made",
+     a_row_template_is_made_copied_set_as_default_and_deleted)
+
+
+def an_unknown_field_of_a_cell_lists_the_fields_in_the_order_of_the_grid(page):
+    grid = page.sibling("TC-418 grid", "grid")
+    appf = page.appf
+    for name in ("Alpha", "Beta", "Gamma", "Delta", "Epsilon"):
+        appf.run("db", "field", "add", grid, name)
+    appf.run("db", "field", "move", grid, "Epsilon", "--after", "Name")
+    row = new_row(appf, grid, "--cell", "Name=A")
+    order = ["Name", "Epsilon", "Type", "Done", "Alpha", "Beta", "Gamma", "Delta"]
+    listed = '(fields: ' + ", ".join(f'"{name}"' for name in order) + ')'
+    for _ in range(2):
+        appf.refuses("db", "row", "add", grid, "--cell", "Nope=1", because=listed)
+        appf.refuses("db", "row", "set", grid, row, "--cell", "Nope=1", because=listed)
+        appf.refuses("db", "row", "upsert", grid, "--key", "k1", "--cell", "Nope=1", because=listed)
+        appf.refuses("db", "field", "option", "add", grid, "Nope", "x", because=listed)
+
+
+case(418, "appf db row add, set, upsert and db field option add list the fields in the order of the grid "
+     "when a field name is not known", an_unknown_field_of_a_cell_lists_the_fields_in_the_order_of_the_grid)
 
 
 def fields_name_the_options_a_rollup_counts(page):
@@ -4744,6 +4843,28 @@ def fields_name_the_options_a_rollup_counts(page):
 
 case(419, "appf db fields names the options that a count-value or percent-value rollup counts, also after "
      "db field set changes them", fields_name_the_options_a_rollup_counts)
+
+
+def row_get_shows_the_body_of_a_row_as_doc_get_does(page):
+    grid = page.sibling("TC-420 grid", "grid")
+    appf = page.appf
+    body = "First line.\n\nSecond line.\n\n- [ ] task"
+    row = new_row(appf, grid, "--cell", "Name=a", "--doc", body)
+    same(appf.run("doc", "get", f"row:{row}"), body)
+    shown = appf.run("db", "row", "get", grid, row)
+    need(shown.endswith(f"document:\n{body}"), shown)
+    same(json.loads(appf.run("--json", "db", "row", "get", grid, row))["doc"], body)
+    plain = new_row(appf, grid, "--cell", "Name=b")
+    need("document:" not in appf.run("db", "row", "get", grid, plain), "a row with no body shows one")
+    need(not json.loads(appf.run("--json", "db", "row", "get", grid, plain)).get("doc"), "a body")
+
+
+case(420, "appf db row get shows the body of a row block by block, as doc get row:ROW prints it, in the "
+     "text and in doc of --json", row_get_shows_the_body_of_a_row_as_doc_get_does)
+
+
+case(422, "appf doc callout-text-color sets the text colour of a callout, as the callout menu of the "
+     "web app does", a_callout_takes_a_text_colour_of_its_own)
 
 
 def a_local_file_goes_into_a_media_cell_with_its_name_and_kind(page):
@@ -4830,102 +4951,6 @@ case(425, "appf db field wrap says that nothing changed in words that fit the sw
      "or it already did not", a_wrap_switch_that_changes_nothing_says_so_in_words_that_fit)
 
 
-def field_add_names_the_type_of_every_new_field(page):
-    grid = page.sibling("TC-431 grid", "grid")
-    kinds = ("text", "number", "date", "select", "multiselect", "checkbox", "url", "checklist",
-             "person", "media", "time", "created-time", "edited-time", "created-by", "edited-by")
-    for kind in kinds:
-        said = page.appf.run("db", "field", "add", grid, f"F {kind}", "--type", kind)
-        need(said.startswith(f'Added field "F {kind}" ({kind}) '), said)
-    said = page.appf.run("db", "field", "add", grid, "F plain")
-    need(said.startswith('Added field "F plain" (text) '), said)
-    said = page.appf.run("db", "field", "add", grid, "F euro", "--type", "number", "--number-format", "eur")
-    need(said.startswith('Added field "F euro" (number) '), said)
-
-
-case(431, "appf db field add names the type of the new field, also for the types the server makes and "
-     "for a field added with no --type", field_add_names_the_type_of_every_new_field)
-
-
-def a_row_template_is_made_copied_set_as_default_and_deleted(page):
-    shop = Shop(page, "TC-417 shop")
-
-    def template(*arguments):
-        return json.loads(shop.appf.run("--json", "db", "template", *arguments))
-
-    def listed():
-        return [(found["name"], found["default"]) for found in template("list", shop.id)["templates"]]
-
-    made = template("add", shop.id, "Bug report", "--cell", "Price=7", "--cell", "Due=2026-12-20",
-                    "--cell", "Paid=true")
-    found = template("list", shop.id)["templates"]
-    same([(one["id"], one["name"], one["default"], one["has_body"], one["fields"]) for one in found],
-         [(made["id"], "Bug report", False, False, ["Name", "Price", "Due", "Paid"])])
-    shop.run("row", "add", shop.id, "--template", "Bug report")
-    shop.run("row", "add", shop.id, "--template", made["id"], "--cell", "Name=Crash", "--cell", "Price=9")
-    rows = {row["cells"]["Name"]: row["cells"] for row in shop.rows()}
-    apple = rows["Apple"]
-    same((rows["Bug report"]["Paid"], rows["Crash"]["Paid"]), (apple["Paid"], apple["Paid"]))
-    same(float(rows["Bug report"]["Price"]), 7.0)
-    same(float(rows["Crash"]["Price"]), 9.0)
-    need(rows["Bug report"]["Due"]["start"].startswith("2026-12-20"), rows["Bug report"]["Due"])
-
-    template("add", shop.id, "Chore", "--default")
-    same(listed(), [("Bug report", False), ("Chore", True)])
-    copy = template("duplicate", shop.id, "Bug report")
-    same((copy["name"], copy["source_id"]), ("Bug report (Copy)", made["id"]))
-    same(listed(), [("Bug report", False), ("Bug report (Copy)", False), ("Chore", True)])
-    shop.run("row", "add", shop.id, "--template", copy["id"])
-    same(float({row["cells"]["Name"]: row["cells"] for row in shop.rows()}["Bug report (Copy)"]["Price"]), 7.0)
-
-    same(template("default", shop.id, copy["id"])["default"], copy["id"])
-    same(listed(), [("Bug report", False), ("Bug report (Copy)", True), ("Chore", False)])
-    same(template("default", shop.id, "--clear")["default"], None)
-    same(listed(), [("Bug report", False), ("Bug report (Copy)", False), ("Chore", False)])
-    shop.run("template", "default", shop.id, "chore")
-
-    shop.appf.refuses("db", "template", "rm", shop.id, "Chore", because="Run it again with --yes")
-    same(len(listed()), 3)
-    same(template("rm", shop.id, "Chore", "--yes")["was_default"], True)
-    same(listed(), [("Bug report", False), ("Bug report (Copy)", False)])
-    shop.run("template", "rm", shop.id, made["id"], "--yes")
-    same(listed(), [("Bug report (Copy)", False)])
-
-    before = len(shop.rows())
-    shop.appf.refuses("db", "template", "add", shop.id, "Named twice", "--cell", "Name=Other",
-                      because="the primary cell of a template is its name")
-    shop.appf.refuses("db", "template", "add", shop.id, "With a time", "--cell", "Due=2026-12-20T10:00:00Z",
-                      because="one day")
-    shop.appf.refuses("db", "template", "duplicate", shop.id, "Chore", because="No row template")
-    shop.appf.refuses("db", "template", "default", shop.id, "Chore", because="No row template")
-    shop.appf.refuses("db", "row", "add", shop.id, "--template", "Chore", because="No row template")
-    same((listed(), len(shop.rows())), ([("Bug report (Copy)", False)], before))
-
-
-case(417, "appf makes a row template with its cells, copies it, sets and clears the default one and deletes "
-     "one, as the menu next to New does, and a row starts from a template appf made",
-     a_row_template_is_made_copied_set_as_default_and_deleted)
-
-
-def saved(page, name, markdown):
-    made = json.loads(page.appf.run("--json", "save", page.parent, name, "--file",
-                                    page.appf.file(f"{name}.md", markdown)))
-    return made["page"]["view_id"]
-
-
-def save_writes_a_table_in_the_order_of_the_markdown(page):
-    table = "| A | B | C |\n| --- | --- | --- |\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |"
-    same(page.appf.run("doc", "get", saved(page, "TC-414 table", table + "\n")), table)
-    among = f"Intro\n\n{table}\n\n- a\n  - a1\n    - a1x\n  - a2\n\n> quote\n\nend"
-    same(page.appf.run("doc", "get", saved(page, "TC-414 among", among + "\n")), among)
-    page.append(table)
-    same(page.markdown(), table)
-
-
-case(414, "appf save writes a Markdown table with its rows and cells in the order of the Markdown, as "
-     "doc append does", save_writes_a_table_in_the_order_of_the_markdown)
-
-
 def a_heading_and_a_numbered_item_keep_the_blanks_at_their_start(page):
     page.add("heading2", " Action steps")
     page.add("numbered-list", " lead number")
@@ -4994,89 +5019,70 @@ case(428, "appf doc append stores a nested list, bulleted, numbered or to-do, in
      doc_append_keeps_the_order_of_a_nested_list)
 
 
-def a_read_shows_the_colour_and_the_marks_of_text(page):
-    page.add("text", "Welcome to the [Insert Your Company Name] **community**.")
-    page.add("text", "Welcome to the [Insert Your Company Name] **community**.")
-    first, second = page.blocks()
-    page.appf.run("doc", "text-color", page.id, "--match", "[Insert Your Company Name]", "--", first.id, "#9e9e9e")
-    page.appf.run("doc", "text-background", page.id, "--match", "Welcome", "--", first.id, "mango")
+def a_deleted_row_is_left_out_of_a_relation_cell_and_of_a_formula_over_it(page):
+    appf = page.appf
+    tasks = page.sibling("TC-429 tasks", "grid")
+    projects = page.sibling("TC-429 projects", "grid")
+    made = {name: new_row(appf, tasks, "--cell", f"Name={name}") for name in ("t1", "t2", "t3")}
+    appf.run("db", "field", "add", projects, "Tasks", "--type", "relation", "--relation", tasks)
+    appf.run("db", "field", "add", projects, "Via", "--type", "formula", "--formula", 'prop("Tasks")')
+    appf.run("db", "field", "add", projects, "Count", "--type", "rollup", "--through", "Tasks",
+             "--target", "Name", "--calculate", "count")
+    project = new_row(appf, projects, "--cell", "Name=p1", "--cell", "Tasks=t1,t2,t3")
 
-    def texts(*extra):
-        listed = json.loads(page.appf.run("--json", "doc", "blocks", page.id, *extra))["blocks"]
-        return [block.get("text") for block in listed]
+    def shown():
+        table = appf.run("db", "rows", projects, "--filter", "Name is p1").splitlines()
+        need(len(table) == 3, table)
+        one = appf.run("db", "row", "get", projects, project).splitlines()
+        cell = {line.split()[0]: " ".join(line.split()[1:]) for line in one if line[:1].isupper()}
+        return table[1], (cell["Tasks"], cell["Via"], cell["Count"])
 
-    same(texts()[0], [
-        {"insert": "Welcome", "attributes": {"bg_color": "#fae9c3", "af_background_color": "bg-color-4"},
-         "text_background": "mango"},
-        {"insert": " to the "},
-        {"insert": "[Insert Your Company Name]", "attributes": {"font_color": "0xff9e9e9e"},
-         "text_color": "#9e9e9e"},
-        {"insert": " "},
-        {"insert": "community", "attributes": {"bold": True}},
-        {"insert": "."},
-    ])
-    same(texts("--all"), texts())
-    for run in texts()[0]:
-        for key, command in (("text_color", "text-color"), ("text_background", "text-background")):
-            if key in run:
-                page.appf.run("doc", command, page.id, "--match", run["insert"], "--", second.id, run[key])
-    copy = texts()
-    same(copy[1], copy[0])
-
-
-def an_image_on_the_page_takes_a_width(page):
-    page.append(f"Before\n\n![]({SITE}/a.png)\n\nAfter")
-    image = page.block("image")
-    need("width" not in image.data, image)
-    page.appf.run("doc", "align", page.id, "--", image.id, "left")
-    page.appf.run("doc", "image-width", page.id, "--", image.id, "347.6484375")
-    resized = page.block("image")
-    same((resized.id, resized.data.get("width"), resized.data.get("align"), resized.data.get("url")),
-         (image.id, 347.6484375, "left", f"{SITE}/a.png"))
-    page.appf.run("doc", "image-width", page.id, "--", image.id, "300")
-    same(page.block("image").data.get("width"), 300)
-    page.appf.run("doc", "image-width", page.id, "--", image.id, "default")
-    need("width" not in page.block("image").data, page.block("image"))
-    page.appf.refuses("doc", "image-width", page.id, "--", image.id, "0", because="width in pixels")
-    page.appf.refuses("doc", "image-width", page.id, "--", page.block("paragraph").id, "300",
-                      because="Nothing was changed")
-    same([block.kind for block in page.blocks()], ["paragraph", "image", "paragraph"])
+    line, cells = shown()
+    need(line.count("t1, t2, t3") == 2, line)
+    same(cells, ("t1, t2, t3", "t1, t2, t3", "3"))
+    appf.run("db", "row", "rm", tasks, made["t2"], "--yes")
+    line, cells = shown()
+    need(line.count("t1, t3") == 2 and "t2" not in line, line)
+    same(cells, ("t1, t3", "t1, t3", "3"))
+    appf.run("db", "row", "rm", tasks, made["t1"], made["t3"], "--yes")
+    line, cells = shown()
+    need("t1" not in line and "t3" not in line, line)
+    same(cells, ("", "", "3"))
 
 
-def the_help_names_underline_and_strikethrough(page):
-    for command in (("save",), ("doc", "append"), ("doc", "add"), ("doc", "set-text")):
-        shown = page.appf.run(*command, "--help")
-        for mark in ("<u>underline</u>", "~~strikethrough~~"):
-            need(mark in shown, f"appf {' '.join(command)} --help does not name {mark}")
-    page.append("Get <u>in line</u> now, ~~not later~~")
-    same(page.only_block().text, "Get in line now, not later")
-    need("Get <u>in line</u> now, ~~not later~~" in page.markdown(), page.markdown())
+case(429, "appf db rows and db row get leave a row that was deleted from its database out of a relation "
+     "cell and of a formula over it, as the web app does, and a rollup still counts it",
+     a_deleted_row_is_left_out_of_a_relation_cell_and_of_a_formula_over_it)
 
 
-def a_callout_takes_a_text_colour_of_its_own(page):
-    page.add("callout", "Remember: a line")
-    page.add("text", "plain")
-    callout = page.block("callout")
-    page.appf.run("doc", "block-background", page.id, "--", callout.id, "olive")
-    page.appf.run("doc", "callout-text-color", page.id, "--", callout.id, "jade")
-    holds(page.block("callout"), "Remember: a line",
-          {"bgColor": "appflowy_them_color_tint6", "textColor": "appflowy_them_color_tint8"})
-    listed = json.loads(page.appf.run("--json", "doc", "blocks", page.id))["blocks"]
-    same(listed[0]["text"], [{"insert": "Remember: a line"}])
-    page.appf.run("doc", "callout-text-color", page.id, "--", callout.id, "default")
-    holds(page.block("callout"), None,
-          {"bgColor": "appflowy_them_color_tint6", "textColor": "appflowy_them_color_tint10"})
-    page.appf.refuses("doc", "callout-text-color", page.id, "--", callout.id, "#123456", because="by name")
-    page.appf.refuses("doc", "callout-text-color", page.id, "--", page.block("paragraph").id, "jade",
-                      because="Nothing was changed")
+def row_get_lists_the_fields_in_the_order_of_the_grid(page):
+    grid = page.sibling("TC-430 grid", "grid")
+    appf = page.appf
+    appf.run("db", "field", "add", grid, "Due", "--type", "date")
+    appf.run("db", "field", "add", grid, "Amount", "--type", "number")
+    appf.run("db", "field", "move", grid, "Due", "--after", "Name")
+    row = new_row(appf, grid, "--cell", "Name=A")
+    shown = appf.run("db", "row", "get", grid, row).splitlines()
+    names = [line.split()[0] for line in shown[shown.index(next(l for l in shown if l.startswith("FIELD"))) + 1:]]
+    same(names, ["Name", "Due", "Type", "Done", "Amount"])
 
 
-case(411, "appf --json doc blocks shows the marks of each piece of text, and its text colour and "
-     "background as doc text-color and doc text-background take them, so a copy can be checked",
-     a_read_shows_the_colour_and_the_marks_of_text)
-case(412, "appf doc image-width sets and takes away the width of an image that is on the page, and "
-     "the block keeps its id", an_image_on_the_page_takes_a_width)
-case(413, "the help of save, doc append, doc add and doc set-text names <u>underline</u> and "
-     "~~strikethrough~~", the_help_names_underline_and_strikethrough)
-case(422, "appf doc callout-text-color sets the text colour of a callout, as the callout menu of the "
-     "web app does", a_callout_takes_a_text_colour_of_its_own)
+case(430, "appf db row get lists the fields of a row in the order of the grid, as db rows and db fields do",
+     row_get_lists_the_fields_in_the_order_of_the_grid)
+
+
+def field_add_names_the_type_of_every_new_field(page):
+    grid = page.sibling("TC-431 grid", "grid")
+    kinds = ("text", "number", "date", "select", "multiselect", "checkbox", "url", "checklist",
+             "person", "media", "time", "created-time", "edited-time", "created-by", "edited-by")
+    for kind in kinds:
+        said = page.appf.run("db", "field", "add", grid, f"F {kind}", "--type", kind)
+        need(said.startswith(f'Added field "F {kind}" ({kind}) '), said)
+    said = page.appf.run("db", "field", "add", grid, "F plain")
+    need(said.startswith('Added field "F plain" (text) '), said)
+    said = page.appf.run("db", "field", "add", grid, "F euro", "--type", "number", "--number-format", "eur")
+    need(said.startswith('Added field "F euro" (number) '), said)
+
+
+case(431, "appf db field add names the type of the new field, also for the types the server makes and "
+     "for a field added with no --type", field_add_names_the_type_of_every_new_field)
