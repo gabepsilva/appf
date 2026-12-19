@@ -165,3 +165,23 @@ fn a_second_file_id_is_refused() {
         assert!(error.contains("one file id"), "{args:?}: {error}");
     }
 }
+
+#[test]
+fn the_documents_show_a_file_id_as_the_server_makes_it_with_a_bare_dot_at_the_end() {
+    let commands = include_str!("../COMMANDS.md");
+    let skill = include_str!("../../../skills/appf/files.md");
+    assert!(commands.contains("ends with a bare dot"), "{commands}");
+    for document in [commands, skill] {
+        assert!(document.contains("abc123=."), "{document}");
+        assert!(!document.contains("abc123=.pdf"), "{document}");
+    }
+}
+
+#[test]
+fn the_help_shows_a_file_id_as_the_server_makes_it_with_a_bare_dot_at_the_end() {
+    for command in ["url", "info", "download", "rm"] {
+        let help = parse(&[command, "--help"]).expect_err("the help");
+        assert!(help.contains("`abc=` finds `abc=.`"), "{help}");
+        assert!(!help.contains("abc=.pdf"), "{help}");
+    }
+}

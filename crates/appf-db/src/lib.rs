@@ -135,7 +135,7 @@ pub struct CellArgs {
                 Multi select: a,b. Checkbox: true or false. Number: 42, -3.5 or 1.5e3. \
                 Date: 2026-12-24, or 2026-12-24T10:00:00Z to show the time. \
                 Checklist: a,b or a JSON list. Relation: titles or ids of rows. \
-                Person: names or email addresses. Media: web addresses of files. Time: 1h30m or 08:30. \
+                Person: names or email addresses. Media: local files or web addresses of files. Time: 1h30m or 08:30. \
                 An empty value clears the cell"
     )]
     pub cell: Vec<String>,

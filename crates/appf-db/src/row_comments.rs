@@ -386,7 +386,7 @@ fn read_files(paths: &[PathBuf]) -> Result<Vec<LocalFile>> {
         .collect()
 }
 
-fn file_name(path: &Path) -> String {
+pub(crate) fn file_name(path: &Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "file".to_string())

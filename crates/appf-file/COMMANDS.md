@@ -4,15 +4,18 @@ Files live in file storage under a parent directory. The parent is the
 view id of the page the file belongs to. A file is found by page plus file id.
 Every command takes `--json` (before the command name) for raw JSON.
 
-A stored file id ends with a dot and the file ending, for example `abc123=.pdf`.
+The server makes the id of a file. An id from `file upload`, from `--file` of the
+`doc` commands or from an upload in the web app ends with a bare dot, for example
+`abc123=.`: the file ending is not part of it. A file that another client stored
+under an id of its own can have the file ending after the dot (`xyz789=.pdf`).
 `file url`, `file download`, `file info` and `file rm` also take the id without
-that ending (`abc123=`): appf looks the file up among the files of the page.
+the dot and what follows it (`abc123=`): appf looks the file up among the files of the page.
 When two files of the page match, appf stops and names both full ids; run the
 command again with one of them.
 
 A file id may start with `-`. Give it as it is, `--` is not needed:
 
-    appf file info "General/Notes" -abc123=.pdf
+    appf file info "General/Notes" -abc123=.
 
 An option joined to its value (`-oout.pdf`, `-wOther`) cannot stand before the
 file id or directly after a full file URL: appf would read it as the file id, so
@@ -38,8 +41,8 @@ change time. It asks the server for the file list of the whole workspace and
 shows the files of this page.
 
     appf file ls "General/Notes"
-    # FILE ID      TYPE             BYTES  MODIFIED
-    # abc123=.pdf  application/pdf  48213  2026-01-02T03:04:05Z
+    # FILE ID   TYPE             BYTES  MODIFIED
+    # abc123=.  application/pdf  48213  2026-01-02T03:04:05Z
 
 ## file url
 
@@ -47,7 +50,7 @@ shows the files of this page.
 
 Prints the file's URL (the file id is percent-encoded).
 
-    appf file url "General/Notes" abc123=.pdf
+    appf file url "General/Notes" abc123=.
 
 ## file download
 
@@ -57,7 +60,7 @@ Prints the file's URL (the file id is percent-encoded).
 Saves the file. Refuses to overwrite an existing file unless `--force`.
 With a full file URL the id is used as written.
 
-    appf file download "General/Notes" abc123=.pdf -o report.pdf
+    appf file download "General/Notes" abc123=. -o report.pdf
     appf file download "General/Notes" abc123= -o report.pdf
 
 ## file info
@@ -66,7 +69,7 @@ With a full file URL the id is used as written.
 
 Shows type, size and last change time.
 
-    appf file info "General/Notes" abc123=.pdf
+    appf file info "General/Notes" abc123=.
 
 ## file rm
 
@@ -76,7 +79,7 @@ Deletes the stored file for good. Refuses without `--yes`. appf first reads the
 file list of the page: when the page holds no such file, it says so and deletes
 nothing. (The server itself answers "ok" for a file that does not exist.)
 
-    appf file rm "General/Notes" abc123=.pdf --yes
+    appf file rm "General/Notes" abc123=. --yes
 
 ## file usage
 

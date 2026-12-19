@@ -1,17 +1,18 @@
 use std::collections::HashMap;
 
 use appf_core::collab_edit::*;
-use appf_core::collab_fields::DatabaseField;
+use appf_core::collab_fields::{DatabaseField, FIELD_DATE_STYLE_KEYS, FIELD_TIME_STYLE_KEYS};
 use appf_core::output::str_field;
 use appf_core::{Ctx, Result};
-use appf_formula::NumberFormat;
+use appf_formula::{NumberFormat, TimeStyle};
 use serde_json::{json, Value};
 
 use crate::book::formula_with_names;
 use crate::cmds::{fetch_fields, items};
-use crate::held::{number_format, select_options};
-use crate::kinds::{choice_name, CALCULATIONS, LANGUAGES};
-use crate::values::{formula_source, number_in, text_in};
+use crate::held::{number_format, select_options, stored_content};
+use crate::kinds::{choice_name, CALCULATIONS, DATE_STYLES, LANGUAGES};
+use crate::rollup::{counts_options, Calculation};
+use crate::values::{first_number_in, formula_source, number_in, text_in};
 
 fn fields_in(raw_fields: &Value) -> Vec<DatabaseField> {
     items(raw_fields)
@@ -38,13 +39,13 @@ fn related_through<'f>(
     fields.iter().find(|field| field.id == relation)
 }
 
-async fn names_of_related_fields(
+async fn related_fields(
     ctx: &Ctx,
     ws: &str,
     fields: &[DatabaseField],
-) -> Result<HashMap<String, String>> {
+) -> Result<HashMap<String, DatabaseField>> {
     let mut asked: Vec<&str> = Vec::new();
-    let mut names = HashMap::new();
+    let mut found = HashMap::new();
     for rollup in fields.iter().filter(|f| f.field_type == FIELD_TYPE_ROLLUP) {
         let Some(relation) = related_through(fields, rollup) else {
             continue;
@@ -58,16 +59,46 @@ async fn names_of_related_fields(
             continue;
         };
         for field in fields_in(&raw) {
-            names.insert(field.id, field.name);
+            found.insert(field.id.clone(), field);
         }
     }
-    Ok(names)
+    Ok(found)
+}
+
+fn date_and_time_formats(option: &Value) -> String {
+    let date = first_number_in(option, FIELD_DATE_STYLE_KEYS)
+        .map(|style| choice_name(&DATE_STYLES, style));
+    let time = first_number_in(option, FIELD_TIME_STYLE_KEYS)
+        .and_then(TimeStyle::from_id)
+        .map(|style| match style {
+            TimeStyle::TwelveHours => "12-hour".to_string(),
+            TimeStyle::TwentyFourHours => "24-hour".to_string(),
+        });
+    let stored: Vec<String> = date.into_iter().chain(time).collect();
+    stored.join(", ")
+}
+
+fn counted_options(option: &Value, target: Option<&DatabaseField>) -> String {
+    let calculation = Calculation::of(option);
+    if !counts_options(calculation.id) || calculation.counted_options.is_empty() {
+        return String::new();
+    }
+    let known = target.map_or_else(Vec::new, |field| select_options(&field.option));
+    let names: Vec<&str> = calculation
+        .counted_options
+        .iter()
+        .map(|id| {
+            let option = known.iter().find(|option| option.id == *id);
+            option.map_or(id.as_str(), |option| option.name.as_str())
+        })
+        .collect();
+    format!(" ({})", names.join(", "))
 }
 
 fn settings_of(
     fields: &[DatabaseField],
     field: &DatabaseField,
-    related: &HashMap<String, String>,
+    related: &HashMap<String, DatabaseField>,
 ) -> String {
     let option = &field.option;
     let format = || {
@@ -103,7 +134,10 @@ fn settings_of(
         },
         FIELD_TYPE_ROLLUP => {
             let target = text_in(option, "target_field_id");
-            let target = related.get(target).map_or(target, String::as_str);
+            let counted = counted_options(option, related.get(target));
+            let target = related
+                .get(target)
+                .map_or(target, |field| field.name.as_str());
             let through = related_through(fields, field).map_or("?", |field| field.name.as_str());
             match number_in(option, "show_as") {
                 Some(1) => format!("list of {target} through {through}"),
@@ -115,7 +149,7 @@ fn settings_of(
                     if target.is_empty() {
                         format!("{calculation} through {through}")
                     } else {
-                        format!("{calculation} of {target} through {through}")
+                        format!("{calculation} of {target}{counted} through {through}")
                     }
                 }
             }
@@ -124,13 +158,22 @@ fn settings_of(
             let language = number_in(option, "language").unwrap_or(1);
             format!("to {}", choice_name(&LANGUAGES, language))
         }
+        FIELD_TYPE_DATE_TIME | FIELD_TYPE_LAST_EDITED_TIME | FIELD_TYPE_CREATED_TIME => {
+            date_and_time_formats(option)
+        }
+        FIELD_TYPE_MEDIA => {
+            match stored_content(option).get("hide_file_names") == Some(&json!(true)) {
+                true => "file names hidden".into(),
+                false => "file names shown".into(),
+            }
+        }
         _ => String::new(),
     }
 }
 
 pub async fn settings(ctx: &Ctx, ws: &str, raw_fields: &Value) -> Result<Vec<String>> {
     let fields = fields_in(raw_fields);
-    let related = names_of_related_fields(ctx, ws, &fields).await?;
+    let related = related_fields(ctx, ws, &fields).await?;
     Ok(fields
         .iter()
         .map(|field| settings_of(&fields, field, &related))
@@ -152,4 +195,119 @@ pub fn with_readable_formulas(raw_fields: Value) -> Value {
         }
     }
     Value::Array(listed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn field(id: &str, name: &str, field_type: i64, option: Value) -> DatabaseField {
+        DatabaseField {
+            id: id.into(),
+            name: name.into(),
+            field_type,
+            primary: false,
+            option,
+            options_by_type: Value::Null,
+        }
+    }
+
+    fn shown(field_type: i64, option: Value) -> String {
+        let field = field("F1", "Field", field_type, option);
+        settings_of(std::slice::from_ref(&field), &field, &HashMap::new())
+    }
+
+    #[test]
+    fn a_date_field_shows_its_date_and_time_format() {
+        for field_type in [
+            FIELD_TYPE_DATE_TIME,
+            FIELD_TYPE_CREATED_TIME,
+            FIELD_TYPE_LAST_EDITED_TIME,
+        ] {
+            assert_eq!(
+                shown(
+                    field_type,
+                    json!({"date_format_v2": 3, "time_format_v2": 1})
+                ),
+                "friendly, 24-hour"
+            );
+            assert_eq!(
+                shown(field_type, json!({"date_format": 2, "time_format": 0})),
+                "iso, 12-hour"
+            );
+            assert_eq!(
+                shown(field_type, json!({"date_format_v2": 4})),
+                "day-month-year"
+            );
+            assert_eq!(shown(field_type, json!({"include_time": true})), "");
+        }
+    }
+
+    #[test]
+    fn a_media_field_shows_whether_the_names_of_its_files_show() {
+        let content = |hidden: bool| json!({"hide_file_names": hidden});
+        assert_eq!(
+            shown(FIELD_TYPE_MEDIA, json!({"content": content(false)})),
+            "file names shown"
+        );
+        assert_eq!(
+            shown(
+                FIELD_TYPE_MEDIA,
+                json!({"content": content(true).to_string()})
+            ),
+            "file names hidden"
+        );
+        assert_eq!(shown(FIELD_TYPE_MEDIA, json!({})), "file names shown");
+    }
+
+    fn rollup(calculation: i64, condition: &str) -> String {
+        let relation = field(
+            "F2",
+            "Items",
+            FIELD_TYPE_RELATION,
+            json!({"database_id": "other"}),
+        );
+        let rollup = field(
+            "F3",
+            "Count",
+            FIELD_TYPE_ROLLUP,
+            json!({
+                "relation_field_id": "F2", "target_field_id": "T1", "show_as": 0,
+                "calculation_type": calculation, "condition_value": condition,
+            }),
+        );
+        let options = json!({"options": [
+            {"id": "aaaa", "name": "Red"}, {"id": "bbbb", "name": "Green"},
+        ]});
+        let target = field(
+            "T1",
+            "Type",
+            FIELD_TYPE_SINGLE_SELECT,
+            json!({"content": options.to_string()}),
+        );
+        let related = HashMap::from([(target.id.clone(), target)]);
+        settings_of(&[relation, rollup.clone()], &rollup, &related)
+    }
+
+    #[test]
+    fn a_rollup_that_counts_options_names_them() {
+        assert_eq!(
+            rollup(18, "aaaa"),
+            "count-value of Type (Red) through Items"
+        );
+        assert_eq!(
+            rollup(21, "[\"aaaa\",\"bbbb\"]"),
+            "percent-value of Type (Red, Green) through Items"
+        );
+        assert_eq!(
+            rollup(18, "gone"),
+            "count-value of Type (gone) through Items"
+        );
+    }
+
+    #[test]
+    fn a_rollup_that_counts_no_options_names_none() {
+        assert_eq!(rollup(5, ""), "count of Type through Items");
+        assert_eq!(rollup(5, "aaaa"), "count of Type through Items");
+    }
 }

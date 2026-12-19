@@ -85,6 +85,13 @@ pub struct SetupArgs {
         help = "Translate field: the language to translate to, such as english or german"
     )]
     pub language: Option<String>,
+    #[arg(
+        long,
+        value_name = "SWITCH",
+        value_parser = ["show", "hide"],
+        help = "Media field: show or hide the names of the files in its cells"
+    )]
+    pub file_names: Option<String>,
 }
 
 const DATES: &[i64] = &[
@@ -96,7 +103,7 @@ const ROLLUP: &[i64] = &[FIELD_TYPE_ROLLUP];
 
 impl SetupArgs {
     fn given(&self) -> Vec<(&'static str, &'static [i64])> {
-        let all: [(bool, &'static str, &'static [i64]); 11] = [
+        let all: [(bool, &'static str, &'static [i64]); 12] = [
             (self.formula.is_some(), "--formula", &[FIELD_TYPE_FORMULA]),
             (
                 self.number_format.is_some(),
@@ -119,6 +126,11 @@ impl SetupArgs {
                 self.language.is_some(),
                 "--language",
                 &[FIELD_TYPE_TRANSLATE],
+            ),
+            (
+                self.file_names.is_some(),
+                "--file-names",
+                &[FIELD_TYPE_MEDIA],
             ),
         ];
         all.into_iter()
@@ -166,6 +178,13 @@ fn put_styles_given(option: &mut Map<String, Value>, setup: &SetupArgs) -> Resul
     Ok(())
 }
 
+fn put_file_names_switch(option: &mut Map<String, Value>, setup: &SetupArgs) {
+    if let Some(switch) = &setup.file_names {
+        let content = json!({"hide_file_names": switch == "hide"});
+        option.insert("content".into(), json!(content.to_string()));
+    }
+}
+
 pub async fn type_option(
     open: &OpenDatabase<'_>,
     wanted: &Wanted<'_>,
@@ -189,6 +208,7 @@ pub async fn type_option(
         option.insert("format".into(), json!(format.id()));
     }
     put_styles_given(&mut option, setup)?;
+    put_file_names_switch(&mut option, setup);
     if let Some(language) = &setup.language {
         option.insert(
             "language".into(),
@@ -386,8 +406,7 @@ async fn rollup_option(
         };
         option.insert("condition_value".into(), json!(stored));
     }
-    let counts_options = matches!(calculation, 18 | 21);
-    if counts_options && text(option, "condition_value").is_empty() {
+    if crate::rollup::counts_options(calculation) && text(option, "condition_value").is_empty() {
         return Err(Error::Validation(
             "count-value and percent-value need --option with the option to count.".into(),
         ));
@@ -403,6 +422,40 @@ mod tests {
         let mut option = Map::new();
         put_styles_given(&mut option, &setup).expect("stored");
         option
+    }
+
+    #[test]
+    fn the_file_names_switch_is_stored_as_the_menu_of_the_web_app_stores_it() {
+        for (switch, hidden) in [("show", false), ("hide", true)] {
+            let mut option = Map::new();
+            option.insert("content".into(), json!("{\"files\":[]}"));
+            let setup = SetupArgs {
+                file_names: Some(switch.into()),
+                ..SetupArgs::default()
+            };
+            put_file_names_switch(&mut option, &setup);
+            let content = json!({"hide_file_names": hidden}).to_string();
+            assert_eq!(option.get("content"), Some(&json!(content)));
+        }
+        let mut untouched = Map::new();
+        put_file_names_switch(&mut untouched, &SetupArgs::default());
+        assert!(untouched.is_empty());
+    }
+
+    #[test]
+    fn the_file_names_switch_is_for_a_media_field_only() {
+        let setup = SetupArgs {
+            file_names: Some("show".into()),
+            ..SetupArgs::default()
+        };
+        assert!(!setup.is_empty());
+        assert!(setup.refuse_those_of_other_types(FIELD_TYPE_MEDIA).is_ok());
+        let fault = setup
+            .refuse_those_of_other_types(FIELD_TYPE_RICH_TEXT)
+            .expect_err("refused");
+        assert!(fault
+            .to_string()
+            .contains("--file-names is for a media field"));
     }
 
     #[test]

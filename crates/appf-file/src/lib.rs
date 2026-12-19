@@ -17,8 +17,8 @@ pub enum Cmd {
     },
 }
 
-const FILE_ID_HELP: &str = "The file id may be given without its ending: `abc=` finds `abc=.pdf` \
-when the page holds one such file. `appf file ls` shows the full ids. A file id that starts with \
+const FILE_ID_HELP: &str = "The file id may be given without the dot at its end and what follows \
+it: `abc=` finds `abc=.` when the page holds one such file. `appf file ls` shows the full ids. A file id that starts with \
 `-` is given as it is. Before the file id, write -o and -w with a space: `-o out.pdf`.";
 
 const OPTION_IN_PLACE_OF_FILE_ID: &str = "This is an option joined to its value, standing where \
@@ -449,6 +449,13 @@ async fn save_stream(ctx: &Ctx, source: &str, partial: &Path, output: &Path) -> 
     drop(file);
     tokio::fs::rename(partial, output).await?;
     Ok(saved)
+}
+
+pub async fn stored_type(ctx: &Ctx, ws: &str, parent: &str, file_id: &str) -> Option<String> {
+    let path = meta_path(ws, parent, file_id).ok()?;
+    let data = ctx.get(&path, &[]).await.ok()?;
+    let kind = str_field(&data, "file_type", "");
+    (!kind.is_empty()).then(|| kind.to_string())
 }
 
 pub async fn info(ctx: &Ctx, path: &str, file_id: &str) -> Result<()> {
