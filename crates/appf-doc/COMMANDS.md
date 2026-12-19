@@ -85,6 +85,30 @@ and `doc move-block`.
 
     appf doc blocks "General/Notes/Meeting" --all
 
+With `--json`, a block that has text also has `text`: the pieces of its text in order, with their
+marks. This is the read that shows the colour of text, which Markdown cannot hold; `doc get` and
+`doc get --format json` give the text without it.
+
+    appf --json doc blocks "General/Notes/Meeting" --all
+
+    {"index": 0, "depth": 0, "id": "7eecf53097", "type": "paragraph", "parent": "...", "preview": "An urgent note",
+     "text": [
+       {"insert": "An "},
+       {"insert": "urgent", "attributes": {"bold": true, "font_color": "#cc4e4e", "af_text_color": "text-color-1"},
+        "text_color": "rose"},
+       {"insert": " note"}]}
+
+- `insert` is the characters of the piece. `attributes` is its marks as the document stores them:
+  `bold`, `italic`, `underline`, `strikethrough`, `code`, `href` (a link), `mention`, `formula`,
+  the colour keys `font_color`, `af_text_color`, `bg_color` and `af_background_color` (see
+  [Colours](#colours)), and any other key an app wrote. A piece without marks has no `attributes`.
+- `text_color` and `text_background` are the colour in the form that `doc text-color` and
+  `doc text-background` take: a name such as `rose`, or `#RRGGBB` (`#RRGGBBAA` when the opacity is
+  not the one those commands give). So `appf doc text-color <PATH> <BLOCK_ID> <text_color> --match
+  <insert>` writes the same colour on a copy. A colour in a form those commands cannot write (one
+  that another app stored as `rgb(...)` or `#RRGGBB`) has no such key: read it in `attributes`.
+- A block without text (an image, a divider) has no `text`. The table for people does not change.
+
 ## doc append
 
 Add Markdown at the end of a document. The text comes from `--file`,
@@ -113,7 +137,9 @@ Add Markdown at the end of a document. The text comes from `--file`,
   holds for `save` and `import` too.
 - `- `, `* ` and `+ ` start a bulleted list item, as in the web app. `*italic*` and `_italic_` are
   italic, `**bold**` and `__bold__` are bold. An underscore inside a word (`snake_case`) stays text;
-  `\_` keeps an underscore as text anywhere. `doc get` writes `\_` for an underscore that could
+  `<u>underline</u>` is underlined, `~~strikethrough~~` is struck through, `` `code` `` is code and
+  `[a link](https://example.com)` is a link, as `doc get` prints them; other spellings of underline
+  (`++text++`, `<ins>`) stay text. `\_` keeps an underscore as text anywhere. `doc get` writes `\_` for an underscore that could
   read as a mark, and `\+` for a paragraph that starts with `+ `. This holds for `save`, `import`,
   `doc add` and `doc set-text` too.
 - Lines with no blank line between them are one paragraph, with a line break where the line ends,
@@ -186,6 +212,8 @@ The image is centred. It fills the width of the text, as in the web app, until i
 app. `--width` sets its width in pixels, a number above 0; the height follows. A width with
 decimals, such as `347.6484375`, is kept as given, as the web app keeps the width left by dragging the
 image's edge; a whole width is stored as a whole number. `doc align` puts the image left or right.
+`doc image-width` changes the width of an image that is on the page already: see
+[Block actions](#block-actions).
 `--keep-empty-start` is described under [doc add](#doc-add).
 
 ## doc rm-block
@@ -201,7 +229,8 @@ nothing is changed.
 ## doc set-text
 
 Change the text of one block. TEXT replaces the whole text of the block. It is one line; Markdown
-marks such as `**bold**`, `*italic*`, `` `code` `` and `[a link](https://...)` work. The block keeps
+marks such as `**bold**`, `*italic*`, `<u>underline</u>`, `~~strikethrough~~`, `` `code` `` and
+`[a link](https://...)` work. The block keeps
 its id, its kind, its data (the level of a heading, the tick of a to-do) and the blocks inside it.
 Leave TEXT out, or give `-`, to read it from standard input.
 
@@ -306,13 +335,15 @@ its replies are kept on the server.
 ## Block actions
 
 These commands do what the menus of the AppFlowy web app do to one block: the text toolbar (Text
-color, Background color, Align) and the block menu of the handle with six dots (Duplicate, Turn into,
-Background color, Copy link to block). Each takes PATH and the BLOCK_ID that `appf doc blocks --all`
-shows.
+color, Background color, Align), the block menu of the handle with six dots (Duplicate, Turn into,
+Background color, Copy link to block; for a callout also Text color) and the edge of an image, which
+is dragged to resize it. Each takes PATH and the BLOCK_ID that `appf doc blocks --all` shows.
 
     appf doc text-color <PATH> <BLOCK_ID> <COLOR> [--match TEXT]
     appf doc text-background <PATH> <BLOCK_ID> <COLOR> [--match TEXT]
     appf doc block-background <PATH> <BLOCK_ID> <COLOR>
+    appf doc callout-text-color <PATH> <BLOCK_ID> <COLOR>
+    appf doc image-width <PATH> <BLOCK_ID> <PIXELS>|default
     appf doc align <PATH> <BLOCK_ID> left|center|right
     appf doc duplicate <PATH> <BLOCK_ID>
     appf doc turn-into <PATH> <BLOCK_ID> <KIND>
@@ -321,6 +352,8 @@ shows.
     appf doc text-color "General/Notes/Meeting" 7eecf53097 rose --match "urgent"
     appf doc text-background "General/Notes/Meeting" 7eecf53097 mango
     appf doc block-background "General/Notes/Meeting" 7eecf53097 azure
+    appf doc callout-text-color "General/Notes/Meeting" Yq3vLk0aPd jade
+    appf doc image-width "General/Notes/Meeting" N4dretsGTv 320
     appf doc align "General/Notes/Meeting" 7eecf53097 center
     appf --json doc duplicate "General/Notes/Meeting" 7eecf53097
     appf doc turn-into "General/Notes/Meeting" 7eecf53097 heading1
@@ -328,17 +361,18 @@ shows.
 
 ### Colours
 
-The three colour commands take the same names, those of the web app's colour menus: `default`,
+The four colour commands take the same names, those of the web app's colour menus: `default`,
 `mauve`, `lavender`, `lilac`, `mallow`, `camellia`, `rose`, `papaya`, `mango`, `lemon`, `olive`,
 `grass`, `jade`, `azure`, `iron`. Case does not matter. `default` takes the colour away.
 `text-color` and `text-background` also take a colour of your own, `#RRGGBB` or `#RRGGBBAA`, as the
-web app's custom colour does; a block background takes a name only.
+web app's custom colour does; a block background and the text colour of a callout take a name only.
 
 | Command | What it stores, as the web app does |
 |---|---|
 | `text-color` | On the text: `font_color` (the colour of the light theme, for example `#cc4e4e` for rose) and `af_text_color` (the name of the colour in the web app's palette, for example `text-color-1`). The web app shows the palette colour of the theme in use. A colour of your own is stored as `font_color` `0xAARRGGBB`, with no `af_text_color`: `#RRGGBB` gives `0xffRRGGBB`, as the web app's custom colour picker for text stores it (AppFlowy-Web 0.22.6, `CustomColorPicker.tsx`, `rgbaToArgb`). |
 | `text-background` | The same with `bg_color` and `af_background_color` (`#fad9d9` and `bg-color-1` for rose). A colour of your own `#RRGGBB` is stored as `0x99RRGGBB`, partly transparent, as the web app's picker for the background stores it (`BgColor.tsx` gives it the opacity `99`). `#RRGGBBAA` keeps its own opacity in both. |
 | `block-background` | `bgColor` in the data of the block, for example `appflowy_them_color_tint13` for rose. |
+| `callout-text-color` | `textColor` in the data of the callout block, the same values as `bgColor`, as the Text color item of a callout's menu stores it (AppFlowy-Web, `CalloutTextColor.tsx`). |
 
 - Without `--match`, the colour goes on the whole text of the block. With `--match TEXT`, it goes on
   each place where the block holds TEXT, exactly, with capitals. When TEXT is not there, nothing is
@@ -347,6 +381,26 @@ web app's custom colour does; a block background takes a name only.
   paragraph, a heading, a quote, a list item, a to-do, a toggle, a callout and the table of contents.
   A callout and a table of contents are grey by default and have no `iron`; `default` gives them the
   grey back.
+- `callout-text-color` works on a callout only. A callout without `textColor` shows its text in the
+  colour that goes with its background; with it, the two can differ (an olive callout with jade
+  text). `default` stores the grey of a new callout (`appflowy_them_color_tint10`), as Default in the
+  web app's menu does, and there is no `iron`, which is that grey. It colours the whole callout;
+  `text-color` colours characters, also inside a callout. `appf doc get <PATH> --format json` shows
+  `textColor` and `bgColor` in the `data` of the block.
+- To read the colours of text back, use `appf --json doc blocks <PATH> --all`: see
+  [doc blocks](#doc-blocks).
+
+### doc image-width
+
+    appf doc image-width <PATH> <BLOCK_ID> <PIXELS>|default
+
+Set the width of an image block that is on the page, as dragging the edge of the image does in the
+web app. PIXELS is a number above 0; decimals are kept and a whole width is stored as a whole number,
+as with `doc image --width`. `default` takes the width away, so the image fills the width of the
+text again. The block keeps its id, its file, its caption and its alignment; a stored `height` is
+removed, as the web app's resize removes it, and the height follows the width. Any other block is
+refused, and so is a width the image has already (nothing is sent then). With `--json` the answer
+has `width` (`null` after `default`) and `changed`.
 
 ### doc align
 
@@ -411,8 +465,8 @@ appf doc blocks row:a0000008-0000-4000-8000-000000000008
 ## doc add
 
 Add one block of the kind that a "/" menu item of the AppFlowy apps makes, and print the new block
-id. TEXT is the text of the block; Markdown marks such as `**bold**` and `[a link](https://...)`
-work. `--index` sets the top-level position (0 is the top); the default is the end.
+id. TEXT is the text of the block; Markdown marks such as `**bold**`, `<u>underline</u>`,
+`~~strikethrough~~` and `[a link](https://...)` work. `--index` sets the top-level position (0 is the top); the default is the end.
 `--smart-symbols` turns `->`, `=>` and `--` in the text into →, ⇒ and —, as in `doc append`; a
 code block keeps its text as written.
 [SLASH.md](SLASH.md) lists every "/" item, the block it makes, and the items that are not here.

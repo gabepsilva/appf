@@ -3,10 +3,12 @@ use std::collections::HashMap;
 use appf_core::collab::Document;
 use appf_core::delta::DeltaOp;
 use appf_doc::actions::{
-    self, align_block, block_link, colour_block, colour_text, duplicate_block, turn_into,
-    web_app_origin, Align, Colour, Layer, TurnKind, SWATCHES,
+    self, align_block, block_link, callout_text_colour, colour_block, colour_of_marks, colour_text,
+    duplicate_block, resize_image, turn_into, web_app_origin, Align, Colour, ImageWidth, Layer,
+    TurnKind, SWATCHES,
 };
-use appf_doc::edit::{all_blocks, dangling_ids, insert_media_block};
+use appf_doc::edit::{all_blocks, dangling_ids, insert_media_block, top_level_blocks};
+use appf_doc::modify;
 use httpmock::prelude::*;
 use serde_json::{json, Map as JsonMap, Value};
 use yrs::types::text::TextPrelim;
@@ -433,6 +435,222 @@ fn block_background_is_refused_for_a_custom_colour_and_a_block_without_one() {
     assert!(m.contains("by name"), "{m}");
     refused(&doc, |d| colour_block(d, "code", &colour("rose")));
     refused(&doc, |d| colour_block(d, "pic", &colour("rose")));
+}
+
+#[test]
+fn a_block_row_shows_each_run_with_its_marks_and_its_colour_as_the_colour_commands_take_it() {
+    let doc = sample_doc();
+    colour_text(&doc, "para", Layer::Text, &colour("rose"), Some("Red")).unwrap();
+    colour_text(
+        &doc,
+        "para",
+        Layer::Background,
+        &colour("#9e9e9e"),
+        Some("word"),
+    )
+    .unwrap();
+    let document = decoded(&doc);
+    let wanted = json!([
+        {
+            "insert": "Red",
+            "attributes": {"font_color": "#cc4e4e", "af_text_color": "text-color-1"},
+            "text_color": "rose",
+        },
+        {"insert": " "},
+        {
+            "insert": "word",
+            "attributes": {"bg_color": "0x999e9e9e"},
+            "text_background": "#9e9e9e",
+        },
+        {"insert": " here"},
+    ]);
+    let nested = all_blocks(&document);
+    let row = nested.iter().find(|r| r.id == "para").unwrap();
+    assert_eq!(actions::runs(&row.text), wanted);
+    let top = top_level_blocks(&document);
+    assert_eq!(actions::runs(&top[0].text), wanted);
+    let image = nested.iter().find(|r| r.id == "pic").unwrap();
+    assert!(image.text.is_empty());
+}
+
+#[test]
+fn every_colour_a_colour_command_writes_reads_back_as_the_same_colour() {
+    let mut colours: Vec<Colour> = SWATCHES.iter().map(|s| Colour::Named(s.name)).collect();
+    colours.extend(["#9e9e9e", "#9e9e9e80", "#32a852ff", "#32a85299"].map(colour));
+    for layer in [Layer::Text, Layer::Background] {
+        for wanted in &colours {
+            let doc = sample_doc();
+            colour_text(&doc, "para", layer, wanted, None).unwrap();
+            let marks = text_of(&decoded(&doc), "para")[0]
+                .attributes
+                .clone()
+                .unwrap();
+            let read = colour_of_marks(layer, &marks).unwrap();
+            let again = sample_doc();
+            colour_text(&again, "para", layer, &read, None).unwrap();
+            assert_eq!(
+                text_of(&decoded(&again), "para"),
+                text_of(&decoded(&doc), "para"),
+                "{wanted} read back as {read}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_colour_no_colour_command_can_write_has_no_name() {
+    let foreign = [
+        attrs(&[("font_color", "rgb(1, 2, 3)")]),
+        attrs(&[("font_color", "#cc4e4e")]),
+        attrs(&[("font_color", "0xff00")]),
+        attrs(&[
+            ("font_color", "#cc4e4e"),
+            ("af_text_color", "text-color-99"),
+        ]),
+        attrs(&[("bg_color", "#fad9d9")]),
+    ];
+    for marks in foreign {
+        assert_eq!(colour_of_marks(Layer::Text, &marks), None, "{marks:?}");
+    }
+    assert_eq!(
+        colour_of_marks(Layer::Text, &attrs(&[("font_color", "0xFF9E9E9E")])),
+        Some(colour("#9e9e9e"))
+    );
+}
+
+#[tokio::test]
+async fn doc_blocks_json_holds_the_runs_of_a_block_with_text_and_none_for_an_image() {
+    let server = MockServer::start_async().await;
+    let original = sample_doc();
+    colour_text(&original, "para", Layer::Text, &colour("jade"), None).unwrap();
+    mock_collab_get(&server, &original).await;
+    let ctx = ctx_for(&server).await;
+    let wanted = json!([{
+        "insert": "Red word here",
+        "attributes": {"font_color": "#1c9963", "af_text_color": "text-color-10"},
+        "text_color": "jade",
+    }]);
+    for listed in [
+        modify::blocks_all(&ctx, DOC).await.unwrap(),
+        appf_doc::ops::blocks(&ctx, DOC).await.unwrap(),
+    ] {
+        let blocks = listed["blocks"].as_array().unwrap();
+        let of = |id: &str| blocks.iter().find(|b| b["id"] == id).unwrap();
+        assert_eq!(of("para")["text"], wanted);
+        assert_eq!(of("head")["text"], json!([{"insert": "Title"}]));
+        assert_eq!(of("pic").get("text"), None);
+    }
+}
+
+#[test]
+fn image_width_writes_the_width_into_an_image_that_exists_and_keeps_the_rest() {
+    let doc = sample_doc();
+    align_block(&doc, "pic", Align::Left).unwrap();
+    assert!(
+        resize_image(&doc, "pic", "347.6484375".parse().unwrap())
+            .unwrap()
+            .changed
+    );
+    assert_eq!(
+        decoded(&doc).blocks["pic"].data,
+        json!({"url": "https://example.com/a.png", "align": "left", "width": 347.6484375})
+    );
+    resize_image(&doc, "pic", "300".parse().unwrap()).unwrap();
+    assert_eq!(decoded(&doc).blocks["pic"].data["width"], json!(300));
+    assert!(
+        !resize_image(&doc, "pic", ImageWidth::Pixels(300.0))
+            .unwrap()
+            .changed
+    );
+}
+
+#[test]
+fn image_width_default_takes_the_width_away_and_an_unsized_image_stays_as_it_is() {
+    let doc = sample_doc();
+    assert!(!resize_image(&doc, "pic", ImageWidth::Fill).unwrap().changed);
+    resize_image(&doc, "pic", ImageWidth::Pixels(300.0)).unwrap();
+    assert!(
+        resize_image(&doc, "pic", "default".parse().unwrap())
+            .unwrap()
+            .changed
+    );
+    assert_eq!(
+        decoded(&doc).blocks["pic"].data,
+        json!({"url": "https://example.com/a.png"})
+    );
+}
+
+#[test]
+fn image_width_drops_a_stored_height_as_the_web_apps_resize_does() {
+    let doc = sample_doc();
+    let (tall, _) = insert_media_block(
+        &doc,
+        "image",
+        &json!({"url": "https://example.com/b.png", "width": 500, "height": 900}),
+        None,
+    )
+    .unwrap();
+    resize_image(&doc, &tall, ImageWidth::Pixels(250.0)).unwrap();
+    assert_eq!(
+        decoded(&doc).blocks[&tall].data,
+        json!({"url": "https://example.com/b.png", "width": 250})
+    );
+}
+
+#[test]
+fn image_width_is_refused_for_a_block_that_is_no_image_and_a_width_that_is_no_width() {
+    let doc = sample_doc();
+    let m = refused(&doc, |d| resize_image(d, "para", ImageWidth::Pixels(300.0)));
+    assert!(m.contains("image"), "{m}");
+    refused(&doc, |d| resize_image(d, "page", ImageWidth::Pixels(300.0)));
+    for bad in ["0", "-5", "wide", "NaN", "inf"] {
+        assert!(bad.parse::<ImageWidth>().is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn callout_text_colour_writes_text_color_as_the_web_apps_callout_menu_and_keeps_the_background() {
+    let doc = sample_doc();
+    assert!(
+        callout_text_colour(&doc, "note", &colour("jade"))
+            .unwrap()
+            .changed
+    );
+    assert_eq!(
+        decoded(&doc).blocks["note"].data,
+        json!({
+            "bgColor": "appflowy_them_color_tint13",
+            "textColor": "appflowy_them_color_tint8",
+        })
+    );
+    assert!(
+        !callout_text_colour(&doc, "note", &colour("jade"))
+            .unwrap()
+            .changed
+    );
+    assert!(text_of(&decoded(&doc), "note")[0].attributes.is_none());
+}
+
+#[test]
+fn callout_text_colour_default_is_the_grey_tint_the_web_apps_default_writes() {
+    let doc = sample_doc();
+    callout_text_colour(&doc, "note", &colour("olive")).unwrap();
+    callout_text_colour(&doc, "note", &Colour::Default).unwrap();
+    assert_eq!(
+        decoded(&doc).blocks["note"].data["textColor"],
+        "appflowy_them_color_tint10"
+    );
+}
+
+#[test]
+fn callout_text_colour_is_refused_for_iron_a_custom_colour_and_a_block_that_is_no_callout() {
+    let doc = sample_doc();
+    let m = refused(&doc, |d| callout_text_colour(d, "note", &colour("iron")));
+    assert!(m.contains("Iron") && m.contains("default"), "{m}");
+    let m = refused(&doc, |d| callout_text_colour(d, "note", &colour("#123456")));
+    assert!(m.contains("by name"), "{m}");
+    let m = refused(&doc, |d| callout_text_colour(d, "para", &colour("jade")));
+    assert!(m.contains("callout"), "{m}");
 }
 
 #[test]

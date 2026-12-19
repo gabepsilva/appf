@@ -16,7 +16,10 @@ name, for any file. `pdf` shows the PDF in the page, and `audio` a player, as th
 and Audio items do; they take a .pdf and an audio file only. `--url URL` in place of `--file` links to a
 file on the web and uploads nothing. `--index N` sets the place; without it the block goes last.
 An image fills the width of the text; `--width PIXELS` sets another width, with `doc image` and with
-`doc add PATH image`.
+`doc add PATH image`. For an image that is on the page already (one that `save`, `doc append` or
+`import` made from `![](URL)` has no width), get its id from `doc blocks` and run
+`appf doc image-width <PATH> <BLOCK_ID> 320`; `default` in place of the number takes the width away.
+The block keeps its id, so do not remove and add the image again to resize it.
 The same commands take `row:<ROW_ID>`.
 
 `appf file upload` only stores the file: nothing shows on the page. Use it when you need the URL and

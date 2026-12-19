@@ -299,7 +299,10 @@ async fn get_markdown_and_blocks_decode_the_collab() {
     let blocks = ops::blocks(&ctx, DOC).await.unwrap();
     assert_eq!(
         blocks["blocks"][1],
-        json!({"index": 1, "id": "p2", "type": "paragraph", "preview": "Second"})
+        json!({
+            "index": 1, "id": "p2", "type": "paragraph", "preview": "Second",
+            "text": [{"insert": "Second"}],
+        })
     );
     assert_eq!(blocks["dangling_ids"], json!([]));
 }

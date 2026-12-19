@@ -2,6 +2,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use appf_core::collab::refuse_nested_value;
+use appf_core::delta::DeltaOp;
 use appf_core::output::{print_json, term_safe_line};
 use appf_core::render::is_database_block;
 pub use appf_core::web_link::web_app_origin;
@@ -21,6 +22,7 @@ use crate::modify::{
     FIXED_TYPES, TEXT_TYPES, UNCHANGED,
 };
 use crate::ops;
+use crate::slash::image_width;
 
 pub struct Swatch {
     pub name: &'static str,
@@ -162,6 +164,56 @@ impl Layer {
             Layer::Background => swatch.background_hex,
         }
     }
+
+    fn run_key(self) -> &'static str {
+        match self {
+            Layer::Text => "text_color",
+            Layer::Background => "text_background",
+        }
+    }
+}
+
+pub fn colour_of_marks(layer: Layer, marks: &serde_json::Map<String, Value>) -> Option<Colour> {
+    let (value_key, token_key) = layer.keys();
+    let stored = |key: &str| marks.get(key).and_then(Value::as_str);
+    if let Some(token) = stored(token_key).filter(|token| !token.is_empty()) {
+        return SWATCHES
+            .iter()
+            .find(|swatch| layer.token(swatch) == token)
+            .map(|swatch| Colour::Named(swatch.name));
+    }
+    let argb = stored(value_key)?.strip_prefix("0x")?.to_ascii_lowercase();
+    if argb.len() != 8 || !argb.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let (alpha, rgb) = argb.split_at(2);
+    Some(Colour::Custom {
+        rgb: rgb.to_string(),
+        alpha: (alpha != layer.custom_alpha()).then(|| alpha.to_string()),
+    })
+}
+
+pub fn runs(text: &[DeltaOp]) -> Value {
+    text.iter()
+        .map(|run| {
+            let mut shown = run.clone().into_value();
+            if let (Some(marks), Some(shown)) = (&run.attributes, shown.as_object_mut()) {
+                for layer in [Layer::Text, Layer::Background] {
+                    if let Some(colour) = colour_of_marks(layer, marks) {
+                        shown.insert(layer.run_key().into(), colour.to_string().into());
+                    }
+                }
+            }
+            shown
+        })
+        .collect()
+}
+
+pub(crate) fn with_runs(mut row: Value, text: &[DeltaOp]) -> Value {
+    if let (false, Some(row)) = (text.is_empty(), row.as_object_mut()) {
+        row.insert("text".into(), runs(text));
+    }
+    row
 }
 
 pub fn text_marks(layer: Layer, colour: &Colour) -> Vec<(&'static str, Any)> {
@@ -381,6 +433,13 @@ pub fn tint(number: u8) -> String {
     format!("appflowy_them_color_tint{number}")
 }
 
+fn a_block_colour_has_a_name() -> Error {
+    Error::Validation(format!(
+        "A block takes a colour by name, as in the web app: {}. {UNCHANGED}",
+        colour_names()
+    ))
+}
+
 pub fn colour_block(doc: &Doc, id: &str, colour: &Colour) -> Result<DataChange> {
     change_data(
         doc,
@@ -391,12 +450,7 @@ pub fn colour_block(doc: &Doc, id: &str, colour: &Colour) -> Result<DataChange> 
             let filled = FILLED_BY_DEFAULT.contains(&ty);
             let current = data.get("bgColor").and_then(Value::as_str).unwrap_or("");
             let value = match colour {
-                Colour::Custom { .. } => {
-                    return Err(Error::Validation(format!(
-                        "A block takes a colour by name, as in the web app: {}. {UNCHANGED}",
-                        colour_names()
-                    )))
-                }
+                Colour::Custom { .. } => return Err(a_block_colour_has_a_name()),
                 Colour::Default if filled && !current.is_empty() && current != tint(IRON_TINT) => {
                     Value::from(tint(IRON_TINT))
                 }
@@ -416,6 +470,76 @@ pub fn colour_block(doc: &Doc, id: &str, colour: &Colour) -> Result<DataChange> 
             Ok(())
         },
     )
+}
+
+const CALLOUT_TYPES: [&str; 1] = ["callout"];
+
+pub fn callout_text_colour(doc: &Doc, id: &str, colour: &Colour) -> Result<DataChange> {
+    change_data(
+        doc,
+        id,
+        &CALLOUT_TYPES,
+        "text colour of its own",
+        |_, data| {
+            let number = match colour {
+                Colour::Custom { .. } => return Err(a_block_colour_has_a_name()),
+                Colour::Default => IRON_TINT,
+                Colour::Named(_) => {
+                    let swatch = colour.swatch().expect("a named colour has a swatch");
+                    if swatch.tint == IRON_TINT {
+                        return Err(Error::Validation(format!(
+                        "A callout has no Iron text colour in the web app; `default` is that grey. {UNCHANGED}"
+                    )));
+                    }
+                    swatch.tint
+                }
+            };
+            data.insert("textColor".into(), Value::from(tint(number)));
+            Ok(())
+        },
+    )
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ImageWidth {
+    Fill,
+    Pixels(f64),
+}
+
+impl FromStr for ImageWidth {
+    type Err = String;
+
+    fn from_str(raw: &str) -> std::result::Result<Self, Self::Err> {
+        if raw.trim().eq_ignore_ascii_case("default") {
+            return Ok(ImageWidth::Fill);
+        }
+        image_width(raw)
+            .map(ImageWidth::Pixels)
+            .map_err(|e| format!("{e}, or `default` for the width of the text"))
+    }
+}
+
+impl fmt::Display for ImageWidth {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ImageWidth::Fill => f.write_str("the width of the text"),
+            ImageWidth::Pixels(width) => write!(f, "{} pixels", ops::width_value(*width)),
+        }
+    }
+}
+
+const SIZED_TYPES: [&str; 1] = ["image"];
+
+pub fn resize_image(doc: &Doc, id: &str, width: ImageWidth) -> Result<DataChange> {
+    change_data(doc, id, &SIZED_TYPES, "width", |_, data| {
+        match width {
+            ImageWidth::Fill if !data.contains_key("width") => return Ok(()),
+            ImageWidth::Fill => data.remove("width"),
+            ImageWidth::Pixels(width) => data.insert("width".into(), ops::width_value(width)),
+        };
+        data.remove("height");
+        Ok(())
+    })
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -832,6 +956,35 @@ pub async fn block_background(
     }))
 }
 
+pub async fn callout_text(ctx: &Ctx, path: &str, block_id: &str, colour: &Colour) -> Result<Value> {
+    let open = ops::OpenDoc::to_change(ctx, path).await?;
+    let done = callout_text_colour(&open.doc, block_id, colour)?;
+    let bytes = push_changed(ctx, &open, done.changed).await?;
+    Ok(json!({
+        "view_id": open.id, "block_id": block_id, "type": done.ty,
+        "colour": colour.to_string(), "changed": done.changed, "update_bytes": bytes,
+    }))
+}
+
+pub async fn image_width_of(
+    ctx: &Ctx,
+    path: &str,
+    block_id: &str,
+    width: ImageWidth,
+) -> Result<Value> {
+    let open = ops::OpenDoc::to_change(ctx, path).await?;
+    let done = resize_image(&open.doc, block_id, width)?;
+    let bytes = push_changed(ctx, &open, done.changed).await?;
+    let stored = match width {
+        ImageWidth::Fill => Value::Null,
+        ImageWidth::Pixels(width) => ops::width_value(width),
+    };
+    Ok(json!({
+        "view_id": open.id, "block_id": block_id, "type": done.ty,
+        "width": stored, "changed": done.changed, "update_bytes": bytes,
+    }))
+}
+
 fn id_map(ids: Vec<(String, String)>) -> serde_json::Map<String, Value> {
     ids.into_iter()
         .map(|(old, new)| (old, Value::String(new)))
@@ -905,6 +1058,39 @@ pub struct BlockColourArgs {
         help = "default, mauve, lavender, lilac, mallow, camellia, rose, papaya, mango, lemon, olive, grass, jade, azure, iron"
     )]
     colour: Colour,
+}
+
+#[derive(Debug, Args)]
+pub struct CalloutTextColourArgs {
+    #[arg(help = PATH_HELP)]
+    path: String,
+    #[arg(
+        allow_hyphen_values = true,
+        help = "Block id of the callout, as `appf doc blocks --all` shows it"
+    )]
+    block_id: String,
+    #[arg(
+        value_name = "COLOR",
+        help = "default (the grey of a new callout), mauve, lavender, lilac, mallow, camellia, rose, papaya, mango, lemon, olive, grass, jade, azure"
+    )]
+    colour: Colour,
+}
+
+#[derive(Debug, Args)]
+pub struct ImageWidthArgs {
+    #[arg(help = PATH_HELP)]
+    path: String,
+    #[arg(
+        allow_hyphen_values = true,
+        help = "Block id of the image, as `appf doc blocks --all` shows it"
+    )]
+    block_id: String,
+    #[arg(
+        value_name = "PIXELS",
+        allow_negative_numbers = true,
+        help = "Width of the image in the page, in pixels; decimals such as 347.65 are kept, as the web app keeps them. `default` takes the width away: the image fills the width of the text"
+    )]
+    width: ImageWidth,
 }
 
 #[derive(Debug, Args)]
@@ -1007,6 +1193,42 @@ pub async fn run_block_background(ctx: &Ctx, args: BlockColourArgs) -> Result<()
     } else {
         say(format!(
             "Block {} has that background already. {UNCHANGED}",
+            args.block_id
+        ));
+    }
+    Ok(())
+}
+
+pub async fn run_callout_text_colour(ctx: &Ctx, args: CalloutTextColourArgs) -> Result<()> {
+    let out = callout_text(ctx, &args.path, &args.block_id, &args.colour).await?;
+    if ctx.json {
+        print_json(&out);
+    } else if changed(&out) {
+        say(format!(
+            "Text colour of callout block {}: {}.",
+            args.block_id, args.colour
+        ));
+    } else {
+        say(format!(
+            "Callout block {} has that text colour already. {UNCHANGED}",
+            args.block_id
+        ));
+    }
+    Ok(())
+}
+
+pub async fn run_image_width(ctx: &Ctx, args: ImageWidthArgs) -> Result<()> {
+    let out = image_width_of(ctx, &args.path, &args.block_id, args.width).await?;
+    if ctx.json {
+        print_json(&out);
+    } else if changed(&out) {
+        say(format!(
+            "Width of image block {}: {}.",
+            args.block_id, args.width
+        ));
+    } else {
+        say(format!(
+            "Image block {} has that width already. {UNCHANGED}",
             args.block_id
         ));
     }
