@@ -719,6 +719,29 @@ impl From<Error> for Unwritten {
     }
 }
 
+fn cells_the_row_takes(
+    row: &Doc,
+    cells: &[GivenCell],
+    asked: &[AskedReminder],
+) -> Result<Vec<collab_edit::StagedCell>> {
+    let mut staged = Vec::new();
+    for cell in cells {
+        let current = collab_edit::current_cell_data(row, &cell.field.id);
+        let entries = collab_edit::encode_cell(&cell.field, &cell.value, current.as_deref())
+            .map_err(Error::Validation)?;
+        staged.push(collab_edit::StagedCell {
+            field: cell.field.clone(),
+            entries,
+        });
+    }
+    for date in &date_reminders::date_reminders(row, &staged, asked) {
+        if let Some(option) = date.asked {
+            date_reminders::check_asked(&date.field, &date.after, option)?;
+        }
+    }
+    Ok(staged)
+}
+
 async fn write_cells(
     ctx: &Ctx,
     target: &RowTarget<'_>,
@@ -738,22 +761,8 @@ async fn write_cells(
             (side, old)
         })
         .collect();
-    let mut staged = Vec::new();
-    for cell in cells {
-        let current = collab_edit::current_cell_data(&doc, &cell.field.id);
-        let entries = collab_edit::encode_cell(&cell.field, &cell.value, current.as_deref())
-            .map_err(Error::Validation)?;
-        staged.push(collab_edit::StagedCell {
-            field: cell.field.clone(),
-            entries,
-        });
-    }
+    let staged = cells_the_row_takes(&doc, cells, asked)?;
     let dates = date_reminders::date_reminders(&doc, &staged, asked);
-    for date in &dates {
-        if let Some(option) = date.asked {
-            date_reminders::check_asked(&date.field, &date.after, option)?;
-        }
-    }
     let yours = if dates.iter().any(DateReminder::needs_your_reminders) {
         Some(YourReminders::fetch(ctx, ws).await?)
     } else {
@@ -1320,7 +1329,12 @@ async fn row_set(
     }
     let asked = date_reminders::asked_reminders(&fields, reminders)?;
     let linked = links::with_ids(ctx, ws, &raw_fields, &fields, args).await?;
-    given_cells(&fields, linked.before_upload())?;
+    let before_upload = given_cells(&fields, linked.before_upload())?;
+    if linked.uploads_a_file() {
+        let row = collab_edit::COLLAB_TYPE_DATABASE_ROW;
+        let row = collab_edit::fetch_collab_doc(&ctx.client, ws, row_id, row).await?;
+        cells_the_row_takes(&row, &before_upload, &asked)?;
+    }
     let args = &linked.uploaded(ctx, ws, target.view).await?;
     let mut cells = given_cells(&fields, args)?;
     know_the_other_side(&raw_fields, &mut cells);

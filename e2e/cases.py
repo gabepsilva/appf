@@ -4913,10 +4913,27 @@ def a_local_file_goes_into_a_media_cell_with_its_name_and_kind(page):
                       because="no such local file")
     same(len(files(two)), 1)
 
+    def stored_files():
+        return sorted(file["file_id"] for file in json.loads(page.appf.run("--json", "file", "ls", grid)))
+
+    page.appf.run("db", "field", "add", grid, "Due", "--type", "date")
+    page.appf.run("db", "row", "upsert", grid, "--key", "TC-423 key", "--cell", "Name=three")
+    extra = page.appf.file("TC-423/extra.bin", b"a file that is not stored")
+    before = stored_files()
+    for cell, reason in (("Type=NoSuchOption", "NoSuchOption"), ("Due=no day", "no day")):
+        page.appf.refuses("db", "row", "set", grid, two, "--cell", f"Photos={extra}", "--cell", cell,
+                          because=reason)
+        page.appf.refuses("db", "row", "upsert", grid, "--key", "TC-423 key", "--cell", f"Photos={extra}",
+                          "--cell", cell, because=reason)
+        page.appf.refuses("db", "row", "add", grid, "--cell", f"Photos={extra}", "--cell", cell,
+                          because=reason)
+        same(stored_files(), before)
+    same(len(files(two)), 1)
+
 
 case(423, "appf db row add and db row set upload a local file into a media cell with its name and kind, "
-     "as the web app does, appf file ls lists it as a file of the grid, and an image stored with appf file "
-     "upload can be the cover of the row",
+     "as the web app does, appf file ls lists it as a file of the grid, an image stored with appf file "
+     "upload can be the cover of the row, and no file is uploaded when the row refuses another cell",
      a_local_file_goes_into_a_media_cell_with_its_name_and_kind)
 
 
