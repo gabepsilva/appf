@@ -4777,6 +4777,18 @@ def a_row_template_is_made_copied_set_as_default_and_deleted(page):
     shop.run("row", "add", shop.id, "--template", copy["id"])
     same(float({row["cells"]["Name"]: row["cells"] for row in shop.rows()}["Bug report (Copy)"]["Price"]), 7.0)
 
+    renamed = template("rename", shop.id, "Bug report (Copy)", "Defect")
+    same((renamed["id"], renamed["old_name"], renamed["name"], renamed["changed"]),
+         (copy["id"], "Bug report (Copy)", "Defect", True))
+    same(listed(), [("Bug report", False), ("Defect", False), ("Chore", True)])
+    same(template("rename", shop.id, copy["id"], "Defect")["changed"], False)
+    shop.run("row", "add", shop.id, "--template", "Defect")
+    same(float({row["cells"]["Name"]: row["cells"] for row in shop.rows()}["Defect"]["Price"]), 7.0)
+    shop.appf.refuses("db", "template", "rename", shop.id, "Bug report (Copy)", "Other",
+                      because="No row template")
+    shop.appf.refuses("db", "template", "rename", shop.id, "Defect", " ", because="needs a name")
+    template("rename", shop.id, "defect", "Bug report (Copy)")
+
     same(template("default", shop.id, copy["id"])["default"], copy["id"])
     same(listed(), [("Bug report", False), ("Bug report (Copy)", True), ("Chore", False)])
     same(template("default", shop.id, "--clear")["default"], None)
@@ -4801,8 +4813,8 @@ def a_row_template_is_made_copied_set_as_default_and_deleted(page):
     same((listed(), len(shop.rows())), ([("Bug report (Copy)", False)], before))
 
 
-case(417, "appf makes a row template with its cells, copies it, sets and clears the default one and deletes "
-     "one, as the menu next to New does, and a row starts from a template appf made",
+case(417, "appf makes a row template with its cells, copies it, renames it, sets and clears the default one "
+     "and deletes one, as the menu next to New does, and a row starts from a template appf made",
      a_row_template_is_made_copied_set_as_default_and_deleted)
 
 

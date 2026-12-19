@@ -52,7 +52,7 @@ field and the time zone of this computer; read `start` from `--json`, not the ta
 | Change the order of the rows in one view | `db row move <VIEW> <ROW_ID> --before ROW` |
 | Copy a row, just below it | `db row duplicate` |
 | Start a row from a row template (the menu next to New) | `db row add --template NAME` |
-| Make, copy, delete a row template, or set the default one | `db template add` / `duplicate` / `rm --yes` / `default` |
+| Make, copy, rename, delete a row template, or set the default one | `db template add` / `duplicate` / `rename` / `rm --yes` / `default` |
 | Give a row an icon (one emoji) or a cover | `db row icon`, `db row cover` (`--remove` takes it away) |
 
 ```bash

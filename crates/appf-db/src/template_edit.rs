@@ -214,6 +214,15 @@ pub fn copy_record(source: &Value, id: &str, primary: Option<&str>, now_ms: i64)
     Ok(copy)
 }
 
+pub fn renamed_record(record: &Value, name: &str, primary: Option<&str>, now_ms: i64) -> Value {
+    let mut renamed = record.clone();
+    let cells = cells_with_title(record.get("default_cells"), primary, name);
+    renamed["name"] = json!(name);
+    renamed["default_cells"] = json!(cells);
+    renamed["updated_at_ms"] = json!(now_ms);
+    renamed
+}
+
 pub fn with_copy_after(mut records: Vec<Value>, source_id: &str, copy: Value) -> Vec<Value> {
     let after = records
         .iter()
@@ -330,6 +339,44 @@ pub async fn duplicate(ctx: &Ctx, ws: &str, db: &str, token: &str) -> Result<()>
         ctx,
         &json!({"database_id": db, "id": id, "name": name, "source_id": source_id}),
         format!("Duplicated template {source_id} as {name:?} ({id})"),
+    );
+    Ok(())
+}
+
+pub async fn rename(ctx: &Ctx, ws: &str, db: &str, token: &str, new_name: &str) -> Result<()> {
+    let new_name = valid_name(new_name)?;
+    let templates = Templates::open(ctx, ws, db).await?;
+    let (id, old_name) = templates.picked(token)?;
+    let changed = old_name != new_name;
+    if changed {
+        let renamed = renamed_record(
+            record_of(&templates.records, &id)?,
+            new_name,
+            templates.primary(),
+            now_ms(),
+        );
+        let records: Vec<Value> = templates
+            .records
+            .iter()
+            .map(|record| {
+                if id_of(record) == id {
+                    renamed.clone()
+                } else {
+                    record.clone()
+                }
+            })
+            .collect();
+        templates.save(&records, None).await?;
+    }
+    let db = &templates.open.id;
+    print_done(
+        ctx,
+        &json!({"database_id": db, "id": id, "old_name": old_name, "name": new_name, "changed": changed}),
+        if changed {
+            format!("Renamed template {old_name:?} to {new_name:?} ({id})")
+        } else {
+            format!("Template {id} already has the name {new_name:?}.")
+        },
     );
     Ok(())
 }
@@ -572,6 +619,46 @@ mod tests {
             copy["default_cells"],
             json!([
                 {"field_id": "Name", "type": "text", "value": "Old (Copy)"},
+                {"field_id": "Points", "type": "legacy", "value": "7"}
+            ])
+        );
+    }
+
+    #[test]
+    fn a_renamed_template_has_the_new_name_in_its_name_and_its_primary_cell_and_keeps_the_rest() {
+        let record = json!({
+            "template_id": "t1", "name": "Bug report", "doc_view_id": "d1", "doc_data": ["kept"],
+            "is_document_empty": false, "embedded_databases": [],
+            "default_cells": [
+                {"field_id": "Points", "type": "number", "value": "7"},
+                {"field_id": "Name", "type": "text", "value": "Bug report"}
+            ],
+            "icon": "🐞", "cover": "", "created_at_ms": 1, "updated_at_ms": 2,
+            "kept_for_later": {"a": 1}
+        });
+        assert_eq!(
+            renamed_record(&record, "Defect", Some("Name"), 9),
+            json!({
+                "template_id": "t1", "name": "Defect", "doc_view_id": "d1", "doc_data": ["kept"],
+                "is_document_empty": false, "embedded_databases": [],
+                "default_cells": [
+                    {"field_id": "Points", "type": "number", "value": "7"},
+                    {"field_id": "Name", "type": "text", "value": "Defect"}
+                ],
+                "icon": "🐞", "cover": "", "created_at_ms": 1, "updated_at_ms": 9,
+                "kept_for_later": {"a": 1}
+            })
+        );
+    }
+
+    #[test]
+    fn a_renamed_template_of_an_older_app_keeps_its_cells_and_gets_the_title() {
+        let record = json!({"template_id": "t1", "name": "Old", "doc_view_id": "d1",
+            "default_cells": {"Points": "7"}});
+        assert_eq!(
+            renamed_record(&record, "New", Some("Name"), 9)["default_cells"],
+            json!([
+                {"field_id": "Name", "type": "text", "value": "New"},
                 {"field_id": "Points", "type": "legacy", "value": "7"}
             ])
         );

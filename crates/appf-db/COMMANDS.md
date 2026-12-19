@@ -194,6 +194,15 @@ with a page is refused, for the reason given under `db template add`; duplicate 
 
     appf db template duplicate QA/Bugs 'Bug report'
 
+## appf db template rename
+Usage: `appf db template rename <DB> <TEMPLATE> <NEW_NAME>`.
+Renames a template, as the web app does: the new name goes into the name of the template and into its primary
+cell, so a row made from it starts with the new title. The cells, the page, the icon, the cover and the place
+in the list stay, and a default template stays the default. Two templates may have the same name. A name the
+template already has writes nothing.
+
+    appf db template rename QA/Bugs 'Bug report' 'Defect'
+
 ## appf db template default
 Usage: `appf db template default <DB> <TEMPLATE>`, or `appf db template default <DB> --clear`.
 Sets the default template, as Set as default does: New in the web app then starts a row from it. `--clear`
