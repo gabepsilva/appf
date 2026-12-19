@@ -404,12 +404,24 @@ pub(crate) async fn fetch_fields_of_view(
     ctx: &Ctx,
     place: &InView<'_>,
 ) -> Result<(Value, Vec<CellField>)> {
+    let (raw, order) = fields_and_view_order(ctx, place).await;
+    Ok(with_cell_fields(in_the_order_of_the_view(raw?, order)?))
+}
+
+async fn fields_to_list(ctx: &Ctx, place: &InView<'_>) -> Result<Value> {
+    let (raw, order) = fields_and_view_order(ctx, place).await;
+    Ok(in_order(raw?, &order.unwrap_or_default()))
+}
+
+async fn fields_and_view_order(
+    ctx: &Ctx,
+    place: &InView<'_>,
+) -> (Result<Value>, Result<Vec<String>>) {
     let (ws, db) = (place.ws, place.db);
-    let (raw, order) = tokio::join!(
+    tokio::join!(
         ctx.client.get_database_fields(ws, db),
         crate::columns::field_ids_in_view_order(ctx, ws, db, place.view),
-    );
-    Ok(with_cell_fields(in_the_order_of_the_view(raw?, order)?))
+    )
 }
 
 fn two_fields_share_a_name(raw: &Value) -> bool {
@@ -458,7 +470,7 @@ fn in_order(raw: Value, order: &[String]) -> Value {
 
 async fn show_fields(ctx: &Ctx, place: &InView<'_>) -> Result<()> {
     let ws = place.ws;
-    let (raw, _) = fetch_fields_of_view(ctx, place).await?;
+    let raw = fields_to_list(ctx, place).await?;
     if ctx.json {
         print_json(&about::with_readable_formulas(raw));
         return Ok(());

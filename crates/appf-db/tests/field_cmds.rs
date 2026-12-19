@@ -1216,6 +1216,40 @@ async fn db_fields_of_a_database_whose_views_cannot_be_read_lists_the_fields_as_
     );
 }
 
+fn two_fields_of_one_name() -> Value {
+    let mut listed = fields_as_the_server_mixes_them();
+    listed[1]["name"] = json!("Count");
+    listed
+}
+
+#[tokio::test]
+async fn db_fields_lists_two_fields_of_one_name_as_the_server_sends_them_when_the_views_cannot_be_read(
+) {
+    if printed::json_wanted().is_some() {
+        let server = MockServer::start_async().await;
+        mock_database(&server, two_fields_of_one_name()).await;
+        exec(&ctx(&server).await, &["fields", DB]).await.unwrap();
+        return;
+    }
+    let name =
+        "db_fields_lists_two_fields_of_one_name_as_the_server_sends_them_when_the_views_cannot_be_read";
+    assert_eq!(
+        listed_ids(&printed::run_again(name, true)),
+        ["F2", "F3", "F1"]
+    );
+}
+
+#[tokio::test]
+async fn a_row_is_not_added_under_a_name_two_fields_share_when_the_views_cannot_be_read() {
+    let server = MockServer::start_async().await;
+    mock_database(&server, two_fields_of_one_name()).await;
+    let c = ctx(&server).await;
+    let err = exec(&c, &["row", "add", DB, "--cell", "Count=1"])
+        .await
+        .expect_err("refused");
+    assert!(err.to_string().ends_with("Nothing was written."), "{err}");
+}
+
 #[tokio::test]
 async fn db_fields_of_a_view_path_follows_that_views_order() {
     if let Some(json) = printed::json_wanted() {
