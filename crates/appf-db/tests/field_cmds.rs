@@ -1287,3 +1287,44 @@ async fn field_set_lists_the_fields_in_the_order_of_the_view_when_no_field_has_t
         }
     }
 }
+
+#[tokio::test]
+async fn every_field_command_lists_the_fields_in_the_order_of_the_view_when_no_field_has_the_name()
+{
+    let server = MockServer::start_async().await;
+    mock_database(&server, fields_as_the_server_mixes_them()).await;
+    mock_collab(&server, &two_views_and_a_grid()).await;
+    let c = ctx(&server).await;
+    for (database, listed) in [
+        (DB, "\"Name\", \"Note\", \"Count\""),
+        (VIEW, "\"Note\", \"Name\", \"Count\""),
+    ] {
+        for (command, rest) in [
+            ("rename", &["Other"][..]),
+            ("rm", &["--yes"]),
+            ("type", &["number"]),
+            ("hide", &[]),
+            ("show", &[]),
+            ("move", &["--before", "Name"]),
+            ("width", &["200"]),
+            ("wrap", &["on"]),
+            ("clear", &["--yes"]),
+            ("duplicate", &[]),
+            ("option", &[]),
+        ] {
+            let of_one_view = ["move", "width", "wrap"].contains(&command);
+            if of_one_view && database == DB {
+                continue;
+            }
+            let args = match command {
+                "option" => vec!["field", command, "list", database, "Nope"],
+                _ => [&["field", command, database, "Nope"], rest].concat(),
+            };
+            let err = exec(&c, &args).await.expect_err("refused").to_string();
+            assert!(
+                err.contains(&format!("No field \"Nope\" (fields: {listed}).")),
+                "{args:?}: {err}"
+            );
+        }
+    }
+}

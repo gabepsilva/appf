@@ -223,8 +223,13 @@ pub async fn run(ctx: &Ctx, cmd: DbCmd) -> Result<()> {
                 fields::duplicate(ctx, &ws, &db, &field, name.as_deref()).await
             }
             FieldCmd::Rm { db, field, yes } => {
-                let db = resolve_database(ctx, &ws, &db).await?;
-                field_rm(ctx, &ws, &db, &field, yes).await
+                let (db, view) = database_and_view(ctx, &ws, &db).await?;
+                let place = InView {
+                    ws: &ws,
+                    db: &db,
+                    view: &view,
+                };
+                field_rm(ctx, &place, &field, yes).await
             }
             FieldCmd::Option(OptionCmd::Add { db, field, names }) => {
                 let (db, view) = database_and_view(ctx, &ws, &db).await?;
@@ -267,8 +272,13 @@ pub async fn run(ctx: &Ctx, cmd: DbCmd) -> Result<()> {
                 field,
                 new_name,
             } => {
-                let db = resolve_database(ctx, &ws, &db).await?;
-                field_rename(ctx, &ws, &db, &field, &new_name).await
+                let (db, view) = database_and_view(ctx, &ws, &db).await?;
+                let place = InView {
+                    ws: &ws,
+                    db: &db,
+                    view: &view,
+                };
+                field_rename(ctx, &place, &field, &new_name).await
             }
         },
     }
@@ -1570,12 +1580,29 @@ fn print_notes(notes: &[String]) {
     }
 }
 
-async fn field_rm(ctx: &Ctx, ws: &str, db: &str, token: &str, yes: bool) -> Result<()> {
-    let (fields, doc) = tokio::join!(
+async fn fields_of_view_and_database<'a>(
+    ctx: &'a Ctx,
+    place: &InView<'a>,
+) -> Result<(Value, Result<crate::open::OpenDatabase<'a>>)> {
+    let (ws, db) = (place.ws, place.db);
+    let (fields, open) = tokio::join!(
         fetch_fields(ctx, ws, db),
-        collab_edit::fetch_collab_doc(&ctx.client, ws, db, collab_edit::COLLAB_TYPE_DATABASE),
+        crate::open::OpenDatabase::open(ctx, ws, db),
     );
     let (raw_fields, _) = fields?;
+    let raw_fields = match &open {
+        Ok(open) => {
+            let order = crate::columns::fields_in_view_order(open, place.view).await;
+            in_order(raw_fields, &rows::ids_of(&order))
+        }
+        Err(_) => raw_fields,
+    };
+    Ok((raw_fields, open))
+}
+
+async fn field_rm(ctx: &Ctx, place: &InView<'_>, token: &str, yes: bool) -> Result<()> {
+    let (ws, db) = (place.ws, place.db);
+    let (raw_fields, open) = fields_of_view_and_database(ctx, place).await?;
     let field = pick_field(&raw_fields, token)?;
     if field.primary {
         return Err(Error::Validation(format!(
@@ -1583,7 +1610,7 @@ async fn field_rm(ctx: &Ctx, ws: &str, db: &str, token: &str, yes: bool) -> Resu
             field.name
         )));
     }
-    let doc = doc?;
+    let doc = open?.doc;
     let since = doc.transact().state_vector();
     let removal = collab_edit::delete_database_field(&doc, db, &field.id)?;
     let summary = json!({
@@ -1641,14 +1668,15 @@ async fn field_rm(ctx: &Ctx, ws: &str, db: &str, token: &str, yes: bool) -> Resu
     Ok(())
 }
 
-async fn field_rename(ctx: &Ctx, ws: &str, db: &str, token: &str, new_name: &str) -> Result<()> {
+async fn field_rename(ctx: &Ctx, place: &InView<'_>, token: &str, new_name: &str) -> Result<()> {
+    let (ws, db) = (place.ws, place.db);
     let new_name = new_name.trim();
     if new_name.is_empty() {
         return Err(Error::Validation(
             "The new field name must not be empty.".into(),
         ));
     }
-    let (raw_fields, _) = fetch_fields(ctx, ws, db).await?;
+    let (raw_fields, open) = fields_of_view_and_database(ctx, place).await?;
     let field = pick_field(&raw_fields, token)?;
     let holder = items(&raw_fields).iter().find(|f| {
         str_field(f, "id", "") != field.id
@@ -1665,9 +1693,7 @@ async fn field_rename(ctx: &Ctx, ws: &str, db: &str, token: &str, new_name: &str
     let changed = field.name != new_name;
     let mut bytes = 0;
     if changed {
-        let doc =
-            collab_edit::fetch_collab_doc(&ctx.client, ws, db, collab_edit::COLLAB_TYPE_DATABASE)
-                .await?;
+        let doc = open?.doc;
         let since = doc.transact().state_vector();
         collab_edit::rename_database_field(&doc, db, &field.id, new_name)?;
         bytes = collab_edit::push_web_update(
@@ -1705,18 +1731,7 @@ async fn field_rename(ctx: &Ctx, ws: &str, db: &str, token: &str, new_name: &str
 
 async fn option_add(ctx: &Ctx, place: &InView<'_>, token: &str, names: &[String]) -> Result<()> {
     let (ws, db) = (place.ws, place.db);
-    let (fields, open) = tokio::join!(
-        fetch_fields(ctx, ws, db),
-        crate::open::OpenDatabase::open(ctx, ws, db),
-    );
-    let (raw_fields, _) = fields?;
-    let raw_fields = match &open {
-        Ok(open) => {
-            let order = crate::columns::fields_in_view_order(open, place.view).await;
-            in_order(raw_fields, &rows::ids_of(&order))
-        }
-        Err(_) => raw_fields,
-    };
+    let (raw_fields, open) = fields_of_view_and_database(ctx, place).await?;
     let field = pick_field(&raw_fields, token)?;
     let doc = open?.doc;
     let since = doc.transact().state_vector();

@@ -4814,10 +4814,16 @@ def an_unknown_field_of_a_cell_lists_the_fields_in_the_order_of_the_grid(page):
         appf.refuses("db", "row", "set", grid, row, "--cell", "Nope=1", because=listed)
         appf.refuses("db", "row", "upsert", grid, "--key", "k1", "--cell", "Nope=1", because=listed)
         appf.refuses("db", "field", "option", "add", grid, "Nope", "x", because=listed)
+        appf.refuses("db", "field", "option", "list", grid, "Nope", because=listed)
+        for command, *rest in (("rename", "Y"), ("rm", "--yes"), ("type", "number"), ("hide",), ("show",),
+                               ("move", "--before", "Name"), ("width", "200"), ("wrap", "on"),
+                               ("clear", "--yes"), ("duplicate",)):
+            appf.refuses("db", "field", command, grid, "Nope", *rest, because=listed)
 
 
-case(418, "appf db row add, set, upsert and db field option add list the fields in the order of the grid "
-     "when a field name is not known", an_unknown_field_of_a_cell_lists_the_fields_in_the_order_of_the_grid)
+case(418, "appf db row add, set, upsert and every db field command that names a field list the fields in "
+     "the order of the grid when a field name is not known",
+     an_unknown_field_of_a_cell_lists_the_fields_in_the_order_of_the_grid)
 
 
 def fields_name_the_options_a_rollup_counts(page):
