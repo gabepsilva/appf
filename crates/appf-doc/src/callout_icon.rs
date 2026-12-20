@@ -110,6 +110,11 @@ pub struct CalloutIconArgs {
 
 impl CalloutIconArgs {
     fn choice(&self) -> Result<CalloutIcon<'_>> {
+        if self.icon.is_none() && self.color.is_some() {
+            return Err(Error::Validation(
+                "--color goes with --icon GROUP/NAME. Nothing was changed.".into(),
+            ));
+        }
         Ok(match (self.emoji.as_deref(), self.icon.as_deref()) {
             (Some(emoji), _) => {
                 check_emoji(emoji)?;

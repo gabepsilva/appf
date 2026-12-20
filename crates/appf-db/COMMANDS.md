@@ -68,7 +68,9 @@ them, or one of them with `--any`. `--sort FIELD` or `--sort 'FIELD desc'` sorts
 | person, created-by, edited-by, relation | `contains`, `does not contain`, `is empty`, `is not empty` |
 
 For a select or multi select field, `is` and `is not` take a list of options: `Status is New, Confirmed` keeps the
-rows with any of these options and no other. `is any of` and `is not any of` mean the same.
+rows with any of these options and no other. For a select field `is any of` and `is not any of` mean the same. For a
+multi select field they mean `contains` and `does not contain`, the conditions of the web app's menu: a row with one
+of the options counts, also when it has other options too.
 
     appf db rows QA/Bugs --filter 'Status is New, Confirmed'
 

@@ -420,10 +420,15 @@ fn read_op(family: Family, text: &str) -> Option<(Op, &str)> {
     best.map(|(_, op, rest)| (op, rest))
 }
 
-fn read_op_of_options(text: &str) -> Option<(Op, &str)> {
+fn read_op_of_options(holds_several: bool, text: &str) -> Option<(Op, &str)> {
+    let (any, none) = if holds_several {
+        (Op::Contains, Op::Lacks)
+    } else {
+        (Op::Is, Op::IsNot)
+    };
     after_phrase(text, "is not any of")
-        .map(|value| (Op::IsNot, value))
-        .or_else(|| after_phrase(text, "is any of").map(|value| (Op::Is, value)))
+        .map(|value| (none, value))
+        .or_else(|| after_phrase(text, "is any of").map(|value| (any, value)))
         .or_else(|| read_op(Family::Select, text))
 }
 
@@ -480,7 +485,7 @@ fn read<'f>(fields: &'f [DatabaseField], text: &str) -> Result<Given<'f>> {
                 op => (op, value),
             })
         } else if family == Family::Select {
-            read_op_of_options(rest)
+            read_op_of_options(field.field_type == FIELD_TYPE_MULTI_SELECT, rest)
         } else {
             read_op(family, rest)
         };
@@ -1217,6 +1222,12 @@ mod tests {
                 json!({"expression": "prop(\"Price\") * 2"}),
             ),
             field("by", "Made by", FIELD_TYPE_CREATED_BY, json!({})),
+            field(
+                "tags",
+                "Tags",
+                FIELD_TYPE_MULTI_SELECT,
+                json!({"content": options.to_string()}),
+            ),
         ]
     }
 
@@ -1259,6 +1270,9 @@ mod tests {
             ("State is Any Of To do", "state", 0, "To do"),
             ("State is not any of To do, Done", "state", 1, "To do, Done"),
             ("State is \"any of\"", "state", 0, "any of"),
+            ("Tags is any of To do, Done", "tags", 2, "To do, Done"),
+            ("Tags is not any of To do", "tags", 3, "To do"),
+            ("Tags is To do", "tags", 0, "To do"),
             ("Title is any of these", "title", 0, "any of these"),
             ("Twice > 3", "twice", 2, "3"),
             ("Made by is ada", "by", 0, "ada"),

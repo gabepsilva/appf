@@ -5257,6 +5257,7 @@ def a_callout_takes_an_icon_of_the_icon_tab(page):
     page.add("quote", "No icon")
     appf.refuses("doc", "callout-icon", page.id, page.block("quote").id, "💡", because="is a quote block")
     appf.refuses("doc", "callout-icon", page.id, blue.id, "--icon", "text-flow-rows", because="GROUP/NAME")
+    appf.refuses("doc", "callout-icon", page.id, blue.id, "💡", "--color", "red", because="--color goes with")
     same(json.loads(page.blocks()[1].data["icon"]), stored("0xFF409BF8"))
 
 
@@ -5291,8 +5292,8 @@ case(437, "appf doc font sets the font of the text of a block or of a part of it
      a_font_goes_on_a_text_or_a_part_of_it)
 
 
-def a_select_field(page, grid, name, *options):
-    page.appf.run("db", "field", "add", grid, name, "--type", "select")
+def a_select_field(page, grid, name, *options, kind="select"):
+    page.appf.run("db", "field", "add", grid, name, "--type", kind)
     page.appf.run("db", "field", "option", "add", grid, name, *options)
 
 
@@ -5616,6 +5617,13 @@ def a_filter_takes_any_of_several_options(page):
     listed = appf.run("db", "filter", "list", grid)
     need("Status is New, Fixed" in listed, listed)
     same(names("--as-view"), ["Fixed", "New"])
+    tags = page.sibling("TC-448 tags", "grid")
+    a_select_field(page, tags, "Tags", "x", "y", "z", kind="multi-select")
+    for held in ("x", "x,y", "y", "z"):
+        new_row(appf, tags, "--cell", f"Name={held}", "--cell", f"Tags={held}")
+    for condition, wanted in (("is any of x, z", ["x", "x,y", "z"]), ("is not any of x, z", ["y"])):
+        found = json.loads(appf.run("--json", "db", "rows", tags, "--filter", f"Tags {condition}"))
+        same(sorted(row["cells"]["Name"] for row in found if row["cells"].get("Name")), wanted)
 
 
 case(448, "appf db rows --filter and db filter add take 'is any of' and 'is not any of' with a list of options, "

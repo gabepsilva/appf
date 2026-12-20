@@ -63,7 +63,7 @@ dependencies = [
 
 [[package]]
 name = "appf"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "appf-core",
  "appf-db",
@@ -83,7 +83,7 @@ dependencies = [
 
 [[package]]
 name = "appf-core"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "clap",
  "futures",
@@ -104,7 +104,7 @@ dependencies = [
 
 [[package]]
 name = "appf-db"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "appf-core",
  "appf-doc",
@@ -125,7 +125,7 @@ dependencies = [
 
 [[package]]
 name = "appf-doc"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "appf-core",
  "clap",
@@ -142,7 +142,7 @@ dependencies = [
 
 [[package]]
 name = "appf-file"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "appf-core",
  "clap",
@@ -156,7 +156,7 @@ dependencies = [
 
 [[package]]
 name = "appf-folder"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "appf-core",
  "appf-share",
@@ -173,7 +173,7 @@ dependencies = [
 
 [[package]]
 name = "appf-formula"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "icu_collator",
  "icu_locale_core",
@@ -183,7 +183,7 @@ dependencies = [
 
 [[package]]
 name = "appf-share"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "appf-core",
  "clap",
@@ -194,7 +194,7 @@ dependencies = [
 
 [[package]]
 name = "appf-sync"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "appf-core",
  "clap",
