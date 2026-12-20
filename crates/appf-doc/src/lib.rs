@@ -1,8 +1,12 @@
 pub mod actions;
+pub mod blank;
+pub mod callout_icon;
 pub mod comment;
 mod dashboard_copy;
 mod database;
 pub mod edit;
+pub mod font;
+pub mod layout;
 pub mod modify;
 pub mod note;
 pub mod ops;
@@ -46,10 +50,11 @@ pub enum Cmd {
 
 pub const INLINE_ITEMS_HELP: &str = "The marks of a line of text, as `appf doc get` prints them:
   **bold**  *italic*  <u>underline</u>  ~~strikethrough~~  `code`  [a link](https://example.com)
-__bold__ and _italic_ work too. The colour of text has no mark: see `appf doc text-color`.
+__bold__ and _italic_ work too. The colour and the font of text have no mark: see `appf doc text-color` and `appf doc font`.
 
 Inside a line of text, as `appf doc get` prints them:
   @[Plan](Space/Plan)                   a mention of a page, by path or id; ID#BLOCK for a block of it
+  @[Plan](subpage:Space/Plan)           a sub-page mention, as Create sub-page of the web app's @ menu
   @[Example](https://example.com)       a mention of a web address
   @[Ada](person:ada@example.com)        a mention of a member, by email, name or id
   @[24 Dec](date:2026-12-24)            a date; date:2026-12-24T09:00 shows the time too
@@ -65,7 +70,7 @@ Write \\@ or \\$ for the sign itself.";
 pub const BLOCK_RUNS_HELP: &str =
     "With --json, a block that has text also has `text`: its pieces in order, each with
 `insert` (the characters) and `attributes` (the marks as they are stored: bold, italic,
-underline, strikethrough, code, href, font_color, bg_color and so on). A piece with a text
+underline, strikethrough, code, href, font_color, bg_color, font_family and so on). A piece with a text
 colour or a text background that `appf doc text-color` or `appf doc text-background` can
 write also has `text_color` or `text_background`: the colour as those commands take it.";
 
@@ -101,7 +106,12 @@ pub enum DocCmd {
         #[arg(help = PATH_HELP)]
         path: String,
         #[command(flatten)]
-        input: Input,
+        input: AppendInput,
+        #[arg(
+            long,
+            help = "When the page holds nothing but blank lines, put the text in their place. A page with other content keeps its blank lines. Without it only the empty paragraph a new page starts with is replaced"
+        )]
+        replace_blank: bool,
         #[arg(long, help = NOTIFY_HELP)]
         notify: bool,
     },
@@ -186,6 +196,14 @@ pub enum DocCmd {
     )]
     CalloutTextColor(actions::CalloutTextColourArgs),
     #[command(
+        about = "Change or remove the icon of a callout: an emoji, or an icon of the web app's Icon tab (web app: click the icon)"
+    )]
+    CalloutIcon(callout_icon::CalloutIconArgs),
+    #[command(
+        about = "Set the font of the text of one block, or of the parts that match --match (Font in the text toolbar)"
+    )]
+    Font(font::FontArgs),
+    #[command(
         about = "Set the width of an image that is on the page (web app: drag the edge of the image)",
         after_help = "The height follows the width. The block keeps its id, its file and its alignment."
     )]
@@ -202,6 +220,20 @@ pub enum DocCmd {
         about = "Turn one block of text into another kind, keeping its text (web app: block menu, Turn into)"
     )]
     TurnInto(actions::TurnIntoArgs),
+    #[command(
+        about = "Set the header row, the header column, the row and column colours and the column widths of a table (web app: the menus of a row and of a column, and the edge of a column)",
+        after_help = layout::TABLE_HELP
+    )]
+    Table(layout::TableArgs),
+    #[command(
+        about = "Fold or unfold a toggle list or a toggle heading (web app: the arrow in front of it)"
+    )]
+    Toggle(layout::ToggleArgs),
+    #[command(
+        about = "Add columns to a columns block, and set how wide each of its columns is",
+        after_help = layout::COLUMNS_HELP
+    )]
+    Columns(layout::ColumnsArgs),
     #[command(
         about = "Print the web app's link to one block of a page (web app: block menu, Copy link to block)"
     )]
@@ -237,8 +269,8 @@ pub struct Input {
 pub const PATH_HELP: &str = "Space/Page path, document id, or row:<ROW_ID>";
 
 pub const KEEP_EMPTY_START_HELP: &str =
-    "Keep the empty paragraph a page starts with. Without it, when the page holds only one empty paragraph \
-(as a new page does), the new block takes its place";
+    "Keep the empty paragraph a page starts with. Without it, when that paragraph is all the page holds, \
+the new block takes its place. An empty line added later always stays";
 
 pub const SMART_SYMBOLS_HELP: &str =
     "Turn -> into →, => into ⇒ and -- into —, as the web app does while you type. \
@@ -246,19 +278,56 @@ Code, formulas and web addresses stay as written";
 
 impl Input {
     fn read(&self) -> Result<String> {
-        if let Some(file) = &self.file {
-            return read_text_file(file);
-        }
-        if let Some(content) = &self.content {
-            return Ok(content.clone());
-        }
-        if std::io::stdin().is_terminal() {
-            return Err(Error::Validation(
-                "No content. Give --content TEXT, --file F, or pipe Markdown in.".into(),
-            ));
-        }
-        read_text_from(std::io::stdin())
+        markdown_from(
+            self.file.as_deref(),
+            self.content.as_deref(),
+            "--content TEXT",
+        )
     }
+}
+
+#[derive(Debug, Args)]
+pub struct AppendInput {
+    #[arg(
+        allow_hyphen_values = true,
+        conflicts_with = "file",
+        value_parser = text_without_the_old_option,
+        help = "The Markdown to add. Left out or `-`: read standard input"
+    )]
+    text: Option<String>,
+    #[arg(long, value_name = "F", help = "Read the Markdown from this file")]
+    file: Option<PathBuf>,
+    #[arg(long, help = SMART_SYMBOLS_HELP)]
+    smart_symbols: bool,
+}
+
+impl AppendInput {
+    fn read(&self) -> Result<String> {
+        let text = self.text.as_deref().filter(|text| *text != "-");
+        markdown_from(self.file.as_deref(), text, "TEXT")
+    }
+}
+
+fn text_without_the_old_option(text: &str) -> std::result::Result<String, String> {
+    if text == "--content" || text.starts_with("--content=") {
+        return Err("doc append has no --content: give the text itself, as in `appf doc append PATH 'A note'`".into());
+    }
+    Ok(text.to_string())
+}
+
+fn markdown_from(file: Option<&Path>, text: Option<&str>, text_form: &str) -> Result<String> {
+    if let Some(file) = file {
+        return read_text_file(file);
+    }
+    if let Some(text) = text {
+        return Ok(text.to_string());
+    }
+    if std::io::stdin().is_terminal() {
+        return Err(Error::Validation(format!(
+            "No content. Give {text_form}, --file F, or pipe Markdown in."
+        )));
+    }
+    read_text_from(std::io::stdin())
 }
 
 #[derive(Debug, Args)]
@@ -365,17 +434,27 @@ async fn run_doc(ctx: &Ctx, cmd: DocCmd) -> Result<()> {
         DocCmd::Append {
             path,
             input,
+            replace_blank,
             notify,
         } => {
-            let out =
-                ops::append_with(ctx, &path, &input.read()?, input.smart_symbols, notify).await?;
+            let options = ops::AppendOptions {
+                smart_symbols: input.smart_symbols,
+                notify,
+                replace_blank,
+            };
+            let out = ops::append_with(ctx, &path, &input.read()?, options).await?;
             if ctx.json {
                 print_json(&out);
             } else {
-                let replaced = if out.get("replaced_empty_paragraph").is_some() {
-                    " (in place of the page's empty first paragraph)"
-                } else {
-                    ""
+                let blank_lines = out.get("replaced_blank_lines").and_then(Value::as_array);
+                let replaced = match blank_lines {
+                    Some(lines) => {
+                        format!(" (in place of the page's {} blank line(s))", lines.len())
+                    }
+                    None if out.get("replaced_empty_paragraph").is_some() => {
+                        " (in place of the page's empty first paragraph)".to_string()
+                    }
+                    None => String::new(),
                 };
                 println!(
                     "Added {} block(s) to {}{replaced}",
@@ -434,10 +513,15 @@ async fn run_doc(ctx: &Ctx, cmd: DocCmd) -> Result<()> {
         }
         DocCmd::BlockBackground(args) => actions::run_block_background(ctx, args).await?,
         DocCmd::CalloutTextColor(args) => actions::run_callout_text_colour(ctx, args).await?,
+        DocCmd::CalloutIcon(args) => callout_icon::run(ctx, args).await?,
+        DocCmd::Font(args) => font::run(ctx, args).await?,
         DocCmd::ImageWidth(args) => actions::run_image_width(ctx, args).await?,
         DocCmd::Align(args) => actions::run_align(ctx, args).await?,
         DocCmd::Duplicate(args) => actions::run_duplicate(ctx, args).await?,
         DocCmd::TurnInto(args) => actions::run_turn_into(ctx, args).await?,
+        DocCmd::Table(args) => layout::run_table(ctx, args).await?,
+        DocCmd::Toggle(args) => layout::run_toggle(ctx, args).await?,
+        DocCmd::Columns(args) => layout::run_columns(ctx, args).await?,
         DocCmd::Link(args) => actions::run_link(ctx, args).await?,
     }
     Ok(())

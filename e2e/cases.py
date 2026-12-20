@@ -17,7 +17,7 @@ import uuid
 
 import zipfile
 
-from client import Broken, GapClosed, need
+from client import Broken, GapClosed, Page, need
 
 PASS, PARTIAL, FAIL = "Pass", "Partial", "Fail"
 CASES = []
@@ -528,7 +528,7 @@ def json_output(page):
 
 
 def text_with_a_dash(page):
-    page.appf.run("doc", "append", page.id, "--content", "- Item")
+    page.appf.run("doc", "append", page.id, "- Item")
     holds(page.only_block(), "Item", {})
     need(page.only_block().kind == "bulleted_list", page.blocks())
 
@@ -1806,7 +1806,7 @@ def a_locked_page_keeps_its_text(page):
     page.appf.run("page", "lock", page.id)
     need(page_view(page)["is_locked"] is True, page_view(page))
     block = page.only_block().id
-    page.appf.refuses("doc", "append", page.id, "--content=More", because="is locked")
+    page.appf.refuses("doc", "append", page.id, "More", because="is locked")
     page.appf.refuses("doc", "set-text", page.id, "--", block, "Changed", because="is locked")
     page.appf.refuses("doc", "rm-block", page.id, block, because="is locked")
     page.appf.refuses("doc", "add", page.id, "heading1", "Title", because="is locked")
@@ -1985,7 +1985,7 @@ def reader_of(page):
     page.appf.run("page", "share", "add", page.id, READER)
     reader = page.appf.someone_else(READER)
     for _ in range(60):
-        result = page.appf.start(("doc", "append", page.id, f"--content=@[Reader](person:{READER})"))
+        result = page.appf.start(("doc", "append", page.id, f"@[Reader](person:{READER})"))
         if result.returncode == 0:
             return reader, workspace
         need("No member" in result.stderr, result.stderr)
@@ -2000,7 +2000,7 @@ def inbox(reader, workspace, *options):
 
 def mention(page, reader, workspace, text):
     """Mentions the reader on the page, and waits for the notification. Returns its id."""
-    page.appf.run("doc", "append", page.id, f"--content={text} @[Reader](person:{READER})",
+    page.appf.run("doc", "append", page.id, f"{text} @[Reader](person:{READER})",
                   "--notify")
     for _ in range(30):
         found = [item for item in inbox(reader, workspace)
@@ -2333,7 +2333,7 @@ def a_word_file_becomes_a_page_with_the_title_given(page):
 
 def a_pdf_that_appf_exported_comes_back_as_a_page(page):
     source = page.sibling("TC-282 pancakes")
-    page.appf.run("doc", "append", source, "--content=# Pancake recipe\n\nMix flour, milk and eggs.\n\n- Heat the pan\n")
+    page.appf.run("doc", "append", source, "# Pancake recipe\n\nMix flour, milk and eggs.\n\n- Heat the pan\n")
     page.appf.run("export", source, "--format", "pdf", "-o", "tc282.pdf")
     with open(os.path.join(page.appf.folder, "tc282.pdf"), "rb") as file:
         answer = imported_as_pages(page, "pancakes.pdf", file.read())
@@ -2689,7 +2689,7 @@ def favorites_by_id(page):
 def a_row_is_added_to_the_favorites_and_taken_out(page):
     shop = page.sibling("TC-278 shop", "grid")
     row = json.loads(page.appf.run("--json", "db", "row", "add", shop, "--cell", "Name=Lime"))["id"]
-    page.appf.run("doc", "append", f"row:{row}", "--content=sour")
+    page.appf.run("doc", "append", f"row:{row}", "sour")
     shown = page.appf.run("--json", "db", "row", "favorite", shop, row)
     view = json.loads(shown)["view_id"]
     listed = favorites_by_id(page)[view]
@@ -4141,7 +4141,7 @@ def a_row_without_a_body_reads_as_an_empty_page(page):
     page.appf.refuses("doc", "get", f"row:{row}", "--format", "json", because=f"Row {row} has no body yet")
     page.appf.refuses("doc", "get", "row:a0000009-0000-4000-8000-000000000009",
                       because="No row a0000009-0000-4000-8000-000000000009")
-    page.appf.run("doc", "append", f"row:{row}", "--content=Now it has one")
+    page.appf.run("doc", "append", f"row:{row}", "Now it has one")
     same(page.appf.run("doc", "get", f"row:{row}"), "Now it has one")
 
 
@@ -4183,7 +4183,7 @@ case(389, "appf replaces the whole body of a row with upsert --doc and keeps it 
 
 
 def a_callout_icon_that_is_not_one_emoji_is_refused(page):
-    for icon in ("not an emoji at all", "interface_essential/text-flow-rows"):
+    for icon in ("not an emoji at all", "text-flow-rows"):
         page.appf.refuses("doc", "add", page.id, "callout", "Remember", "--icon", icon,
                           because="is not an emoji")
     need(all(block.kind != "callout" for block in page.blocks()), page.blocks())
@@ -4249,7 +4249,7 @@ case(395, "appf doc align aligns a video and a PDF and still refuses a code bloc
 def a_mention_of_an_unknown_page_id_is_refused(page):
     unknown = "0f0f0f0f-1111-4222-8333-444444444444"
     page.appf.refuses("doc", "add", page.id, "text", f"x @[p]({unknown})", because=unknown)
-    page.appf.refuses("doc", "append", page.id, f"--content=y @[p]({unknown})", because="no page")
+    page.appf.refuses("doc", "append", page.id, f"y @[p]({unknown})", because="no page")
     need(all(block.text == "" for block in page.blocks()), page.blocks())
     target = page.sibling("Target")
     page.add("text", f"z @[Target]({target})")
@@ -5167,7 +5167,7 @@ case(432, "appf space rename gives a space a new name and keeps its id, icon and
 def an_option_after_a_list_is_not_a_part_of_the_list(page):
     appf = page.appf
     workspace = workspace_id(page)
-    appf.run("doc", "append", page.id, "--content", "one\n\ntwo\n\nthree\n\nfour")
+    appf.run("doc", "append", page.id, "one\n\ntwo\n\nthree\n\nfour")
     ids = [block.id for block in page.blocks()]
     appf.run("doc", "rm-block", page.id, ids[0], "-w", workspace)
     same([block.id for block in page.blocks()], ids[1:])
@@ -5192,13 +5192,487 @@ def append_to_a_row_names_the_row(page):
         need("row:<ROW_ID>" in appf.run("doc", command, "--help"), command)
     grid = page.sibling("TC-434 grid", "grid")
     row = new_row(appf, grid, "--cell", "Name=A")
-    document = json.loads(appf.run("--json", "doc", "append", f"row:{row}", "--content", "first"))["view_id"]
-    said = appf.run("doc", "append", f"row:{row}", "--content", "second")
+    document = json.loads(appf.run("--json", "doc", "append", f"row:{row}", "first"))["view_id"]
+    said = appf.run("doc", "append", f"row:{row}", "second")
     same(said.strip(), f"Added 1 block(s) to row:{row} (document {document})")
     same(appf.run("doc", "get", f"row:{row}").split(), ["first", "second"])
-    appf.run("doc", "append", page.id, "--content", "first")
-    same(appf.run("doc", "append", page.id, "--content", "second").strip(), f"Added 1 block(s) to {page.id}")
+    appf.run("doc", "append", page.id, "first")
+    same(appf.run("doc", "append", page.id, "second").strip(), f"Added 1 block(s) to {page.id}")
 
 
 case(434, "appf doc append names the row it wrote to, and the help of the doc commands names row:ROW_ID",
      append_to_a_row_names_the_row)
+
+
+def the_settings_of_a_table_change_as_its_menus_change_them(page):
+    appf = page.appf
+    page.add("table", "| Day | Mon |\n| --- | --- |\n| Work | |\n| Home | |")
+    table = page.block("simple_table")
+    appf.run("doc", "table", page.id, "--header-row", "off", "--header-column", "on", "--row-color", "1=lemon",
+             "--row-color", "2=azure", "--column-color", "0=lilac", "--column-width", "0=143.4",
+             "--column-width", "1=200", "--", table.id)
+    wanted = {"enable_header_row": False, "enable_header_column": True,
+              "row_colors": {"1": "bg-color-5", "2": "bg-color-12"}, "column_colors": {"0": "bg-color-16"},
+              "column_widths": {"0": 143.4, "1": 200}}
+    same(page.block("simple_table").data, wanted)
+    said = json.loads(appf.run("--json", "doc", "table", page.id, "--row-color", "1=default", "--column-width",
+                               "1=default", "--", table.id))
+    wanted["row_colors"] = {"2": "bg-color-12"}
+    wanted["column_widths"] = {"0": 143.4}
+    same((said["changed"], said["data"]), (True, wanted))
+    for setting, because in (("--row-color=3=rose", "there is no row 3"), ("--column-width=2=200", "no column 2"),
+                             ("--column-width=0=119", "120 or more"), ("--row-color=1=purple", "Give one of")):
+        appf.refuses("doc", "table", page.id, setting, "--", table.id, because=because)
+    cell = page.block("simple_table_cell")
+    appf.refuses("doc", "table", page.id, "--header-row", "on", "--", cell.id, because=table.id)
+    same(page.block("simple_table").data, wanted)
+
+
+case(435, "appf doc table sets the header row and column, the colours of rows and columns and the widths of "
+     "columns of a table that exists", the_settings_of_a_table_change_as_its_menus_change_them)
+
+
+ROWS_ICON = "interface_essential/text-flow-rows"
+
+
+def a_callout_takes_an_icon_of_the_icon_tab(page):
+    appf = page.appf
+
+    def stored(color):
+        return {"groupName": "interface_essential", "iconName": "text-flow-rows", "color": color}
+
+    page.add("callout", "Plain", "--icon", ROWS_ICON)
+    page.add("callout", "Blue", "--icon", ROWS_ICON, "--color", "blue")
+    plain, blue = page.blocks()
+    same([(block.data["icon_type"], json.loads(block.data["icon"])) for block in (plain, blue)],
+         [("icon", stored("")), ("icon", stored("0xFF409BF8"))])
+    appf.run("doc", "block-background", page.id, plain.id, "olive")
+    appf.run("doc", "callout-icon", page.id, plain.id, "--icon", ROWS_ICON, "--color", "green")
+    data = page.blocks()[0].data
+    same((json.loads(data["icon"]), data["bgColor"]), (stored("0xFF2AC985"), "appflowy_them_color_tint6"))
+    appf.run("doc", "callout-icon", page.id, plain.id, "💡")
+    holds(page.blocks()[0], "Plain", {"icon": "💡", "icon_type": "emoji", "version": 1})
+    appf.run("doc", "callout-icon", page.id, plain.id, "--remove")
+    holds(page.blocks()[0], "Plain", {"icon": "", "icon_type": "icon", "version": 1})
+    page.add("quote", "No icon")
+    appf.refuses("doc", "callout-icon", page.id, page.block("quote").id, "💡", because="is a quote block")
+    appf.refuses("doc", "callout-icon", page.id, blue.id, "--icon", "text-flow-rows", because="GROUP/NAME")
+    appf.refuses("doc", "callout-icon", page.id, blue.id, "💡", "--color", "red", because="--color goes with")
+    same(json.loads(page.blocks()[1].data["icon"]), stored("0xFF409BF8"))
+
+
+case(436, "appf adds a callout with an icon of the Icon tab and its colour, and doc callout-icon changes or "
+     "removes the icon of a callout on the page", a_callout_takes_an_icon_of_the_icon_tab)
+
+
+def text_pieces(page):
+    """The pieces of the text of each block, with their marks, as the page stores them."""
+    listed = json.loads(page.appf.run("--json", "doc", "blocks", page.id, "--all"))["blocks"]
+    return [[(piece["insert"], piece.get("attributes", {})) for piece in block.get("text", [])]
+            for block in listed]
+
+
+def a_font_goes_on_a_text_or_a_part_of_it(page):
+    font = {"font_family": "Playfair Display"}
+    page.append("#### WHO **WE** ARE")
+    block = page.only_block().id
+    page.appf.run("doc", "font", page.id, block, "Playfair Display")
+    same(text_pieces(page), [[("WHO ", font), ("WE", {**font, "bold": True}), (" ARE", font)]])
+    page.appf.run("doc", "font", page.id, block, "default")
+    same(text_pieces(page), [[("WHO ", {}), ("WE", {"bold": True}), (" ARE", {})]])
+    page.appf.run("doc", "font", page.id, block, "Playfair Display", "--match", "ARE")
+    changed = [[("WHO ", {}), ("WE", {"bold": True}), (" ", {}), ("ARE", font)]]
+    same(text_pieces(page), changed)
+    page.appf.refuses("doc", "font", page.id, block, "Lora", "--match", "are", because="does not hold")
+    page.appf.refuses("doc", "font", page.id, block, "a;b", because="not the name of a font")
+    same(text_pieces(page), changed)
+
+
+case(437, "appf doc font sets the font of the text of a block or of a part of it, and default takes it away",
+     a_font_goes_on_a_text_or_a_part_of_it)
+
+
+def a_select_field(page, grid, name, *options, kind="select"):
+    page.appf.run("db", "field", "add", grid, name, "--type", kind)
+    page.appf.run("db", "field", "option", "add", grid, name, *options)
+
+
+def type_options(page, grid):
+    fields = json.loads(page.appf.run("--json", "db", "fields", grid))
+    return {field["name"]: field["type_option"] for field in fields}
+
+
+def a_column_of_one_board_moves_and_the_options_stay(page):
+    appf = page.appf
+    grid = page.sibling("TC-438 grid", "grid")
+    a_select_field(page, grid, "Stage", "Prioritized", "Validated", "Researching")
+    boards = []
+    for name in ("By stage", "Other"):
+        boards.append(appf.run("db", "view", "add", grid, "--layout", "board", "--name", name))
+        appf.run("db", "view", "group", boards[-1], "--by", "Stage")
+
+    def columns(board):
+        groups = json.loads(appf.run("--json", "db", "view", "group", board))["groups"]
+        return [group["name"] for group in groups]
+
+    def move(*arguments):
+        return appf.run("db", "view", "column", "move", boards[0], *arguments)
+
+    start = ["No Stage", "Prioritized", "Validated", "Researching"]
+    same(columns(boards[0]), start)
+    said = move("Researching", "--before", "Prioritized")
+    need("Researching" in said and "By stage" in said, said)
+    same(columns(boards[0]), ["No Stage", "Researching", "Prioritized", "Validated"])
+    move("prioritized", "--last")
+    same(columns(boards[0]), ["No Stage", "Researching", "Validated", "Prioritized"])
+    move("No Stage", "--after", "Validated")
+    same(columns(boards[0]), ["Researching", "Validated", "No Stage", "Prioritized"])
+    move("No Stage", "--first")
+    same(columns(boards[0]), ["No Stage", "Researching", "Validated", "Prioritized"])
+    need("(no change)" in move("No Stage", "--first"), "a move to the same place is no change")
+    appf.refuses("db", "view", "column", "move", boards[0], "Missing", "--first", because="no group")
+    appf.refuses("db", "view", "column", "move", grid, "Researching", "--first", because="not a board")
+    same(columns(boards[0]), ["No Stage", "Researching", "Validated", "Prioritized"])
+    same(columns(boards[1]), start)
+    listed = json.loads(appf.run("--json", "db", "field", "option", "list", grid, "Stage"))
+    same([option["name"] for option in listed["options"]], start[1:])
+
+
+case(438, "appf db view column move puts the columns of one board in another order, and the options of the "
+     "field and the other boards keep theirs", a_column_of_one_board_moves_and_the_options_stay)
+
+
+def a_sub_page_mention_survives_doc_get_and_doc_append(page):
+    appf = page.appf
+    child = appf.create(page.id, "Welcome email")
+
+    def mentions(of):
+        return [marks["mention"] for pieces in text_pieces(of) for _, marks in pieces if "mention" in marks]
+
+    page.append(f"- [ ] Create an automated @[Welcome email](subpage:{child})that triggers @[x]({child})")
+    written = mentions(page)
+    same(written, [{"type": "childPage", "page_id": child}, {"type": "page", "page_id": child}])
+    shown = page.markdown()
+    need(f"@[Welcome email](subpage:{child})that" in shown, shown)
+    copy = Page(appf, page.parent, "TC-439 copy")
+    copy.append(shown)
+    same(mentions(copy), written)
+    block = page.only_block().id
+    appf.run("doc", "set-text", page.id, block, f"Now @[x](subpage:{child})", "--replace-all")
+    same(mentions(page), written[:1])
+    appf.refuses("doc", "set-text", page.id, block, "No mention", because="sub-page mention")
+    appf.refuses("doc", "append", page.id, f"y @[p](subpage:{uuid.uuid4()})", because="no page")
+    same(mentions(page), written[:1])
+
+
+case(439, "appf writes a sub-page mention inside a line, and doc get prints it so that it can be written back",
+     a_sub_page_mention_survives_doc_get_and_doc_append)
+
+
+def a_toggle_folds_and_unfolds(page):
+    appf = page.appf
+    page.add("toggle-heading3", "More", "--collapsed")
+    page.add("toggle-list", "Open")
+    heading, plain = page.blocks()
+    same((heading.data, plain.data), ({"collapsed": True, "level": 3}, {"collapsed": False}))
+    appf.run("doc", "toggle", page.id, "--unfold", "--", heading.id)
+    said = json.loads(appf.run("--json", "doc", "toggle", page.id, "--fold", "--", plain.id))
+    same((said["collapsed"], said["changed"]), (True, True))
+    same([(block.id, block.data, block.text) for block in page.blocks()],
+         [(heading.id, {"collapsed": False, "level": 3}, "More"), (plain.id, {"collapsed": True}, "Open")])
+    need("already" in appf.run("doc", "toggle", page.id, "--fold", "--", plain.id), "it was folded already")
+    page.add("text", "line")
+    appf.refuses("doc", "toggle", page.id, "--fold", "--", page.block("paragraph").id, because="Nothing was changed")
+    appf.refuses("doc", "add", page.id, "text", "x", "--collapsed", because="--collapsed does not go with")
+
+
+case(440, "appf doc toggle folds and unfolds a toggle list and a toggle heading, and doc add --collapsed starts "
+     "one folded", a_toggle_folds_and_unfolds)
+
+
+def shares_and_texts(page):
+    """The share of the width of each column, with the texts inside it."""
+    found = []
+    for block in page.blocks():
+        if block.kind == "simple_column":
+            found.append((round(block.data["ratio"], 6), []))
+        elif found and block.depth > 1:
+            found[-1][1].append(block.text)
+    return found
+
+
+def a_columns_block_gets_more_columns(page):
+    appf = page.appf
+    page.add("columns", *(part for day in ("Mon", "Tue", "Wed", "Thu", "Fri") for part in ("--text", day)))
+    same(shares_and_texts(page), [(0.2, [day]) for day in ("Mon", "Tue", "Wed", "Thu", "Fri")])
+    block = page.block("simple_columns")
+    said = json.loads(appf.run("--json", "doc", "columns", page.id, "--add", "### Sat\n\n- [ ] rest", "--add", "Sun",
+                               "--at", "5", "--", block.id))
+    same(len(said["added"]), 2)
+    share = round(1 / 7, 6)
+    same(shares_and_texts(page), [(share, [day]) for day in ("Mon", "Tue", "Wed", "Thu", "Fri")]
+         + [(share, ["Sat", "rest"]), (share, ["Sun"])])
+    appf.run("doc", "columns", page.id, "--add", "First", "--at", "0", "--", block.id)
+    same(shares_and_texts(page)[0], (0.125, ["First"]))
+    before = shares_and_texts(page)
+    appf.refuses("doc", "columns", page.id, "--add", "", "--add", "", "--add", "", "--", block.id, because="at most 10")
+    appf.refuses("doc", "columns", page.id, "--add", "x", "--", said["added"][0], because=block.id)
+    appf.refuses("doc", "add", page.id, "columns", "--count", "11", because="2 to 10")
+    same(shares_and_texts(page), before)
+
+
+case(441, "appf makes a columns block of more than four columns, and doc columns --add adds a column to one that "
+     "exists", a_columns_block_gets_more_columns)
+
+
+def the_columns_of_a_block_get_their_own_widths(page):
+    appf = page.appf
+    page.add("columns", "--text", "a", "--text", "b", "--text", "c")
+    block = page.block("simple_columns")
+    appf.run("doc", "columns", page.id, "--ratios", "0.5,0.3,0.2", "--", block.id)
+    same(shares_and_texts(page), [(0.5, ["a"]), (0.3, ["b"]), (0.2, ["c"])])
+    appf.run("doc", "columns", page.id, "--add", "d", "--ratios", "0.4,0.3,0.2,0.1", "--", block.id)
+    wanted = [(0.4, ["a"]), (0.3, ["b"]), (0.2, ["c"]), (0.1, ["d"])]
+    same(shares_and_texts(page), wanted)
+    for shares, because in (("0.5,0.5", "has 2 share(s) for 4 columns"), ("0.4,0.4,0.4,0.4", "add up to 1.600"),
+                            ("0.05,0.35,0.3,0.3", "not a share of the width")):
+        appf.refuses("doc", "columns", page.id, "--ratios", shares, "--", block.id, because=because)
+    same(shares_and_texts(page), wanted)
+
+
+case(442, "appf doc columns --ratios sets the width of each column of a columns block",
+     the_columns_of_a_block_get_their_own_widths)
+
+
+def a_rollup_shows_as_a_number_a_bar_or_a_ring(page):
+    appf = page.appf
+    tasks = page.sibling("TC-443 tasks", "grid")
+    projects = page.sibling("TC-443 projects", "grid")
+    a_select_field(page, tasks, "Status", "To do", "Done")
+    appf.run("db", "field", "add", projects, "Tasks", "--type", "relation", "--relation", tasks)
+    rollup = ("--type", "rollup", "--through", "Tasks", "--target", "Status")
+    appf.run("db", "field", "add", projects, "Done %", *rollup, "--calculate", "percent-value",
+             "--option", "Done", "--display", "ring", "--display-color", "grass")
+
+    def look(name="Done %"):
+        option = type_options(page, projects)[name]
+        return option.get("__rollup_show_as_type__"), option.get("__rollup_show_as_color__")
+
+    same(look(), (2, "text-color-8"))
+    need("shown as a ring in grass" in appf.run("db", "fields", projects), appf.run("db", "fields", projects))
+    appf.run("db", "field", "set", projects, "Done %", "--display", "bar")
+    same(look(), (1, "text-color-8"))
+    appf.run("db", "field", "set", projects, "Done %", "--display-color", "default")
+    same(look(), (1, "fill-default"))
+    appf.refuses("db", "field", "set", projects, "Done %", "--display-color", "nope", because="Unknown color")
+    appf.refuses("db", "field", "set", projects, "Tasks", "--display", "bar", because="for a rollup field")
+    appf.refuses("db", "field", "set", projects, "Done %", "--show-as", "list", "--display", "ring",
+                 because="works out a number")
+    same(look(), (1, "fill-default"))
+    same(type_options(page, projects)["Done %"]["show_as"], 0)
+    appf.run("db", "field", "set", projects, "Done %", "--show-as", "list")
+    same(look(), (0, "fill-default"))
+    appf.run("db", "field", "set", projects, "Done %", "--show-as", "value", "--display", "number")
+    same(look(), (0, "fill-default"))
+
+
+case(443, "appf shows a rollup as a number, a bar or a ring in a color, as Show as in the menu of the field does",
+     a_rollup_shows_as_a_number_a_bar_or_a_ring)
+
+
+def a_relation_is_limited_to_one_row(page):
+    appf = page.appf
+    tasks = page.sibling("TC-444 tasks", "grid")
+    projects = page.sibling("TC-444 projects", "grid")
+    task = {name: new_row(appf, tasks, "--cell", f"Name={name}") for name in ("t1", "t2")}
+    project = {name: new_row(appf, projects, "--cell", f"Name={name}") for name in ("p1", "p2", "p3")}
+    appf.run("db", "field", "add", tasks, "Project", "--type", "relation", "--relation", projects,
+             "--two-way", "--reciprocal-name", "Tasks", "--limit", "one")
+
+    def limits(grid, name):
+        option = type_options(page, grid)[name]
+        return option["source_limit"], option["target_limit"]
+
+    def linked(grid, rows, name):
+        found = {row["id"]: row["cells"] for row in rows_of(appf, grid)}
+        titles = {row: title for title, row in {**task, **project}.items()}
+        return {title: sorted(titles[one] for one in (found[row].get(name) or {}).get("row_ids") or [])
+                for title, row in rows.items()}
+
+    same((limits(tasks, "Project"), limits(projects, "Tasks")), ((1, 0), (0, 1)))
+    need("one row only" in appf.run("db", "fields", tasks), appf.run("db", "fields", tasks))
+    appf.run("db", "row", "set", tasks, task["t1"], "--cell", "Project=p1")
+    appf.refuses("db", "row", "set", tasks, task["t1"], "--cell", "Project=p1,p2", because="takes one row only")
+    appf.refuses("db", "row", "add", tasks, "--cell", "Name=t3", "--cell", "Project=p1,p2",
+                 because="takes one row only")
+    need("t3" not in appf.run("db", "rows", tasks), "a refused row was made")
+    same(linked(tasks, task, "Project"), {"t1": ["p1"], "t2": []})
+    appf.run("db", "row", "set", projects, project["p2"], "--cell", "Tasks=t1,t2")
+    same(linked(tasks, task, "Project"), {"t1": ["p2"], "t2": ["p2"]})
+    same(linked(projects, project, "Tasks"), {"p1": [], "p2": ["t1", "t2"], "p3": []})
+    appf.run("db", "field", "set", tasks, "Project", "--limit", "none")
+    same((limits(tasks, "Project"), limits(projects, "Tasks")), ((0, 0), (0, 0)))
+    appf.run("db", "row", "set", tasks, task["t1"], "--cell", "Project=p2,p3")
+    appf.run("db", "field", "set", tasks, "Project", "--limit", "one")
+    same((limits(tasks, "Project"), limits(projects, "Tasks")), ((1, 0), (0, 1)))
+    same(linked(tasks, task, "Project"), {"t1": ["p2", "p3"], "t2": ["p2"]})
+    appf.refuses("db", "field", "set", tasks, "Name", "--limit", "one", because="for a relation field")
+
+
+case(444, "appf limits a relation to one row, as Limit: One page does: a second row is refused, links that are "
+     "there stay, and a new link from the other side takes the place of the old one",
+     a_relation_is_limited_to_one_row)
+
+
+def a_media_kind_without_a_source_makes_an_empty_block(page):
+    for kind in ("image", "pdf", "video", "audio", "file"):
+        page.add(kind)
+    same([(block.kind, block.data) for block in page.blocks()],
+         [("image", {"url": "", "align": "center"}), ("pdf", {}), ("video", {"url": "", "align": "center"}),
+          ("audio", {"url": "", "url_type": "network"}), ("file", {})])
+    page.appf.refuses("doc", "add", page.id, "image", "--width", "320", because="--width needs --url")
+    page.appf.refuses("doc", "add", page.id, "pdf", "--name", "Report", because="--name needs --url")
+    same(len(page.blocks()), 5)
+
+
+case(445, "appf doc add makes the empty image, PDF, video, audio and file blocks of the / menu",
+     a_media_kind_without_a_source_makes_an_empty_block)
+
+
+def a_date_without_a_time_is_stored_at_a_chosen_moment(page):
+    appf = page.appf
+    grid = page.sibling("TC-446 grid", "grid")
+    appf.run("db", "field", "add", grid, "Due", "--type", "date")
+    ends = '{"start":"2025-04-06+08:00","end":"2025-04-08+08:00"}'
+    exact = '{"start":"2025-04-06T09:30:00Z","include_time":false}'
+    for value, start, end in [
+        ("2025-04-06", "2025-04-06T12:00:00", None),
+        ("2025-04-06Z", "2025-04-06T00:00:00", None),
+        ("2025-04-06+08:00", "2025-04-05T16:00:00", None),
+        ("2025-04-06-05:00", "2025-04-06T05:00:00", None),
+        (ends, "2025-04-05T16:00:00", "2025-04-07T16:00:00"),
+        (exact, "2025-04-06T09:30:00", None),
+    ]:
+        row = new_row(appf, grid, "--cell", f"Due={value}")
+        due = next(one for one in rows_of(appf, grid) if one["id"] == row)["cells"]["Due"]
+        same((due["start"], due["include_time"]), (f"{start}+00:00", False))
+        same(due.get("end") or None, end and f"{end}+00:00")
+        appf.run("db", "row", "set", grid, row, "--cell", "Due=2025-01-01T10:00:00Z")
+        appf.run("db", "row", "set", grid, row, "--cell", f"Due={value}")
+        due = next(one for one in rows_of(appf, grid) if one["id"] == row)["cells"]["Due"]
+        same((due["start"], due["include_time"]), (f"{start}+00:00", False))
+    count = len(rows_of(appf, grid))
+    appf.refuses("db", "row", "add", grid, "--cell", "Due=2025-04-06+25:00", because="not an ISO 8601")
+    same(len(rows_of(appf, grid)), count)
+
+
+case(446, "appf stores a date that shows no time at the midnight of the zone written after it, or at an exact "
+     "moment with include_time false", a_date_without_a_time_is_stored_at_a_chosen_moment)
+
+
+def append_takes_its_text_as_an_argument(page):
+    appf = page.appf
+    appf.run("doc", "append", page.id, "A note")
+    appf.run("doc", "append", page.id, "- item")
+    appf.run("doc", "append", page.id, "-", stdin="from a dash")
+    appf.run("doc", "append", page.id, stdin="from the pipe")
+    appf.run("doc", "append", page.id, "--file", appf.file("tc447.md", "from a file"))
+    appf.run("doc", "append", page.id, "a -> b", "--smart-symbols", "-w", workspace_id(page))
+    texts = [("paragraph", "A note"), ("bulleted_list", "item"), ("paragraph", "from a dash"),
+             ("paragraph", "from the pipe"), ("paragraph", "from a file"), ("paragraph", "a → b")]
+    same([(block.kind, block.text) for block in page.blocks()], texts)
+    appf.refuses("doc", "append", page.id, "--content", "old", because="unexpected argument")
+    appf.refuses("doc", "append", page.id, "--content=old", because="no --content")
+    appf.refuses("doc", "append", page.id, "x", "--file", "tc447.md", because="cannot be used with")
+    same(len(page.blocks()), len(texts))
+
+
+case(447, "appf doc append takes its text as an argument, from standard input or from a file",
+     append_takes_its_text_as_an_argument)
+
+
+def a_filter_takes_any_of_several_options(page):
+    appf = page.appf
+    for command in (("db", "rows"), ("db", "filter", "add")):
+        need("Status is New, Confirmed" in " ".join(appf.run(*command, "--help").split()), command)
+    grid = page.sibling("TC-448 grid", "grid")
+    a_select_field(page, grid, "Status", "New", "Confirmed", "Fixed", "Gone")
+    for status in ("New", "Confirmed", "Fixed"):
+        new_row(appf, grid, "--cell", f"Name={status}", "--cell", f"Status={status}")
+
+    def names(*arguments):
+        found = json.loads(appf.run("--json", "db", "rows", grid, *arguments))
+        return sorted(row["cells"]["Name"] for row in found if row["cells"].get("Name"))
+
+    same(names("--filter", "Status is New, Confirmed"), ["Confirmed", "New"])
+    same(names("--filter", "Status is any of New, Confirmed"), ["Confirmed", "New"])
+    same(names("--filter", "Status is not any of New, Confirmed"), ["Fixed"])
+    appf.refuses("db", "rows", grid, "--filter", "Status is any of New, Nope", because='no option "Nope"')
+    appf.run("db", "filter", "add", grid, "Status is Gone")
+    appf.run("db", "field", "option", "rm", grid, "Status", "Gone", "--yes")
+    listed = appf.run("db", "filter", "list", grid)
+    need("Status is (no option: has no effect)" in listed, listed)
+    same(names("--as-view"), ["Confirmed", "Fixed", "New"])
+    appf.run("db", "filter", "add", grid, "Status is any of New, Fixed")
+    listed = appf.run("db", "filter", "list", grid)
+    need("Status is New, Fixed" in listed, listed)
+    same(names("--as-view"), ["Fixed", "New"])
+    tags = page.sibling("TC-448 tags", "grid")
+    a_select_field(page, tags, "Tags", "x", "y", "z", kind="multi-select")
+    for held in ("x", "x,y", "y", "z"):
+        new_row(appf, tags, "--cell", f"Name={held}", "--cell", f"Tags={held}")
+    for condition, wanted in (("is any of x, z", ["x", "x,y", "z"]), ("is not any of x, z", ["y"])):
+        found = json.loads(appf.run("--json", "db", "rows", tags, "--filter", f"Tags {condition}"))
+        same(sorted(row["cells"]["Name"] for row in found if row["cells"].get("Name")), wanted)
+
+
+case(448, "appf db rows --filter and db filter add take 'is any of' and 'is not any of' with a list of options, "
+     "the help shows a list, and db filter list marks a filter with no option",
+     a_filter_takes_any_of_several_options)
+
+
+def replace_blank_fills_a_page_of_blank_lines(page):
+    appf = page.appf
+    page.append("&nbsp;\n\n&nbsp;")
+    blanks = [block.id for block in page.blocks()]
+    said = appf.start(("doc", "append", page.id, "## Title"))
+    same(said.returncode, 0)
+    need("--replace-blank" in said.stderr and " ".join(blanks) in said.stderr, said.stderr)
+    same([block.text for block in page.blocks()], ["", "", "Title"])
+    other = Page(appf, page.parent, "TC-449 other")
+    other.append("&nbsp;\n\n&nbsp;")
+    blanks = [block.id for block in other.blocks()]
+    said = json.loads(appf.run("--json", "doc", "append", other.id, "## Title", "--replace-blank"))
+    same((said["replaced_blank_lines"], "note" in said), (blanks, False))
+    same((other.only_block().kind, other.only_block().text), ("heading", "Title"))
+    appf.run("doc", "append", page.id, "End", "--replace-blank")
+    same([block.text for block in page.blocks()], ["", "", "Title", "End"])
+
+
+case(449, "appf doc append --replace-blank puts the text in place of the blank lines of a page that holds "
+     "nothing else, and without it the command names the option", replace_blank_fills_a_page_of_blank_lines)
+
+
+def an_empty_line_added_on_purpose_stays(page):
+    appf = page.appf
+    page.add("text", "")
+    page.append("## Title")
+    same([(block.kind, block.text) for block in page.blocks()], [("paragraph", ""), ("heading", "Title")])
+    twice = Page(appf, page.parent, "TC-450 twice")
+    appf.run("doc", "rm-block", twice.id, twice.only_block().id)
+    twice.add("text", "")
+    twice.add("text", "")
+    same([block.text for block in twice.blocks()], ["", ""])
+    grid = page.sibling("TC-450 grid", "grid")
+    row = new_row(appf, grid, "--cell", "Name=A")
+    for new in (page.sibling("TC-450 append"), f"row:{row}"):
+        appf.run("doc", "append", new, "## Title")
+        listed = json.loads(appf.run("--json", "doc", "blocks", new))["blocks"]
+        same([(block["type"], block["preview"]) for block in listed], [("heading", "Title")])
+    added = Page(appf, page.parent, "TC-450 add")
+    added.add("heading1", "Title")
+    same(added.only_block().text, "Title")
+
+
+case(450, "appf doc append and doc add keep an empty line that was added on purpose, and still fill the empty "
+     "paragraph a new page or row body starts with", an_empty_line_added_on_purpose_stays)

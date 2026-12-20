@@ -10,7 +10,9 @@ use serde_json::{json, Value};
 use crate::book::formula_with_names;
 use crate::cmds::{fetch_fields, items};
 use crate::held::{number_format, select_options, stored_content};
-use crate::kinds::{choice_name, CALCULATIONS, DATE_STYLES, LANGUAGES};
+use crate::kinds::{
+    choice_name, display_color_name, CALCULATIONS, DATE_STYLES, LANGUAGES, ROLLUP_DISPLAYS,
+};
 use crate::rollup::{counts_options, Calculation};
 use crate::values::{first_number_in, formula_source, number_in, text_in};
 
@@ -95,6 +97,17 @@ fn counted_options(option: &Value, target: Option<&DatabaseField>) -> String {
     format!(" ({})", names.join(", "))
 }
 
+fn look_of(option: &Value) -> String {
+    let look = match number_in(option, "__rollup_show_as_type__") {
+        Some(id @ (1 | 2)) => choice_name(&ROLLUP_DISPLAYS, id),
+        _ => return String::new(),
+    };
+    match text_in(option, "__rollup_show_as_color__") {
+        "" => format!(", shown as a {look}"),
+        color => format!(", shown as a {look} in {}", display_color_name(color)),
+    }
+}
+
 fn settings_of(
     fields: &[DatabaseField],
     field: &DatabaseField,
@@ -125,13 +138,19 @@ fn settings_of(
                 .collect();
             names.join(", ")
         }
-        FIELD_TYPE_RELATION => match text_in(option, "database_id") {
-            "" => "to no database yet".into(),
-            db if option.get("is_two_way") == Some(&json!(true)) => {
-                format!("to database {db}, two-way")
+        FIELD_TYPE_RELATION => {
+            let to = match text_in(option, "database_id") {
+                "" => "to no database yet".into(),
+                db if option.get("is_two_way") == Some(&json!(true)) => {
+                    format!("to database {db}, two-way")
+                }
+                db => format!("to database {db}"),
+            };
+            match number_in(option, "source_limit") {
+                Some(crate::setup::ONE_ONLY) => format!("{to}, one row only"),
+                _ => to,
             }
-            db => format!("to database {db}"),
-        },
+        }
         FIELD_TYPE_ROLLUP => {
             let target = text_in(option, "target_field_id");
             let counted = counted_options(option, related.get(target));
@@ -146,10 +165,11 @@ fn settings_of(
                     let calculation = number_in(option, "calculation_type")
                         .unwrap_or(appf_core::collab_fields::COUNT_OF_A_ROLLUP);
                     let calculation = choice_name(&CALCULATIONS, calculation);
+                    let look = look_of(option);
                     if target.is_empty() {
-                        format!("{calculation} through {through}")
+                        format!("{calculation} through {through}{look}")
                     } else {
-                        format!("{calculation} of {target}{counted} through {through}")
+                        format!("{calculation} of {target}{counted} through {through}{look}")
                     }
                 }
             }
@@ -303,6 +323,27 @@ mod tests {
             rollup(18, "gone"),
             "count-value of Type (gone) through Items"
         );
+    }
+
+    #[test]
+    fn a_rollup_shown_as_a_bar_or_a_ring_says_so_with_its_color() {
+        let look = |id: i64, color: &str| {
+            look_of(&json!({"__rollup_show_as_type__": id, "__rollup_show_as_color__": color}))
+        };
+        assert_eq!(look(0, "text-color-8"), "");
+        assert_eq!(look(1, ""), ", shown as a bar");
+        assert_eq!(look(2, "text-color-8"), ", shown as a ring in grass");
+        assert_eq!(look_of(&json!({})), "");
+    }
+
+    #[test]
+    fn a_relation_limited_to_one_row_says_so() {
+        let relation = |limit: i64| {
+            let option = json!({"database_id": "db", "is_two_way": true, "source_limit": limit});
+            shown(FIELD_TYPE_RELATION, option)
+        };
+        assert_eq!(relation(0), "to database db, two-way");
+        assert_eq!(relation(1), "to database db, two-way, one row only");
     }
 
     #[test]

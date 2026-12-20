@@ -67,6 +67,13 @@ them, or one of them with `--any`. `--sort FIELD` or `--sort 'FIELD desc'` sorts
 | date, created-time, edited-time | `on`, `before`, `after`, `on or before`, `on or after` with a date or `today`, `yesterday`, `tomorrow`; `between A and B`; `is this week`, `is last week`, `is next week`; `is in the past 7 days`, `is in the next 2 weeks`; `is empty`, `is not empty` |
 | person, created-by, edited-by, relation | `contains`, `does not contain`, `is empty`, `is not empty` |
 
+For a select or multi select field, `is` and `is not` take a list of options: `Status is New, Confirmed` keeps the
+rows with any of these options and no other. For a select field `is any of` and `is not any of` mean the same. For a
+multi select field they mean `contains` and `does not contain`, the conditions of the web app's menu: a row with one
+of the options counts, also when it has other options too.
+
+    appf db rows QA/Bugs --filter 'Status is New, Confirmed'
+
 Write `end` before the condition of a date to look at the end of a range: `Due end before 2026-12-24`.
 Put a value in quotes when it looks like a condition: `Title is "empty"`.
 When a field name is not known, the error lists the fields in the order of the view's columns.
@@ -106,6 +113,10 @@ two fields have the same name they stop before any write, because a name could m
 Values: multi select `a,b`; checkbox `true` or `false`; date `2026-12-24` or
 `2026-12-24T10:00:00Z`; checklist `a,b`, or a JSON list to tick tasks:
 `Tasks=["a", {"name": "b", "done": true}]`. `--doc TEXT` or `--doc-file F` sets the row's body (Markdown).
+A date without a time shows no time in the web app and is stored at noon UTC. To choose the moment, write the time zone
+after the day: `2026-12-24+08:00` is the midnight that starts the day there, as the web app stores a day picked in
+that zone, and `2026-12-24Z` is midnight UTC. `{"start":"2026-12-24+08:00","end":"2026-12-26+08:00"}` is a range. For
+any other moment write `{"start":"2026-12-24T09:30:00Z","include_time":false}`.
 A number is digits such as `42`, `-3.5` or `1.5e3`, at most 28 digits long. Text, a currency sign, a percent sign
 or a thousands separator is refused and nothing is written. appf stores the number as plain digits (`1.5e3` as `1500`).
 An empty value (`Count=`, `Due=`) means no number or no date.
@@ -130,6 +141,9 @@ holds a comma in a JSON list: `["a,b.png"]`.
 A time field takes a length of time: `1h30m`, `45m` or `08:30`.
 Formula, rollup, created and edited fields have no value to set.
 When a relation is two-way, appf changes the rows on the other side too.
+A relation field with `--limit one` takes one row; a list of two or more is refused and nothing is written. When the
+field on the other side has that limit, the row linked there now takes the place of the one it held, and that one
+loses its link, as in the web app.
 A select value must be an option the field has. If not, nothing is written; add it with `db field option add`.
 
 The body is read with the Markdown reader of `appf doc append`, so it reads as it would on a page:
@@ -428,16 +442,27 @@ shows both, as Insert left and Insert right of the column menu do, also left of 
 | `--date-format` | date, created-time, edited-time | `month-day-year`, `year-month-day`, `iso`, `friendly`, `day-month-year` |
 | `--time-format` | date, created-time, edited-time | `12` or `24` |
 | `--relation` | relation | The database it links to |
+| `--limit` | relation | `one` or `none`: "Limit" in the menu of the field, One page or No limit |
 | `--two-way`, `--reciprocal-name` | relation | Makes the relation two-way, with a field of that name in the other database |
 | `--through`, `--target` | rollup | A relation field here, and a field of the related database |
 | `--calculate` | rollup | `count`, `count-empty`, `count-filled`, `count-unique`, `count-value`, `count-checked`, `count-unchecked`, `percent-empty`, `percent-filled`, `percent-value`, `percent-checked`, `percent-unchecked`, `sum`, `average`, `median`, `min`, `max`, `range`, `mode`, `earliest`, `latest`, `date-range` |
 | `--option` | rollup | The option that `count-value` and `percent-value` count |
 | `--show-as` | rollup | `value`, `list` or `unique` |
+| `--display` | rollup | `number`, `bar` or `ring`: "Show as" in the menu of the field |
+| `--display-color` | rollup | The color of the bar or ring: `default`, `mauve`, `lavender`, `lilac`, `mallow`, `camellia`, `rose`, `papaya`, `mango`, `lemon`, `olive`, `grass`, `jade`, `azure`, `iron` |
 | `--language` | translate | `english`, `german`, `french`, `spanish`, `portuguese`, `hindi`, `arabic`, `simplified-chinese`, `traditional-chinese` |
 | `--file-names` | media | `show` or `hide`: "Show file names" in the menu of the field. A new media field hides them, as in the web app |
 
 `--date-format` and `--time-format` are stored under the keys the web app reads (`date_format_v2`,
 `time_format_v2`) and under the older keys (`date_format`, `time_format`) that the server and the desktop app read.
+
+`--display bar`, `--display ring` and `--display-color` are for a rollup that works out a number. A rollup that shows a
+list or a date (`earliest`, `latest`, `date-range`) takes none of them, and one that becomes such a rollup goes back to
+`number`, as in the web app. appf does not set "Show number" and "Divide by" of that menu.
+
+`--limit one` does not touch the links that are there: a row that links two rows keeps both until its cell is set again,
+as in the web app. On a two-way relation appf also tells the field on the other side, which keeps the limit as
+`target_limit`. Each side has a limit of its own.
 
 ## appf db field set
 Usage: `appf db field set <DB> <FIELD> <SETTINGS>`.
@@ -446,6 +471,8 @@ When the field name is not known, the error lists the fields in the order of the
 
     appf db field set QA/Orders Total --formula 'round(prop("Price") * 1.19, 2)' --number-format eur
     appf db field set QA/Bugs Screenshots --file-names show
+    appf db field set QA/Orders Items --limit one
+    appf db field set QA/Orders 'Paid %' --display ring --display-color grass
 
 ### Two-way relations
 `--two-way` does what the "Two-way relation" switch of a relation field does in the web app. The related
@@ -552,7 +579,7 @@ any case; an id wins over a name. Two options of one name need the id.
 `list` shows each option in its order, with its id and colour.
 `move` changes the order of the options. A board grouped by the field moves the column of the option too, next to
 the same column, so the board shows the new order. (The web app 0.22.6 moves only one of the two: the option menu
-the list, a drag on the board the column.) `--first` and `--last` go past the other columns of options; the column
+the list, a drag on the board the column. `db view column move` moves only the column.) `--first` and `--last` go past the other columns of options; the column
 of rows without a value stays where it is.
 `rename` keeps the id and the colour, so every cell, column and filter keeps the option. A name another option of
 the field has is refused.
@@ -575,9 +602,11 @@ Saves a filter in one view, for everyone who opens it. `<VIEW>` is the PATH or i
 A filter is written as for `db rows --filter`. A saved view shows the rows that fit all its filters.
 A filter that counts from today, such as `Due is in the past 7 days`, and a filter on a rollup field are refused:
 use them with `db rows --filter`. `Due is today` and `Due is this week` can be saved.
-`list` shows the ids. `rm` takes ids, `--field FIELD` or `--all`.
+`list` shows the ids, and marks a filter without a value, as the web app leaves when you pick none, with
+`(no option: has no effect)` or `(no value: has no effect)`: every row passes it. `rm` takes ids, `--field FIELD` or `--all`.
 
     appf db filter add QA/Bugs 'Status is Open'
+    appf db filter add QA/Bugs 'Status is New, Confirmed'
     appf db filter list QA/Bugs
     appf db filter rm QA/Bugs --field Status
 
@@ -664,9 +693,14 @@ that kind of field.
     appf db view group QA/Bugs/Grid --by Points --range 0 50 5 --descending
     appf db view group QA/Bugs/Grid --none
 
-## appf db view column rename, rm
-Usage: `appf db view column rename <BOARD> <COLUMN> <NAME>`, `appf db view column rm <BOARD> <COLUMN> [--yes]`.
-What Rename and Delete in the menu of a board column do. A column is named as in `db view group`.
+## appf db view column move, rename, rm
+Usage: `appf db view column move <BOARD> <COLUMN> (--before COLUMN | --after COLUMN | --first | --last)`,
+`appf db view column rename <BOARD> <COLUMN> <NAME>`, `appf db view column rm <BOARD> <COLUMN> [--yes]`.
+What dragging the header of a board column, and Rename and Delete in its menu, do. A column is named as in
+`db view group`.
+`move` changes the order of the columns of this board only: the options of the field and the other boards keep
+theirs. Every column can move, also a hidden one and the one of rows without a value. To change the order of the options
+too, use `db field option move`.
 `rename` renames the option of a select or multi select field, so the new name shows in every view; the column of
 rows without a value and the columns of a checkbox have no name of their own.
 `rm` deletes the rows of the cards in the column: the rows the board shows there, after its filters, and a row of a
@@ -674,6 +708,7 @@ multi select field also when it is in other columns. The column of an option als
 field, from every board grouped by it and from the filters that name it. The column of rows without a value and
 the columns of a checkbox stay; only their rows go. Without `--yes` it lists the rows and deletes nothing.
 
+    appf db view column move QA/Bugs/Status Blocked --first
     appf db view column rename QA/Bugs/Status Open 'To triage'
     appf db view column rm QA/Bugs/Status Wontfix --yes
 

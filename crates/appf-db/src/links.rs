@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use appf_core::collab_edit::*;
-use appf_core::collab_fields::{row_json, CellChange, DatabaseField, NewCell};
+use appf_core::collab_fields::{database_fields, row_json, CellChange, DatabaseField, NewCell};
 use appf_core::ctx::is_uuid;
 use appf_core::mention_lookup::{find_person, people_of, Person};
 use appf_core::output::{str_field, term_safe_line};
@@ -15,6 +15,7 @@ use crate::cells::{display_cell, parse_cell_arg};
 use crate::cmds::{all_row_ids, details, fetch_fields, items, primary_name};
 use crate::open::change_cells_of_row;
 use crate::row_comments::file_name;
+use crate::setup::ONE_ONLY;
 use crate::values::{number_in, text_in};
 use crate::CellArgs;
 
@@ -137,9 +138,10 @@ pub async fn with_ids(
                 }
                 let known = rows.get(related).map(Vec::as_slice).unwrap_or_default();
                 let ids = row_ids(known, &field.name, &raw)?;
-                if number_in(option, "source_limit") == Some(1) && ids.len() > 1 {
+                if number_in(option, "source_limit") == Some(ONE_ONLY) && ids.len() > 1 {
                     return Err(Error::Validation(format!(
-                        "Relation field {:?} takes one row only, not {}.",
+                        "Relation field {:?} takes one row only, not {}. Nothing was changed. \
+                         `appf db field set --limit none` takes the limit away.",
                         field.name,
                         ids.len()
                     )));
@@ -378,43 +380,115 @@ async fn media_files(ctx: &Ctx, ws: &str, field: &CellField, raw: &str) -> Resul
     Ok(files)
 }
 
+#[derive(Debug, PartialEq)]
+struct LinksBack {
+    rows: Vec<String>,
+    pushed_out: Vec<String>,
+}
+
+fn links_back(
+    current: &[String],
+    row_id: &str,
+    linked: bool,
+    takes_one: bool,
+) -> Option<LinksBack> {
+    if current.iter().any(|id| id == row_id) == linked {
+        return None;
+    }
+    let others = || current.iter().filter(|id| *id != row_id).cloned();
+    Some(match (linked, takes_one) {
+        (true, true) => LinksBack {
+            rows: vec![row_id.to_string()],
+            pushed_out: others().collect(),
+        },
+        (true, false) => LinksBack {
+            rows: others().chain([row_id.to_string()]).collect(),
+            pushed_out: Vec::new(),
+        },
+        (false, _) => LinksBack {
+            rows: others().collect(),
+            pushed_out: Vec::new(),
+        },
+    })
+}
+
+async fn takes_one_row(ctx: &Ctx, ws: &str, side: &TwoWay) -> Result<bool> {
+    let db = &side.database_id;
+    let doc = fetch_collab_doc(&ctx.client, ws, db, COLLAB_TYPE_DATABASE).await?;
+    Ok(database_fields(&doc, db)?
+        .iter()
+        .find(|field| field.id == side.field_id)
+        .is_some_and(|field| number_in(&field.option, "source_limit") == Some(ONE_ONLY)))
+}
+
+async fn change_link(
+    ctx: &Ctx,
+    ws: &str,
+    side: &TwoWay,
+    holder: &str,
+    row_id: &str,
+    linked: bool,
+    takes_one: bool,
+) -> Result<Vec<String>> {
+    let doc = fetch_collab_doc(&ctx.client, ws, holder, COLLAB_TYPE_DATABASE_ROW).await?;
+    let current = linked_rows(&row_json(&doc, holder)?, &side.field_id);
+    let Some(after) = links_back(&current, row_id, linked, takes_one) else {
+        return Ok(Vec::new());
+    };
+    let cell = CellChange {
+        field_id: side.field_id.clone(),
+        field_type: FIELD_TYPE_RELATION,
+        cell: NewCell::List(after.rows),
+    };
+    change_cells_of_row(ctx, ws, &side.database_id, holder, &[cell]).await?;
+    Ok(after.pushed_out)
+}
+
 pub async fn change_other_side(
     ctx: &Ctx,
     ws: &str,
-    two_way: &TwoWay,
+    this_side: &TwoWay,
+    other_side: &TwoWay,
     row_id: &str,
     before: &[String],
     after: &[String],
 ) -> Result<()> {
-    let gone = before.iter().filter(|id| !after.contains(id));
-    let new = after.iter().filter(|id| !before.contains(id));
-    for (related, linked) in gone.map(|id| (id, false)).chain(new.map(|id| (id, true))) {
-        let change = async {
-            let row = COLLAB_TYPE_DATABASE_ROW;
-            let doc = fetch_collab_doc(&ctx.client, ws, related, row).await?;
-            let mut ids = linked_rows(&row_json(&doc, related)?, &two_way.field_id);
-            if ids.iter().any(|id| id == row_id) == linked {
-                return Ok(0);
-            }
-            if linked {
-                ids.push(row_id.to_string());
-            } else {
-                ids.retain(|id| id != row_id);
-            }
-            let cell = CellChange {
-                field_id: two_way.field_id.clone(),
-                field_type: FIELD_TYPE_RELATION,
-                cell: NewCell::List(ids),
-            };
-            change_cells_of_row(ctx, ws, &two_way.database_id, related, &[cell]).await
-        };
-        change.await.map_err(|e| {
-            Error::Other(format!(
-                "The relation of row {} is set, but row {} on the other side of this two-way relation is not changed: {e}",
-                term_safe_line(row_id),
-                term_safe_line(related)
-            ))
-        })?;
+    let not_changed = |holder: &str, e: Error| {
+        Error::Other(format!(
+            "The relation of row {} is set, but row {} on the other side of this two-way relation is not changed: {e}",
+            term_safe_line(row_id),
+            term_safe_line(holder)
+        ))
+    };
+    for related in before.iter().filter(|id| !after.contains(id)) {
+        change_link(ctx, ws, other_side, related, row_id, false, false)
+            .await
+            .map_err(|e| not_changed(related, e))?;
+    }
+    let new: Vec<&String> = after.iter().filter(|id| !before.contains(id)).collect();
+    let Some(first) = new.first() else {
+        return Ok(());
+    };
+    let takes_one = takes_one_row(ctx, ws, other_side)
+        .await
+        .map_err(|e| not_changed(first, e))?;
+    for related in new {
+        let pushed_out = change_link(ctx, ws, other_side, related, row_id, true, takes_one)
+            .await
+            .map_err(|e| not_changed(related, e))?;
+        for row in &pushed_out {
+            change_link(ctx, ws, this_side, row, related, false, false)
+                .await
+                .map_err(|e| {
+                    Error::Other(format!(
+                        "Row {} links to row {} now, in place of row {}, but row {} still shows its old link: {e}",
+                        term_safe_line(related),
+                        term_safe_line(row_id),
+                        term_safe_line(row),
+                        term_safe_line(row)
+                    ))
+                })?;
+        }
     }
     Ok(())
 }
@@ -461,6 +535,29 @@ mod tests {
         ]
         .map(|(id, title)| (id.to_string(), title.to_string()))
         .to_vec()
+    }
+
+    #[test]
+    fn a_new_link_pushes_the_old_one_out_of_a_side_that_takes_one_row() {
+        let ids = |list: &[&str]| list.iter().map(|id| (*id).to_string()).collect::<Vec<_>>();
+        let back = |current: &[&str], linked, takes_one| {
+            links_back(&ids(current), "new", linked, takes_one)
+                .map(|after| (after.rows, after.pushed_out))
+        };
+        assert_eq!(
+            back(&["a", "b"], true, true),
+            Some((ids(&["new"]), ids(&["a", "b"])))
+        );
+        assert_eq!(
+            back(&["a"], true, false),
+            Some((ids(&["a", "new"]), ids(&[])))
+        );
+        assert_eq!(
+            back(&["a", "new"], false, true),
+            Some((ids(&["a"]), ids(&[])))
+        );
+        assert_eq!(back(&["new"], true, true), None);
+        assert_eq!(back(&["a"], false, true), None);
     }
 
     #[test]

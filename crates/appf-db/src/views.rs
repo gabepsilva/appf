@@ -39,7 +39,8 @@ pub enum FilterCmd {
         #[arg(
             required = true,
             value_name = "FILTER",
-            help = "A filter as `db rows --filter` takes it, for example 'Price > 5'"
+            help = "A filter as `db rows --filter` takes it, for example 'Price > 5', or \
+                    'Status is New, Confirmed' for a row with any of several options"
         )]
         filters: Vec<String>,
     },

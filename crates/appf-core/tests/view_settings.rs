@@ -1,8 +1,9 @@
 use appf_core::collab_fields::{database_fields, database_views, DatabaseView};
 use appf_core::collab_view_settings::{
     change_layout, change_layout_settings, clear_view_groups, delete_option, delete_options,
-    move_option, moved_in_list, number, plain_map, rename_option, set_option_color, without_option,
-    without_options, OptionMoved, OptionPlace, LAYOUT_GALLERY, LAYOUT_GRID, LAYOUT_LIST,
+    move_board_column, move_option, moved_in_list, number, plain_map, rename_option,
+    set_option_color, without_option, without_options, OptionMoved, OptionPlace, LAYOUT_GALLERY,
+    LAYOUT_GRID, LAYOUT_LIST,
 };
 use appf_core::collab_views::{group_board_by, LAYOUT_BOARD, LAYOUT_CALENDAR, LAYOUT_TIMELINE};
 use serde_json::{json, Value};
@@ -351,6 +352,28 @@ fn a_moved_option_moves_its_column_in_a_board_grouped_by_the_field_and_the_no_st
     move_option(&doc, DB, "F2", "o1", &OptionPlace::After("o2".into())).expect("moved");
     assert_eq!(option_ids(&doc), ids(&["o3", "o2", "o1"]));
     assert_eq!(column_ids(&doc, "V2"), ids(&["F2", "o3", "o2", "o1"]));
+}
+
+#[test]
+fn a_moved_board_column_leaves_the_options_and_keeps_what_the_column_holds() {
+    let doc = three_options();
+    group_board_by(&doc, DB, "V2", "F2", &ids(&["o1", "o2", "o3"])).expect("grouped");
+    let column = view(&doc, "V2").groups[0]["groups"][3].clone();
+    assert!(move_board_column(&doc, DB, "V2", "o3", &OptionPlace::First).expect("moved"));
+    assert_eq!(column_ids(&doc, "V2"), ids(&["o3", "F2", "o1", "o2"]));
+    assert_eq!(view(&doc, "V2").groups[0]["groups"][0], column);
+    assert_eq!(option_ids(&doc), ids(&["o1", "o2", "o3"]));
+    let before = doc.transact().state_vector();
+    assert!(!move_board_column(&doc, DB, "V2", "o3", &OptionPlace::First).expect("no change"));
+    for (column, place) in [
+        ("o9", OptionPlace::First),
+        ("o1", OptionPlace::Before("o9".into())),
+        ("o1", OptionPlace::After("o1".into())),
+    ] {
+        assert!(move_board_column(&doc, DB, "V2", column, &place).is_err());
+    }
+    assert_eq!(doc.transact().state_vector(), before);
+    assert!(move_board_column(&doc, DB, "V1", "o1", &OptionPlace::First).is_err());
 }
 
 #[test]

@@ -197,7 +197,7 @@ fn table_is_rows_of_cells_with_one_empty_paragraph_each() {
 
 #[test]
 fn columns_share_the_width_and_hold_one_paragraph_each() {
-    for n in [2u32, 3, 4] {
+    for n in [2u32, 3, 4, 5, 10] {
         let columns = slash::columns_spec(n);
         assert_eq!(
             (columns.ty.as_str(), &columns.data, &columns.text),
@@ -591,10 +591,10 @@ fn wrong_arguments_are_refused_with_what_to_do() {
     let mut a = args(Kind::Text);
     a.url = vec!["https://example.com".into()];
     cases.push((a, "--url does not go with `text`"));
-    cases.push((
-        args(Kind::File),
-        "exactly one of --url LINK and --file LOCAL",
-    ));
+    let mut a = args(Kind::File);
+    a.url = vec!["https://example.com/a".into()];
+    a.file = vec!["a.txt".into()];
+    cases.push((a, "one --url LINK or one --file LOCAL, not more"));
     let mut a = args(Kind::File);
     a.url = vec!["ftp://example.com/a".into()];
     cases.push((a, "not an http(s) link"));
@@ -604,8 +604,8 @@ fn wrong_arguments_are_refused_with_what_to_do() {
     cases.push((args(Kind::Bookmark), "needs one --url LINK"));
     cases.push((args(Kind::Gallery), "at least one image"));
     let mut a = args(Kind::Columns);
-    a.cols = Some(5);
-    cases.push((a, "--cols 2, 3 or 4"));
+    a.cols = Some(11);
+    cases.push((a, "--count 2 to 10"));
     let mut a = args(Kind::Table);
     a.rows = Some(0);
     cases.push((a, "--rows 1 to 100"));
@@ -638,10 +638,9 @@ fn wrong_arguments_are_refused_with_what_to_do() {
     let mut a = args(Kind::Pdf);
     a.file = vec!["notes.txt".into()];
     cases.push((a, "not a PDF"));
-    cases.push((
-        args(Kind::Audio),
-        "exactly one of --url LINK and --file LOCAL",
-    ));
+    let mut a = args(Kind::Audio);
+    a.file = vec!["a.mp3".into(), "b.mp3".into()];
+    cases.push((a, "one --url LINK or one --file LOCAL, not more"));
     cases.push((args(Kind::LinkedGrid), "needs --db PATH"));
     cases.push((args(Kind::LinkedFeed), "needs --db PATH"));
     let mut a = args(Kind::GalleryDatabase);
@@ -1705,11 +1704,7 @@ async fn a_callout_icon_that_is_not_one_emoji_is_refused_before_any_request() {
         })
         .await;
     let ctx = ctx_for(&server).await;
-    for icon in [
-        "not an emoji at all",
-        "interface_essential/text-flow-rows",
-        "",
-    ] {
+    for icon in ["not an emoji at all", "text-flow-rows", ""] {
         let mut a = args(Kind::Callout);
         a.text = Some("Remember".into());
         a.icon = Some(icon.into());

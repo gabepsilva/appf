@@ -420,6 +420,18 @@ fn read_op(family: Family, text: &str) -> Option<(Op, &str)> {
     best.map(|(_, op, rest)| (op, rest))
 }
 
+fn read_op_of_options(holds_several: bool, text: &str) -> Option<(Op, &str)> {
+    let (any, none) = if holds_several {
+        (Op::Contains, Op::Lacks)
+    } else {
+        (Op::Is, Op::IsNot)
+    };
+    after_phrase(text, "is not any of")
+        .map(|value| (none, value))
+        .or_else(|| after_phrase(text, "is any of").map(|value| (any, value)))
+        .or_else(|| read_op(Family::Select, text))
+}
+
 fn after_phrase<'t>(text: &'t str, phrase: &str) -> Option<&'t str> {
     let mut left = text.trim_start();
     for word in phrase.split(' ') {
@@ -472,6 +484,8 @@ fn read<'f>(fields: &'f [DatabaseField], text: &str) -> Result<Given<'f>> {
                 Op::IsNot => (Op::Lacks, value),
                 op => (op, value),
             })
+        } else if family == Family::Select {
+            read_op_of_options(field.field_type == FIELD_TYPE_MULTI_SELECT, rest)
         } else {
             read_op(family, rest)
         };
@@ -1102,7 +1116,11 @@ pub fn describe(
     text.push_str(phrase_of(condition.family, op));
     if op.takes_a_value() {
         text.push(' ');
-        text.push_str(&shown_content(field, condition, clock, name_of));
+        text.push_str(&match condition.wanted(clock) {
+            Some(_) => shown_content(field, condition, clock, name_of),
+            None if condition.family == Family::Select => "(no option: has no effect)".into(),
+            None => "(no value: has no effect)".into(),
+        });
     }
     term_safe_line(&text)
 }
@@ -1204,6 +1222,12 @@ mod tests {
                 json!({"expression": "prop(\"Price\") * 2"}),
             ),
             field("by", "Made by", FIELD_TYPE_CREATED_BY, json!({})),
+            field(
+                "tags",
+                "Tags",
+                FIELD_TYPE_MULTI_SELECT,
+                json!({"content": options.to_string()}),
+            ),
         ]
     }
 
@@ -1242,6 +1266,14 @@ mod tests {
             ("Due end after 2026-01-01", "due", 10, "2026-01-01"),
             ("Due is in the past 7 days", "due", 28, "past 7 days"),
             ("State is not To do", "state", 1, "To do"),
+            ("State is any of To do, Done", "state", 0, "To do, Done"),
+            ("State is Any Of To do", "state", 0, "To do"),
+            ("State is not any of To do, Done", "state", 1, "To do, Done"),
+            ("State is \"any of\"", "state", 0, "any of"),
+            ("Tags is any of To do, Done", "tags", 2, "To do, Done"),
+            ("Tags is not any of To do", "tags", 3, "To do"),
+            ("Tags is To do", "tags", 0, "To do"),
+            ("Title is any of these", "title", 0, "any of these"),
             ("Twice > 3", "twice", 2, "3"),
             ("Made by is ada", "by", 0, "ada"),
         ] {
@@ -1261,6 +1293,7 @@ mod tests {
         assert!(refused("Price contains 5").contains("=, !=, >, <, >=, <="));
         assert!(refused("Title is").contains("'Title is empty'"));
         assert!(refused("Title").contains("starts with"));
+        assert!(refused("State is any of").contains("has no value"));
     }
 
     fn fits(family: Family, number: i64, content: &str, answer: &Answer) -> bool {
@@ -1357,6 +1390,17 @@ mod tests {
                 "Due end on 2026-12-15",
             ),
             ("due", 16, "", "Due is today"),
+            ("state", 0, "", "State is (no option: has no effect)"),
+            (
+                "state",
+                3,
+                " ",
+                "State does not contain (no option: has no effect)",
+            ),
+            ("state", 4, "", "State is empty"),
+            ("title", 2, "", "Title contains (no value: has no effect)"),
+            ("price", 2, "", "Price > (no value: has no effect)"),
+            ("due", 0, "", "Due on (no value: has no effect)"),
         ] {
             let filter = json!({"field_id": id, "condition": number, "content": content});
             let condition = stored_condition(&fields, &filter)

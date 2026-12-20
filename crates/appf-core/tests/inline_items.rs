@@ -1,5 +1,6 @@
 use appf_core::delta::DeltaOp;
 use appf_core::markdown::{parse_content_to_blocks, parse_rich_text, parse_rich_text_checked};
+use appf_core::mention::mention_of_target;
 use appf_core::render::delta_to_markdown;
 use serde_json::{json, Value};
 
@@ -217,12 +218,30 @@ fn mentions_formulas_and_dollars_come_back_from_what_doc_get_prints() {
 #[test]
 fn mention_kinds_that_cannot_be_written_keep_their_old_form() {
     let delta = ops(json!([
-        { "insert": "@", "attributes": { "mention": { "type": "childPage", "page_id": "p-2" } } },
+        { "insert": "@", "attributes": { "mention": { "type": "childPage" } } },
         { "insert": " " },
         { "insert": "@", "attributes": { "mention": { "type": "page", "page_id": "v-1", "block_id": "r-1", "database_id": "d-1", "data": { "title": "Row one" } } } }
     ]));
-    assert_eq!(
-        delta_to_markdown(&delta),
-        "[Sub-page](p-2) [Row one](v-1#r-1)"
-    );
+    assert_eq!(delta_to_markdown(&delta), "Sub-page [Row one](v-1#r-1)");
+}
+
+#[test]
+fn a_sub_page_mention_comes_back_as_one() {
+    round_trip(json!([
+        { "insert": "Create an automated " },
+        { "insert": "@", "attributes": { "mention": { "type": "childPage", "page_id": PAGE } } },
+        { "insert": "that triggers " },
+        { "insert": "@", "attributes": { "mention": { "type": "page", "page_id": PAGE } } }
+    ]));
+}
+
+#[test]
+fn a_sub_page_mention_names_a_whole_page() {
+    for (target, reason) in [
+        ("subpage:", "needs the id or path"),
+        ("subpage:p#b", "whole page"),
+    ] {
+        let refusal = mention_of_target(target, "x").unwrap_err();
+        assert!(refusal.contains(reason), "{refusal}");
+    }
 }

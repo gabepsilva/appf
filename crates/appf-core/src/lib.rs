@@ -13,6 +13,7 @@ pub mod config;
 pub mod ctx;
 pub mod delta;
 pub mod error;
+pub mod icon;
 pub mod local_file;
 pub mod losses;
 pub mod markdown;

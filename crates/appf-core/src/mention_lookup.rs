@@ -158,7 +158,7 @@ impl<'c> Mentions<'c> {
 
     async fn resolve_mention(&mut self, mention: &mut Value, block_id: Option<&str>) -> Result<()> {
         match mention_text(mention, "type") {
-            "page" => {
+            "page" | "childPage" => {
                 let page = mention_text(mention, "page_id").to_string();
                 if is_uuid(&page) {
                     self.refuse_a_page_not_there(&page).await?;

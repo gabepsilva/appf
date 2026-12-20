@@ -2,10 +2,11 @@ use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use appf_core::checks::{check_emoji, is_web_address, web_address_with_scheme};
+use appf_core::checks::{is_web_address, web_address_with_scheme};
 use appf_core::collab::refuse_nested_value;
 use appf_core::ctx::is_uuid;
 use appf_core::delta::DeltaOp;
+use appf_core::icon::IconColor;
 use appf_core::markdown::{
     parse_content_to_blocks, parse_rich_text, parse_rich_text_checked, Block,
 };
@@ -24,6 +25,8 @@ use yrs::{
     TransactionMut,
 };
 
+use crate::blank::blank_start;
+use crate::callout_icon::CalloutIcon;
 use crate::database::{self, view_to_copy, Layout, SourceDatabase};
 use crate::edit::{self, map_str, parts, Parts};
 use crate::ops::{self, Source};
@@ -68,7 +71,7 @@ pub enum Kind {
     ToggleHeading3,
     #[value(help = "Quote")]
     Quote,
-    #[value(help = "Callout. --icon sets the emoji")]
+    #[value(help = "Callout. --icon sets the emoji or the icon in front")]
     Callout,
     #[value(
         help = "Code block. Code from TEXT, --file or standard input; --language names the language"
@@ -84,17 +87,25 @@ pub enum Kind {
         help = "Math equation block. Formula from --formula or TEXT"
     )]
     Math,
-    #[value(help = "Image, from --url or --file (the same as `doc image`)")]
+    #[value(
+        help = "Image, from --url or --file (the same as `doc image`); without them an empty image block, to fill in the app"
+    )]
     Image,
-    #[value(help = "Video, from --url or --file (the same as `doc video`)")]
+    #[value(
+        help = "Video, from --url or --file (the same as `doc video`); without them an empty one"
+    )]
     Video,
-    #[value(help = "Audio player, from --url or --file (the web app's Audio)")]
+    #[value(
+        help = "Audio player, from --url or --file (the web app's Audio); without them an empty one"
+    )]
     Audio,
-    #[value(help = "File attachment, from --url or --file. Any file, a PDF too")]
+    #[value(
+        help = "File attachment, from --url or --file. Any file, a PDF too; without them an empty one"
+    )]
     File,
     #[value(
         alias = "pdf-embed",
-        help = "PDF shown and readable in the page, from --url or --file (the web app's PDF Embed)"
+        help = "PDF shown and readable in the page, from --url or --file (the web app's PDF Embed); without them an empty one"
     )]
     Pdf,
     #[value(
@@ -113,7 +124,7 @@ pub enum Kind {
     #[value(help = "Outline: the table of contents of the page")]
     Outline,
     #[value(
-        help = "2, 3 or 4 columns side by side (--count). --text, once per column, gives the Markdown of each"
+        help = "2 to 10 columns side by side (--count). --text, once per column, gives the Markdown of each"
     )]
     Columns,
     #[value(
@@ -192,10 +203,14 @@ impl Kind {
     fn options(self) -> &'static [&'static str] {
         use Kind::*;
         match self {
-            Text | Heading1 | Heading2 | Heading3 | BulletedList | NumberedList | ToggleList
-            | ToggleHeading1 | ToggleHeading2 | ToggleHeading3 | Quote => &["TEXT"],
+            Text | Heading1 | Heading2 | Heading3 | BulletedList | NumberedList | Quote => {
+                &["TEXT"]
+            }
+            ToggleList | ToggleHeading1 | ToggleHeading2 | ToggleHeading3 => {
+                &["TEXT", "--collapsed"]
+            }
             Todo => &["TEXT", "--checked"],
-            Callout => &["TEXT", "--icon"],
+            Callout => &["TEXT", "--icon", "--color"],
             Code => &["TEXT", "--language", "--file"],
             Mermaid => &["TEXT", "--file"],
             Divider | Outline => &[],
@@ -262,10 +277,22 @@ pub struct AddArgs {
     pub checked: bool,
     #[arg(
         long,
-        value_name = "EMOJI",
-        help = "callout: the emoji in front, exactly one (a joined emoji, a flag or a keycap counts as one). Default: the pin the desktop app uses"
+        help = "toggle-list, toggle-heading1 to 3: start folded. `appf doc toggle` folds and unfolds one that exists"
+    )]
+    pub collapsed: bool,
+    #[arg(
+        long,
+        value_name = "EMOJI|GROUP/NAME",
+        help = "callout: the emoji in front, exactly one (a joined emoji, a flag or a keycap counts as one), or an icon of the web app's Icon tab, such as interface_essential/text-flow-rows. Default: the pin the desktop app uses"
     )]
     pub icon: Option<Box<str>>,
+    #[arg(
+        long,
+        value_enum,
+        requires = "icon",
+        help = "callout: colour of an --icon GROUP/NAME, one of the web app's twelve. Without it the icon has the colour that goes with the callout"
+    )]
+    pub color: Option<IconColor>,
     #[arg(
         long,
         value_name = "LANG",
@@ -313,7 +340,7 @@ pub struct AddArgs {
         long,
         visible_alias = "count",
         value_name = "C",
-        help = "table: number of columns of an empty table, default 2. columns: how many, 2, 3 or 4; default 2, or one per --text"
+        help = "table: number of columns of an empty table, default 2. columns: how many, 2 to 10; default 2, or one per --text"
     )]
     pub cols: Option<u32>,
     #[arg(
@@ -369,7 +396,9 @@ impl AddArgs {
             text: None,
             index: None,
             checked: false,
+            collapsed: false,
             icon: None,
+            color: None,
             language: None,
             file: Vec::new(),
             url: Vec::new(),
@@ -393,7 +422,9 @@ impl AddArgs {
         let given = [
             ("TEXT", self.text.is_some()),
             ("--checked", self.checked),
+            ("--collapsed", self.collapsed),
             ("--icon", self.icon.is_some()),
+            ("--color", self.color.is_some()),
             ("--language", self.language.is_some()),
             ("--file", !self.file.is_empty()),
             ("--url", !self.url.is_empty()),
@@ -503,6 +534,30 @@ pub fn text_spec(kind: Kind, text: &str, checked: bool, icon: Option<&str>) -> O
         _ => return None,
     };
     Some(BlockSpec::with_text(ty, data, rich(text)))
+}
+
+pub fn callout_spec(text: &str, icon: Option<&str>, color: Option<IconColor>) -> Result<BlockSpec> {
+    let named = match icon
+        .map(|icon| CalloutIcon::read(icon, color))
+        .transpose()?
+    {
+        Some(icon @ CalloutIcon::Named(..)) => Some(icon.data()?),
+        _ => None,
+    };
+    let data = match named {
+        Some(data) => Value::Object(data),
+        None => json!({"icon": icon.unwrap_or(CALLOUT_ICON), "icon_type": "emoji"}),
+    };
+    Ok(BlockSpec::with_text("callout", data, rich(text)))
+}
+
+pub fn empty_media_spec(kind: Kind) -> BlockSpec {
+    let data = match kind {
+        Kind::Image | Kind::Video => json!({"url": "", "align": "center"}),
+        Kind::Audio => json!({"url": "", "url_type": "network"}),
+        _ => json!({}),
+    };
+    BlockSpec::bare(&kind.name(), data)
 }
 
 pub fn code_spec(code: &str, language: Option<&str>) -> BlockSpec {
@@ -640,6 +695,8 @@ pub fn columns_with(n: u32, texts: &[String]) -> Result<BlockSpec> {
     }
     Ok(spec)
 }
+
+pub const MAX_COLUMNS: u32 = 10;
 
 pub const TABLE_MAX_ROWS: usize = 100;
 
@@ -851,22 +908,26 @@ impl Writer<'_> {
     }
 }
 
-pub fn insert_tree(doc: &Doc, spec: &BlockSpec, index: Option<u32>) -> Result<(String, u32)> {
-    if spec.text.is_none() && spec.children.is_empty() {
-        return edit::insert_media_block(doc, &spec.ty, &spec.data, index);
-    }
-    let p = parts(doc)?;
+pub(crate) fn refuse_unknown_text_map(doc: &Doc, p: &Parts) -> Result<()> {
     if p.text_map.is_none() {
         let txn = doc.transact();
         if let Some(existing) = p.meta.get(&txn, "text_map") {
             refuse_nested_value(&existing, &txn, "The document's text map")?;
         }
     }
-    let mut txn = doc.transact_mut();
-    let text_map = match &p.text_map {
-        Some(map) => map.clone(),
-        None => p.meta.insert(
-            &mut txn,
+    Ok(())
+}
+
+pub(crate) fn write_spec(
+    txn: &mut TransactionMut,
+    p: &Parts,
+    spec: &BlockSpec,
+    parent: &str,
+) -> Result<String> {
+    let text_map = match p.meta.get(txn, "text_map") {
+        Some(Out::YMap(map)) => map,
+        _ => p.meta.insert(
+            txn,
             "text_map",
             MapPrelim::from_iter(Vec::<(&str, In)>::new()),
         ),
@@ -876,50 +937,22 @@ pub fn insert_tree(doc: &Doc, spec: &BlockSpec, index: Option<u32>) -> Result<(S
         children_map: &p.children_map,
         text_map: &text_map,
     };
-    let id = writer.write(&mut txn, spec, &p.page_id)?;
+    writer.write(txn, spec, parent)
+}
+
+pub fn insert_tree(doc: &Doc, spec: &BlockSpec, index: Option<u32>) -> Result<(String, u32)> {
+    if spec.text.is_none() && spec.children.is_empty() {
+        return edit::insert_media_block(doc, &spec.ty, &spec.data, index);
+    }
+    let p = parts(doc)?;
+    refuse_unknown_text_map(doc, &p)?;
+    let mut txn = doc.transact_mut();
+    let id = write_spec(&mut txn, &p, spec, &p.page_id)?;
     let len = p.root.len(&txn);
     let at = index.map_or(len, |i| i.min(len));
     p.root.insert(&mut txn, at, In::from(id.as_str()));
     txn.commit();
     Ok((id, at))
-}
-
-pub fn blank_start(doc: &Doc) -> Result<Option<String>> {
-    let p = parts(doc)?;
-    let txn = doc.transact();
-    if p.root.len(&txn) != 1 {
-        return Ok(None);
-    }
-    let Some(Out::Any(Any::String(id))) = p.root.get(&txn, 0) else {
-        return Ok(None);
-    };
-    Ok(is_empty_paragraph(&p, &txn, &id).then(|| id.to_string()))
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BlankState {
-    Alone,
-    AboveOtherBlocks,
-    NoLongerBlankOnTop,
-}
-
-pub fn blank_state(doc: &Doc, blank: &str) -> Result<BlankState> {
-    let p = parts(doc)?;
-    let txn = doc.transact();
-    let on_top = p.root.get(&txn, 0).and_then(edit::block_id).as_deref() == Some(blank);
-    if !on_top || !is_empty_paragraph(&p, &txn, blank) {
-        return Ok(BlankState::NoLongerBlankOnTop);
-    }
-    let holds_other_blocks = p
-        .root
-        .iter(&txn)
-        .filter_map(edit::block_id)
-        .any(|id| id != blank && matches!(p.blocks.get(&txn, &id), Some(Out::YMap(_))));
-    Ok(if holds_other_blocks {
-        BlankState::AboveOtherBlocks
-    } else {
-        BlankState::Alone
-    })
 }
 
 fn is_default_data(key: &str, value: &Value) -> bool {
@@ -939,7 +972,7 @@ fn is_default_data(key: &str, value: &Value) -> bool {
     }
 }
 
-fn is_empty_paragraph(p: &Parts, txn: &impl ReadTxn, id: &str) -> bool {
+pub(crate) fn is_empty_paragraph(p: &Parts, txn: &impl ReadTxn, id: &str) -> bool {
     let Some(Out::YMap(block)) = p.blocks.get(txn, id) else {
         return false;
     };
@@ -981,6 +1014,7 @@ pub fn drop_blank_start(doc: &Doc, blank: Option<&str>, at: u32) -> Result<u32> 
 
 pub(crate) fn insert_in_place_of_blank_start(
     doc: &Doc,
+    document_id: &str,
     spec: &BlockSpec,
     index: Option<u32>,
     keep_empty_start: bool,
@@ -988,7 +1022,7 @@ pub(crate) fn insert_in_place_of_blank_start(
     let blank = if keep_empty_start {
         None
     } else {
-        blank_start(doc)?
+        blank_start(doc, document_id)?
     };
     let (block_id, at) = insert_tree(doc, spec, index)?;
     let at = drop_blank_start(doc, blank.as_deref(), at)?;
@@ -1069,12 +1103,34 @@ pub(crate) fn check_file(file: &Path) -> Result<()> {
 }
 
 impl AddArgs {
+    fn is_empty_media(&self) -> bool {
+        matches!(
+            self.kind,
+            Kind::Image | Kind::Video | Kind::Audio | Kind::File | Kind::Pdf
+        ) && self.url.is_empty()
+            && self.file.is_empty()
+    }
+
+    fn check_empty_media(&self) -> Result<()> {
+        let given = [
+            ("--name", self.name.is_some()),
+            ("--width", self.width.is_some()),
+        ];
+        match given.into_iter().find(|(_, set)| *set) {
+            Some((option, _)) => Err(Error::Validation(format!(
+                "{option} needs --url LINK or --file LOCAL. `{}` without them adds an empty block, to fill in the app.",
+                self.kind.name()
+            ))),
+            None => Ok(()),
+        }
+    }
+
     fn one_source(&self) -> Result<Source<'_>> {
         match (self.url.as_slice(), self.file.as_slice()) {
             ([url], []) => Ok(Source::Url(url)),
             ([], [file]) => Ok(Source::File(file)),
             _ => Err(Error::Validation(format!(
-                "`{}` needs exactly one of --url LINK and --file LOCAL.",
+                "`{}` takes one --url LINK or one --file LOCAL, not more. Without them it adds an empty block.",
                 self.kind.name()
             ))),
         }
@@ -1128,6 +1184,7 @@ impl AddArgs {
             parse_rich_text_checked(text).map_err(Error::Validation)?;
         }
         match self.kind {
+            _ if self.is_empty_media() => self.check_empty_media()?,
             Kind::Image | Kind::Video | Kind::File => {
                 match self.one_source()? {
                     Source::Url(url) => check_link(url)?,
@@ -1164,12 +1221,7 @@ impl AddArgs {
             }
             Kind::Callout => {
                 if let Some(icon) = self.icon.as_deref() {
-                    check_emoji(icon).map_err(|_| {
-                        Error::Validation(format!(
-                            "'{}' is not an emoji. The --icon of a callout is one emoji, such as 💡.",
-                            term_safe_line(icon)
-                        ))
-                    })?;
+                    CalloutIcon::read(icon, self.color)?;
                 }
             }
             Kind::Math => {
@@ -1188,14 +1240,14 @@ impl AddArgs {
             }
             Kind::Columns => {
                 let count = self.column_count();
-                if !(2..=4).contains(&count) {
-                    let instead = if count > 4 {
+                if !(2..=MAX_COLUMNS).contains(&count) {
+                    let instead = if count > MAX_COLUMNS {
                         "For more side by side, use `appf doc add <PATH> table --rows 1 --cols N`."
                     } else {
                         "For a single column, use `appf doc add <PATH> text`."
                     };
                     return Err(Error::Validation(format!(
-                        "`columns` takes --count 2, 3 or 4 (the same as --cols 2, 3 or 4), as the apps' menu does. {instead}"
+                        "`columns` takes --count 2 to {MAX_COLUMNS} (the same as --cols). {instead}"
                     )));
                 }
                 if self.column_text.len() > count as usize {
@@ -1400,7 +1452,10 @@ fn views_in<'a>(value: &'a Value, key: &str) -> &'a [Value] {
         .map_or(&[], Vec::as_slice)
 }
 
-async fn resolve_mentions_in(mentions: &mut Mentions<'_>, spec: &mut BlockSpec) -> Result<()> {
+pub(crate) async fn resolve_mentions_in(
+    mentions: &mut Mentions<'_>,
+    spec: &mut BlockSpec,
+) -> Result<()> {
     if let Some(text) = spec.text.as_mut() {
         mentions.resolve(text, None).await?;
     }
@@ -1419,6 +1474,8 @@ async fn build(
 ) -> Result<BlockSpec> {
     let text = args.text.as_deref().unwrap_or("");
     let spec = match args.kind {
+        kind if args.is_empty_media() => empty_media_spec(kind),
+        Kind::Callout => callout_spec(text, args.icon.as_deref(), args.color)?,
         Kind::Code => code_spec(
             &args.code_text()?.unwrap_or_default(),
             args.language.as_deref(),
@@ -1583,7 +1640,7 @@ fn how_to_remove(made: &Made) -> String {
 
 pub async fn add(ctx: &Ctx, args: &AddArgs) -> Result<Value> {
     args.validate()?;
-    if matches!(args.kind, Kind::Image | Kind::Video) {
+    if matches!(args.kind, Kind::Image | Kind::Video) && !args.is_empty_media() {
         let ty = if args.kind == Kind::Video {
             "video"
         } else {
@@ -1622,13 +1679,21 @@ pub async fn add(ctx: &Ctx, args: &AddArgs) -> Result<Value> {
                 how_to_remove(&made)
             ))
         })?;
+    if args.collapsed {
+        spec.data["collapsed"] = json!(true);
+    }
     if args.smart_symbols {
         spec_with_typed_symbols(&mut spec);
     }
     let mut mentions = Mentions::new(ctx, &open.ws, Some(&open.id));
     resolve_mentions_in(&mut mentions, &mut spec).await?;
-    let (block_id, at, blank) =
-        insert_in_place_of_blank_start(&open.doc, &spec, args.index, args.keep_empty_start)?;
+    let (block_id, at, blank) = insert_in_place_of_blank_start(
+        &open.doc,
+        &open.id,
+        &spec,
+        args.index,
+        args.keep_empty_start,
+    )?;
     let bytes = open.push(ctx).await.map_err(|e| match &made.view_id {
         Some(view) => Error::Other(format!(
             "The {} {view} was created, but its block was not added to the document: {e}. {}, then run this again.",
@@ -1681,7 +1746,9 @@ pub async fn run(ctx: &Ctx, args: AddArgs) -> Result<()> {
         text("block_id"),
         text("index")
     );
-    if let Some(url) = out.pointer("/data/url").and_then(Value::as_str) {
+    if args.is_empty_media() {
+        line.push_str(", empty: pick its file in the app");
+    } else if let Some(url) = out.pointer("/data/url").and_then(Value::as_str) {
         line.push_str(&format!(": {url}"));
     }
     if let Some(view) = out.get("created_view_id").and_then(Value::as_str) {

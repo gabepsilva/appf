@@ -225,8 +225,8 @@ fn a_refused_image_width_uploads_and_writes_nothing() {
 fn a_text_that_starts_with_a_dash_is_a_value_and_not_an_option() {
     let home = tempfile::tempdir().unwrap();
     let lines: &[&[&str]] = &[
-        &["doc", "append", "P", "--content", "- Item"],
-        &["doc", "append", "P", "--content", "-x"],
+        &["doc", "append", "P", "- Item"],
+        &["doc", "append", "P", "-x", "--smart-symbols"],
         &["save", "P", "- Title", "--content", "- Item"],
         &["doc", "add", "P", "paragraph", "- Item"],
         &[
@@ -302,6 +302,39 @@ fn a_text_that_starts_with_a_dash_is_a_value_and_not_an_option() {
 }
 
 #[test]
+fn doc_append_takes_its_text_as_an_argument_or_from_a_file_and_not_as_content() {
+    let home = tempfile::tempdir().unwrap();
+    let append = |arguments: &[&str]| {
+        let output = appf(home.path())
+            .args(["doc", "append", "P"])
+            .args(arguments)
+            .output()
+            .unwrap();
+        (output.status.code(), error_text(&output))
+    };
+    let (code, error) = append(&["A note"]);
+    assert!(
+        code == Some(1) && error.contains("Not signed in"),
+        "{error}"
+    );
+    for (old, reason) in [
+        (
+            &["--content", "A note"][..],
+            "append [OPTIONS] <PATH> [TEXT]",
+        ),
+        (&["--content=A note"], "no --content"),
+    ] {
+        let (code, error) = append(old);
+        assert!(code == Some(2) && error.contains(reason), "{error}");
+    }
+    let (code, error) = append(&["A note", "--file", "f.md"]);
+    assert!(
+        code == Some(2) && error.contains("cannot be used with"),
+        "{error}"
+    );
+}
+
+#[test]
 fn the_help_of_every_doc_command_that_takes_a_row_names_it() {
     let home = tempfile::tempdir().unwrap();
     let help = |command: &[&str]| {
@@ -332,10 +365,15 @@ fn the_help_of_every_doc_command_that_takes_a_row_names_it() {
         &["text-background"],
         &["block-background"],
         &["callout-text-color"],
+        &["callout-icon"],
+        &["font"],
         &["image-width"],
         &["align"],
         &["duplicate"],
         &["turn-into"],
+        &["table"],
+        &["toggle"],
+        &["columns"],
     ] {
         assert!(help(command).contains("row:<ROW_ID>"), "{command:?}");
     }

@@ -1,12 +1,14 @@
 use appf_core::collab_edit::{
     set_collab_row_deleted, FIELD_TYPE_CHECKBOX, FIELD_TYPE_MULTI_SELECT, FIELD_TYPE_SINGLE_SELECT,
 };
-use appf_core::collab_fields::{DatabaseField, DatabaseView};
-use appf_core::collab_view_settings::{delete_option, rename_option};
+use appf_core::collab_fields::{database_views, DatabaseField, DatabaseView};
+use appf_core::collab_view_settings::{
+    delete_option, move_board_column, rename_option, OptionPlace,
+};
 use appf_core::collab_views::{board_groups, BoardGroup, LAYOUT_BOARD};
 use appf_core::output::{print_json, print_table, term_safe_line};
 use appf_core::{Ctx, Error, Result};
-use clap::Subcommand;
+use clap::{ArgGroup, Args, Subcommand};
 use serde_json::json;
 
 use crate::book::Meaning;
@@ -15,8 +17,46 @@ use crate::rows::rows_of_view;
 use crate::tabs::{group_label, open_view, pick_group};
 use crate::views::ViewArg;
 
+#[derive(Debug, Args)]
+#[command(group(ArgGroup::new("place").required(true).args(["before", "after", "first", "last"])))]
+pub struct ColumnSpot {
+    #[arg(
+        long,
+        value_name = "COLUMN",
+        allow_hyphen_values = true,
+        help = "Put the column just left of this column"
+    )]
+    pub before: Option<String>,
+    #[arg(
+        long,
+        value_name = "COLUMN",
+        allow_hyphen_values = true,
+        help = "Put the column just right of this column"
+    )]
+    pub after: Option<String>,
+    #[arg(long, help = "Put the column first")]
+    pub first: bool,
+    #[arg(long, help = "Put the column last")]
+    pub last: bool,
+}
+
 #[derive(Debug, Subcommand)]
 pub enum ColumnCmd {
+    #[command(
+        about = "Move a column of one board left or right, as dragging its header does; the options of the \
+                 field and the other boards keep their order"
+    )]
+    Move {
+        #[command(flatten)]
+        view: ViewArg,
+        #[arg(
+            allow_hyphen_values = true,
+            help = "The column: an option, \"No <field>\", \"Checked\" or \"Unchecked\", or the id of one"
+        )]
+        column: String,
+        #[command(flatten)]
+        place: ColumnSpot,
+    },
     #[command(
         about = "Give a column of a board a new name, as Rename in the menu of the column does; \
                  the column is an option of a select field, so the option gets the name in every view"
@@ -49,6 +89,11 @@ pub enum ColumnCmd {
 
 pub async fn run(ctx: &Ctx, ws: &str, cmd: ColumnCmd) -> Result<()> {
     match cmd {
+        ColumnCmd::Move {
+            view,
+            column,
+            place,
+        } => move_to(ctx, ws, &view, &column, &place).await,
         ColumnCmd::Rename { view, column, name } => rename(ctx, ws, &view, &column, &name).await,
         ColumnCmd::Rm { view, column, yes } => rm(ctx, ws, &view, &column, yes).await,
     }
@@ -71,7 +116,32 @@ struct Column {
     label: String,
 }
 
-fn column_of(open: &OpenDatabase<'_>, view: &DatabaseView, token: &str) -> Result<Column> {
+struct Columns {
+    field: DatabaseField,
+    groups: Vec<BoardGroup>,
+}
+
+impl Columns {
+    fn label(&self, group: &BoardGroup) -> String {
+        group_label(group, Some(&self.field))
+    }
+
+    fn pick(&self, token: &str) -> Result<&BoardGroup> {
+        pick_group(&self.groups, Some(&self.field), token)
+    }
+
+    fn place(&self, spot: &ColumnSpot) -> Result<OptionPlace> {
+        let anchor = |token: &str| self.pick(token).map(|group| group.id.clone());
+        Ok(match (&spot.before, &spot.after, spot.first) {
+            (Some(token), _, _) => OptionPlace::Before(anchor(token)?),
+            (_, Some(token), _) => OptionPlace::After(anchor(token)?),
+            (_, _, true) => OptionPlace::First,
+            _ => OptionPlace::Last,
+        })
+    }
+}
+
+fn columns_of(open: &OpenDatabase<'_>, view: &DatabaseView) -> Result<Columns> {
     if view.layout != LAYOUT_BOARD {
         return Err(Error::Validation(format!(
             "View {} is not a board. Only a board has columns; give the path or the id of one.",
@@ -95,13 +165,62 @@ fn column_of(open: &OpenDatabase<'_>, view: &DatabaseView, token: &str) -> Resul
                 quoted(&view.name)
             ))
         })?;
-    let group = pick_group(&groups, Some(&field), token)?.clone();
-    let label = group_label(&group, Some(&field));
+    Ok(Columns { field, groups })
+}
+
+fn column_of(open: &OpenDatabase<'_>, view: &DatabaseView, token: &str) -> Result<Column> {
+    let columns = columns_of(open, view)?;
+    let group = columns.pick(token)?.clone();
     Ok(Column {
-        field,
+        label: columns.label(&group),
+        field: columns.field,
         group,
-        label,
     })
+}
+
+async fn move_to(ctx: &Ctx, ws: &str, arg: &ViewArg, token: &str, spot: &ColumnSpot) -> Result<()> {
+    let (open, view) = open_view(ctx, ws, arg).await?;
+    let columns = columns_of(&open, &view)?;
+    let column = columns.pick(token)?;
+    let place = columns.place(spot)?;
+    let changed = move_board_column(&open.doc, &open.id, &view.id, &column.id, &place)?;
+    let bytes = if changed { open.save().await? } else { 0 };
+    let after = database_views(&open.doc, &open.id)?;
+    let groups = after
+        .iter()
+        .find(|known| known.id == view.id)
+        .and_then(|view| board_groups(&view.groups))
+        .map_or_else(Vec::new, |(_, groups)| groups);
+    if ctx.json {
+        print_json(&json!({
+            "view_id": view.id,
+            "field_id": columns.field.id,
+            "moved": column.id,
+            "changed": changed,
+            "columns": groups
+                .iter()
+                .map(|group| json!({
+                    "id": group.id, "name": columns.label(group), "visible": group.visible,
+                }))
+                .collect::<Vec<_>>(),
+            "update_bytes": bytes,
+        }));
+        return Ok(());
+    }
+    let names: Vec<String> = groups
+        .iter()
+        .map(|group| {
+            let hidden = if group.visible { "" } else { " (hidden)" };
+            format!("{}{hidden}", quoted(&columns.label(group)))
+        })
+        .collect();
+    println!(
+        "Columns of board {}{}: {}",
+        quoted(&view.name),
+        if changed { "" } else { " (no change)" },
+        names.join(", ")
+    );
+    Ok(())
 }
 
 async fn rename(ctx: &Ctx, ws: &str, arg: &ViewArg, token: &str, name: &str) -> Result<()> {
