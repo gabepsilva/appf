@@ -79,13 +79,14 @@ deleted row brings that row back with its old body and its old values in the cel
 | select | One option name, exact. |
 | multiselect | `ui,startup`. It replaces the whole selection. |
 | date | `2026-12-24` |
+| date, at the midnight of a time zone | `2026-12-24+08:00`, or `2026-12-24Z` for UTC. It shows no time. |
 | date with a time | `2026-12-24T10:00:00+01:00` |
 | date range | `{"start":"2026-12-24T10:00:00+01:00","end":"2026-12-24T11:00:00+01:00"}` |
 | checklist | `first task,second task`, or `["first task",{"name":"second task","done":true}]` |
 
 - **Date:** write the offset of the user's time zone, and ask for the zone when you do not know it. A
-  time without an offset is stored as UTC. A date alone is stored as noon UTC; east of UTC+11, write a
-  time and offset to keep the day. A date that does not exist, such as `2026-02-31`, is accepted and
+  time without an offset is stored as UTC. A date alone is stored as noon UTC; east of UTC+11, write the
+  offset after it (`2026-12-24+13:00`) to keep the day. The web app stores a picked day like that too. A date that does not exist, such as `2026-02-31`, is accepted and
   moves to the next month.
 - **`... was created, but these cells are not set`** after `db row add`: the row exists. Run the
   `db row set` command from the message. A second `add` makes a second row.
@@ -158,7 +159,9 @@ appf db field set "QA/Orders" "Total" --number-format eur
 appf db field add "QA/Orders" "Items" --type relation --relation "QA/Products"
 appf db field add "QA/Orders" "Buyers" --type relation --relation "QA/Products" --two-way --reciprocal-name "Bought by"
 appf db field set "QA/Orders" "Items" --two-way
+appf db field set "QA/Orders" "Items" --limit one                 # each row links one row only; none lifts it
 appf db field add "QA/Orders" "Weight" --type rollup --through Items --target Grams --calculate sum
+appf db field set "QA/Orders" "Weight" --display ring --display-color grass  # or number, bar; numbers only
 appf db field set "QA/Bugs" "Screenshots" --file-names show       # media field: show or hide the file names
 ```
 
@@ -174,6 +177,7 @@ ask the user first. A relation to its own database needs `--reciprocal-name`.
 
 ```bash
 appf db filter add "QA/Bugs" 'Status is Open'      # also: filter list, filter rm --all
+appf db filter add "QA/Bugs" 'Status is New, Confirmed'   # any of several options
 appf db sort add "QA/Bugs" 'Found desc'            # also: sort list, sort rm --all
 appf db form require "QA/Signup" Name Email        # also: form list, form optional
 ```
@@ -189,6 +193,7 @@ appf db view list "QA/Bugs"                                   # id, layout and n
 appf db view add "QA/Bugs" --layout board --name "By status"  # prints the new view id
 appf db view group "QA/Bugs/By status" --by Status --hide "No Status"
 appf db view group "QA/Bugs/Grid" --by Found --date-groups month   # a grid, list, gallery or timeline too; --none ungroups
+appf db view column move "QA/Bugs/By status" Open --first     # this board only; also --last, --before X, --after X
 appf db view column rename "QA/Bugs/By status" Open "To triage"   # rm COLUMN --yes deletes it with its rows
 appf db view dates "QA/Bugs/Calendar" --field Found
 appf db view layout "QA/Bugs/By status" calendar             # Settings > Layout; adds a "Date" field if none

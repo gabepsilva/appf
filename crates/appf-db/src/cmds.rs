@@ -806,7 +806,11 @@ async fn write_cells(
     let after = row_json(&doc, row_id)?;
     for (two_way, old) in other_sides {
         let new = links::linked_rows(&after, &two_way.0);
-        links::change_other_side(ctx, ws, &two_way.1, row_id, &old, &new).await?;
+        let this_side = TwoWay {
+            database_id: db.to_string(),
+            field_id: two_way.0,
+        };
+        links::change_other_side(ctx, ws, &this_side, &two_way.1, row_id, &old, &new).await?;
     }
     if let Some(yours) = &yours {
         date_reminders::write_after_the_row(ctx, ws, yours, &planned, row_id, view.as_deref())

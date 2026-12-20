@@ -317,7 +317,31 @@ fn parse_u32(s: &str, lo: u32, hi: u32) -> Option<u32> {
     (lo..=hi).contains(&value).then_some(value)
 }
 
+fn zone_of_a_day(text: &str) -> Option<(&str, i64)> {
+    let text = text.trim();
+    if text.contains(['T', ' ']) {
+        return None;
+    }
+    if let Some(day) = text.strip_suffix('Z') {
+        return Some((day, 0));
+    }
+    let (day, zone) = text.split_at_checked(text.len().checked_sub("+00:00".len())?)?;
+    let sign = match zone.as_bytes().first()? {
+        b'+' => 1,
+        b'-' => -1,
+        _ => return None,
+    };
+    let (hours, minutes) = zone.get(1..)?.split_once(':')?;
+    let hours = i64::from(parse_u32(hours, 0, 23)?);
+    let minutes = i64::from(parse_u32(minutes, 0, 59)?);
+    Some((day, sign * (hours * 3600 + minutes * 60)))
+}
+
 pub fn parse_iso_timestamp(s: &str) -> Option<i64> {
+    if let Some((day, offset)) = zone_of_a_day(s) {
+        let midnight = parse_iso_timestamp(day).filter(|_| zone_of_a_day(day).is_none())?;
+        return Some(midnight - offset);
+    }
     let s = s.trim();
     let (date_part, time_part) = match s.find(['T', ' ']) {
         Some(idx) => (&s[..idx], Some(&s[idx + 1..])),
@@ -392,9 +416,16 @@ fn names_a_time_of_day(value: &Value) -> bool {
 
 const NOON: i64 = 12 * 3600;
 
+fn names_a_moment(value: &Value) -> bool {
+    names_a_time_of_day(value)
+        || value
+            .as_str()
+            .is_none_or(|text| zone_of_a_day(text).is_some())
+}
+
 fn date_cell_seconds(value: &Value, include_time: bool) -> std::result::Result<i64, String> {
     let secs = unix_seconds(value)?;
-    let day_alone = value.is_string() && !include_time && !names_a_time_of_day(value);
+    let day_alone = !include_time && !names_a_moment(value);
     Ok(if day_alone { secs + NOON } else { secs })
 }
 
@@ -1828,6 +1859,45 @@ mod tests {
                 json!(stored),
                 "{value}"
             );
+        }
+    }
+
+    #[test]
+    fn a_date_with_a_zone_and_no_time_is_the_midnight_of_that_zone_and_shows_no_time() {
+        let due = field("D", "Due", FIELD_TYPE_DATE_TIME, json!({}));
+        for (value, stored) in [
+            ("2025-04-06Z", 1_743_897_600_i64),
+            ("2025-04-06+00:00", 1_743_897_600),
+            ("2025-04-06+08:00", 1_743_868_800),
+            (" 2025-04-06-05:30 ", 1_743_917_400),
+        ] {
+            for given in [json!(value), json!({"start": value})] {
+                let cell = encode_cell(&due, &given, None).unwrap();
+                assert_eq!(cell["data"], json!(stored.to_string()), "{given}");
+                assert_eq!(cell["include_time"], json!(false), "{given}");
+            }
+        }
+        let range = json!({"start": "2025-04-06+08:00", "end": "2025-04-07+08:00"});
+        let cell = encode_cell(&due, &range, None).unwrap();
+        assert_eq!(cell["end_timestamp"], json!("1743955200"));
+        assert_eq!(cell["include_time"], json!(false));
+    }
+
+    #[test]
+    fn a_date_with_a_zone_that_is_none_is_refused() {
+        let due = field("D", "Due", FIELD_TYPE_DATE_TIME, json!({}));
+        for value in [
+            "2025-04-06+8",
+            "2025-04-06+25:00",
+            "2025-04-06+08:60",
+            "2025-04-06ZZ",
+            "2025-04-06+08:00Z",
+            "2025-04-06+08:00+08:00",
+            "Z",
+            "é+08:00",
+            "１２３４５",
+        ] {
+            assert!(encode_cell(&due, &json!(value), None).is_err(), "{value}");
         }
     }
 

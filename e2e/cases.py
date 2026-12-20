@@ -5202,3 +5202,197 @@ def append_to_a_row_names_the_row(page):
 
 case(434, "appf doc append names the row it wrote to, and the help of the doc commands names row:ROW_ID",
      append_to_a_row_names_the_row)
+
+
+def a_select_field(page, grid, name, *options):
+    page.appf.run("db", "field", "add", grid, name, "--type", "select")
+    page.appf.run("db", "field", "option", "add", grid, name, *options)
+
+
+def type_options(page, grid):
+    fields = json.loads(page.appf.run("--json", "db", "fields", grid))
+    return {field["name"]: field["type_option"] for field in fields}
+
+
+def a_column_of_one_board_moves_and_the_options_stay(page):
+    appf = page.appf
+    grid = page.sibling("TC-438 grid", "grid")
+    a_select_field(page, grid, "Stage", "Prioritized", "Validated", "Researching")
+    boards = []
+    for name in ("By stage", "Other"):
+        boards.append(appf.run("db", "view", "add", grid, "--layout", "board", "--name", name))
+        appf.run("db", "view", "group", boards[-1], "--by", "Stage")
+
+    def columns(board):
+        groups = json.loads(appf.run("--json", "db", "view", "group", board))["groups"]
+        return [group["name"] for group in groups]
+
+    def move(*arguments):
+        return appf.run("db", "view", "column", "move", boards[0], *arguments)
+
+    start = ["No Stage", "Prioritized", "Validated", "Researching"]
+    same(columns(boards[0]), start)
+    said = move("Researching", "--before", "Prioritized")
+    need("Researching" in said and "By stage" in said, said)
+    same(columns(boards[0]), ["No Stage", "Researching", "Prioritized", "Validated"])
+    move("prioritized", "--last")
+    same(columns(boards[0]), ["No Stage", "Researching", "Validated", "Prioritized"])
+    move("No Stage", "--after", "Validated")
+    same(columns(boards[0]), ["Researching", "Validated", "No Stage", "Prioritized"])
+    move("No Stage", "--first")
+    same(columns(boards[0]), ["No Stage", "Researching", "Validated", "Prioritized"])
+    need("(no change)" in move("No Stage", "--first"), "a move to the same place is no change")
+    appf.refuses("db", "view", "column", "move", boards[0], "Missing", "--first", because="no group")
+    appf.refuses("db", "view", "column", "move", grid, "Researching", "--first", because="not a board")
+    same(columns(boards[0]), ["No Stage", "Researching", "Validated", "Prioritized"])
+    same(columns(boards[1]), start)
+    listed = json.loads(appf.run("--json", "db", "field", "option", "list", grid, "Stage"))
+    same([option["name"] for option in listed["options"]], start[1:])
+
+
+case(438, "appf db view column move puts the columns of one board in another order, and the options of the "
+     "field and the other boards keep theirs", a_column_of_one_board_moves_and_the_options_stay)
+
+
+def a_rollup_shows_as_a_number_a_bar_or_a_ring(page):
+    appf = page.appf
+    tasks = page.sibling("TC-443 tasks", "grid")
+    projects = page.sibling("TC-443 projects", "grid")
+    a_select_field(page, tasks, "Status", "To do", "Done")
+    appf.run("db", "field", "add", projects, "Tasks", "--type", "relation", "--relation", tasks)
+    rollup = ("--type", "rollup", "--through", "Tasks", "--target", "Status")
+    appf.run("db", "field", "add", projects, "Done %", *rollup, "--calculate", "percent-value",
+             "--option", "Done", "--display", "ring", "--display-color", "grass")
+
+    def look(name="Done %"):
+        option = type_options(page, projects)[name]
+        return option.get("__rollup_show_as_type__"), option.get("__rollup_show_as_color__")
+
+    same(look(), (2, "text-color-8"))
+    need("shown as a ring in grass" in appf.run("db", "fields", projects), appf.run("db", "fields", projects))
+    appf.run("db", "field", "set", projects, "Done %", "--display", "bar")
+    same(look(), (1, "text-color-8"))
+    appf.run("db", "field", "set", projects, "Done %", "--display-color", "default")
+    same(look(), (1, "fill-default"))
+    appf.refuses("db", "field", "set", projects, "Done %", "--display-color", "nope", because="Unknown color")
+    appf.refuses("db", "field", "set", projects, "Tasks", "--display", "bar", because="for a rollup field")
+    appf.refuses("db", "field", "set", projects, "Done %", "--show-as", "list", "--display", "ring",
+                 because="works out a number")
+    same(look(), (1, "fill-default"))
+    same(type_options(page, projects)["Done %"]["show_as"], 0)
+    appf.run("db", "field", "set", projects, "Done %", "--show-as", "list")
+    same(look(), (0, "fill-default"))
+    appf.run("db", "field", "set", projects, "Done %", "--show-as", "value", "--display", "number")
+    same(look(), (0, "fill-default"))
+
+
+case(443, "appf shows a rollup as a number, a bar or a ring in a color, as Show as in the menu of the field does",
+     a_rollup_shows_as_a_number_a_bar_or_a_ring)
+
+
+def a_relation_is_limited_to_one_row(page):
+    appf = page.appf
+    tasks = page.sibling("TC-444 tasks", "grid")
+    projects = page.sibling("TC-444 projects", "grid")
+    task = {name: new_row(appf, tasks, "--cell", f"Name={name}") for name in ("t1", "t2")}
+    project = {name: new_row(appf, projects, "--cell", f"Name={name}") for name in ("p1", "p2", "p3")}
+    appf.run("db", "field", "add", tasks, "Project", "--type", "relation", "--relation", projects,
+             "--two-way", "--reciprocal-name", "Tasks", "--limit", "one")
+
+    def limits(grid, name):
+        option = type_options(page, grid)[name]
+        return option["source_limit"], option["target_limit"]
+
+    def linked(grid, rows, name):
+        found = {row["id"]: row["cells"] for row in rows_of(appf, grid)}
+        titles = {row: title for title, row in {**task, **project}.items()}
+        return {title: sorted(titles[one] for one in (found[row].get(name) or {}).get("row_ids") or [])
+                for title, row in rows.items()}
+
+    same((limits(tasks, "Project"), limits(projects, "Tasks")), ((1, 0), (0, 1)))
+    need("one row only" in appf.run("db", "fields", tasks), appf.run("db", "fields", tasks))
+    appf.run("db", "row", "set", tasks, task["t1"], "--cell", "Project=p1")
+    appf.refuses("db", "row", "set", tasks, task["t1"], "--cell", "Project=p1,p2", because="takes one row only")
+    appf.refuses("db", "row", "add", tasks, "--cell", "Name=t3", "--cell", "Project=p1,p2",
+                 because="takes one row only")
+    need("t3" not in appf.run("db", "rows", tasks), "a refused row was made")
+    same(linked(tasks, task, "Project"), {"t1": ["p1"], "t2": []})
+    appf.run("db", "row", "set", projects, project["p2"], "--cell", "Tasks=t1,t2")
+    same(linked(tasks, task, "Project"), {"t1": ["p2"], "t2": ["p2"]})
+    same(linked(projects, project, "Tasks"), {"p1": [], "p2": ["t1", "t2"], "p3": []})
+    appf.run("db", "field", "set", tasks, "Project", "--limit", "none")
+    same((limits(tasks, "Project"), limits(projects, "Tasks")), ((0, 0), (0, 0)))
+    appf.run("db", "row", "set", tasks, task["t1"], "--cell", "Project=p2,p3")
+    appf.run("db", "field", "set", tasks, "Project", "--limit", "one")
+    same((limits(tasks, "Project"), limits(projects, "Tasks")), ((1, 0), (0, 1)))
+    same(linked(tasks, task, "Project"), {"t1": ["p2", "p3"], "t2": ["p2"]})
+    appf.refuses("db", "field", "set", tasks, "Name", "--limit", "one", because="for a relation field")
+
+
+case(444, "appf limits a relation to one row, as Limit: One page does: a second row is refused, links that are "
+     "there stay, and a new link from the other side takes the place of the old one",
+     a_relation_is_limited_to_one_row)
+
+
+def a_date_without_a_time_is_stored_at_a_chosen_moment(page):
+    appf = page.appf
+    grid = page.sibling("TC-446 grid", "grid")
+    appf.run("db", "field", "add", grid, "Due", "--type", "date")
+    ends = '{"start":"2025-04-06+08:00","end":"2025-04-08+08:00"}'
+    exact = '{"start":"2025-04-06T09:30:00Z","include_time":false}'
+    for value, start, end in [
+        ("2025-04-06", "2025-04-06T12:00:00", None),
+        ("2025-04-06Z", "2025-04-06T00:00:00", None),
+        ("2025-04-06+08:00", "2025-04-05T16:00:00", None),
+        ("2025-04-06-05:00", "2025-04-06T05:00:00", None),
+        (ends, "2025-04-05T16:00:00", "2025-04-07T16:00:00"),
+        (exact, "2025-04-06T09:30:00", None),
+    ]:
+        row = new_row(appf, grid, "--cell", f"Due={value}")
+        due = next(one for one in rows_of(appf, grid) if one["id"] == row)["cells"]["Due"]
+        same((due["start"], due["include_time"]), (f"{start}+00:00", False))
+        same(due.get("end") or None, end and f"{end}+00:00")
+        appf.run("db", "row", "set", grid, row, "--cell", "Due=2025-01-01T10:00:00Z")
+        appf.run("db", "row", "set", grid, row, "--cell", f"Due={value}")
+        due = next(one for one in rows_of(appf, grid) if one["id"] == row)["cells"]["Due"]
+        same((due["start"], due["include_time"]), (f"{start}+00:00", False))
+    count = len(rows_of(appf, grid))
+    appf.refuses("db", "row", "add", grid, "--cell", "Due=2025-04-06+25:00", because="not an ISO 8601")
+    same(len(rows_of(appf, grid)), count)
+
+
+case(446, "appf stores a date that shows no time at the midnight of the zone written after it, or at an exact "
+     "moment with include_time false", a_date_without_a_time_is_stored_at_a_chosen_moment)
+
+
+def a_filter_takes_any_of_several_options(page):
+    appf = page.appf
+    for command in (("db", "rows"), ("db", "filter", "add")):
+        need("Status is New, Confirmed" in " ".join(appf.run(*command, "--help").split()), command)
+    grid = page.sibling("TC-448 grid", "grid")
+    a_select_field(page, grid, "Status", "New", "Confirmed", "Fixed", "Gone")
+    for status in ("New", "Confirmed", "Fixed"):
+        new_row(appf, grid, "--cell", f"Name={status}", "--cell", f"Status={status}")
+
+    def names(*arguments):
+        found = json.loads(appf.run("--json", "db", "rows", grid, *arguments))
+        return sorted(row["cells"]["Name"] for row in found if row["cells"].get("Name"))
+
+    same(names("--filter", "Status is New, Confirmed"), ["Confirmed", "New"])
+    same(names("--filter", "Status is any of New, Confirmed"), ["Confirmed", "New"])
+    same(names("--filter", "Status is not any of New, Confirmed"), ["Fixed"])
+    appf.refuses("db", "rows", grid, "--filter", "Status is any of New, Nope", because='no option "Nope"')
+    appf.run("db", "filter", "add", grid, "Status is Gone")
+    appf.run("db", "field", "option", "rm", grid, "Status", "Gone", "--yes")
+    listed = appf.run("db", "filter", "list", grid)
+    need("Status is (no option: has no effect)" in listed, listed)
+    same(names("--as-view"), ["Confirmed", "Fixed", "New"])
+    appf.run("db", "filter", "add", grid, "Status is any of New, Fixed")
+    listed = appf.run("db", "filter", "list", grid)
+    need("Status is New, Fixed" in listed, listed)
+    same(names("--as-view"), ["Fixed", "New"])
+
+
+case(448, "appf db rows --filter and db filter add take 'is any of' and 'is not any of' with a list of options, "
+     "the help shows a list, and db filter list marks a filter with no option",
+     a_filter_takes_any_of_several_options)

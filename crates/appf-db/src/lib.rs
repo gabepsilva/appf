@@ -96,6 +96,7 @@ pub struct RowsArgs {
         long,
         value_name = "FILTER",
         help = "Only rows that fit 'FIELD CONDITION VALUE', for example 'Price > 5', 'Status is Done', \
+                'Status is New, Confirmed' for any of several options (also 'is any of', 'is not any of'), \
                 'Due before 2026-12-24', 'Due is this week', 'Title contains new' or 'Owner is empty'; \
                 repeat for more filters"
     )]
@@ -135,7 +136,8 @@ pub struct CellArgs {
         allow_hyphen_values = true,
         help = "A cell as 'Field name=value' (or 'field id=value'); repeat for more cells. \
                 Multi select: a,b. Checkbox: true or false. Number: 42, -3.5 or 1.5e3. \
-                Date: 2026-12-24, or 2026-12-24T10:00:00Z to show the time. \
+                Date: 2026-12-24, or 2026-12-24T10:00:00Z to show the time, or 2026-12-24+08:00 for the midnight that \
+                starts the day in that time zone, with no time shown (2026-12-24Z for UTC). \
                 Checklist: a,b or a JSON list. Relation: titles or ids of rows. \
                 Person: names or email addresses. Media: local files or web addresses of files. Time: 1h30m or 08:30. \
                 An empty value clears the cell"

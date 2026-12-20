@@ -537,6 +537,52 @@ pub fn move_option(
     Ok(result)
 }
 
+pub fn move_board_column(
+    doc: &Doc,
+    database_id: &str,
+    view_id: &str,
+    column: &str,
+    place: &OptionPlace,
+) -> Result<bool> {
+    let (_, view) = view_with_layout(doc, database_id, view_id, &[LAYOUT_BOARD], "a board")?;
+    let (columns, values) = {
+        let txn = doc.transact();
+        let setting = match list_of(&view, &txn, "groups")?.and_then(|list| list.get(&txn, 0)) {
+            Some(Out::YMap(setting)) => list_of(&setting, &txn, "groups")?,
+            _ => None,
+        };
+        let columns = setting.ok_or_else(|| {
+            Error::Validation(format!("Board {view_id} is not grouped by a field yet."))
+        })?;
+        let values = column_values(&columns, &txn);
+        (columns, values)
+    };
+    if let OptionPlace::Before(anchor) | OptionPlace::After(anchor) = place {
+        if anchor == column {
+            return Err(Error::Validation(
+                "A column cannot be placed next to itself; name another column.".into(),
+            ));
+        }
+    }
+    let ids: Vec<String> = values
+        .iter()
+        .map(|value| column_id(value).to_string())
+        .collect();
+    let (from, to) = moved_in_list(&ids, column, place, |_| true).ok_or_else(|| {
+        Error::Validation(format!("Board {view_id} does not have the columns named."))
+    })?;
+    if from == to {
+        return Ok(false);
+    }
+    let moved = column_prelim(&values[from])?;
+    let mut txn = doc.transact_mut();
+    columns.remove(&mut txn, from as u32);
+    columns.insert(&mut txn, to as u32, moved);
+    stamp_view(&mut txn, &view);
+    txn.commit();
+    Ok(true)
+}
+
 pub fn clear_view_groups(doc: &Doc, database_id: &str, view_id: &str) -> Result<()> {
     let root = doc.get_or_insert_map("data");
     let view = {
