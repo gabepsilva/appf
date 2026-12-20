@@ -5140,3 +5140,64 @@ def field_add_names_the_type_of_every_new_field(page):
 
 case(431, "appf db field add names the type of the new field, also for the types the server makes and "
      "for a field added with no --type", field_add_names_the_type_of_every_new_field)
+
+
+def space_rename_gives_a_space_a_new_name(page):
+    appf = page.appf
+    space = appf.run("space", "create", "TC-432 old", "--icon", "map_travel/airplane", "--color", "orange")
+    try:
+        child = appf.run("page", "create", space, "Child")
+        appf.run("space", "rename", "TC-432 old", "TC-432 new")
+        found = spaces(page)
+        need("TC-432 old" not in found, found)
+        same(found["TC-432 new"]["view_id"], space)
+        same(found["TC-432 new"]["extra"]["space_icon"], "map_travel/airplane")
+        same([view["view_id"] for view in json.loads(appf.run("--json", "ls", "TC-432 new"))], [child])
+        appf.refuses("space", "rename", child, "Other", because="not a space")
+        appf.refuses("space", "rename", space, " ", because="cannot be empty")
+        need("TC-432 new" in spaces(page), spaces(page))
+    finally:
+        appf.run("space", "delete", space, "--yes")
+
+
+case(432, "appf space rename gives a space a new name and keeps its id, icon and pages, and refuses a page "
+     "and an empty name", space_rename_gives_a_space_a_new_name)
+
+
+def an_option_after_a_list_is_not_a_part_of_the_list(page):
+    appf = page.appf
+    workspace = workspace_id(page)
+    appf.run("doc", "append", page.id, "--content", "one\n\ntwo\n\nthree\n\nfour")
+    ids = [block.id for block in page.blocks()]
+    appf.run("doc", "rm-block", page.id, ids[0], "-w", workspace)
+    same([block.id for block in page.blocks()], ids[1:])
+    said = json.loads(appf.run("doc", "rm-block", page.id, ids[1], ids[2], "--workspace", workspace, "--json"))
+    same(sorted(said["removed"]), sorted(ids[1:3]))
+    same([block.id for block in page.blocks()], ids[3:])
+    grid = page.sibling("TC-433 grid", "grid")
+    appf.run("db", "field", "add", grid, "Level", "--type", "select")
+    appf.run("db", "field", "option", "add", grid, "Level", "Low", "-x", "-w", workspace)
+    listed = json.loads(appf.run("--json", "db", "field", "option", "list", grid, "Level"))
+    same([option["name"] for option in listed["options"]], ["Low", "-x"])
+
+
+case(433, "appf reads -w and --json after the ids of doc rm-block and the names of db field option add as "
+     "options, not as ids or names", an_option_after_a_list_is_not_a_part_of_the_list)
+
+
+def append_to_a_row_names_the_row(page):
+    appf = page.appf
+    for command in ("get", "blocks", "append", "video", "image", "rm-block", "add"):
+        need("row:<ROW_ID>" in appf.run("doc", command, "--help"), command)
+    grid = page.sibling("TC-434 grid", "grid")
+    row = new_row(appf, grid, "--cell", "Name=A")
+    document = json.loads(appf.run("--json", "doc", "append", f"row:{row}", "--content", "first"))["view_id"]
+    said = appf.run("doc", "append", f"row:{row}", "--content", "second")
+    same(said.strip(), f"Added 1 block(s) to row:{row} (document {document})")
+    same(appf.run("doc", "get", f"row:{row}").split(), ["first", "second"])
+    appf.run("doc", "append", page.id, "--content", "first")
+    same(appf.run("doc", "append", page.id, "--content", "second").strip(), f"Added 1 block(s) to {page.id}")
+
+
+case(434, "appf doc append names the row it wrote to, and the help of the doc commands names row:ROW_ID",
+     append_to_a_row_names_the_row)

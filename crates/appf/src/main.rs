@@ -1,4 +1,5 @@
 mod account;
+mod argument_order;
 mod profile;
 
 use std::io::{IsTerminal as _, Read as _, Write as _};
@@ -8,7 +9,7 @@ use appf_core::config::{self, Credentials};
 use appf_core::output::{print_json, print_table, str_field, term_safe_line};
 use appf_core::sso;
 use appf_core::{AppFlowyClient, Ctx, Error, GlobalOpts, Method, Result};
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, CommandFactory as _, Parser, Subcommand};
 use serde_json::{json, Value};
 
 #[derive(Debug, Parser)]
@@ -142,7 +143,11 @@ async fn main() -> ExitCode {
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);
     }
-    let cli = match Cli::try_parse() {
+    let args = argument_order::with_the_options_before_a_list(
+        Cli::command(),
+        std::env::args_os().collect(),
+    );
+    let cli = match Cli::try_parse_from(args) {
         Ok(cli) => cli,
         Err(err) if err.use_stderr() && asks_for_json(std::env::args_os().skip(1)) => {
             eprintln!("{}", json!({"error": usage_error(&err)}));
@@ -682,9 +687,102 @@ mod tests {
         assert!(account::workspace_rename(&ctx, "  ").await.is_err());
     }
 
+    fn parsed(line: &[&str]) -> clap::error::Result<Cli> {
+        let args = line.iter().map(std::ffi::OsString::from).collect();
+        Cli::try_parse_from(argument_order::with_the_options_before_a_list(
+            Cli::command(),
+            args,
+        ))
+    }
+
+    fn block_ids_workspace_and_json(line: &[&str]) -> (Vec<String>, Option<String>, bool) {
+        let cli = parsed(line).unwrap();
+        let Command::Doc(appf_doc::Cmd::Doc(appf_doc::DocCmd::RmBlock { block_ids, .. })) =
+            cli.command
+        else {
+            panic!("not doc rm-block");
+        };
+        (block_ids, cli.workspace, cli.json)
+    }
+
+    #[test]
+    fn an_option_after_a_list_of_dashed_values_is_the_option() {
+        let ids = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        let team = Some("Team".to_string());
+        for line in [
+            &[
+                "appf", "doc", "rm-block", "P", "a", "-b", "-w", "Team", "--json",
+            ][..],
+            &[
+                "appf",
+                "doc",
+                "rm-block",
+                "P",
+                "a",
+                "--workspace=Team",
+                "--json",
+                "-b",
+            ],
+            &[
+                "appf", "doc", "rm-block", "P", "a", "-w=Team", "-b", "--json",
+            ],
+            &[
+                "appf", "-w", "Team", "doc", "--json", "rm-block", "P", "a", "-b",
+            ],
+            &[
+                "appf", "--json", "doc", "rm-block", "-w", "Team", "P", "a", "--", "-b",
+            ],
+        ] {
+            assert_eq!(
+                block_ids_workspace_and_json(line),
+                (ids(&["a", "-b"]), team.clone(), true),
+                "{line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn after_two_hyphens_an_option_is_a_value_of_the_list() {
+        let found = block_ids_workspace_and_json(&[
+            "appf", "doc", "rm-block", "P", "a", "--", "-w", "--json",
+        ]);
+        let ids = ["a", "-w", "--json"].map(str::to_string).to_vec();
+        assert_eq!(found, (ids, None, false));
+    }
+
+    #[test]
+    fn an_id_that_starts_with_the_letter_of_an_option_stays_an_id() {
+        let found = block_ids_workspace_and_json(&["appf", "doc", "rm-block", "P", "a", "-wXyZ"]);
+        assert_eq!(
+            found,
+            (vec!["a".to_string(), "-wXyZ".to_string()], None, false)
+        );
+    }
+
+    #[test]
+    fn an_option_without_its_value_or_a_request_for_help_is_answered_after_a_list() {
+        use clap::error::ErrorKind;
+        let kind = |line: &[&str]| parsed(line).unwrap_err().kind();
+        let help = kind(&["appf", "doc", "rm-block", "P", "a", "--help"]);
+        assert_eq!(help, ErrorKind::DisplayHelp);
+        assert!(parsed(&["appf", "doc", "rm-block", "P", "a", "-w"]).is_err());
+        assert!(parsed(&["appf"]).is_err());
+        assert!(parsed(&[]).is_err());
+    }
+
+    #[test]
+    fn an_option_after_the_names_of_new_options_is_not_a_name() {
+        let cli = parsed(&[
+            "appf", "db", "field", "option", "add", "D", "F", "Low", "-x", "-w", "Team",
+        ])
+        .unwrap();
+        assert_eq!(cli.workspace.as_deref(), Some("Team"));
+        let command = format!("{:?}", cli.command);
+        assert!(command.contains(r#"names: ["Low", "-x"]"#), "{command}");
+    }
+
     #[test]
     fn command_line_is_consistent() {
-        use clap::CommandFactory as _;
         Cli::command().debug_assert();
     }
 }

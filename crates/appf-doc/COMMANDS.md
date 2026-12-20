@@ -126,6 +126,8 @@ Add Markdown at the end of a document. The text comes from `--file`,
   same and the command succeeds. A note on standard error says that the empty paragraph may still be
   there; `--json` also has it as `note`. Do not run the command again: that adds the text twice.
   Use `doc rm-block` for the paragraph.
+- It prints the id of the page. For a row it prints the row and the id of its document:
+  `Added 1 block(s) to row:ROW_ID (document DOC_ID)`.
 - A paragraph with a style of its own (an alignment, a colour, an indent) is not taken as empty.
 - Text that somebody types into the empty paragraph at the very moment it is removed is lost.
 - The blocks are sent one by one. When one is refused, the command fails and says how many are in
@@ -234,6 +236,8 @@ nothing is changed.
     appf doc rm-block <PATH> <BLOCK_ID>...
 
     appf doc rm-block "General/Notes/Meeting" 7eecf53097 MjMt60s-4r
+
+An option such as `-w` or `--json` may stand after the ids.
 
 ## doc set-text
 
@@ -456,7 +460,7 @@ body of a row has no page address of its own.
 
 ## Rows: `row:<ROW_ID>`
 
-Every `doc` command takes `row:<ROW_ID>` in place of PATH. It names the body of a database row: the
+Every `doc` command except `doc link` takes `row:<ROW_ID>` in place of PATH. It names the body of a database row: the
 page you see when you open the row. `appf db rows <DATABASE>` lists the row ids.
 
 - A command that writes makes the body first when the row has none, and marks the row as having

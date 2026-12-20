@@ -73,7 +73,8 @@ A list of fields or options at the end of a `db` command (`db sort add`, `db sor
 require`, `db form optional`, `db field option rm`) is the exception: put `--` before it when an id
 in it starts with `-`.
 
-The one exception is an argument spelled like an option of `appf`, such as `-w`, `-h` or `--json`.
+The one exception is an argument spelled like an option of `appf`, such as `-w`, `-h` or `--json`: it is
+read as that option, also after a list of block ids or option names.
 Put `--` before it (`--` ends the options, so every option goes before it), or join the value to
 its option with `=`. A leading `- ` in the TEXT of `doc add` and `doc set-text` stays as written and
 does not make a list.
@@ -111,6 +112,8 @@ These have no `--yes` and still lose content, so the same rule holds:
 
 `page delete --yes` deletes a page **and every page under it** for good, and `trash list` names only
 the top one. Run `appf tree <PATH>` before `page trash`, and name the pages under it when you ask.
+
+Rename a space with `space rename`.
 
 A PATH with one part, such as `General`, is a whole space with every page in it. `page rename`,
 `page move`, `page trash` and `page delete` do not refuse it. Run them on a space only when the user

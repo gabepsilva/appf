@@ -23,7 +23,7 @@ pub enum CommentCmd {
         visible_alias = "ls"
     )]
     List {
-        #[arg(help = "Space/Page path or document id")]
+        #[arg(help = crate::PATH_HELP)]
         path: String,
         #[arg(
             long,
@@ -37,7 +37,7 @@ pub enum CommentCmd {
     Add(AddCommentArgs),
     #[command(about = "Reply to a comment; the reply goes at the end of its thread")]
     Reply {
-        #[arg(help = "Space/Page path or document id")]
+        #[arg(help = crate::PATH_HELP)]
         path: String,
         #[arg(
             value_name = "COMMENT_ID",
@@ -53,7 +53,7 @@ pub enum CommentCmd {
     },
     #[command(about = "Mark a thread resolved, or open it again with --reopen")]
     Resolve {
-        #[arg(help = "Space/Page path or document id")]
+        #[arg(help = crate::PATH_HELP)]
         path: String,
         #[arg(
             value_name = "COMMENT_ID",
@@ -68,7 +68,7 @@ pub enum CommentCmd {
         visible_alias = "rm"
     )]
     Delete {
-        #[arg(help = "Space/Page path or document id")]
+        #[arg(help = crate::PATH_HELP)]
         path: String,
         #[arg(value_name = "COMMENT_ID", help = "The comment to delete")]
         comment_id: String,
@@ -87,7 +87,7 @@ pub enum Show {
 
 #[derive(Debug, Clone, Args)]
 pub struct AddCommentArgs {
-    #[arg(help = "Space/Page path or document id")]
+    #[arg(help = crate::PATH_HELP)]
     pub path: String,
     #[arg(
         value_name = "BLOCK_ID",

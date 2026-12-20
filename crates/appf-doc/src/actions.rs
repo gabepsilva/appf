@@ -1054,12 +1054,11 @@ pub async fn turn(ctx: &Ctx, path: &str, block_id: &str, kind: TurnKind) -> Resu
 }
 
 const BLOCK_ID_HELP: &str = "Block id, as `appf doc blocks --all` shows it";
-const PATH_HELP: &str = "Space/Page path, document id, or row:<ROW_ID>";
 const COLOUR_HELP: &str = "default, mauve, lavender, lilac, mallow, camellia, rose, papaya, mango, lemon, olive, grass, jade, azure, iron, or #RRGGBB";
 
 #[derive(Debug, Args)]
 pub struct TextColourArgs {
-    #[arg(help = PATH_HELP)]
+    #[arg(help = crate::PATH_HELP)]
     path: String,
     #[arg(allow_hyphen_values = true, help = BLOCK_ID_HELP)]
     block_id: String,
@@ -1076,7 +1075,7 @@ pub struct TextColourArgs {
 
 #[derive(Debug, Args)]
 pub struct AlignArgs {
-    #[arg(help = PATH_HELP)]
+    #[arg(help = crate::PATH_HELP)]
     path: String,
     #[arg(allow_hyphen_values = true, help = BLOCK_ID_HELP)]
     block_id: String,
@@ -1089,7 +1088,7 @@ pub struct AlignArgs {
 
 #[derive(Debug, Args)]
 pub struct BlockColourArgs {
-    #[arg(help = PATH_HELP)]
+    #[arg(help = crate::PATH_HELP)]
     path: String,
     #[arg(allow_hyphen_values = true, help = BLOCK_ID_HELP)]
     block_id: String,
@@ -1102,7 +1101,7 @@ pub struct BlockColourArgs {
 
 #[derive(Debug, Args)]
 pub struct CalloutTextColourArgs {
-    #[arg(help = PATH_HELP)]
+    #[arg(help = crate::PATH_HELP)]
     path: String,
     #[arg(
         allow_hyphen_values = true,
@@ -1118,7 +1117,7 @@ pub struct CalloutTextColourArgs {
 
 #[derive(Debug, Args)]
 pub struct ImageWidthArgs {
-    #[arg(help = PATH_HELP)]
+    #[arg(help = crate::PATH_HELP)]
     path: String,
     #[arg(
         allow_hyphen_values = true,
@@ -1134,8 +1133,16 @@ pub struct ImageWidthArgs {
 }
 
 #[derive(Debug, Args)]
+pub struct LinkArgs {
+    #[arg(help = "Space/Page path or document id")]
+    path: String,
+    #[arg(allow_hyphen_values = true, help = BLOCK_ID_HELP)]
+    block_id: String,
+}
+
+#[derive(Debug, Args)]
 pub struct BlockArgs {
-    #[arg(help = PATH_HELP)]
+    #[arg(help = crate::PATH_HELP)]
     path: String,
     #[arg(allow_hyphen_values = true, help = BLOCK_ID_HELP)]
     block_id: String,
@@ -1143,7 +1150,7 @@ pub struct BlockArgs {
 
 #[derive(Debug, Args)]
 pub struct TurnIntoArgs {
-    #[arg(help = PATH_HELP)]
+    #[arg(help = crate::PATH_HELP)]
     path: String,
     #[arg(allow_hyphen_values = true, help = BLOCK_ID_HELP)]
     block_id: String,
@@ -1328,7 +1335,7 @@ pub async fn run_turn_into(ctx: &Ctx, args: TurnIntoArgs) -> Result<()> {
     Ok(())
 }
 
-pub async fn run_link(ctx: &Ctx, args: BlockArgs) -> Result<()> {
+pub async fn run_link(ctx: &Ctx, args: LinkArgs) -> Result<()> {
     let out = link(ctx, &args.path, &args.block_id).await?;
     if ctx.json {
         print_json(&out);

@@ -1169,7 +1169,7 @@ pub async fn blocks_all(ctx: &Ctx, path: &str) -> Result<Value> {
 
 #[derive(Debug, Args)]
 pub struct SetTextArgs {
-    #[arg(help = "Space/Page path, document id, or row:<ROW_ID>")]
+    #[arg(help = crate::PATH_HELP)]
     path: String,
     #[arg(
         allow_hyphen_values = true,
@@ -1246,7 +1246,7 @@ pub async fn run_set_text(ctx: &Ctx, args: SetTextArgs) -> Result<()> {
 #[derive(Debug, Args)]
 #[command(group(clap::ArgGroup::new("place").required(true).multiple(false).args(["before", "after", "into", "top", "bottom"])))]
 pub struct MoveArgs {
-    #[arg(help = "Space/Page path, document id, or row:<ROW_ID>")]
+    #[arg(help = crate::PATH_HELP)]
     path: String,
     #[arg(
         allow_hyphen_values = true,

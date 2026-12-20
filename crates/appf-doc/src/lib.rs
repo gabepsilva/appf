@@ -75,7 +75,7 @@ pub const NOTIFY_HELP: &str = "Send a notification to the members the text menti
 pub enum DocCmd {
     #[command(about = "Print a document, as Markdown or as the server's JSON")]
     Get {
-        #[arg(help = "Space/Page path or document id")]
+        #[arg(help = PATH_HELP)]
         path: String,
         #[arg(long, value_enum, default_value_t = Format::Markdown, help = "Output form")]
         format: Format,
@@ -85,7 +85,7 @@ pub enum DocCmd {
         after_help = BLOCK_RUNS_HELP
     )]
     Blocks {
-        #[arg(help = "Space/Page path or document id")]
+        #[arg(help = PATH_HELP)]
         path: String,
         #[arg(
             long,
@@ -98,7 +98,7 @@ pub enum DocCmd {
         after_help = INLINE_ITEMS_HELP
     )]
     Append {
-        #[arg(help = "Space/Page path or document id")]
+        #[arg(help = PATH_HELP)]
         path: String,
         #[command(flatten)]
         input: Input,
@@ -107,7 +107,7 @@ pub enum DocCmd {
     },
     #[command(about = "Put a video block into a document, from a link or an uploaded file")]
     Video {
-        #[arg(help = "Space/Page path or document id")]
+        #[arg(help = PATH_HELP)]
         path: String,
         #[command(flatten)]
         media: Media,
@@ -123,7 +123,7 @@ pub enum DocCmd {
         after_help = "Without --width the image fills the width of the text, as in the web app."
     )]
     Image {
-        #[arg(help = "Space/Page path or document id")]
+        #[arg(help = PATH_HELP)]
         path: String,
         #[command(flatten)]
         media: Media,
@@ -138,7 +138,7 @@ pub enum DocCmd {
     },
     #[command(about = "Remove blocks (and everything inside them) by id")]
     RmBlock {
-        #[arg(help = "Space/Page path or document id")]
+        #[arg(help = PATH_HELP)]
         path: String,
         #[arg(
             required = true,
@@ -205,7 +205,7 @@ pub enum DocCmd {
     #[command(
         about = "Print the web app's link to one block of a page (web app: block menu, Copy link to block)"
     )]
-    Link(actions::BlockArgs),
+    Link(actions::LinkArgs),
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -233,6 +233,8 @@ pub struct Input {
     #[arg(long, help = SMART_SYMBOLS_HELP)]
     smart_symbols: bool,
 }
+
+pub const PATH_HELP: &str = "Space/Page path, document id, or row:<ROW_ID>";
 
 pub const KEEP_EMPTY_START_HELP: &str =
     "Keep the empty paragraph a page starts with. Without it, when the page holds only one empty paragraph \
@@ -378,7 +380,10 @@ async fn run_doc(ctx: &Ctx, cmd: DocCmd) -> Result<()> {
                 println!(
                     "Added {} block(s) to {}{replaced}",
                     out.get("block_count").unwrap_or(&Value::Null),
-                    term_safe_line(out.get("view_id").and_then(Value::as_str).unwrap_or(""))
+                    term_safe_line(&written_to(
+                        &path,
+                        out.get("view_id").and_then(Value::as_str).unwrap_or("")
+                    )?)
                 );
             }
             if let Some(note) = out.get("note").and_then(Value::as_str) {
@@ -436,6 +441,13 @@ async fn run_doc(ctx: &Ctx, cmd: DocCmd) -> Result<()> {
         DocCmd::Link(args) => actions::run_link(ctx, args).await?,
     }
     Ok(())
+}
+
+fn written_to(path: &str, document_id: &str) -> Result<String> {
+    Ok(match ops::row_id_of(path)? {
+        Some(row) => format!("{}{row} (document {document_id})", ops::ROW_PREFIX),
+        None => document_id.to_string(),
+    })
 }
 
 fn print_media(ctx: &Ctx, out: &Value) {
