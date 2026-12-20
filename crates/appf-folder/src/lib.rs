@@ -87,7 +87,7 @@ pub enum PageCmd {
         #[arg(help = "Space/Page path or view id")]
         path: String,
     },
-    #[command(about = "Change the name of a page, or of a space as `appf space rename` does")]
+    #[command(about = "Change the name of a page or a space")]
     Rename {
         #[arg(help = "Space/Page path or view id")]
         path: String,

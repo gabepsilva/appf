@@ -765,7 +765,21 @@ mod tests {
         let kind = |line: &[&str]| parsed(line).unwrap_err().kind();
         let help = kind(&["appf", "doc", "rm-block", "P", "a", "--help"]);
         assert_eq!(help, ErrorKind::DisplayHelp);
-        assert!(parsed(&["appf", "doc", "rm-block", "P", "a", "-w"]).is_err());
+        for line in [
+            &["appf", "doc", "rm-block", "P", "a", "-w"][..],
+            &["appf", "doc", "rm-block", "P", "a", "b", "-w"],
+            &["appf", "doc", "rm-block", "P", "a", "b", "-w", "--", "c"],
+            &["appf", "doc", "rm-block", "P", "a", "b", "--base-url"],
+            &[
+                "appf", "db", "field", "option", "add", "D", "F", "a", "b", "-w",
+            ],
+        ] {
+            let error = parsed(line).unwrap_err().to_string();
+            assert!(
+                error.contains("a value is required for"),
+                "{line:?}: {error}"
+            );
+        }
         assert!(parsed(&["appf"]).is_err());
         assert!(parsed(&[]).is_err());
     }

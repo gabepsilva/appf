@@ -5173,6 +5173,7 @@ def an_option_after_a_list_is_not_a_part_of_the_list(page):
     same([block.id for block in page.blocks()], ids[1:])
     said = json.loads(appf.run("doc", "rm-block", page.id, ids[1], ids[2], "--workspace", workspace, "--json"))
     same(sorted(said["removed"]), sorted(ids[1:3]))
+    appf.refuses("doc", "rm-block", page.id, ids[3], ids[3], "-w", because="a value is required for")
     same([block.id for block in page.blocks()], ids[3:])
     grid = page.sibling("TC-433 grid", "grid")
     appf.run("db", "field", "add", grid, "Level", "--type", "select")
