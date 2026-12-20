@@ -40,7 +40,7 @@ All of these hold text and have no children when new.
 | Toggle list | Toggle list | `toggle_list` | `{"collapsed": false}` | `toggle-list` |
 | Toggle heading 1, 2, 3 | Toggle heading 1, 2, 3 | `toggle_list` | `{"collapsed": false, "level": 1}` | `toggle-heading1`, `-2`, `-3` |
 | Quote | Quote | `quote` | `{}` | `quote` |
-| Callout | Callout | `callout` | `{"icon": "📌", "icon_type": "emoji"}` | `callout` (`--icon`) |
+| Callout | Callout | `callout` | `{"icon": "📌", "icon_type": "emoji"}`; an icon of the Icon tab: `{"icon": "{\"groupName\":...}", "icon_type": "icon", "version": 1}` | `callout` (`--icon`, `--color`) |
 | Code block | Code | `code` | `{}` or `{"language": "rust"}` | `code` (`--language`, `--file`, `-`) |
 | (none) | Mermaid | `code` | `{"language": "mermaid"}` | `mermaid` |
 
@@ -50,7 +50,7 @@ Where the apps differ from each other, and what `appf` does:
 - **Callout.** Desktop writes `{"icon": "📌", "icon_type": "emoji", "bgColor": "0x00000000"}`. Web
   writes an icon from its own icon set: `{"icon": "{\"groupName\":...}", "icon_type": "icon",
   "version": 1}`. `appf` writes the desktop emoji form without `bgColor`, so each app uses its own
-  default colour.
+  default colour, and the web form for `--icon GROUP/NAME`. `doc callout-icon` changes the icon.
 - **Code.** Desktop writes `{"language": null}`, web writes `{}`. `appf` writes `{}` when no
   language is given. The text of a code block is stored as it is: no Markdown marks are read.
 - **Mermaid.** A web-only item: a code block with the language `mermaid`. With no text, `appf`
@@ -77,6 +77,10 @@ Where the apps differ from each other, and what `appf` does:
 
 Notes:
 
+- **Empty image, video, audio, file and PDF.** Without `--url` and `--file`, `appf` writes what the web
+  app's menu writes before a file is picked: `{"url": "", "align": "center"}` for an image and a
+  video, `{"url": "", "url_type": "network"}` for audio, `{}` for a file and a PDF. A photo gallery
+  needs at least one image.
 - **Image.** `image_type` (and the gallery's `type`): 1 is a file in AppFlowy's storage, 2 is a
   link on the web (0 is a file on the local disk, which `appf` never writes). The web menu item
   writes `"align": "center"`, and so does `appf`. Both apps show an image without `width` at the
@@ -106,8 +110,9 @@ Notes:
   table kind (`table` with `table/cell` blocks) is still shown by the apps, but no menu makes it
   any more, and `appf` does not make it.
 - **Empty first paragraph.** On an empty paragraph, the apps' menu puts the new block in its
-  place. `appf` does the same in one case: the page holds nothing but one empty paragraph, which
-  is how a new page and a new row body start. `--keep-empty-start` keeps that paragraph.
+  place. `appf` does the same in one case: the page holds nothing but the empty paragraph a
+  new page and a new row body start with. Its id comes from the id of the document, so an empty line
+  added on purpose is another one and stays. `--keep-empty-start` keeps that paragraph.
 - **Sub page.** `appf` first creates the page under the document (the page API), then adds the
   block that points at it. The web app creates the page without a name; so does `appf` when no name
   is given.

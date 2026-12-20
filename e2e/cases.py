@@ -17,7 +17,7 @@ import uuid
 
 import zipfile
 
-from client import Broken, GapClosed, need
+from client import Broken, GapClosed, Page, need
 
 PASS, PARTIAL, FAIL = "Pass", "Partial", "Fail"
 CASES = []
@@ -528,7 +528,7 @@ def json_output(page):
 
 
 def text_with_a_dash(page):
-    page.appf.run("doc", "append", page.id, "--content", "- Item")
+    page.appf.run("doc", "append", page.id, "- Item")
     holds(page.only_block(), "Item", {})
     need(page.only_block().kind == "bulleted_list", page.blocks())
 
@@ -1806,7 +1806,7 @@ def a_locked_page_keeps_its_text(page):
     page.appf.run("page", "lock", page.id)
     need(page_view(page)["is_locked"] is True, page_view(page))
     block = page.only_block().id
-    page.appf.refuses("doc", "append", page.id, "--content=More", because="is locked")
+    page.appf.refuses("doc", "append", page.id, "More", because="is locked")
     page.appf.refuses("doc", "set-text", page.id, "--", block, "Changed", because="is locked")
     page.appf.refuses("doc", "rm-block", page.id, block, because="is locked")
     page.appf.refuses("doc", "add", page.id, "heading1", "Title", because="is locked")
@@ -1985,7 +1985,7 @@ def reader_of(page):
     page.appf.run("page", "share", "add", page.id, READER)
     reader = page.appf.someone_else(READER)
     for _ in range(60):
-        result = page.appf.start(("doc", "append", page.id, f"--content=@[Reader](person:{READER})"))
+        result = page.appf.start(("doc", "append", page.id, f"@[Reader](person:{READER})"))
         if result.returncode == 0:
             return reader, workspace
         need("No member" in result.stderr, result.stderr)
@@ -2000,7 +2000,7 @@ def inbox(reader, workspace, *options):
 
 def mention(page, reader, workspace, text):
     """Mentions the reader on the page, and waits for the notification. Returns its id."""
-    page.appf.run("doc", "append", page.id, f"--content={text} @[Reader](person:{READER})",
+    page.appf.run("doc", "append", page.id, f"{text} @[Reader](person:{READER})",
                   "--notify")
     for _ in range(30):
         found = [item for item in inbox(reader, workspace)
@@ -2333,7 +2333,7 @@ def a_word_file_becomes_a_page_with_the_title_given(page):
 
 def a_pdf_that_appf_exported_comes_back_as_a_page(page):
     source = page.sibling("TC-282 pancakes")
-    page.appf.run("doc", "append", source, "--content=# Pancake recipe\n\nMix flour, milk and eggs.\n\n- Heat the pan\n")
+    page.appf.run("doc", "append", source, "# Pancake recipe\n\nMix flour, milk and eggs.\n\n- Heat the pan\n")
     page.appf.run("export", source, "--format", "pdf", "-o", "tc282.pdf")
     with open(os.path.join(page.appf.folder, "tc282.pdf"), "rb") as file:
         answer = imported_as_pages(page, "pancakes.pdf", file.read())
@@ -2689,7 +2689,7 @@ def favorites_by_id(page):
 def a_row_is_added_to_the_favorites_and_taken_out(page):
     shop = page.sibling("TC-278 shop", "grid")
     row = json.loads(page.appf.run("--json", "db", "row", "add", shop, "--cell", "Name=Lime"))["id"]
-    page.appf.run("doc", "append", f"row:{row}", "--content=sour")
+    page.appf.run("doc", "append", f"row:{row}", "sour")
     shown = page.appf.run("--json", "db", "row", "favorite", shop, row)
     view = json.loads(shown)["view_id"]
     listed = favorites_by_id(page)[view]
@@ -4141,7 +4141,7 @@ def a_row_without_a_body_reads_as_an_empty_page(page):
     page.appf.refuses("doc", "get", f"row:{row}", "--format", "json", because=f"Row {row} has no body yet")
     page.appf.refuses("doc", "get", "row:a0000009-0000-4000-8000-000000000009",
                       because="No row a0000009-0000-4000-8000-000000000009")
-    page.appf.run("doc", "append", f"row:{row}", "--content=Now it has one")
+    page.appf.run("doc", "append", f"row:{row}", "Now it has one")
     same(page.appf.run("doc", "get", f"row:{row}"), "Now it has one")
 
 
@@ -4183,7 +4183,7 @@ case(389, "appf replaces the whole body of a row with upsert --doc and keeps it 
 
 
 def a_callout_icon_that_is_not_one_emoji_is_refused(page):
-    for icon in ("not an emoji at all", "interface_essential/text-flow-rows"):
+    for icon in ("not an emoji at all", "text-flow-rows"):
         page.appf.refuses("doc", "add", page.id, "callout", "Remember", "--icon", icon,
                           because="is not an emoji")
     need(all(block.kind != "callout" for block in page.blocks()), page.blocks())
@@ -4249,7 +4249,7 @@ case(395, "appf doc align aligns a video and a PDF and still refuses a code bloc
 def a_mention_of_an_unknown_page_id_is_refused(page):
     unknown = "0f0f0f0f-1111-4222-8333-444444444444"
     page.appf.refuses("doc", "add", page.id, "text", f"x @[p]({unknown})", because=unknown)
-    page.appf.refuses("doc", "append", page.id, f"--content=y @[p]({unknown})", because="no page")
+    page.appf.refuses("doc", "append", page.id, f"y @[p]({unknown})", because="no page")
     need(all(block.text == "" for block in page.blocks()), page.blocks())
     target = page.sibling("Target")
     page.add("text", f"z @[Target]({target})")
@@ -5167,7 +5167,7 @@ case(432, "appf space rename gives a space a new name and keeps its id, icon and
 def an_option_after_a_list_is_not_a_part_of_the_list(page):
     appf = page.appf
     workspace = workspace_id(page)
-    appf.run("doc", "append", page.id, "--content", "one\n\ntwo\n\nthree\n\nfour")
+    appf.run("doc", "append", page.id, "one\n\ntwo\n\nthree\n\nfour")
     ids = [block.id for block in page.blocks()]
     appf.run("doc", "rm-block", page.id, ids[0], "-w", workspace)
     same([block.id for block in page.blocks()], ids[1:])
@@ -5192,13 +5192,182 @@ def append_to_a_row_names_the_row(page):
         need("row:<ROW_ID>" in appf.run("doc", command, "--help"), command)
     grid = page.sibling("TC-434 grid", "grid")
     row = new_row(appf, grid, "--cell", "Name=A")
-    document = json.loads(appf.run("--json", "doc", "append", f"row:{row}", "--content", "first"))["view_id"]
-    said = appf.run("doc", "append", f"row:{row}", "--content", "second")
+    document = json.loads(appf.run("--json", "doc", "append", f"row:{row}", "first"))["view_id"]
+    said = appf.run("doc", "append", f"row:{row}", "second")
     same(said.strip(), f"Added 1 block(s) to row:{row} (document {document})")
     same(appf.run("doc", "get", f"row:{row}").split(), ["first", "second"])
-    appf.run("doc", "append", page.id, "--content", "first")
-    same(appf.run("doc", "append", page.id, "--content", "second").strip(), f"Added 1 block(s) to {page.id}")
+    appf.run("doc", "append", page.id, "first")
+    same(appf.run("doc", "append", page.id, "second").strip(), f"Added 1 block(s) to {page.id}")
 
 
 case(434, "appf doc append names the row it wrote to, and the help of the doc commands names row:ROW_ID",
      append_to_a_row_names_the_row)
+
+
+ROWS_ICON = "interface_essential/text-flow-rows"
+
+
+def a_callout_takes_an_icon_of_the_icon_tab(page):
+    appf = page.appf
+
+    def stored(color):
+        return {"groupName": "interface_essential", "iconName": "text-flow-rows", "color": color}
+
+    page.add("callout", "Plain", "--icon", ROWS_ICON)
+    page.add("callout", "Blue", "--icon", ROWS_ICON, "--color", "blue")
+    plain, blue = page.blocks()
+    same([(block.data["icon_type"], json.loads(block.data["icon"])) for block in (plain, blue)],
+         [("icon", stored("")), ("icon", stored("0xFF409BF8"))])
+    appf.run("doc", "block-background", page.id, plain.id, "olive")
+    appf.run("doc", "callout-icon", page.id, plain.id, "--icon", ROWS_ICON, "--color", "green")
+    data = page.blocks()[0].data
+    same((json.loads(data["icon"]), data["bgColor"]), (stored("0xFF2AC985"), "appflowy_them_color_tint6"))
+    appf.run("doc", "callout-icon", page.id, plain.id, "💡")
+    holds(page.blocks()[0], "Plain", {"icon": "💡", "icon_type": "emoji", "version": 1})
+    appf.run("doc", "callout-icon", page.id, plain.id, "--remove")
+    holds(page.blocks()[0], "Plain", {"icon": "", "icon_type": "icon", "version": 1})
+    page.add("quote", "No icon")
+    appf.refuses("doc", "callout-icon", page.id, page.block("quote").id, "💡", because="is a quote block")
+    appf.refuses("doc", "callout-icon", page.id, blue.id, "--icon", "text-flow-rows", because="GROUP/NAME")
+    same(json.loads(page.blocks()[1].data["icon"]), stored("0xFF409BF8"))
+
+
+case(436, "appf adds a callout with an icon of the Icon tab and its colour, and doc callout-icon changes or "
+     "removes the icon of a callout on the page", a_callout_takes_an_icon_of_the_icon_tab)
+
+
+def text_pieces(page):
+    """The pieces of the text of each block, with their marks, as the page stores them."""
+    listed = json.loads(page.appf.run("--json", "doc", "blocks", page.id, "--all"))["blocks"]
+    return [[(piece["insert"], piece.get("attributes", {})) for piece in block.get("text", [])]
+            for block in listed]
+
+
+def a_font_goes_on_a_text_or_a_part_of_it(page):
+    font = {"font_family": "Playfair Display"}
+    page.append("#### WHO **WE** ARE")
+    block = page.only_block().id
+    page.appf.run("doc", "font", page.id, block, "Playfair Display")
+    same(text_pieces(page), [[("WHO ", font), ("WE", {**font, "bold": True}), (" ARE", font)]])
+    page.appf.run("doc", "font", page.id, block, "default")
+    same(text_pieces(page), [[("WHO ", {}), ("WE", {"bold": True}), (" ARE", {})]])
+    page.appf.run("doc", "font", page.id, block, "Playfair Display", "--match", "ARE")
+    changed = [[("WHO ", {}), ("WE", {"bold": True}), (" ", {}), ("ARE", font)]]
+    same(text_pieces(page), changed)
+    page.appf.refuses("doc", "font", page.id, block, "Lora", "--match", "are", because="does not hold")
+    page.appf.refuses("doc", "font", page.id, block, "a;b", because="not the name of a font")
+    same(text_pieces(page), changed)
+
+
+case(437, "appf doc font sets the font of the text of a block or of a part of it, and default takes it away",
+     a_font_goes_on_a_text_or_a_part_of_it)
+
+
+def a_sub_page_mention_survives_doc_get_and_doc_append(page):
+    appf = page.appf
+    child = appf.create(page.id, "Welcome email")
+
+    def mentions(of):
+        return [marks["mention"] for pieces in text_pieces(of) for _, marks in pieces if "mention" in marks]
+
+    page.append(f"- [ ] Create an automated @[Welcome email](subpage:{child})that triggers @[x]({child})")
+    written = mentions(page)
+    same(written, [{"type": "childPage", "page_id": child}, {"type": "page", "page_id": child}])
+    shown = page.markdown()
+    need(f"@[Welcome email](subpage:{child})that" in shown, shown)
+    copy = Page(appf, page.parent, "TC-439 copy")
+    copy.append(shown)
+    same(mentions(copy), written)
+    block = page.only_block().id
+    appf.run("doc", "set-text", page.id, block, f"Now @[x](subpage:{child})", "--replace-all")
+    same(mentions(page), written[:1])
+    appf.refuses("doc", "set-text", page.id, block, "No mention", because="sub-page mention")
+    appf.refuses("doc", "append", page.id, f"y @[p](subpage:{uuid.uuid4()})", because="no page")
+    same(mentions(page), written[:1])
+
+
+case(439, "appf writes a sub-page mention inside a line, and doc get prints it so that it can be written back",
+     a_sub_page_mention_survives_doc_get_and_doc_append)
+
+
+def a_media_kind_without_a_source_makes_an_empty_block(page):
+    for kind in ("image", "pdf", "video", "audio", "file"):
+        page.add(kind)
+    same([(block.kind, block.data) for block in page.blocks()],
+         [("image", {"url": "", "align": "center"}), ("pdf", {}), ("video", {"url": "", "align": "center"}),
+          ("audio", {"url": "", "url_type": "network"}), ("file", {})])
+    page.appf.refuses("doc", "add", page.id, "image", "--width", "320", because="--width needs --url")
+    page.appf.refuses("doc", "add", page.id, "pdf", "--name", "Report", because="--name needs --url")
+    same(len(page.blocks()), 5)
+
+
+case(445, "appf doc add makes the empty image, PDF, video, audio and file blocks of the / menu",
+     a_media_kind_without_a_source_makes_an_empty_block)
+
+
+def append_takes_its_text_as_an_argument(page):
+    appf = page.appf
+    appf.run("doc", "append", page.id, "A note")
+    appf.run("doc", "append", page.id, "- item")
+    appf.run("doc", "append", page.id, "-", stdin="from a dash")
+    appf.run("doc", "append", page.id, stdin="from the pipe")
+    appf.run("doc", "append", page.id, "--file", appf.file("tc447.md", "from a file"))
+    appf.run("doc", "append", page.id, "a -> b", "--smart-symbols", "-w", workspace_id(page))
+    texts = [("paragraph", "A note"), ("bulleted_list", "item"), ("paragraph", "from a dash"),
+             ("paragraph", "from the pipe"), ("paragraph", "from a file"), ("paragraph", "a → b")]
+    same([(block.kind, block.text) for block in page.blocks()], texts)
+    appf.refuses("doc", "append", page.id, "--content", "old", because="unexpected argument")
+    appf.refuses("doc", "append", page.id, "--content=old", because="no --content")
+    appf.refuses("doc", "append", page.id, "x", "--file", "tc447.md", because="cannot be used with")
+    same(len(page.blocks()), len(texts))
+
+
+case(447, "appf doc append takes its text as an argument, from standard input or from a file",
+     append_takes_its_text_as_an_argument)
+
+
+def replace_blank_fills_a_page_of_blank_lines(page):
+    appf = page.appf
+    page.append("&nbsp;\n\n&nbsp;")
+    blanks = [block.id for block in page.blocks()]
+    said = appf.start(("doc", "append", page.id, "## Title"))
+    same(said.returncode, 0)
+    need("--replace-blank" in said.stderr and " ".join(blanks) in said.stderr, said.stderr)
+    same([block.text for block in page.blocks()], ["", "", "Title"])
+    other = Page(appf, page.parent, "TC-449 other")
+    other.append("&nbsp;\n\n&nbsp;")
+    blanks = [block.id for block in other.blocks()]
+    said = json.loads(appf.run("--json", "doc", "append", other.id, "## Title", "--replace-blank"))
+    same((said["replaced_blank_lines"], "note" in said), (blanks, False))
+    same((other.only_block().kind, other.only_block().text), ("heading", "Title"))
+    appf.run("doc", "append", page.id, "End", "--replace-blank")
+    same([block.text for block in page.blocks()], ["", "", "Title", "End"])
+
+
+case(449, "appf doc append --replace-blank puts the text in place of the blank lines of a page that holds "
+     "nothing else, and without it the command names the option", replace_blank_fills_a_page_of_blank_lines)
+
+
+def an_empty_line_added_on_purpose_stays(page):
+    appf = page.appf
+    page.add("text", "")
+    page.append("## Title")
+    same([(block.kind, block.text) for block in page.blocks()], [("paragraph", ""), ("heading", "Title")])
+    twice = Page(appf, page.parent, "TC-450 twice")
+    appf.run("doc", "rm-block", twice.id, twice.only_block().id)
+    twice.add("text", "")
+    twice.add("text", "")
+    same([block.text for block in twice.blocks()], ["", ""])
+    grid = page.sibling("TC-450 grid", "grid")
+    row = new_row(appf, grid, "--cell", "Name=A")
+    for new in (page.sibling("TC-450 append"), f"row:{row}"):
+        appf.run("doc", "append", new, "## Title")
+        listed = json.loads(appf.run("--json", "doc", "blocks", new))["blocks"]
+        same([(block["type"], block["preview"]) for block in listed], [("heading", "Title")])
+    added = Page(appf, page.parent, "TC-450 add")
+    added.add("heading1", "Title")
+    same(added.only_block().text, "Title")
+
+
+case(450, "appf doc append and doc add keep an empty line that was added on purpose, and still fill the empty "
+     "paragraph a new page or row body starts with", an_empty_line_added_on_purpose_stays)

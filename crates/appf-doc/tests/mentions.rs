@@ -178,3 +178,22 @@ async fn a_mention_of_an_id_deeper_than_the_tree_is_checked_with_the_server() {
     }
     view.assert_calls_async(1).await;
 }
+
+#[tokio::test]
+async fn a_sub_page_mention_by_path_gets_the_id_of_the_page() {
+    let server = MockServer::start_async().await;
+    mock_folder_with_plan(&server).await;
+    let ctx = ctx_for(&server).await;
+    let mention = json!({"type": "childPage", "page_id": "Plan"});
+    let mut blocks = vec![json!({"type": "paragraph", "data": {"delta": [
+        {"insert": "@", "attributes": {"mention": mention}}
+    ]}})];
+    Mentions::new(&ctx, WS, Some(DOC))
+        .resolve_blocks(&mut blocks)
+        .await
+        .unwrap();
+    assert_eq!(
+        blocks[0]["data"]["delta"][0]["attributes"]["mention"],
+        json!({"type": "childPage", "page_id": PLAN})
+    );
+}

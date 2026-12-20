@@ -4,6 +4,8 @@ use serde_json::{json, Map, Value};
 
 pub const MENTION_CHAR: &str = "@";
 
+const SUB_PAGE_TARGET: &str = "subpage:";
+
 pub const REMINDER_OPTIONS: [&str; 12] = [
     "none",
     "atTimeOfEvent",
@@ -219,12 +221,23 @@ pub fn mention_of_target(target: &str, label: &str) -> Result<Value, String> {
         }
         return Ok(json!({"type": "person", "person_id": who, "person_name": label}));
     }
+    if let Some(page) = target.strip_prefix(SUB_PAGE_TARGET) {
+        return match page.trim() {
+            "" => Err("`subpage:` needs the id or path of a page.".into()),
+            page if page.contains('#') => Err(format!(
+                "A sub-page mention names a whole page, not a block: write subpage:PAGE without '#', not '{target}'."
+            )),
+            page => Ok(json!({"type": "childPage", "page_id": page})),
+        };
+    }
     let (page, block) = match target.split_once('#') {
         Some((page, block)) => (page.trim(), Some(block.trim())),
         None => (target, None),
     };
     if page.is_empty() {
-        return Err("A mention needs a page, `date:`, `person:` or a web address.".into());
+        return Err(
+            "A mention needs a page, `subpage:`, `date:`, `person:` or a web address.".into(),
+        );
     }
     let mut mention = json!({"type": "page", "page_id": page});
     if let Some(block) = block.filter(|block| !block.is_empty()) {
@@ -269,6 +282,10 @@ pub fn target_of_mention(mention: &Value) -> Option<String> {
                 block => Some(format!("{page}#{block}")),
             }
         }
+        "childPage" => match text_of(mention, "page_id") {
+            "" => None,
+            page => Some(format!("{SUB_PAGE_TARGET}{page}")),
+        },
         "date" => {
             let include_time = mention
                 .get("include_time")

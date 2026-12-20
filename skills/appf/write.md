@@ -5,20 +5,21 @@
 | To do this | Run |
 |---|---|
 | Make a page with content | `appf save <PARENT> <TITLE> --file F` |
-| Add to the end of a page | `appf doc append <PATH>` |
+| Add to the end of a page | `appf doc append <PATH> [TEXT]` |
 | Change the text of one block, or tick a to-do | `appf doc set-text` |
 | Add a block at a place | `appf doc add ... --index N`, see [blocks.md](blocks.md) |
 | Move a block | `appf doc move-block` |
 | Copy a block below itself; change its kind; get its link | `appf doc duplicate`, `doc turn-into`, `doc link` |
 | Colour text, colour a block, align a line, an image, a video or a PDF | `appf doc text-color`, `doc text-background`, `doc block-background`, `doc align` |
-| Give a callout its own text colour | `appf doc callout-text-color` |
+| Give a callout its own text colour, or another icon | `appf doc callout-text-color`, `doc callout-icon` |
+| Set the font of text | `appf doc font` |
 | Read the colours and marks of text back | `appf --json doc blocks <PATH> --all` |
 | Change the width of an image on the page | `appf doc image-width`, see [files.md](files.md) |
 | Remove blocks | `appf doc rm-block` |
 | Make an empty page or a new database | `appf page create <PARENT> <NAME> --layout grid` |
 
-`save` and `doc append` read Markdown from `--file F`, `--content TEXT` or standard input. They do
-not upload local images: use `appf import` for Markdown with images, or [files.md](files.md).
+`save` and `doc append` read Markdown from `--file F` or standard input, or as text: `doc append PATH
+TEXT`, and `save PARENT TITLE --content TEXT`. They do not upload local images: use `appf import` for Markdown with images, or [files.md](files.md).
 `_italic_` and `__bold__` work as `*italic*` and `**bold**`, and `+ ` starts a bulleted item as
 `- ` does. `<u>text</u>` underlines and `~~text~~` strikes through; `` `code` `` and
 `[text](https://example.com)` work too. Other spellings of underline (`++text++`, `<ins>`) stay text. Write `\_` for an underscore that must stay text where it could read as a mark.
@@ -61,6 +62,7 @@ appf doc set-text "General/Notes/Meeting" 7eecf53097 'See @[Plan](General/Plan) 
 | Write | For |
 |---|---|
 | `@[Plan](General/Plan)` or `@[Plan](VIEW_ID)` | a page |
+| `@[Plan](subpage:General/Plan)` | a page, as a sub-page mention (`@` menu, Create sub-page); make the page first |
 | `@[Example](https://example.com)` | a web address |
 | `@[Ada](person:ada@example.com)` | a member, by email, name or id |
 | `@[24 Dec](date:2026-12-24)`, `date:2026-12-24T09:00`, `date:START/END` | a date |
@@ -68,7 +70,7 @@ appf doc set-text "General/Notes/Meeting" 7eecf53097 'See @[Plan](General/Plan) 
 | `$a^2$` | a formula |
 
 `\@` and `\$` write the signs themselves. A text that holds fewer mentions or formulas than the block
-holds is refused; so is a block with one that set-text cannot write (a database row, a sub-page), and
+holds is refused; so is a block with one that set-text cannot write (a database row), and
 a block whose text has comments on it (the comments would lose their text and leave the Comments
 panel). `--replace-all` drops them: use it only when the user agreed to lose that. A reminder notifies the
 user who set it: set one only when asked, and remove it by writing the date without `?reminder=`.
@@ -98,6 +100,9 @@ appf doc text-color "General/Notes/Meeting" 7eecf53097 rose --match "urgent"   #
 appf doc text-background "General/Notes/Meeting" 7eecf53097 mango
 appf doc block-background "General/Notes/Meeting" 7eecf53097 azure
 appf doc callout-text-color "General/Notes/Meeting" Yq3vLk0aPd jade            # a callout only
+appf doc callout-icon "General/Notes/Meeting" Yq3vLk0aPd 💡                       # or --remove
+appf doc callout-icon "General/Notes/Meeting" Yq3vLk0aPd --icon interface_essential/text-flow-rows --color blue
+appf doc font "General/Notes/Meeting" 7eecf53097 "Playfair Display" --match "Plan" # default takes it away
 appf doc align "General/Notes/Meeting" 7eecf53097 center
 appf doc turn-into "General/Notes/Meeting" 7eecf53097 heading1
 appf --json doc duplicate "General/Notes/Meeting" 7eecf53097
@@ -110,12 +115,14 @@ appf doc link "General/Notes/Meeting" 7eecf53097
 - `--match` is exact, with capitals, and colours every place the text is in the block.
 - `doc callout-text-color` sets the text colour of a whole callout (`textColor` in its data), by
   name only; `default` is the grey of a new callout. Without it the text follows the background.
-- `doc get` does not show colours or alignment. `appf doc get <PATH> --format json` shows the
+- `doc font` takes the name as Google Fonts writes it and does not look it up. It is `font_family` in
+  the `attributes` of the text.
+- `doc get` does not show colours, fonts or alignment. `appf doc get <PATH> --format json` shows the
   alignment, the block background and a callout's text colour (`align`, `bgColor` and `textColor`
   in the `data` of the block), but not the colours of text: it holds the text without its marks.
 - Read the colours of text with `appf --json doc blocks <PATH> --all`. A block with text has `text`,
   its pieces in order: `insert` is the characters, `attributes` the stored marks (`bold`, `italic`,
-  `underline`, `strikethrough`, `code`, `href`, `font_color`, `bg_color`, ...). A coloured piece also
+  `underline`, `strikethrough`, `code`, `href`, `font_color`, `bg_color`, `font_family`, ...). A coloured piece also
   has `text_color` or `text_background`, the colour as the two text commands take it:
 
   ```bash
@@ -139,10 +146,11 @@ appf doc link "General/Notes/Meeting" 7eecf53097
 `doc add --index N` counts top-level blocks; 0 is the top. It adds one block for each call, so raise
 N by one each time. `index` in `doc blocks` gives the position.
 
-When a page holds only one empty paragraph (a new page), `doc add`, `doc image` and `doc video`
-put the new block in its place. When that empty line is content you want, for example one you added
-with `doc add <PATH> text ""` to copy a page that starts with an empty line, add
-`--keep-empty-start`: the empty paragraph stays and the new block goes below it.
+On a new page, which holds one empty paragraph, `doc append`, `doc add`, `doc image` and `doc video`
+put the new content in its place. An empty line that was added, for example with
+`doc add <PATH> text ""`, stays, and the content goes below it. `doc append --replace-blank` puts the
+text in place of all the blank lines of a page that holds nothing else. `--keep-empty-start` (`doc add`,
+`doc image`, `doc video`) keeps the empty paragraph of a new page too.
 
 To put a block inside another (a list item under a list item, text under a toggle):
 
@@ -171,8 +179,8 @@ appf doc append "$page" --file new.md &&
 xargs -r appf doc rm-block "$page" -- < "$keep/old-ids"
 ```
 
-**On an empty page, run `doc append` alone.** The new text takes the place of the empty paragraph
-there, so the last step would find nothing to remove and fail.
+**On an empty page, run `doc append --replace-blank` alone.** The new text takes the place of the
+blank lines there, so the last step would find nothing to remove and fail.
 
 To keep a block, take its id out of `old-ids` before the last step. When a step fails, read the page
 before you go on: running it all again adds the new text twice.

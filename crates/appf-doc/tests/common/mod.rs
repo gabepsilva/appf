@@ -12,6 +12,8 @@ use yrs::{Doc, In, MapPrelim, ReadTxn, StateVector, Transact, Update};
 pub const WS: &str = "11111111-1111-1111-1111-111111111111";
 pub const DOC: &str = "22222222-2222-2222-2222-222222222222";
 
+pub const FIRST: &str = "m99g_Tfhwo";
+
 pub fn empty_map() -> MapPrelim {
     MapPrelim::from_iter(Vec::<(&str, In)>::new())
 }

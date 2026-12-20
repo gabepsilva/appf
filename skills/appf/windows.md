@@ -16,7 +16,7 @@ wrong.
 ## Write text
 
 ```powershell
-appf doc append $page --content '- one more point'
+appf doc append $page '- one more point'
 appf doc set-text $page $block '- text with a dash'
 appf doc rm-block $page -abcdefghi
 
@@ -25,7 +25,7 @@ appf doc rm-block $page -abcdefghi
 ```
 
 - **Text with `"`, or with several lines, goes through the pipe.** In an argument the quotes are lost:
-  `--content='say "hi" now'` stores `say hi now`.
+  `appf doc append $page 'say "hi" now'` stores `say hi now`.
 - Send a file with `--file F`. `Get-Content F | appf ...` damages letters such as `é`.
 - Check that a variable has a value before you use it. An empty one vanishes from the command, and
   the next argument takes its place.

@@ -85,6 +85,7 @@ dependencies = [
 name = "appf-core"
 version = "0.1.1"
 dependencies = [
+ "clap",
  "futures",
  "httpmock",
  "jiff",

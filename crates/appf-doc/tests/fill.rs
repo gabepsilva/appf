@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use appf_core::collab::Document;
 use appf_core::delta::DeltaOp;
+use appf_doc::blank::blank_start;
 use appf_doc::edit::dangling_ids;
 use appf_doc::ops::{self, Source};
 use appf_doc::slash::{self, AddArgs, Kind};
@@ -25,7 +26,7 @@ struct Start<'a> {
 
 fn blank() -> Start<'static> {
     Start {
-        id: "first",
+        id: FIRST,
         ty: "paragraph",
         data: "{}",
         text: "",
@@ -97,12 +98,10 @@ fn doc_with(top: &[Start<'_>]) -> Doc {
 #[test]
 fn only_a_lone_empty_first_paragraph_counts_as_a_blank_start() {
     assert_eq!(
-        slash::blank_start(&doc_with(&[blank()]))
-            .unwrap()
-            .as_deref(),
-        Some("first")
+        blank_start(&doc_with(&[blank()]), DOC).unwrap().as_deref(),
+        Some(FIRST)
     );
-    assert_eq!(slash::blank_start(&doc_with(&[])).unwrap(), None);
+    assert_eq!(blank_start(&doc_with(&[]), DOC).unwrap(), None);
     let kept = [
         vec![Start {
             text: "words",
@@ -130,28 +129,22 @@ fn only_a_lone_empty_first_paragraph_counts_as_a_blank_start() {
         ],
     ];
     for (n, top) in kept.iter().enumerate() {
-        assert_eq!(
-            slash::blank_start(&doc_with(top)).unwrap(),
-            None,
-            "case {n}"
-        );
+        assert_eq!(blank_start(&doc_with(top), DOC).unwrap(), None, "case {n}");
     }
     let old_empty = [Start {
         data: "{\"delta\":[]}",
         ..blank()
     }];
     assert_eq!(
-        slash::blank_start(&doc_with(&old_empty))
-            .unwrap()
-            .as_deref(),
-        Some("first")
+        blank_start(&doc_with(&old_empty), DOC).unwrap().as_deref(),
+        Some(FIRST)
     );
 }
 
 #[test]
 fn the_new_block_takes_the_place_of_the_blank_start() {
     let doc = doc_with(&[blank()]);
-    let found = slash::blank_start(&doc).unwrap();
+    let found = blank_start(&doc, DOC).unwrap();
     let spec = slash::text_spec(Kind::Heading1, "Title", false, None).unwrap();
     let (id, at) = slash::insert_tree(&doc, &spec, None).unwrap();
     assert_eq!(at, 1);
@@ -161,9 +154,9 @@ fn the_new_block_takes_the_place_of_the_blank_start() {
     );
     let d = decoded(&doc);
     assert_eq!(d.children_map["page"], vec![id.clone()]);
-    assert!(!d.blocks.contains_key("first"));
-    assert!(!d.children_map.contains_key("first"));
-    assert!(!d.text_map.contains_key("first"));
+    assert!(!d.blocks.contains_key(FIRST));
+    assert!(!d.children_map.contains_key(FIRST));
+    assert!(!d.text_map.contains_key(FIRST));
     assert_eq!(d.text_map[&id], vec![DeltaOp::plain("Title")]);
     assert!(dangling_ids(&d).is_empty());
     assert_eq!(slash::drop_blank_start(&doc, None, 3).unwrap(), 3);
@@ -190,14 +183,14 @@ async fn doc_add_on_a_new_page_leaves_no_empty_paragraph_above_the_block() {
     a.text = Some("| a | b |\n|---|---|\n| 1 | 2 |".into());
     let out = slash::add(&ctx, &a).await.expect("doc add");
     assert_eq!(out["index"], 0);
-    assert_eq!(out["replaced_empty_paragraph"], "first");
+    assert_eq!(out["replaced_empty_paragraph"], FIRST);
     let d = after_push(&original, &bodies);
     assert_eq!(
         d.children_map["page"],
         vec![out["block_id"].as_str().unwrap().to_string()]
     );
-    assert!(!d.blocks.contains_key("first"));
-    assert!(!d.text_map.contains_key("first"));
+    assert!(!d.blocks.contains_key(FIRST));
+    assert!(!d.text_map.contains_key(FIRST));
     assert!(dangling_ids(&d).is_empty());
 }
 
@@ -219,11 +212,11 @@ async fn doc_add_keeps_a_first_paragraph_that_has_text() {
     assert_eq!(
         d.children_map["page"],
         vec![
-            "first".to_string(),
+            FIRST.to_string(),
             out["block_id"].as_str().unwrap().to_string()
         ]
     );
-    assert_eq!(d.text_map["first"], vec![DeltaOp::plain("Keep me")]);
+    assert_eq!(d.text_map[FIRST], vec![DeltaOp::plain("Keep me")]);
 }
 
 #[tokio::test]
@@ -242,7 +235,7 @@ async fn an_image_on_a_new_page_also_takes_the_place_of_the_empty_paragraph() {
     .await
     .expect("doc image");
     assert_eq!(out["index"], 0);
-    assert_eq!(out["replaced_empty_paragraph"], "first");
+    assert_eq!(out["replaced_empty_paragraph"], FIRST);
     let id = out["block_id"].as_str().unwrap().to_string();
     let d = after_push(&original, &bodies);
     assert_eq!(d.children_map["page"], vec![id.clone()]);
@@ -425,8 +418,8 @@ async fn with_keep_empty_start_the_empty_first_paragraph_stays() {
         let after = after_push(&original, &bodies);
         let top = &after.children_map["page"];
         assert_eq!(top.len(), 2, "{command:?}: {top:?}");
-        assert_eq!(top[0], "first", "{command:?}");
-        assert_eq!(after.blocks["first"].ty, "paragraph", "{command:?}");
+        assert_eq!(top[0], FIRST, "{command:?}");
+        assert_eq!(after.blocks[FIRST].ty, "paragraph", "{command:?}");
     }
 }
 
@@ -442,4 +435,63 @@ async fn with_keep_empty_start_the_output_names_no_replaced_paragraph() {
     let out = slash::add(&ctx, &a).await.expect("doc add");
     assert_eq!(out["index"], 1);
     assert!(out.get("replaced_empty_paragraph").is_none(), "{out}");
+}
+
+#[tokio::test]
+async fn doc_add_keeps_an_empty_line_added_on_purpose() {
+    let server = MockServer::start_async().await;
+    let original = doc_with(&[Start {
+        id: "added",
+        ..blank()
+    }]);
+    let bodies = mock_doc(&server, &original).await;
+    let ctx = ctx_for(&server).await;
+    let mut a = AddArgs::new(DOC, Kind::Text);
+    a.text = Some(String::new());
+    let out = slash::add(&ctx, &a).await.expect("doc add");
+    assert_eq!(out["index"], 1);
+    assert!(out.get("replaced_empty_paragraph").is_none(), "{out}");
+    let top = &after_push(&original, &bodies).children_map["page"];
+    assert_eq!(top, &["added", out["block_id"].as_str().unwrap()]);
+}
+
+#[tokio::test]
+async fn a_media_kind_without_a_source_makes_the_empty_block_of_the_web_apps_menu() {
+    for (kind, data) in [
+        (Kind::Image, json!({"url": "", "align": "center"})),
+        (Kind::Video, json!({"url": "", "align": "center"})),
+        (Kind::Audio, json!({"url": "", "url_type": "network"})),
+        (Kind::Pdf, json!({})),
+        (Kind::File, json!({})),
+    ] {
+        let server = MockServer::start_async().await;
+        let original = doc_with(&[blank()]);
+        let bodies = mock_doc(&server, &original).await;
+        let ctx = ctx_for(&server).await;
+        let out = slash::add(&ctx, &AddArgs::new(DOC, kind))
+            .await
+            .unwrap_or_else(|error| panic!("{kind:?}: {error}"));
+        assert_eq!(out["replaced_empty_paragraph"], FIRST, "{kind:?}");
+        let after = after_push(&original, &bodies);
+        let block = &after.blocks[out["block_id"].as_str().unwrap()];
+        assert_eq!(block.ty, kind.name());
+        assert_eq!(block.data, data, "{kind:?}");
+        assert!(block.external_id.is_none(), "{kind:?}");
+    }
+}
+
+#[test]
+fn an_empty_media_block_takes_no_name_and_no_width() {
+    let mut image = AddArgs::new(DOC, Kind::Image);
+    image.width = Some(320.0);
+    let mut pdf = AddArgs::new(DOC, Kind::Pdf);
+    pdf.name = Some("Report".into());
+    for (args, option) in [(image, "--width"), (pdf, "--name")] {
+        let refusal = args.validate().unwrap_err().to_string();
+        assert!(refusal.contains(option), "{refusal}");
+        assert!(
+            refusal.contains("needs --url LINK or --file LOCAL"),
+            "{refusal}"
+        );
+    }
 }

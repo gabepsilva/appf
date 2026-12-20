@@ -61,8 +61,8 @@ an export followed by an import does not bring back
 - the kind of toggles, callouts and columns (their text stays, as plain blocks);
 - the kind of videos, files, link previews, photo galleries, sub-pages and embedded databases (they
   become links or images);
-- mentions of a sub-page or of a database row (they become text), and the name shown on a mention
-  of a web address. Mentions of a page, a web address, a member, a date and a reminder, and inline
+- mentions of a database row (they become text), and the name shown on a mention
+  of a web address. Mentions of a page, a sub-page, a web address, a member, a date and a reminder, and inline
   formulas, are written as `@[..](..)` and `$..$` and come back;
 - colours, fonts, text sizes, alignment, right-to-left direction, and comments on text;
 - the size, alignment and link of an image, and the captions of other blocks;

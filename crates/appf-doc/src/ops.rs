@@ -20,10 +20,12 @@ use serde_json::{json, Value};
 use yrs::{Any, Doc, In, Map, MapPrelim, MapRef, Out, ReadTxn, StateVector, Transact};
 
 use crate::actions::with_runs;
+use crate::blank::{
+    blank_lines_of_a_page_with_nothing_else, blank_state, first_paragraph_id, BlankState,
+};
 use crate::edit;
 use crate::slash::{
-    check_file, check_link, insert_in_place_of_blank_start, insert_tree, spec_of, BlankState,
-    BlockSpec,
+    check_file, check_link, insert_in_place_of_blank_start, insert_tree, spec_of, BlockSpec,
 };
 
 pub const MULTIPART_THRESHOLD: usize = 5 * 1024 * 1024;
@@ -635,7 +637,7 @@ pub fn server_order(block: &Value) -> Option<Value> {
 fn parse_markdown(content: &str, smart_symbols: bool) -> Result<Vec<Value>> {
     if is_blank_text(content) {
         return Err(Error::Validation(
-            "The content is empty. Give --content, --file, or text on standard input.".into(),
+            "The content is empty. Give some Markdown: in the command, with --file, or on standard input.".into(),
         ));
     }
     let mut blocks = parse_content_to_blocks(content, "markdown").map_err(Error::Other)?;
@@ -649,17 +651,23 @@ fn parse_markdown(content: &str, smart_symbols: bool) -> Result<Vec<Value>> {
 }
 
 pub async fn append(ctx: &Ctx, path: &str, content: &str) -> Result<Value> {
-    append_with(ctx, path, content, false, false).await
+    append_with(ctx, path, content, AppendOptions::default()).await
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AppendOptions {
+    pub smart_symbols: bool,
+    pub notify: bool,
+    pub replace_blank: bool,
 }
 
 pub async fn append_with(
     ctx: &Ctx,
     path: &str,
     content: &str,
-    smart_symbols: bool,
-    notify: bool,
+    options: AppendOptions,
 ) -> Result<Value> {
-    let mut blocks = parse_markdown(content, smart_symbols)?;
+    let mut blocks = parse_markdown(content, options.smart_symbols)?;
     let ws = ctx.workspace_id().await?;
     let (id, _) = resolve_doc_for_write(ctx, &ws, path).await?;
     if row_id_of(path)?.is_none() {
@@ -672,7 +680,7 @@ pub async fn append_with(
         blocks,
         mentions,
     };
-    append_read_text(ctx, path, &id, text, notify)
+    append_read_text(ctx, path, &id, text, options)
         .await
         .map_err(|failed| failed.error)
 }
@@ -730,7 +738,7 @@ pub async fn write_row_body(
         .await
         .map_err(AppendFailed::before_writing)?;
     text.mentions.place_people(&id, &mut text.blocks);
-    append_read_text(ctx, &path, &id, text, false).await
+    append_read_text(ctx, &path, &id, text, AppendOptions::default()).await
 }
 
 async fn append_read_text(
@@ -738,7 +746,7 @@ async fn append_read_text(
     path: &str,
     id: &str,
     text: ReadText<'_>,
-    notify: bool,
+    options: AppendOptions,
 ) -> std::result::Result<Value, AppendFailed> {
     let ReadText {
         ws,
@@ -749,7 +757,7 @@ async fn append_read_text(
     let on_a_page = row_id_of(path)
         .map_err(AppendFailed::before_writing)?
         .is_none();
-    let first_read = lone_blank_paragraph(ctx, ws, id).await;
+    let first_read = read_blank_lines(ctx, ws, id, options.replace_blank).await;
     let count = match append_blocks(ctx, ws, id, blocks).await {
         Ok(count) => count,
         Err(stopped) => {
@@ -773,7 +781,7 @@ async fn append_read_text(
         })?;
     let mut out = json!({"view_id": id, "block_count": count});
     if on_a_page {
-        if let Some(warning) = mentions.tell_the_people_or_warn(None, notify).await {
+        if let Some(warning) = mentions.tell_the_people_or_warn(None, options.notify).await {
             out["warning"] = json!(warning);
         }
     }
@@ -781,57 +789,86 @@ async fn append_read_text(
         return Ok(out);
     }
     let (key, value) = match first_read {
-        Ok(None) => return Ok(out),
-        Ok(Some(blank)) => match remove_blank_above_content(ctx, ws, id, &blank).await {
-            Ok(true) => ("replaced_empty_paragraph", blank),
-            Ok(false) => return Ok(out),
-            Err(e) => ("note", format!(
-                "The text was added, but the empty first paragraph (block {blank}) may still be above it. `appf doc rm-block` removes it. ({e})"
-            )),
+        Ok(BlankLines::None) => return Ok(out),
+        Ok(BlankLines::Keep(blanks)) => ("note", json!(kept_blank_lines(if on_a_page { id } else { path }, &blanks))),
+        Ok(BlankLines::Replace(blanks)) => match remove_blank_above_content(ctx, ws, id, &blanks).await {
+            Ok(removed) if removed.is_empty() => return Ok(out),
+            Ok(_) if !options.replace_blank => ("replaced_empty_paragraph", json!(blanks[0])),
+            Ok(removed) => ("replaced_blank_lines", json!(removed)),
+            Err(e) => ("note", json!(format!(
+                "The text was added, but the blank line(s) the page held (block {}) may still be above it. `appf doc rm-block` removes them. ({e})",
+                blanks.join(", ")
+            ))),
         },
-        Err(e) => ("note", format!(
+        Err(e) => ("note", json!(format!(
             "The text was added, but the document could not be read first. If it held only an empty paragraph, that one is still above the text. ({e})"
-        )),
+        ))),
     };
     if let Some(map) = out.as_object_mut() {
-        map.insert(key.into(), json!(value));
+        map.insert(key.into(), value);
     }
     Ok(out)
 }
 
-async fn finish_a_part(
-    ctx: &Ctx,
-    ws: &str,
-    path: &str,
-    id: &str,
-    first_read: Result<Option<String>>,
-) {
+fn kept_blank_lines(document: &str, blanks: &[String]) -> String {
+    format!(
+        "The page held only {} blank line(s), and the text is below them. `appf doc rm-block {document} {}` removes them; next time `doc append --replace-blank` puts the text in their place.",
+        blanks.len(),
+        blanks.join(" ")
+    )
+}
+
+async fn finish_a_part(ctx: &Ctx, ws: &str, path: &str, id: &str, first_read: Result<BlankLines>) {
     let _ = mark_row_body_filled(ctx, ws, path).await;
-    if let Ok(Some(blank)) = first_read {
-        let _ = remove_blank_above_content(ctx, ws, id, &blank).await;
+    if let Ok(BlankLines::Replace(blanks)) = first_read {
+        let _ = remove_blank_above_content(ctx, ws, id, &blanks).await;
     }
 }
 
-async fn lone_blank_paragraph(ctx: &Ctx, ws: &str, id: &str) -> Result<Option<String>> {
-    let doc = fetch_collab_doc(&ctx.client, ws, id, COLLAB_TYPE_DOCUMENT).await?;
-    crate::slash::blank_start(&doc)
+enum BlankLines {
+    None,
+    Keep(Vec<String>),
+    Replace(Vec<String>),
 }
 
-async fn remove_blank_above_content(ctx: &Ctx, ws: &str, id: &str, blank: &str) -> Result<bool> {
+async fn read_blank_lines(
+    ctx: &Ctx,
+    ws: &str,
+    id: &str,
+    replace_blank: bool,
+) -> Result<BlankLines> {
     let doc = fetch_collab_doc(&ctx.client, ws, id, COLLAB_TYPE_DOCUMENT).await?;
-    match crate::slash::blank_state(&doc, blank)? {
-        BlankState::NoLongerBlankOnTop => return Ok(false),
+    let blanks = blank_lines_of_a_page_with_nothing_else(&doc)?;
+    let is_a_new_page = blanks == [first_paragraph_id(id)];
+    Ok(if blanks.is_empty() {
+        BlankLines::None
+    } else if replace_blank || is_a_new_page {
+        BlankLines::Replace(blanks)
+    } else {
+        BlankLines::Keep(blanks)
+    })
+}
+
+async fn remove_blank_above_content(
+    ctx: &Ctx,
+    ws: &str,
+    id: &str,
+    blanks: &[String],
+) -> Result<Vec<String>> {
+    let doc = fetch_collab_doc(&ctx.client, ws, id, COLLAB_TYPE_DOCUMENT).await?;
+    let still_blank = match blank_state(&doc, blanks)? {
+        BlankState::NoLongerBlankOnTop => return Ok(Vec::new()),
         BlankState::Alone => {
             return Err(Error::Other(
                 "The server does not show the added blocks in the document yet.".into(),
             ))
         }
-        BlankState::AboveOtherBlocks => {}
-    }
+        BlankState::AboveOtherBlocks(still_blank) => still_blank,
+    };
     let before = doc.transact().state_vector();
-    edit::remove_blocks(&doc, &[blank.to_string()])?;
+    edit::remove_blocks(&doc, &still_blank)?;
     push_web_update(&ctx.client, ws, id, COLLAB_TYPE_DOCUMENT, &doc, &before).await?;
-    Ok(true)
+    Ok(still_blank)
 }
 
 pub async fn save(ctx: &Ctx, parent: &str, title: &str, content: &str) -> Result<Value> {
@@ -1025,7 +1062,7 @@ pub async fn insert_media(
     };
     let spec = BlockSpec::bare(ty, data);
     let (block_id, at, blank) =
-        insert_in_place_of_blank_start(&open.doc, &spec, index, keep_empty_start)?;
+        insert_in_place_of_blank_start(&open.doc, &open.id, &spec, index, keep_empty_start)?;
     let bytes = open.push(ctx).await?;
     mark_row_body_filled(ctx, &open.ws, path).await?;
     let mut out = json!({
