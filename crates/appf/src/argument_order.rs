@@ -16,8 +16,13 @@ pub fn with_the_options_before_a_list(mut root: Command, args: Vec<OsString>) ->
     let mut values = Vec::new();
     let mut at = start;
     while at < end {
-        let next = (at + option_length(command, &args[at]).unwrap_or(1)).min(end);
-        let kind = match option_length(command, &args[at]) {
+        let length = option_length(command, &args[at]);
+        let next = at + length.unwrap_or(1);
+        let its_value_is_missing = next > end;
+        if its_value_is_missing {
+            return [&args[..start], &options, &args[at..=at]].concat();
+        }
+        let kind = match length {
             Some(_) => &mut options,
             None => &mut values,
         };
