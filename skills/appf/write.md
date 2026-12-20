@@ -14,6 +14,7 @@
 | Give a callout its own text colour, or another icon | `appf doc callout-text-color`, `doc callout-icon` |
 | Set the font of text | `appf doc font` |
 | Read the colours and marks of text back | `appf --json doc blocks <PATH> --all` |
+| Set the headers, colours and widths of a table; fold a toggle; add a column or set column widths | `appf doc table`, `doc toggle`, `doc columns`, see [blocks.md](blocks.md) |
 | Change the width of an image on the page | `appf doc image-width`, see [files.md](files.md) |
 | Remove blocks | `appf doc rm-block` |
 | Make an empty page or a new database | `appf page create <PARENT> <NAME> --layout grid` |

@@ -124,7 +124,7 @@ pub enum Kind {
     #[value(help = "Outline: the table of contents of the page")]
     Outline,
     #[value(
-        help = "2, 3 or 4 columns side by side (--count). --text, once per column, gives the Markdown of each"
+        help = "2 to 10 columns side by side (--count). --text, once per column, gives the Markdown of each"
     )]
     Columns,
     #[value(
@@ -203,8 +203,12 @@ impl Kind {
     fn options(self) -> &'static [&'static str] {
         use Kind::*;
         match self {
-            Text | Heading1 | Heading2 | Heading3 | BulletedList | NumberedList | ToggleList
-            | ToggleHeading1 | ToggleHeading2 | ToggleHeading3 | Quote => &["TEXT"],
+            Text | Heading1 | Heading2 | Heading3 | BulletedList | NumberedList | Quote => {
+                &["TEXT"]
+            }
+            ToggleList | ToggleHeading1 | ToggleHeading2 | ToggleHeading3 => {
+                &["TEXT", "--collapsed"]
+            }
             Todo => &["TEXT", "--checked"],
             Callout => &["TEXT", "--icon", "--color"],
             Code => &["TEXT", "--language", "--file"],
@@ -273,6 +277,11 @@ pub struct AddArgs {
     pub checked: bool,
     #[arg(
         long,
+        help = "toggle-list, toggle-heading1 to 3: start folded. `appf doc toggle` folds and unfolds one that exists"
+    )]
+    pub collapsed: bool,
+    #[arg(
+        long,
         value_name = "EMOJI|GROUP/NAME",
         help = "callout: the emoji in front, exactly one (a joined emoji, a flag or a keycap counts as one), or an icon of the web app's Icon tab, such as interface_essential/text-flow-rows. Default: the pin the desktop app uses"
     )]
@@ -331,7 +340,7 @@ pub struct AddArgs {
         long,
         visible_alias = "count",
         value_name = "C",
-        help = "table: number of columns of an empty table, default 2. columns: how many, 2, 3 or 4; default 2, or one per --text"
+        help = "table: number of columns of an empty table, default 2. columns: how many, 2 to 10; default 2, or one per --text"
     )]
     pub cols: Option<u32>,
     #[arg(
@@ -387,6 +396,7 @@ impl AddArgs {
             text: None,
             index: None,
             checked: false,
+            collapsed: false,
             icon: None,
             color: None,
             language: None,
@@ -412,6 +422,7 @@ impl AddArgs {
         let given = [
             ("TEXT", self.text.is_some()),
             ("--checked", self.checked),
+            ("--collapsed", self.collapsed),
             ("--icon", self.icon.is_some()),
             ("--color", self.color.is_some()),
             ("--language", self.language.is_some()),
@@ -685,6 +696,8 @@ pub fn columns_with(n: u32, texts: &[String]) -> Result<BlockSpec> {
     Ok(spec)
 }
 
+pub const MAX_COLUMNS: u32 = 10;
+
 pub const TABLE_MAX_ROWS: usize = 100;
 
 pub const TABLE_MAX_COLS: usize = 50;
@@ -895,22 +908,26 @@ impl Writer<'_> {
     }
 }
 
-pub fn insert_tree(doc: &Doc, spec: &BlockSpec, index: Option<u32>) -> Result<(String, u32)> {
-    if spec.text.is_none() && spec.children.is_empty() {
-        return edit::insert_media_block(doc, &spec.ty, &spec.data, index);
-    }
-    let p = parts(doc)?;
+pub(crate) fn refuse_unknown_text_map(doc: &Doc, p: &Parts) -> Result<()> {
     if p.text_map.is_none() {
         let txn = doc.transact();
         if let Some(existing) = p.meta.get(&txn, "text_map") {
             refuse_nested_value(&existing, &txn, "The document's text map")?;
         }
     }
-    let mut txn = doc.transact_mut();
-    let text_map = match &p.text_map {
-        Some(map) => map.clone(),
-        None => p.meta.insert(
-            &mut txn,
+    Ok(())
+}
+
+pub(crate) fn write_spec(
+    txn: &mut TransactionMut,
+    p: &Parts,
+    spec: &BlockSpec,
+    parent: &str,
+) -> Result<String> {
+    let text_map = match p.meta.get(txn, "text_map") {
+        Some(Out::YMap(map)) => map,
+        _ => p.meta.insert(
+            txn,
             "text_map",
             MapPrelim::from_iter(Vec::<(&str, In)>::new()),
         ),
@@ -920,7 +937,17 @@ pub fn insert_tree(doc: &Doc, spec: &BlockSpec, index: Option<u32>) -> Result<(S
         children_map: &p.children_map,
         text_map: &text_map,
     };
-    let id = writer.write(&mut txn, spec, &p.page_id)?;
+    writer.write(txn, spec, parent)
+}
+
+pub fn insert_tree(doc: &Doc, spec: &BlockSpec, index: Option<u32>) -> Result<(String, u32)> {
+    if spec.text.is_none() && spec.children.is_empty() {
+        return edit::insert_media_block(doc, &spec.ty, &spec.data, index);
+    }
+    let p = parts(doc)?;
+    refuse_unknown_text_map(doc, &p)?;
+    let mut txn = doc.transact_mut();
+    let id = write_spec(&mut txn, &p, spec, &p.page_id)?;
     let len = p.root.len(&txn);
     let at = index.map_or(len, |i| i.min(len));
     p.root.insert(&mut txn, at, In::from(id.as_str()));
@@ -1213,14 +1240,14 @@ impl AddArgs {
             }
             Kind::Columns => {
                 let count = self.column_count();
-                if !(2..=4).contains(&count) {
-                    let instead = if count > 4 {
+                if !(2..=MAX_COLUMNS).contains(&count) {
+                    let instead = if count > MAX_COLUMNS {
                         "For more side by side, use `appf doc add <PATH> table --rows 1 --cols N`."
                     } else {
                         "For a single column, use `appf doc add <PATH> text`."
                     };
                     return Err(Error::Validation(format!(
-                        "`columns` takes --count 2, 3 or 4 (the same as --cols 2, 3 or 4), as the apps' menu does. {instead}"
+                        "`columns` takes --count 2 to {MAX_COLUMNS} (the same as --cols). {instead}"
                     )));
                 }
                 if self.column_text.len() > count as usize {
@@ -1425,7 +1452,10 @@ fn views_in<'a>(value: &'a Value, key: &str) -> &'a [Value] {
         .map_or(&[], Vec::as_slice)
 }
 
-async fn resolve_mentions_in(mentions: &mut Mentions<'_>, spec: &mut BlockSpec) -> Result<()> {
+pub(crate) async fn resolve_mentions_in(
+    mentions: &mut Mentions<'_>,
+    spec: &mut BlockSpec,
+) -> Result<()> {
     if let Some(text) = spec.text.as_mut() {
         mentions.resolve(text, None).await?;
     }
@@ -1649,6 +1679,9 @@ pub async fn add(ctx: &Ctx, args: &AddArgs) -> Result<Value> {
                 how_to_remove(&made)
             ))
         })?;
+    if args.collapsed {
+        spec.data["collapsed"] = json!(true);
+    }
     if args.smart_symbols {
         spec_with_typed_symbols(&mut spec);
     }

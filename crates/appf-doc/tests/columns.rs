@@ -128,12 +128,12 @@ fn wrong_column_arguments_are_refused_with_what_to_do() {
     let mut cases: Vec<(AddArgs, &str)> = Vec::new();
     let mut a = AddArgs::new(DOC, Kind::Columns);
     a.cols = Some(1);
-    cases.push((a, "`columns` takes --count 2, 3 or 4"));
+    cases.push((a, "`columns` takes --count 2 to 10"));
     let mut a = AddArgs::new(DOC, Kind::Columns);
     a.cols = Some(1);
     cases.push((a, "For a single column, use `appf doc add <PATH> text`."));
     let mut a = AddArgs::new(DOC, Kind::Columns);
-    a.column_text = texts(&["a", "b", "c", "d", "e"]);
+    a.column_text = texts(&["a"; 11]);
     cases.push((a, "use `appf doc add <PATH> table --rows 1 --cols N`."));
     let mut a = AddArgs::new(DOC, Kind::Columns);
     a.cols = Some(2);

@@ -75,7 +75,7 @@ pub enum Colour {
 }
 
 impl Colour {
-    fn swatch(&self) -> Option<&'static Swatch> {
+    pub(crate) fn swatch(&self) -> Option<&'static Swatch> {
         match self {
             Colour::Named(name) => SWATCHES.iter().find(|s| s.name == *name),
             _ => None,
@@ -144,7 +144,7 @@ impl Layer {
         }
     }
 
-    fn token(self, swatch: &Swatch) -> String {
+    pub(crate) fn token(self, swatch: &Swatch) -> String {
         match self {
             Layer::Text => format!("text-color-{}", swatch.palette),
             Layer::Background => format!("bg-color-{}", swatch.palette),

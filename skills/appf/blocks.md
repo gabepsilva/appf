@@ -29,14 +29,34 @@ printf '%s\n' '| Item | Price |' '| --- | --- |' '| **Tea** | 2 |' |
 The first row is the header. The input holds one table and nothing else. The limit is 100 rows and
 50 columns. Use a database for data that people sort, filter or update.
 
+```bash
+appf doc table "General/Notes" <TABLE_ID> --header-row off --header-column on \
+  --row-color 1=lemon --column-color 0=azure --column-width 0=143
+```
+
+`doc table` changes a table that exists. Rows and columns are counted from 0, row 0 is the first one.
+Widths are 120 pixels or more; `default` takes a colour or a width away.
+
+## Toggles
+
+```bash
+appf doc add "General/Notes" toggle-heading2 "Details" --collapsed   # starts folded
+appf doc toggle "General/Notes" <BLOCK_ID> --unfold                  # or --fold
+```
+
 ## Columns
 
 ```bash
 appf doc add "General/Notes" columns --text='### Left' --text='- a list item'
 ```
 
-2 to 4 columns, one `--text` for each, from left to right. Each `--text` can hold several Markdown
-blocks.
+2 to 10 columns, one `--text` for each, from left to right. Each `--text` can hold several Markdown
+blocks. To change a columns block that exists:
+
+```bash
+appf doc columns "General/Notes" <COLUMNS_ID> --add '### Friday'       # at the right; --at 0 is the left
+appf doc columns "General/Notes" <COLUMNS_ID> --ratios 0.5,0.25,0.25   # the share of every column
+```
 
 ## Databases and pages inside a page
 

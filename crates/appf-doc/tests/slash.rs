@@ -197,7 +197,7 @@ fn table_is_rows_of_cells_with_one_empty_paragraph_each() {
 
 #[test]
 fn columns_share_the_width_and_hold_one_paragraph_each() {
-    for n in [2u32, 3, 4] {
+    for n in [2u32, 3, 4, 5, 10] {
         let columns = slash::columns_spec(n);
         assert_eq!(
             (columns.ty.as_str(), &columns.data, &columns.text),
@@ -604,8 +604,8 @@ fn wrong_arguments_are_refused_with_what_to_do() {
     cases.push((args(Kind::Bookmark), "needs one --url LINK"));
     cases.push((args(Kind::Gallery), "at least one image"));
     let mut a = args(Kind::Columns);
-    a.cols = Some(5);
-    cases.push((a, "--cols 2, 3 or 4"));
+    a.cols = Some(11);
+    cases.push((a, "--count 2 to 10"));
     let mut a = args(Kind::Table);
     a.rows = Some(0);
     cases.push((a, "--rows 1 to 100"));

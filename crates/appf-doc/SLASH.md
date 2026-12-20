@@ -37,8 +37,8 @@ All of these hold text and have no children when new.
 | Bulleted list | Bulleted list | `bulleted_list` | `{}` | `bulleted-list` |
 | Numbered list | Numbered list | `numbered_list` | `{}` | `numbered-list` |
 | To-do list | To-do list | `todo_list` | `{"checked": false}` | `todo` (`--checked`) |
-| Toggle list | Toggle list | `toggle_list` | `{"collapsed": false}` | `toggle-list` |
-| Toggle heading 1, 2, 3 | Toggle heading 1, 2, 3 | `toggle_list` | `{"collapsed": false, "level": 1}` | `toggle-heading1`, `-2`, `-3` |
+| Toggle list | Toggle list | `toggle_list` | `{"collapsed": false}`; with `--collapsed` `true` | `toggle-list` |
+| Toggle heading 1, 2, 3 | Toggle heading 1, 2, 3 | `toggle_list` | `{"collapsed": false, "level": 1}`; with `--collapsed` `true` | `toggle-heading1`, `-2`, `-3` |
 | Quote | Quote | `quote` | `{}` | `quote` |
 | Callout | Callout | `callout` | `{"icon": "📌", "icon_type": "emoji"}`; an icon of the Icon tab: `{"icon": "{\"groupName\":...}", "icon_type": "icon", "version": 1}` | `callout` (`--icon`, `--color`) |
 | Code block | Code | `code` | `{}` or `{"language": "rust"}` | `code` (`--language`, `--file`, `-`) |
@@ -71,7 +71,7 @@ Where the apps differ from each other, and what `appf` does:
 | (paste a link, "Embed") | Embed | `link_preview` | `{"url": "...", "preview_type": "embed"}` | none | `embed` |
 | Photo gallery | Photo gallery | `multi_image` | `{"images": [{"url": "...", "type": 2}], "layout": 0}` | none | `gallery` (`--url`, `--file`, many) |
 | Outline | Outline | `outline` | `{}` | none | `outline` |
-| 2, 3, 4 Columns | (none) | `simple_columns` | `{}` | `simple_column` `{"ratio": 0.5}`, each with one empty `paragraph`, or with the blocks of its `--text` | `columns` (`--count 2..4`, `--text` once per column) |
+| 2, 3, 4 Columns | (none) | `simple_columns` | `{}` | `simple_column` `{"ratio": 0.5}`, each with one empty `paragraph`, or with the blocks of its `--text` | `columns` (`--count 2..10`, `--text` once per column) |
 | Table | Table | `simple_table` | `{}`; from Markdown `{"enable_header_row": true}` | `simple_table_row` `{}` → `simple_table_cell` `{}` → one `paragraph` | `table` (`--rows`, `--cols`; or a Markdown table as TEXT, `--file`, `-`) |
 | Sub page | Sub page | `sub_page` | `{"view_id": "<new page>"}` | none | `sub-page` (TEXT or `--name`) |
 
@@ -94,7 +94,8 @@ Notes:
   and adds `"preview_type": "embed"` for an embed. The web app always writes `preview_type`.
 - **Photo gallery.** `layout` 0 is the image browser, 1 is the grid.
 - **Outline.** The apps can also store `depth`. `appf` does not set it.
-- **Columns.** The desktop menu has 2, 3 and 4 columns. The `ratio` of each column is 1 divided by
+- **Columns.** The desktop menu has 2, 3 and 4 columns, and dragging a block beside a column adds one
+  more; `appf` makes up to 10. The `ratio` of each column is 1 divided by
   the number of columns. Only the blocks inside a column have text. The web app has no menu item
   for columns, but it shows them (`Element.tsx`: `simple_columns` is a row, each `simple_column`
   grows by its `ratio`). `--text` is read as Markdown, so one column can hold several blocks. A
@@ -215,4 +216,4 @@ new `paragraph` (`data` `{}`): the given TEXT, then that one character.
 | Emoji | both | Not a block: write the emoji in TEXT. |
 | AI meeting notes (`ai_meeting`) | web | AI item. |
 | Google Drive (`google_drive`) | web | Web-only block; it needs a Google account linked in the web app. |
-| Outline `depth`, image height and alignment other than centre, table header column, column widths and colours, callout colour | both | Settings changed after the block exists, not by the menu item. |
+| Outline `depth`, image height | both | Settings changed after the block exists, not by the menu item. `doc align`, `doc table`, `doc columns`, `doc toggle` and the colour commands change the others. |
