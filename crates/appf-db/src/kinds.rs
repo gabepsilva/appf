@@ -129,6 +129,48 @@ pub const DATE_STYLES: [(i64, &str); 5] = [
     (4, "day-month-year"),
 ];
 
+pub const ROLLUP_DISPLAYS: [(i64, &str); 3] = [(0, "number"), (1, "bar"), (2, "ring")];
+
+pub const DISPLAY_COLORS: [(&str, &str); 15] = [
+    ("fill-default", "default"),
+    ("text-color-14", "mauve"),
+    ("text-color-15", "lavender"),
+    ("text-color-16", "lilac"),
+    ("text-color-17", "mallow"),
+    ("text-color-18", "camellia"),
+    ("text-color-1", "rose"),
+    ("text-color-2", "papaya"),
+    ("text-color-4", "mango"),
+    ("text-color-5", "lemon"),
+    ("text-color-6", "olive"),
+    ("text-color-8", "grass"),
+    ("text-color-10", "jade"),
+    ("text-color-12", "azure"),
+    ("text-color-20", "iron"),
+];
+
+pub fn display_color(text: &str) -> Result<&'static str> {
+    let wanted = text.trim().to_lowercase();
+    DISPLAY_COLORS
+        .iter()
+        .find(|(stored, name)| *name == wanted || *stored == wanted)
+        .map(|(stored, _)| *stored)
+        .ok_or_else(|| {
+            let names: Vec<&str> = DISPLAY_COLORS.iter().map(|(_, name)| *name).collect();
+            Error::Validation(format!(
+                "Unknown color {text:?}. Use {}. Nothing was changed.",
+                names.join(", ")
+            ))
+        })
+}
+
+pub fn display_color_name(stored: &str) -> &str {
+    DISPLAY_COLORS
+        .iter()
+        .find(|(known, _)| *known == stored)
+        .map_or(stored, |(_, name)| *name)
+}
+
 pub fn choice(list: &[(i64, &str)], what: &str, text: &str) -> Result<i64> {
     let wanted = text.trim().to_lowercase().replace(['_', ' '], "-");
     list.iter()

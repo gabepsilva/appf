@@ -7,7 +7,9 @@ use clap::Args;
 use serde_json::{json, Map, Value};
 
 use crate::cmds::resolve_database;
-use crate::kinds::{choice, field_type_name, CALCULATIONS, DATE_STYLES, LANGUAGES};
+use crate::kinds::{
+    choice, display_color, field_type_name, CALCULATIONS, DATE_STYLES, LANGUAGES, ROLLUP_DISPLAYS,
+};
 use crate::open::{pick, OpenDatabase};
 use crate::values::{content_of, formula_source};
 
@@ -47,6 +49,14 @@ pub struct SetupArgs {
     pub relation: Option<String>,
     #[arg(
         long,
+        value_name = "LIMIT",
+        value_parser = ["one", "none"],
+        help = "Relation field: one lets each row link one row only, as Limit: One page of the web app does; \
+                none takes the limit away. Links that are there already stay"
+    )]
+    pub limit: Option<String>,
+    #[arg(
+        long,
         value_name = "FIELD",
         allow_hyphen_values = true,
         help = "Rollup field: the relation field of this database that it follows"
@@ -81,6 +91,20 @@ pub struct SetupArgs {
     pub show_as: Option<String>,
     #[arg(
         long,
+        value_name = "LOOK",
+        value_parser = ["number", "bar", "ring"],
+        help = "Rollup field that works out a number: show it as a number, a bar or a ring, as \"Show as\" of the web app does"
+    )]
+    pub display: Option<String>,
+    #[arg(
+        long,
+        value_name = "COLOR",
+        help = "Rollup field that works out a number: the color of its bar or ring: default, mauve, lavender, lilac, \
+                mallow, camellia, rose, papaya, mango, lemon, olive, grass, jade, azure or iron"
+    )]
+    pub display_color: Option<String>,
+    #[arg(
+        long,
         value_name = "NAME",
         help = "Translate field: the language to translate to, such as english or german"
     )]
@@ -103,7 +127,7 @@ const ROLLUP: &[i64] = &[FIELD_TYPE_ROLLUP];
 
 impl SetupArgs {
     fn given(&self) -> Vec<(&'static str, &'static [i64])> {
-        let all: [(bool, &'static str, &'static [i64]); 12] = [
+        let all: [(bool, &'static str, &'static [i64]); 15] = [
             (self.formula.is_some(), "--formula", &[FIELD_TYPE_FORMULA]),
             (
                 self.number_format.is_some(),
@@ -117,11 +141,14 @@ impl SetupArgs {
                 "--relation",
                 &[FIELD_TYPE_RELATION],
             ),
+            (self.limit.is_some(), "--limit", &[FIELD_TYPE_RELATION]),
             (self.through.is_some(), "--through", ROLLUP),
             (self.target.is_some(), "--target", ROLLUP),
             (self.calculate.is_some(), "--calculate", ROLLUP),
             (!self.options.is_empty(), "--option", ROLLUP),
             (self.show_as.is_some(), "--show-as", ROLLUP),
+            (self.display.is_some(), "--display", ROLLUP),
+            (self.display_color.is_some(), "--display-color", ROLLUP),
             (
                 self.language.is_some(),
                 "--language",
@@ -155,6 +182,16 @@ impl SetupArgs {
             }
         }
         Ok(())
+    }
+}
+
+pub const NO_LIMIT: i64 = 0;
+pub const ONE_ONLY: i64 = 1;
+
+impl SetupArgs {
+    pub fn relation_limit(&self) -> Option<i64> {
+        let limit = self.limit.as_deref()?;
+        Some(if limit == "one" { ONE_ONLY } else { NO_LIMIT })
     }
 }
 
@@ -267,6 +304,50 @@ pub fn stored_formula(fields: &[DatabaseField], own_id: &str, source: &str) -> R
     }
 }
 
+const DISPLAY: &str = "__rollup_show_as_type__";
+const DISPLAY_COLOR: &str = "__rollup_show_as_color__";
+const AS_A_NUMBER: i64 = 0;
+
+fn works_out_a_number(option: &Map<String, Value>) -> bool {
+    let stored = |key: &str| option.get(key).and_then(Value::as_f64).map(|n| n as i64);
+    let shows_a_list = stored("show_as").unwrap_or(0) != 0;
+    let works_out_a_date = matches!(stored("calculation_type"), Some(8..=10));
+    !shows_a_list && !works_out_a_date
+}
+
+fn put_display(option: &mut Map<String, Value>, setup: &SetupArgs) -> Result<()> {
+    let display = setup
+        .display
+        .as_deref()
+        .map(|name| choice(&ROLLUP_DISPLAYS, "display", name))
+        .transpose()?;
+    let color = setup
+        .display_color
+        .as_deref()
+        .map(display_color)
+        .transpose()?;
+    if !works_out_a_number(option) {
+        if display.is_some_and(|id| id != AS_A_NUMBER) || color.is_some() {
+            return Err(Error::Validation(
+                "--display bar, --display ring and --display-color are for a rollup that works out a number, not for \
+                 one that shows a list or a date. Nothing was changed."
+                    .into(),
+            ));
+        }
+        if option.contains_key(DISPLAY) {
+            option.insert(DISPLAY.into(), json!(AS_A_NUMBER));
+        }
+        return Ok(());
+    }
+    if let Some(id) = display {
+        option.insert(DISPLAY.into(), json!(id));
+    }
+    if let Some(color) = color {
+        option.insert(DISPLAY_COLOR.into(), json!(color));
+    }
+    Ok(())
+}
+
 fn text(option: &Map<String, Value>, key: &str) -> String {
     option
         .get(key)
@@ -280,6 +361,9 @@ async fn relation_option(
     setup: &SetupArgs,
     option: &mut Map<String, Value>,
 ) -> Result<()> {
+    if let Some(limit) = setup.relation_limit() {
+        option.insert("source_limit".into(), json!(limit));
+    }
     let Some(related) = &setup.relation else {
         if text(option, "database_id").is_empty() {
             return Err(Error::Validation(
@@ -411,7 +495,7 @@ async fn rollup_option(
             "count-value and percent-value need --option with the option to count.".into(),
         ));
     }
-    Ok(())
+    put_display(option, setup)
 }
 
 #[cfg(test)]
@@ -456,6 +540,67 @@ mod tests {
         assert!(fault
             .to_string()
             .contains("--file-names is for a media field"));
+    }
+
+    fn rollup_shown(
+        calculation: i64,
+        show_as: i64,
+        display: Option<&str>,
+        color: Option<&str>,
+    ) -> Result<Map<String, Value>> {
+        let mut option = Map::new();
+        option.insert("calculation_type".into(), json!(calculation));
+        option.insert("show_as".into(), json!(show_as));
+        option.insert(DISPLAY.into(), json!(1));
+        let setup = SetupArgs {
+            display: display.map(str::to_string),
+            display_color: color.map(str::to_string),
+            ..SetupArgs::default()
+        };
+        put_display(&mut option, &setup).map(|()| option)
+    }
+
+    #[test]
+    fn the_look_and_color_of_a_rollup_are_stored_as_the_web_app_stores_them() {
+        for (look, id) in [("number", 0), ("bar", 1), ("ring", 2)] {
+            let option = rollup_shown(21, 0, Some(look), Some("Grass")).expect("stored");
+            assert_eq!(option.get("__rollup_show_as_type__"), Some(&json!(id)));
+            assert_eq!(
+                option.get("__rollup_show_as_color__"),
+                Some(&json!("text-color-8"))
+            );
+        }
+        let untouched = rollup_shown(21, 0, None, None).expect("stored");
+        assert_eq!(untouched.get(DISPLAY), Some(&json!(1)));
+        assert_eq!(untouched.get(DISPLAY_COLOR), None);
+        let refused = rollup_shown(21, 0, None, Some("purplish")).expect_err("refused");
+        assert!(refused.to_string().contains("azure"));
+    }
+
+    #[test]
+    fn a_rollup_that_works_out_no_number_takes_no_bar_ring_or_color() {
+        for (calculation, show_as) in [(8, 0), (10, 0), (4, 1), (4, 2)] {
+            assert!(rollup_shown(calculation, show_as, Some("ring"), None).is_err());
+            assert!(rollup_shown(calculation, show_as, None, Some("grass")).is_err());
+            let option = rollup_shown(calculation, show_as, None, None).expect("stored");
+            assert_eq!(option.get(DISPLAY), Some(&json!(0)));
+        }
+    }
+
+    #[test]
+    fn a_limit_is_for_a_relation_field_only() {
+        let with = |limit: &str| SetupArgs {
+            limit: Some(limit.into()),
+            ..SetupArgs::default()
+        };
+        assert_eq!(with("one").relation_limit(), Some(1));
+        assert_eq!(with("none").relation_limit(), Some(0));
+        assert!(with("one")
+            .refuse_those_of_other_types(FIELD_TYPE_RELATION)
+            .is_ok());
+        assert!(with("one")
+            .refuse_those_of_other_types(FIELD_TYPE_ROLLUP)
+            .is_err());
     }
 
     #[test]

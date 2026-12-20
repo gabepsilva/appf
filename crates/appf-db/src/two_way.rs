@@ -17,7 +17,7 @@ use crate::columns::open_with_fields_in_view_order;
 use crate::kinds::field_type_name;
 use crate::links::linked_rows;
 use crate::open::OpenDatabase;
-use crate::values::text_in;
+use crate::values::{number_in, text_in};
 
 const ROWS_AT_ONCE: usize = 8;
 
@@ -65,14 +65,57 @@ pub fn add_reciprocal_field(
     source_id: &str,
     source_field_id: &str,
     name: &str,
+    source_limit: i64,
 ) -> Result<String> {
-    add_database_field(
+    let mut option = two_way_option(source_id, Some(source_field_id));
+    option["target_limit"] = json!(source_limit);
+    add_database_field(doc, related_id, name, FIELD_TYPE_RELATION, &option)
+}
+
+fn set_target_limit(doc: &Doc, database_id: &str, field_id: &str, limit: i64) -> Result<()> {
+    change_type_option(
         doc,
-        related_id,
-        name,
-        FIELD_TYPE_RELATION,
-        &two_way_option(source_id, Some(source_field_id)),
+        database_id,
+        field_id,
+        &TypeOptionChange {
+            field_type: FIELD_TYPE_RELATION,
+            set: &json!({"target_limit": limit}),
+            remove: &[],
+            becomes_the_type: false,
+        },
     )
+}
+
+pub struct LimitOnTheOtherSide<'a> {
+    related: Option<OpenDatabase<'a>>,
+    field_id: String,
+}
+
+impl<'a> LimitOnTheOtherSide<'a> {
+    pub async fn find(
+        open: &OpenDatabase<'a>,
+        field: &DatabaseField,
+    ) -> Result<Option<LimitOnTheOtherSide<'a>>> {
+        let related_id = text_in(&field.option, "database_id");
+        if related_id.is_empty() || other_side_of(field).is_none() {
+            return Ok(None);
+        }
+        let related = open_related(open, related_id).await?;
+        let found = field_with_id(related.as_ref().unwrap_or(open), other_side_of(field))
+            .filter(|found| why_not_the_link_back(found, &open.id, &field.id).is_none())
+            .map(|found| found.id.clone());
+        Ok(found.map(|field_id| LimitOnTheOtherSide { related, field_id }))
+    }
+
+    pub async fn set(&self, open: &OpenDatabase<'_>, limit: i64) -> Result<()> {
+        match &self.related {
+            None => set_target_limit(&open.doc, &open.id, &self.field_id, limit),
+            Some(related) => {
+                set_target_limit(&related.doc, &related.id, &self.field_id, limit)?;
+                related.save().await.map(|_| ())
+            }
+        }
+    }
 }
 
 pub fn point_to_reciprocal(
@@ -201,6 +244,7 @@ pub struct Source<'s> {
     pub field_name: &'s str,
     pub reciprocal_name: Option<&'s str>,
     pub has_cells: bool,
+    pub limit: i64,
 }
 
 pub async fn open_related<'a>(
@@ -227,8 +271,14 @@ pub async fn make_two_way(
         name,
         None,
     )?;
-    let reciprocal_id =
-        add_reciprocal_field(&related.doc, &related.id, &open.id, source.field_id, name)?;
+    let reciprocal_id = add_reciprocal_field(
+        &related.doc,
+        &related.id,
+        &open.id,
+        source.field_id,
+        name,
+        source.limit,
+    )?;
     point_to_reciprocal(&open.doc, &open.id, source.field_id, &reciprocal_id, name)?;
     if related.id != open.id {
         related.save().await?;
@@ -380,6 +430,7 @@ pub async fn set_two_way(
         field_name: &field.name,
         reciprocal_name: args.reciprocal_name.as_deref(),
         has_cells: true,
+        limit: number_in(&field.option, "source_limit").unwrap_or(0),
     };
     let reciprocal = make_two_way(&open, related, &source).await?;
     if ctx.json {
@@ -570,13 +621,15 @@ mod tests {
     #[test]
     fn the_field_on_the_other_side_links_back_and_shows_in_every_view() {
         let doc = database_with_views("db-b", &["v1", "v2"]);
-        let id = add_reciprocal_field(&doc, "db-b", "db-a", "fa", "Orders").expect("added");
+        let id = add_reciprocal_field(&doc, "db-b", "db-a", "fa", "Orders", 1).expect("added");
         assert_eq!(id.len(), 6);
         let fields = database_fields(&doc, "db-b").expect("fields");
         let made = fields.iter().find(|f| f.id == id).expect("made");
         assert_eq!(made.name, "Orders");
         assert_eq!(made.field_type, FIELD_TYPE_RELATION);
-        assert_eq!(made.option, two_way_option("db-a", Some("fa")));
+        let mut wanted = two_way_option("db-a", Some("fa"));
+        wanted["target_limit"] = json!(1);
+        assert_eq!(made.option, wanted);
         let views = database_views(&doc, "db-b").expect("views");
         assert_eq!(views.len(), 2);
         for view in views {
@@ -628,7 +681,8 @@ mod tests {
             &json!({"database_id": "db-a", "is_two_way": false}),
         )
         .expect("added");
-        let other = add_reciprocal_field(&doc, "db-a", "db-a", &field, "Children").expect("made");
+        let other =
+            add_reciprocal_field(&doc, "db-a", "db-a", &field, "Children", 0).expect("made");
         point_to_reciprocal(&doc, "db-a", &field, &other, "Children").expect("pointed");
         let fields = database_fields(&doc, "db-a").expect("fields");
         let by_id = |id: &str| fields.iter().find(|f| f.id == id).expect("field").clone();

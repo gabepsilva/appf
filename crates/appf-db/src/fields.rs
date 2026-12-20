@@ -11,7 +11,8 @@ use crate::columns::open_with_fields_in_view_order;
 use crate::kinds::{field_type_id, field_type_name};
 use crate::open::OpenDatabase;
 use crate::setup::{type_option, SetupArgs, Wanted};
-use crate::two_way::{make_two_way, open_related, Source, TwoWayArgs};
+use crate::two_way::{make_two_way, open_related, LimitOnTheOtherSide, Source, TwoWayArgs};
+use crate::values::number_in;
 
 const NOT_A_FIELD_YET: &str = "";
 
@@ -96,6 +97,7 @@ async fn add_two_way(
         field_name: name,
         reciprocal_name: two_way.reciprocal_name.as_deref(),
         has_cells: false,
+        limit: number_in(option, "source_limit").unwrap_or(0),
     };
     let reciprocal = make_two_way(open, related, &source).await?;
     if ctx.json {
@@ -130,6 +132,12 @@ pub async fn set(ctx: &Ctx, ws: &str, db_arg: &str, token: &str, setup: &SetupAr
         current: Some(&field.option),
     };
     let option = type_option(&open, &wanted, setup).await?;
+    let new_limit = match setup.relation_limit() {
+        Some(limit) => LimitOnTheOtherSide::find(&open, field)
+            .await?
+            .map(|other_side| (other_side, limit)),
+        None => None,
+    };
     change_type_option(
         &open.doc,
         &open.id,
@@ -141,6 +149,9 @@ pub async fn set(ctx: &Ctx, ws: &str, db_arg: &str, token: &str, setup: &SetupAr
             becomes_the_type: false,
         },
     )?;
+    if let Some((other_side, limit)) = &new_limit {
+        other_side.set(&open, *limit).await?;
+    }
     let bytes = open.save().await?;
     if ctx.json {
         print_json(
