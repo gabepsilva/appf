@@ -108,7 +108,7 @@ class Page:
         self.appf.run("doc", "add", self.id, *arguments)
 
     def append(self, markdown):
-        self.appf.run("doc", "append", self.id, f"--content={markdown}")
+        self.appf.run("doc", "append", self.id, "--", markdown)
 
     def markdown(self):
         return self.appf.run("doc", "get", self.id)

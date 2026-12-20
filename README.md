@@ -272,9 +272,9 @@ the first write.
 | `space create/rename/duplicate/delete/access` | Create a public, custom or private space, rename or copy one, move one to the trash, change its access. | [folder](crates/appf-folder/COMMANDS.md) |
 | `space icon/color` | Set the icon of a space and the colour behind it. | [folder](crates/appf-folder/COMMANDS.md) |
 | `space group list/add/rm` | The groups of a space with custom access, and their role. | [share](crates/appf-share/COMMANDS.md) |
-| `doc get/blocks/append/rm-block` | Read and change a document. `doc blocks --all` lists nested blocks too; with `--json` it shows the marks and colours of the text. | [doc](crates/appf-doc/COMMANDS.md) |
+| `doc get/blocks/append/rm-block` | Read and change a document. `doc append` takes the text as an argument, from a file or from standard input. `doc blocks --all` lists nested blocks too; with `--json` it shows the marks and colours of the text. | [doc](crates/appf-doc/COMMANDS.md) |
 | `doc set-text`, `doc move-block` | Change the text of one block (and the tick of a to-do); move a block with the blocks inside it. | [doc](crates/appf-doc/COMMANDS.md) |
-| `doc text-color`, `doc text-background`, `doc block-background`, `doc callout-text-color`, `doc align` | Colour text or its background, give a block a background colour, give a callout its text colour, align a line: the web app's colour names. | [doc](crates/appf-doc/COMMANDS.md) |
+| `doc text-color`, `doc text-background`, `doc block-background`, `doc callout-text-color`, `doc callout-icon`, `doc font`, `doc align` | Colour text or its background, give a block a background colour, give a callout its text colour or another icon, set the font of text, align a line: the web app's colour names. | [doc](crates/appf-doc/COMMANDS.md) |
 | `doc duplicate`, `doc turn-into`, `doc link` | Copy one block below itself; turn a block of text into another kind; print the link to a block. | [doc](crates/appf-doc/COMMANDS.md) |
 | `doc video`, `doc image`, `doc image-width` | Add a video or image block, from a link or an uploaded file; set the width of an image on the page. | [doc](crates/appf-doc/COMMANDS.md) |
 | `doc comment list/add/reply/resolve/delete` | Comments on a piece of text of a page, as the web app's Comments panel. | [doc](crates/appf-doc/COMMANDS.md) |

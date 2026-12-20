@@ -2,9 +2,12 @@ use std::sync::{Arc, Mutex};
 
 use appf_core::collab::{decode_document, Document};
 use appf_core::delta::DeltaOp;
+use appf_doc::blank::{
+    blank_lines_of_a_page_with_nothing_else, blank_start, blank_state, first_paragraph_id,
+    BlankState,
+};
 use appf_doc::edit::dangling_ids;
 use appf_doc::ops;
-use appf_doc::slash::{self, BlankState};
 use httpmock::prelude::*;
 use httpmock::{HttpMockRequest, HttpMockResponse};
 use serde_json::{json, Value};
@@ -20,7 +23,8 @@ const ROW_DOC: &str = "4ea24bab-0bdd-5d29-a40a-9232816861de";
 
 type Paragraph = (&'static str, &'static str);
 
-const BLANK: Paragraph = ("first", "");
+const BLANK: Paragraph = (FIRST, "");
+const ROW_BLANK: Paragraph = ("LR1m1IpD-W", "");
 const ADDED: Paragraph = ("added", "New text");
 
 fn page_of(paragraphs: &[Paragraph]) -> Doc {
@@ -194,9 +198,9 @@ fn after_push(answers: &Answers, calls: &Calls) -> Document {
 
 fn assert_blank_is_gone(document: &Document) {
     assert_eq!(document.children_map["page"], vec!["added".to_string()]);
-    assert!(!document.blocks.contains_key("first"));
-    assert!(!document.children_map.contains_key("first"));
-    assert!(!document.text_map.contains_key("first"));
+    assert!(!document.blocks.contains_key(FIRST));
+    assert!(!document.children_map.contains_key(FIRST));
+    assert!(!document.text_map.contains_key(FIRST));
     assert_eq!(document.text_map["added"], vec![DeltaOp::plain("New text")]);
     assert!(dangling_ids(document).is_empty());
 }
@@ -204,11 +208,14 @@ fn assert_blank_is_gone(document: &Document) {
 #[test]
 fn a_blank_counts_as_above_content_only_while_it_is_empty_first_and_followed() {
     let state =
-        |paragraphs: &[Paragraph]| slash::blank_state(&page_of(paragraphs), "first").unwrap();
-    assert_eq!(state(&[BLANK, ADDED]), BlankState::AboveOtherBlocks);
+        |paragraphs: &[Paragraph]| blank_state(&page_of(paragraphs), &[FIRST.to_string()]).unwrap();
+    assert_eq!(
+        state(&[BLANK, ADDED]),
+        BlankState::AboveOtherBlocks(vec![FIRST.to_string()])
+    );
     assert_eq!(state(&[BLANK]), BlankState::Alone);
     assert_eq!(
-        state(&[("first", "typed"), ADDED]),
+        state(&[(FIRST, "typed"), ADDED]),
         BlankState::NoLongerBlankOnTop
     );
     assert_eq!(state(&[ADDED, BLANK]), BlankState::NoLongerBlankOnTop);
@@ -228,7 +235,7 @@ async fn append_on_a_blank_page_takes_the_place_of_the_empty_paragraph() {
     let out = ops::append(&ctx, DOC, "New text").await.expect("append");
     assert_eq!(
         out,
-        json!({"view_id": DOC, "block_count": 1, "replaced_empty_paragraph": "first"})
+        json!({"view_id": DOC, "block_count": 1, "replaced_empty_paragraph": FIRST})
     );
     assert_eq!(names(&calls), ["read", "append", "read", "push"]);
     assert_blank_is_gone(&after_push(&answers, &calls));
@@ -249,8 +256,8 @@ async fn several_blocks_are_all_appended_before_the_one_removal() {
 #[tokio::test]
 async fn append_to_a_page_with_content_reads_once_and_pushes_nothing() {
     for before in [
-        vec![("first", "Keep me")],
-        vec![BLANK, ("second", "")],
+        vec![(FIRST, "Keep me")],
+        vec![("second", ""), ("first", "Keep me")],
         vec![],
     ] {
         let server = MockServer::start_async().await;
@@ -265,7 +272,7 @@ async fn append_to_a_page_with_content_reads_once_and_pushes_nothing() {
 #[tokio::test]
 async fn a_paragraph_that_was_filled_moved_or_removed_meanwhile_is_left_alone() {
     for after in [
-        vec![("first", "typed"), ADDED],
+        vec![(FIRST, "typed"), ADDED],
         vec![ADDED, BLANK],
         vec![ADDED],
     ] {
@@ -310,7 +317,7 @@ async fn append_succeeds_once_with_a_note_when_the_clean_up_fails() {
         assert_eq!(out.get("replaced_empty_paragraph"), None);
         let note = out["note"].as_str().expect("a note");
         assert!(
-            note.contains("The text was added") && note.contains("first"),
+            note.contains("The text was added") && note.contains(FIRST),
             "{note}"
         );
         assert_eq!(names(&calls), expected);
@@ -402,12 +409,12 @@ fn an_empty_paragraph_with_a_style_of_its_own_is_not_blank() {
         let Some(Out::YMap(blocks)) = document.get(&txn, "blocks") else {
             panic!("blocks")
         };
-        let Some(Out::YMap(block)) = blocks.get(&txn, "first") else {
+        let Some(Out::YMap(block)) = blocks.get(&txn, FIRST) else {
             panic!("block")
         };
         block.insert(&mut txn, "data", data);
         drop(txn);
-        slash::blank_start(&doc).unwrap().is_some()
+        blank_start(&doc, DOC).unwrap().is_some()
     };
     for plain in [
         "",
@@ -432,7 +439,7 @@ fn an_empty_paragraph_with_a_style_of_its_own_is_not_blank() {
 #[tokio::test]
 async fn append_to_a_new_row_body_takes_the_place_of_its_empty_paragraph() {
     let server = MockServer::start_async().await;
-    let answers = page_changes(&[BLANK], &[BLANK, ADDED]);
+    let answers = page_changes(&[ROW_BLANK], &[ROW_BLANK, ADDED]);
     let calls = serve(&server, ROW_DOC, answers.clone()).await;
     server
         .mock_async(|when, then| {
@@ -467,7 +474,7 @@ async fn append_to_a_new_row_body_takes_the_place_of_its_empty_paragraph() {
         .await
         .expect("append");
     assert_eq!(out["view_id"], ROW_DOC);
-    assert_eq!(out["replaced_empty_paragraph"], "first");
+    assert_eq!(out["replaced_empty_paragraph"], ROW_BLANK.0);
     assert_eq!(names(&calls), ["read", "append", "read", "push"]);
     assert_blank_is_gone(&after_push(&answers, &calls));
     marked.assert_async().await;
@@ -509,7 +516,7 @@ fn outline(document: &Document, id: &str) -> String {
     }
 }
 
-const KEPT: Paragraph = ("first", "Keep me");
+const KEPT: Paragraph = (FIRST, "Keep me");
 
 #[tokio::test]
 async fn a_list_the_endpoint_would_reorder_is_written_in_order_by_an_edit_of_the_document() {
@@ -571,7 +578,7 @@ async fn a_nested_list_on_a_blank_page_takes_the_place_of_the_empty_paragraph() 
     let out = ops::append(&ctx, DOC, "- a\n  - a1\n    - a1x\n  - a2\n")
         .await
         .expect("append");
-    assert_eq!(out["replaced_empty_paragraph"], "first");
+    assert_eq!(out["replaced_empty_paragraph"], FIRST);
     assert_eq!(names(&calls), ["read", "read", "push", "read", "push"]);
     let list = outline(&after_pushes(&answers, &calls), "page");
     assert!(list.ends_with("a(a1(a1x) a2))"), "{list}");
@@ -595,4 +602,103 @@ async fn a_refused_edit_of_the_document_is_an_append_that_stopped() {
         "{error}"
     );
     assert_eq!(names(&calls), ["read", "read", "push"]);
+}
+
+#[test]
+fn the_first_paragraph_of_a_new_page_has_the_id_the_server_gives_it() {
+    for (document, first) in [
+        ("db8f848f-c0bf-47be-9a74-310306f83e3f", "ONdpoDpgOx"),
+        ("eaa5eb2d-68b2-5ae4-b035-46cedcbdd9a0", "MiZsCCqbJe"),
+        (DOC, FIRST),
+    ] {
+        assert_eq!(first_paragraph_id(document), first);
+    }
+}
+
+#[test]
+fn only_a_page_of_nothing_but_empty_paragraphs_counts_as_blank_lines() {
+    let blanks = |paragraphs: &[Paragraph]| {
+        blank_lines_of_a_page_with_nothing_else(&page_of(paragraphs)).unwrap()
+    };
+    assert_eq!(blanks(&[BLANK, ("b", "")]), [FIRST, "b"]);
+    assert!(blanks(&[]).is_empty());
+    assert!(blanks(&[BLANK, ("b", "text"), ("c", "")]).is_empty());
+}
+
+const TWO_ADDED_LINES: [Paragraph; 2] = [("a", ""), ("b", "")];
+
+#[tokio::test]
+async fn append_keeps_an_empty_line_added_on_purpose_and_says_how_to_remove_it() {
+    for before in [
+        vec![("a", "")],
+        TWO_ADDED_LINES.to_vec(),
+        vec![BLANK, ("b", "")],
+    ] {
+        let server = MockServer::start_async().await;
+        let after = [before.clone(), vec![ADDED]].concat();
+        let calls = serve(&server, DOC, page_changes(&before, &after)).await;
+        let ctx = ctx_for(&server).await;
+        let out = ops::append(&ctx, DOC, "New text").await.expect("append");
+        assert_eq!(names(&calls), ["read", "append"], "{before:?}");
+        assert!(out.get("replaced_empty_paragraph").is_none(), "{out}");
+        let ids: Vec<&str> = before.iter().map(|(id, _)| *id).collect();
+        let note = out["note"].as_str().expect("a note");
+        assert!(note.contains("--replace-blank"), "{note}");
+        assert!(
+            note.contains(&format!("appf doc rm-block {DOC} {}`", ids.join(" "))),
+            "{note}"
+        );
+    }
+}
+
+fn replacing_blank_lines() -> ops::AppendOptions {
+    ops::AppendOptions {
+        replace_blank: true,
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn replace_blank_puts_the_text_in_place_of_every_blank_line() {
+    let server = MockServer::start_async().await;
+    let before = [BLANK, ("b", ""), ("c", "")];
+    let answers = page_changes(&before, &[BLANK, ("b", ""), ("c", ""), ADDED]);
+    let calls = serve(&server, DOC, answers.clone()).await;
+    let ctx = ctx_for(&server).await;
+    let out = ops::append_with(&ctx, DOC, "New text", replacing_blank_lines())
+        .await
+        .expect("append");
+    assert_eq!(
+        out,
+        json!({"view_id": DOC, "block_count": 1, "replaced_blank_lines": [FIRST, "b", "c"]})
+    );
+    assert_eq!(names(&calls), ["read", "append", "read", "push"]);
+    assert_blank_is_gone(&after_push(&answers, &calls));
+}
+
+#[tokio::test]
+async fn replace_blank_keeps_the_blank_lines_of_a_page_with_other_content() {
+    let server = MockServer::start_async().await;
+    let before = [BLANK, ("b", "Keep me"), ("c", "")];
+    let calls = serve(&server, DOC, page_changes(&before, &before)).await;
+    let ctx = ctx_for(&server).await;
+    let out = ops::append_with(&ctx, DOC, "New text", replacing_blank_lines())
+        .await
+        .expect("append");
+    assert_eq!(out, json!({"view_id": DOC, "block_count": 1}));
+    assert_eq!(names(&calls), ["read", "append"]);
+}
+
+#[tokio::test]
+async fn replace_blank_keeps_a_line_somebody_typed_into_meanwhile() {
+    let server = MockServer::start_async().await;
+    let answers = page_changes(&TWO_ADDED_LINES, &[("a", ""), ("b", "typed"), ADDED]);
+    let calls = serve(&server, DOC, answers.clone()).await;
+    let ctx = ctx_for(&server).await;
+    let out = ops::append_with(&ctx, DOC, "New text", replacing_blank_lines())
+        .await
+        .expect("append");
+    assert_eq!(out["replaced_blank_lines"], json!(["a"]));
+    let document = after_push(&answers, &calls);
+    assert_eq!(document.children_map["page"], ["b", "added"]);
 }

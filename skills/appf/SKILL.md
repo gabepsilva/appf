@@ -62,7 +62,7 @@ value of an option. A Markdown list works without `=`, and so does a block id or
 starts with `-`:
 
 ```bash
-appf doc append "General/Notes" --content '- one more point'
+appf doc append "General/Notes" '- one more point'
 appf doc add "General/Notes" paragraph '- text with a dash'
 appf doc add "General/Notes" math --formula '-x^2'
 appf doc rm-block "General/Notes" -abcdefghi
@@ -81,10 +81,10 @@ does not make a list.
 
 The other way round, the word after an option that takes a value (`--content`, `--text`,
 `--formula`, `--name`, `--match`, `--on`, `--cell`, ...) is always that value, also when it is
-spelled like an option: `doc append P --content --smart-symbols` writes the text
+spelled like an option: `save P Title --content --smart-symbols` writes the text
 `--smart-symbols`. `clap`, which reads the command line, has no way to accept a value that starts
 with `-` and still refuse one that is an option of the command. So never leave the value of such an
-option out: write `doc append P --smart-symbols --content '...'`.
+option out: write `save P Title --smart-symbols --content '...'`.
 
 ## Write once, then check
 

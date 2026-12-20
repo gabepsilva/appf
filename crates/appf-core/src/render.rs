@@ -422,7 +422,7 @@ fn mention_markdown(mention: &Value, names: Option<&Names>) -> String {
 
 fn mention_label(mention: &Value, names: Option<&Names>) -> String {
     match mention_str(mention, "type") {
-        "page" => page_mention_name(mention, names).0.to_string(),
+        "page" | "childPage" => page_mention_name(mention, names).0.to_string(),
         "date" => date_mention_text(mention),
         "person" => person_name(mention).unwrap_or_default().to_string(),
         _ => external_link_name(mention).to_string(),
@@ -759,6 +759,7 @@ pub fn inline_objects(delta: &[DeltaOp]) -> Losses {
 
 fn written_mention_kind(mention: &Value) -> &'static str {
     match mention_str(mention, "type") {
+        "childPage" => "sub-page mention",
         "page" => "page mention",
         "date" => "date mention",
         "person" => "person mention",

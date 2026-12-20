@@ -7,6 +7,7 @@ every kind with its options. For plain Markdown text at the end of a page, `doc 
 appf doc add "General/Notes" heading2 "Decisions"
 appf doc add "General/Notes" todo "Send the **minutes**" --index 0
 appf doc add "General/Notes" callout "Read this first" --icon "⚠️"
+appf doc add "General/Notes" callout "The steps" --icon interface_essential/text-flow-rows --color blue
 appf doc add "General/Notes" code --language rust --file src/main.rs
 appf doc add "General/Notes" date "Due " --date 2026-12-24
 appf doc add "General/Notes" page-link "See " --page "General/Plan"
@@ -16,7 +17,7 @@ TEXT is one paragraph and takes Markdown marks: `**bold**`, `*italic*`, `<u>unde
 `~~strikethrough~~`, `` `code` ``, `[a link](https://example.com)`, and
 mentions and formulas anywhere in the line, such as `@[Plan](General/Plan)` and `$a^2$` (see
 [write.md](write.md)). `code` keeps its text as it is. `date` takes `--reminder oneHourBefore` and the
-other reminders of the web app.
+other reminders of the web app. `doc callout-icon` changes the icon of a callout that is on the page.
 
 ## Table
 

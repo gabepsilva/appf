@@ -318,9 +318,7 @@ fn lossy_samples() -> Vec<(&'static str, Vec<Node>)> {
         ),
         (
             "1 page mention",
-            vec![paragraph(mention(
-                json!({ "type": "childPage", "page_id": "v1" }),
-            ))],
+            vec![paragraph(mention(json!({ "type": "childPage" })))],
         ),
         (
             "1 page mention",
@@ -620,8 +618,8 @@ fn an_old_style_table_has_no_header_row() {
 
 #[test]
 fn one_mention_or_colour_split_over_pieces_counts_once() {
-    let page = json!({ "type": "childPage", "page_id": "v1" });
-    let other = json!({ "type": "childPage", "page_id": "v2" });
+    let page = json!({ "type": "page", "page_id": "v1", "row_id": "r1" });
+    let other = json!({ "type": "page", "page_id": "v1", "row_id": "r2" });
     assert_losses(
         vec![paragraph(json!([
             { "insert": "$", "attributes": { "mention": page } },
@@ -652,6 +650,7 @@ fn mentions_and_formulas_that_come_back_from_markdown_are_not_counted() {
     let web = |mention: Value| json!([{ "insert": "@", "attributes": { "mention": mention } }]);
     let nodes = vec![
         paragraph(web(json!({ "type": "page", "page_id": "v1" }))),
+        paragraph(web(json!({ "type": "childPage", "page_id": "v1" }))),
         paragraph(web(
             json!({ "type": "page", "page_id": "v1", "block_id": "b1" }),
         )),
@@ -681,11 +680,15 @@ fn one_comment_on_several_pieces_of_text_counts_once() {
 
 #[test]
 fn losses_inside_lost_blocks_and_table_cells_are_counted_too() {
-    let sub_page = || paragraph(mention(json!({ "type": "childPage", "page_id": "v1" })));
+    let row_link = || {
+        paragraph(mention(
+            json!({ "type": "page", "page_id": "v1", "row_id": "r1" }),
+        ))
+    };
     assert_losses(
         vec![
-            holding("toggle_list", vec![sub_page()]),
-            table_with(json!({}), vec![sub_page()]),
+            holding("toggle_list", vec![row_link()]),
+            table_with(json!({}), vec![row_link()]),
         ],
         "2 page mentions, 1 toggle",
     );

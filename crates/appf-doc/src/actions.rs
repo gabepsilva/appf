@@ -265,6 +265,16 @@ pub fn colour_text(
     colour: &Colour,
     matching: Option<&str>,
 ) -> Result<Coloured> {
+    format_text(doc, id, text_marks(layer, colour), matching, "to colour")
+}
+
+pub(crate) fn format_text(
+    doc: &Doc,
+    id: &str,
+    marks: Vec<(&'static str, Any)>,
+    matching: Option<&str>,
+    purpose: &str,
+) -> Result<Coloured> {
     let p = parts(doc)?;
     let kind = doc.offset_kind();
     let (ty, text, spans) = {
@@ -275,7 +285,7 @@ pub fn colour_text(
             .filter(|_| TEXT_TYPES.contains(&ty.as_str()))
             .ok_or_else(|| {
                 Error::Validation(format!(
-                    "Block {id} is a {ty} block; it has no text to colour. {UNCHANGED}"
+                    "Block {id} is a {ty} block; it has no text {purpose}. {UNCHANGED}"
                 ))
             })?;
         refuse_nested_value(
@@ -286,7 +296,7 @@ pub fn colour_text(
         let whole = text.get_string(&txn);
         if whole.is_empty() {
             return Err(Error::Validation(format!(
-                "Block {id} has no text to colour. {UNCHANGED}"
+                "Block {id} has no text {purpose}. {UNCHANGED}"
             )));
         }
         let spans: Vec<(u32, u32)> = match matching {
@@ -312,7 +322,7 @@ pub fn colour_text(
         }
         (ty, text, spans)
     };
-    let marks: Attrs = text_marks(layer, colour)
+    let marks: Attrs = marks
         .into_iter()
         .map(|(key, value)| (key.into(), value))
         .collect();
@@ -381,7 +391,7 @@ pub struct DataChange {
     pub changed: bool,
 }
 
-fn change_data(
+pub(crate) fn change_data(
     doc: &Doc,
     id: &str,
     allowed: &[&str],
@@ -472,7 +482,7 @@ pub fn colour_block(doc: &Doc, id: &str, colour: &Colour) -> Result<DataChange> 
     )
 }
 
-const CALLOUT_TYPES: [&str; 1] = ["callout"];
+pub(crate) const CALLOUT_TYPES: [&str; 1] = ["callout"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CalloutTextColour(Colour);
@@ -941,7 +951,7 @@ pub async fn link(ctx: &Ctx, path: &str, block_id: &str) -> Result<Value> {
     }))
 }
 
-async fn push_changed(ctx: &Ctx, open: &ops::OpenDoc, changed: bool) -> Result<usize> {
+pub(crate) async fn push_changed(ctx: &Ctx, open: &ops::OpenDoc, changed: bool) -> Result<usize> {
     if changed {
         open.push(ctx).await
     } else {
@@ -1053,7 +1063,7 @@ pub async fn turn(ctx: &Ctx, path: &str, block_id: &str, kind: TurnKind) -> Resu
     }))
 }
 
-const BLOCK_ID_HELP: &str = "Block id, as `appf doc blocks --all` shows it";
+pub(crate) const BLOCK_ID_HELP: &str = "Block id, as `appf doc blocks --all` shows it";
 const COLOUR_HELP: &str = "default, mauve, lavender, lilac, mallow, camellia, rose, papaya, mango, lemon, olive, grass, jade, azure, iron, or #RRGGBB";
 
 #[derive(Debug, Args)]
@@ -1158,7 +1168,7 @@ pub struct TurnIntoArgs {
     kind: TurnKind,
 }
 
-fn say(line: String) {
+pub(crate) fn say(line: String) {
     println!("{}", term_safe_line(&line));
 }
 

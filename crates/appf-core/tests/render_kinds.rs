@@ -511,7 +511,7 @@ fn page_mentions_print_as_an_at_sign_and_a_link_to_the_page() {
             { "insert": " and " },
             { "insert": "$", "attributes": { "mention": { "type": "page", "page_id": "p-4", "data": { "title": "Row one" } } } }
         ])),
-        "See @[Page](p-1) and [Sub-page](p-2) and @[Page](p-3#b-9) and @[Row one](p-4)"
+        "See @[Page](p-1) and @[Sub-page](subpage:p-2) and @[Page](p-3#b-9) and @[Row one](p-4)"
     );
 }
 
