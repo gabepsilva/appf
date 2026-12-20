@@ -75,7 +75,7 @@ pub enum Colour {
 }
 
 impl Colour {
-    fn swatch(&self) -> Option<&'static Swatch> {
+    pub(crate) fn swatch(&self) -> Option<&'static Swatch> {
         match self {
             Colour::Named(name) => SWATCHES.iter().find(|s| s.name == *name),
             _ => None,
@@ -144,7 +144,7 @@ impl Layer {
         }
     }
 
-    fn token(self, swatch: &Swatch) -> String {
+    pub(crate) fn token(self, swatch: &Swatch) -> String {
         match self {
             Layer::Text => format!("text-color-{}", swatch.palette),
             Layer::Background => format!("bg-color-{}", swatch.palette),
@@ -381,7 +381,7 @@ pub struct DataChange {
     pub changed: bool,
 }
 
-fn change_data(
+pub(crate) fn change_data(
     doc: &Doc,
     id: &str,
     allowed: &[&str],
@@ -941,7 +941,7 @@ pub async fn link(ctx: &Ctx, path: &str, block_id: &str) -> Result<Value> {
     }))
 }
 
-async fn push_changed(ctx: &Ctx, open: &ops::OpenDoc, changed: bool) -> Result<usize> {
+pub(crate) async fn push_changed(ctx: &Ctx, open: &ops::OpenDoc, changed: bool) -> Result<usize> {
     if changed {
         open.push(ctx).await
     } else {
@@ -1053,7 +1053,7 @@ pub async fn turn(ctx: &Ctx, path: &str, block_id: &str, kind: TurnKind) -> Resu
     }))
 }
 
-const BLOCK_ID_HELP: &str = "Block id, as `appf doc blocks --all` shows it";
+pub(crate) const BLOCK_ID_HELP: &str = "Block id, as `appf doc blocks --all` shows it";
 const COLOUR_HELP: &str = "default, mauve, lavender, lilac, mallow, camellia, rose, papaya, mango, lemon, olive, grass, jade, azure, iron, or #RRGGBB";
 
 #[derive(Debug, Args)]
@@ -1158,7 +1158,7 @@ pub struct TurnIntoArgs {
     kind: TurnKind,
 }
 
-fn say(line: String) {
+pub(crate) fn say(line: String) {
     println!("{}", term_safe_line(&line));
 }
 

@@ -13,6 +13,7 @@
 | Colour text, colour a block, align a line, an image, a video or a PDF | `appf doc text-color`, `doc text-background`, `doc block-background`, `doc align` |
 | Give a callout its own text colour | `appf doc callout-text-color` |
 | Read the colours and marks of text back | `appf --json doc blocks <PATH> --all` |
+| Set the headers, colours and widths of a table; fold a toggle; add a column or set column widths | `appf doc table`, `doc toggle`, `doc columns`, see [blocks.md](blocks.md) |
 | Change the width of an image on the page | `appf doc image-width`, see [files.md](files.md) |
 | Remove blocks | `appf doc rm-block` |
 | Make an empty page or a new database | `appf page create <PARENT> <NAME> --layout grid` |

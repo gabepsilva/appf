@@ -350,7 +350,7 @@ its replies are kept on the server.
 These commands do what the menus of the AppFlowy web app do to one block: the text toolbar (Text
 color, Background color, Align), the block menu of the handle with six dots (Duplicate, Turn into,
 Background color, Copy link to block; for a callout also Text color) and the edge of an image, which
-is dragged to resize it. Each takes PATH and the BLOCK_ID that `appf doc blocks --all` shows.
+is dragged to resize it; also the menus of a table and the arrow of a toggle. Each takes PATH and the BLOCK_ID that `appf doc blocks --all` shows.
 
     appf doc text-color <PATH> <BLOCK_ID> <COLOR> [--match TEXT]
     appf doc text-background <PATH> <BLOCK_ID> <COLOR> [--match TEXT]
@@ -360,6 +360,9 @@ is dragged to resize it. Each takes PATH and the BLOCK_ID that `appf doc blocks 
     appf doc align <PATH> <BLOCK_ID> left|center|right
     appf doc duplicate <PATH> <BLOCK_ID>
     appf doc turn-into <PATH> <BLOCK_ID> <KIND>
+    appf doc table <PATH> <BLOCK_ID> [--header-row on|off] [--header-column on|off] [--row-color N=COLOR]... [--column-color N=COLOR]... [--column-width N=PIXELS]...
+    appf doc toggle <PATH> <BLOCK_ID> --fold|--unfold
+    appf doc columns <PATH> <BLOCK_ID> [--add MARKDOWN]... [--at N] [--ratios SHARES] [--notify]
     appf doc link <PATH> <BLOCK_ID>
 
     appf doc text-color "General/Notes/Meeting" 7eecf53097 rose --match "urgent"
@@ -370,6 +373,9 @@ is dragged to resize it. Each takes PATH and the BLOCK_ID that `appf doc blocks 
     appf doc align "General/Notes/Meeting" 7eecf53097 center
     appf --json doc duplicate "General/Notes/Meeting" 7eecf53097
     appf doc turn-into "General/Notes/Meeting" 7eecf53097 heading1
+    appf doc table "General/Notes/Meeting" Tb4kQ9sLm1 --header-column on --row-color 1=lemon --column-width 0=143
+    appf doc toggle "General/Notes/Meeting" Tg7hW2xPe3 --fold
+    appf doc columns "General/Notes/Meeting" Cm5jR8vNd6 --add "### Friday"
     appf doc link "General/Notes/Meeting" 7eecf53097
 
 ### Colours
@@ -450,6 +456,55 @@ the kinds of the web app's menu: `text`, `heading1`, `heading2`, `heading3`, `bu
 - Only a block with text turns: a paragraph, a heading, a quote, a list item, a to-do, a toggle, a
   callout or a code block. When the block is that kind already, nothing is sent.
 
+### doc table
+
+Sets what the menus of a table set in the web app. BLOCK_ID is the id of the table, not of a cell.
+Rows and columns are counted from 0: row 0 is the first row, the header row when that is on. Give at
+least one option; `--row-color`, `--column-color` and `--column-width` can be given once for each row
+or column. What is not named stays as it is.
+
+| Option | In the web app | What it stores in the data of the table |
+|---|---|---|
+| `--header-row on\|off` | menu of the first row, Header row | `enable_header_row` |
+| `--header-column on\|off` | menu of the first column, Header column | `enable_header_column` |
+| `--row-color N=COLOR` | menu of a row, Color | `row_colors`, for example `{"1": "bg-color-5"}` for lemon |
+| `--column-color N=COLOR` | menu of a column, Color | `column_colors`, the same values |
+| `--column-width N=PIXELS` | drag the right edge of a column | `column_widths`, for example `{"0": 143.4}` |
+
+- COLOR is a name of [Colours](#colours), without a colour of your own. The menu of the web app has nine of
+  them under other names: Purple is `mauve`, Violet `lilac`, Pink `camellia`, Orange `papaya`, Yellow
+  `mango`, Olive `olive`, Green `grass`, Teal `jade` and Blue `azure`. `default` takes the colour away.
+- PIXELS is 120 or more, the narrowest column the web app makes; decimals are kept. `default` takes
+  the width away: the column is then 160 pixels wide.
+- A row or a column that the table does not have is refused, and nothing is changed. When the table has
+  the settings already, nothing is sent. With `--json`, `data` holds all settings of the table.
+- `appf doc get <PATH> --format json` shows the settings in the `data` of the `simple_table` block.
+
+### doc toggle
+
+Folds (`--fold`) or unfolds (`--unfold`) a toggle list or a toggle heading, as a click on its arrow in
+the web app does: it stores `collapsed` in the data of the block. The blocks inside stay; `doc get`
+prints them, folded or not. `doc add` with `--collapsed` adds a toggle that is folded from the start.
+A toggle that is so already is left as it is, and nothing is sent. With `--json` the answer has
+`collapsed` and `changed`.
+
+### doc columns
+
+Adds columns to a columns block that is on the page, and sets how wide its columns are. BLOCK_ID is the
+id of the `simple_columns` block. Give `--add`, `--ratios` or both.
+
+- `--add MARKDOWN` adds a column with that content, and `--add ''` an empty one. Give it once per new
+  column. The new columns go to the right of the last one, or from place `--at N` on (0 is the left). As
+  when a block is dragged beside a column in the desktop app, a new column gets an equal share of the width
+  and the others shrink in proportion. A columns block takes at most 10 columns.
+- `--ratios 0.5,0.25,0.25` gives the share of the width of every column, from left to right, the new ones
+  too. Each is stored as `ratio` in the data of its `simple_column`, as given. A share is 0.1 or more, as
+  when the line between two columns is dragged, and together they add up to about 1 (0.9 to 1.01, so that
+  rounded shares pass).
+- To move a block that is on the page into the new column, use `doc move-block --into` with the id of the
+  column.
+- With `--json`, `added` holds the ids of the new columns, and `columns` the id and `ratio` of every one.
+
 ### doc link
 
 Prints the link to the block, as Copy link to block in the web app:
@@ -490,7 +545,7 @@ code block keeps its text as written.
 |---|---|---|
 | `text`, `heading1`..`heading3`, `bulleted-list`, `numbered-list`, `quote` | TEXT | A block with that text. |
 | `todo` | TEXT, `--checked` | A to-do item, ticked with `--checked`. |
-| `toggle-list`, `toggle-heading1`..`toggle-heading3` | TEXT | A line that folds what is under it. |
+| `toggle-list`, `toggle-heading1`..`toggle-heading3` | TEXT, `--collapsed` | A line that folds what is under it; folded from the start with `--collapsed`. [`doc toggle`](#doc-toggle) folds one that exists. |
 | `callout` | TEXT, `--icon EMOJI` | A callout. The `--icon` is one emoji: a joined emoji (👨‍👩‍👧), a flag, a keycap (1️⃣) or an emoji with a skin tone or `U+FE0F` counts as one. Two emoji, letters (`café`, `:smile:`) or an emoji with a letter are refused, and nothing is written. |
 | `code` | TEXT, `--file F` or `-` for standard input; `--language LANG` | A code block. The text is kept as it is. |
 | `mermaid` | TEXT or `--file F` | A code block with the language `mermaid` (web app). |
@@ -502,8 +557,8 @@ code block keeps its text as written.
 | `pdf` | `--url URL` or `--file LOCAL`, `--name NAME` | A PDF shown in the page, as the web app's PDF Embed item: a .pdf only. |
 | `bookmark`, `embed` | `--url URL` | A link preview card; an embedded link. An address without `https://` or `http://`, such as `www.example.com`, gets `https://` in front, as a browser does; text that is no web address is refused. |
 | `gallery` | `--url URL` and `--file LOCAL`, each any number of times | A photo gallery. The database shown as a gallery is `gallery-database`. |
-| `columns` | `--count 2..4` (the same as `--cols`), `--text MARKDOWN` once per column | Columns side by side. Each `--text` is the content of one column, from left to right. A column without text holds one empty paragraph. |
-| `table` | a Markdown table as TEXT, `--file F` or `-` for standard input; or `--rows R`, `--cols C` (default 2 by 2) | A table. From Markdown: the first row is the header row, and the cells keep bold text and links. With `--rows` and `--cols`: empty cells. |
+| `columns` | `--count 2..10` (the same as `--cols`), `--text MARKDOWN` once per column | Columns side by side. Each `--text` is the content of one column, from left to right. A column without text holds one empty paragraph. |
+| `table` | a Markdown table as TEXT, `--file F` or `-` for standard input; or `--rows R`, `--cols C` (default 2 by 2) | A table. From Markdown: the first row is the header row, and the cells keep bold text and links. With `--rows` and `--cols`: empty cells and no header row. [`doc table`](#doc-table) changes the headers, colours and widths. |
 | `sub-page` | TEXT or `--name NAME` | A new page under this one, and the block that shows it. |
 | `page-link` | `--page PATH`, TEXT before it | A paragraph with a link to a page. |
 | `date` | `--date YYYY-MM-DD[THH:MM]` (default today), `--reminder WHEN`, TEXT before it | A paragraph with a date, and a reminder if asked; the reminders that need a time need `THH:MM`. A time takes `Z` or an offset such as `-05:00`; without one it is stored with the offset of this computer's time zone. |
@@ -536,7 +591,8 @@ create a page first; they do not work on a row body (`row:<ROW_ID>`).
   a to-do is one in the cell, as in `doc append`. The limit is 100 rows and 50 columns. Text that is not exactly one
   Markdown table is refused, and so is a Markdown table together with `--rows` or `--cols`.
 - **Columns.** The default is 2 columns, or one column per `--text`. A `--text` can hold several
-  Markdown blocks (a heading, a list, ...). More `--text` than columns is refused.
+  Markdown blocks (a heading, a list, ...). More `--text` than columns is refused, and so are more than 10
+  columns. [`doc columns`](#doc-columns) adds a column later and sets the widths.
 - **Empty first paragraph.** A new page, and a new row body, holds one empty paragraph. When that
   is all the page holds, `doc add`, `doc append`, `doc image` and `doc video` put the new content in
   its place, as the apps' "/" menu does. `--json` then also prints `replaced_empty_paragraph`.

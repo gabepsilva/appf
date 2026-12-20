@@ -5202,3 +5202,106 @@ def append_to_a_row_names_the_row(page):
 
 case(434, "appf doc append names the row it wrote to, and the help of the doc commands names row:ROW_ID",
      append_to_a_row_names_the_row)
+
+
+def the_settings_of_a_table_change_as_its_menus_change_them(page):
+    appf = page.appf
+    page.add("table", "| Day | Mon |\n| --- | --- |\n| Work | |\n| Home | |")
+    table = page.block("simple_table")
+    appf.run("doc", "table", page.id, "--header-row", "off", "--header-column", "on", "--row-color", "1=lemon",
+             "--row-color", "2=azure", "--column-color", "0=lilac", "--column-width", "0=143.4",
+             "--column-width", "1=200", "--", table.id)
+    wanted = {"enable_header_row": False, "enable_header_column": True,
+              "row_colors": {"1": "bg-color-5", "2": "bg-color-12"}, "column_colors": {"0": "bg-color-16"},
+              "column_widths": {"0": 143.4, "1": 200}}
+    same(page.block("simple_table").data, wanted)
+    said = json.loads(appf.run("--json", "doc", "table", page.id, "--row-color", "1=default", "--column-width",
+                               "1=default", "--", table.id))
+    wanted["row_colors"] = {"2": "bg-color-12"}
+    wanted["column_widths"] = {"0": 143.4}
+    same((said["changed"], said["data"]), (True, wanted))
+    for setting, because in (("--row-color=3=rose", "there is no row 3"), ("--column-width=2=200", "no column 2"),
+                             ("--column-width=0=119", "120 or more"), ("--row-color=1=purple", "Give one of")):
+        appf.refuses("doc", "table", page.id, setting, "--", table.id, because=because)
+    cell = page.block("simple_table_cell")
+    appf.refuses("doc", "table", page.id, "--header-row", "on", "--", cell.id, because=table.id)
+    same(page.block("simple_table").data, wanted)
+
+
+case(435, "appf doc table sets the header row and column, the colours of rows and columns and the widths of "
+     "columns of a table that exists", the_settings_of_a_table_change_as_its_menus_change_them)
+
+
+def a_toggle_folds_and_unfolds(page):
+    appf = page.appf
+    page.add("toggle-heading3", "More", "--collapsed")
+    page.add("toggle-list", "Open")
+    heading, plain = page.blocks()
+    same((heading.data, plain.data), ({"collapsed": True, "level": 3}, {"collapsed": False}))
+    appf.run("doc", "toggle", page.id, "--unfold", "--", heading.id)
+    said = json.loads(appf.run("--json", "doc", "toggle", page.id, "--fold", "--", plain.id))
+    same((said["collapsed"], said["changed"]), (True, True))
+    same([(block.id, block.data, block.text) for block in page.blocks()],
+         [(heading.id, {"collapsed": False, "level": 3}, "More"), (plain.id, {"collapsed": True}, "Open")])
+    need("already" in appf.run("doc", "toggle", page.id, "--fold", "--", plain.id), "it was folded already")
+    page.add("text", "line")
+    appf.refuses("doc", "toggle", page.id, "--fold", "--", page.block("paragraph").id, because="Nothing was changed")
+    appf.refuses("doc", "add", page.id, "text", "x", "--collapsed", because="--collapsed does not go with")
+
+
+case(440, "appf doc toggle folds and unfolds a toggle list and a toggle heading, and doc add --collapsed starts "
+     "one folded", a_toggle_folds_and_unfolds)
+
+
+def shares_and_texts(page):
+    """The share of the width of each column, with the texts inside it."""
+    found = []
+    for block in page.blocks():
+        if block.kind == "simple_column":
+            found.append((round(block.data["ratio"], 6), []))
+        elif found and block.depth > 1:
+            found[-1][1].append(block.text)
+    return found
+
+
+def a_columns_block_gets_more_columns(page):
+    appf = page.appf
+    page.add("columns", *(part for day in ("Mon", "Tue", "Wed", "Thu", "Fri") for part in ("--text", day)))
+    same(shares_and_texts(page), [(0.2, [day]) for day in ("Mon", "Tue", "Wed", "Thu", "Fri")])
+    block = page.block("simple_columns")
+    said = json.loads(appf.run("--json", "doc", "columns", page.id, "--add", "### Sat\n\n- [ ] rest", "--add", "Sun",
+                               "--at", "5", "--", block.id))
+    same(len(said["added"]), 2)
+    share = round(1 / 7, 6)
+    same(shares_and_texts(page), [(share, [day]) for day in ("Mon", "Tue", "Wed", "Thu", "Fri")]
+         + [(share, ["Sat", "rest"]), (share, ["Sun"])])
+    appf.run("doc", "columns", page.id, "--add", "First", "--at", "0", "--", block.id)
+    same(shares_and_texts(page)[0], (0.125, ["First"]))
+    before = shares_and_texts(page)
+    appf.refuses("doc", "columns", page.id, "--add", "", "--add", "", "--add", "", "--", block.id, because="at most 10")
+    appf.refuses("doc", "columns", page.id, "--add", "x", "--", said["added"][0], because=block.id)
+    appf.refuses("doc", "add", page.id, "columns", "--count", "11", because="2 to 10")
+    same(shares_and_texts(page), before)
+
+
+case(441, "appf makes a columns block of more than four columns, and doc columns --add adds a column to one that "
+     "exists", a_columns_block_gets_more_columns)
+
+
+def the_columns_of_a_block_get_their_own_widths(page):
+    appf = page.appf
+    page.add("columns", "--text", "a", "--text", "b", "--text", "c")
+    block = page.block("simple_columns")
+    appf.run("doc", "columns", page.id, "--ratios", "0.5,0.3,0.2", "--", block.id)
+    same(shares_and_texts(page), [(0.5, ["a"]), (0.3, ["b"]), (0.2, ["c"])])
+    appf.run("doc", "columns", page.id, "--add", "d", "--ratios", "0.4,0.3,0.2,0.1", "--", block.id)
+    wanted = [(0.4, ["a"]), (0.3, ["b"]), (0.2, ["c"]), (0.1, ["d"])]
+    same(shares_and_texts(page), wanted)
+    for shares, because in (("0.5,0.5", "has 2 share(s) for 4 columns"), ("0.4,0.4,0.4,0.4", "add up to 1.600"),
+                            ("0.05,0.35,0.3,0.3", "not a share of the width")):
+        appf.refuses("doc", "columns", page.id, "--ratios", shares, "--", block.id, because=because)
+    same(shares_and_texts(page), wanted)
+
+
+case(442, "appf doc columns --ratios sets the width of each column of a columns block",
+     the_columns_of_a_block_get_their_own_widths)

@@ -336,6 +336,9 @@ fn the_help_of_every_doc_command_that_takes_a_row_names_it() {
         &["align"],
         &["duplicate"],
         &["turn-into"],
+        &["table"],
+        &["toggle"],
+        &["columns"],
     ] {
         assert!(help(command).contains("row:<ROW_ID>"), "{command:?}");
     }

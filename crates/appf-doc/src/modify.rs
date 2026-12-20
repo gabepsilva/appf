@@ -419,7 +419,7 @@ pub(crate) fn holder_of(
     Some((parent, list, index))
 }
 
-fn ancestors(p: &Parts, txn: &impl ReadTxn, id: &str) -> Vec<(String, String, String)> {
+pub(crate) fn ancestors(p: &Parts, txn: &impl ReadTxn, id: &str) -> Vec<(String, String, String)> {
     let mut seen = HashSet::new();
     let mut chain = Vec::new();
     let mut current = id.to_string();

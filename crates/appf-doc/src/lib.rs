@@ -3,6 +3,7 @@ pub mod comment;
 mod dashboard_copy;
 mod database;
 pub mod edit;
+pub mod layout;
 pub mod modify;
 pub mod note;
 pub mod ops;
@@ -202,6 +203,20 @@ pub enum DocCmd {
         about = "Turn one block of text into another kind, keeping its text (web app: block menu, Turn into)"
     )]
     TurnInto(actions::TurnIntoArgs),
+    #[command(
+        about = "Set the header row, the header column, the row and column colours and the column widths of a table (web app: the menus of a row and of a column, and the edge of a column)",
+        after_help = layout::TABLE_HELP
+    )]
+    Table(layout::TableArgs),
+    #[command(
+        about = "Fold or unfold a toggle list or a toggle heading (web app: the arrow in front of it)"
+    )]
+    Toggle(layout::ToggleArgs),
+    #[command(
+        about = "Add columns to a columns block, and set how wide each of its columns is",
+        after_help = layout::COLUMNS_HELP
+    )]
+    Columns(layout::ColumnsArgs),
     #[command(
         about = "Print the web app's link to one block of a page (web app: block menu, Copy link to block)"
     )]
@@ -438,6 +453,9 @@ async fn run_doc(ctx: &Ctx, cmd: DocCmd) -> Result<()> {
         DocCmd::Align(args) => actions::run_align(ctx, args).await?,
         DocCmd::Duplicate(args) => actions::run_duplicate(ctx, args).await?,
         DocCmd::TurnInto(args) => actions::run_turn_into(ctx, args).await?,
+        DocCmd::Table(args) => layout::run_table(ctx, args).await?,
+        DocCmd::Toggle(args) => layout::run_toggle(ctx, args).await?,
+        DocCmd::Columns(args) => layout::run_columns(ctx, args).await?,
         DocCmd::Link(args) => actions::run_link(ctx, args).await?,
     }
     Ok(())
