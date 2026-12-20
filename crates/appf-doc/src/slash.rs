@@ -243,7 +243,7 @@ impl Kind {
 
 #[derive(Debug, Clone, Args)]
 pub struct AddArgs {
-    #[arg(help = "Space/Page path or document id")]
+    #[arg(help = crate::PATH_HELP)]
     pub path: String,
     #[arg(value_enum, help = "The slash-menu item to add")]
     pub kind: Kind,

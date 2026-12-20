@@ -30,7 +30,8 @@ pub use settings::{
 };
 pub use space::{
     new_space_body, permission_with_access, space_access, space_create, space_delete,
-    space_duplicate, space_group, space_look, SpaceAccess, SpaceLevel, SpaceLevels, SpaceLook,
+    space_duplicate, space_group, space_look, space_rename, SpaceAccess, SpaceLevel, SpaceLevels,
+    SpaceLook,
 };
 pub use tree::{layout_word, ls, recent_in_viewed_order, recent_list, search, space_list, tree};
 
@@ -86,7 +87,7 @@ pub enum PageCmd {
         #[arg(help = "Space/Page path or view id")]
         path: String,
     },
-    #[command(about = "Change the name of a page")]
+    #[command(about = "Change the name of a page, or of a space as `appf space rename` does")]
     Rename {
         #[arg(help = "Space/Page path or view id")]
         path: String,
@@ -384,6 +385,13 @@ pub enum SpaceCmd {
         about = "Create a space, as Create new space in the New page window does, and print its view id"
     )]
     Create(SpaceCreateArgs),
+    #[command(about = "Change the name of a space, as Manage Space does")]
+    Rename {
+        #[arg(help = "Name or view id of the space")]
+        space: String,
+        #[arg(allow_hyphen_values = true, help = "The new name")]
+        new_name: String,
+    },
     #[command(
         about = "Copy a space with every page in it, as Duplicate Space does; the copy keeps the icon and the access"
     )]
@@ -595,6 +603,9 @@ pub async fn run(ctx: &Ctx, cmd: Cmd) -> Result<()> {
                 a.yes,
             )
             .await
+        }
+        Cmd::Space(SpaceCmd::Rename { space, new_name }) => {
+            space_rename(ctx, &space, &new_name).await
         }
         Cmd::Space(SpaceCmd::Duplicate { space }) => space_duplicate(ctx, &space).await,
         Cmd::Space(SpaceCmd::Delete { space, yes }) => space_delete(ctx, &space, yes).await,

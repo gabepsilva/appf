@@ -2,7 +2,8 @@ use appf_core::{AppFlowyClient, Ctx};
 use appf_folder::{
     check_emoji, cover_text, cover_value, emoji_at, extra_with_cover, favorites_in_sidebar_order,
     favorites_list, icon_at, icon_text, icon_value, info_lines, page_cover, page_favorite,
-    page_icon, recent_in_viewed_order, recent_list, CoverChoice, IconChoice, IconColor, RandomKind,
+    page_icon, recent_in_viewed_order, recent_list, space_rename, CoverChoice, IconChoice,
+    IconColor, RandomKind,
 };
 use httpmock::prelude::*;
 use serde_json::{json, Value};
@@ -436,4 +437,24 @@ async fn a_random_icon_is_picked_from_the_icons_of_the_server() {
     .await
     .unwrap();
     set.assert();
+}
+
+#[tokio::test]
+async fn a_space_is_renamed_as_manage_space_does_and_a_page_or_an_empty_name_is_refused() {
+    let server = MockServer::start_async().await;
+    folder(&server);
+    let renamed = server.mock(|when, then| {
+        when.method(PATCH)
+            .path(format!("/api/workspace/{WS}/spaces/{SPACE}"))
+            .json_body(json!({"name": "Team"}));
+        then.status(200).json_body(ok(Value::Null));
+    });
+    let ctx = ctx(&server).await;
+    space_rename(&ctx, "General", "Team").await.unwrap();
+    renamed.assert_calls(1);
+    let page = space_rename(&ctx, PAGE, "Team").await.unwrap_err();
+    assert!(page.to_string().contains("not a space"), "{page}");
+    let empty = space_rename(&ctx, "General", " ").await.unwrap_err();
+    assert!(empty.to_string().contains("cannot be empty"), "{empty}");
+    renamed.assert_calls(1);
 }

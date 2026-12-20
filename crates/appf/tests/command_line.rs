@@ -300,3 +300,44 @@ fn a_text_that_starts_with_a_dash_is_a_value_and_not_an_option() {
         assert!(error.contains("Not signed in"), "{line:?}: {error}");
     }
 }
+
+#[test]
+fn the_help_of_every_doc_command_that_takes_a_row_names_it() {
+    let home = tempfile::tempdir().unwrap();
+    let help = |command: &[&str]| {
+        let output = appf(home.path())
+            .arg("doc")
+            .args(command)
+            .arg("--help")
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    for command in [
+        &["get"][..],
+        &["blocks"],
+        &["append"],
+        &["video"],
+        &["image"],
+        &["rm-block"],
+        &["add"],
+        &["set-text"],
+        &["move-block"],
+        &["comment", "list"],
+        &["comment", "add"],
+        &["comment", "reply"],
+        &["comment", "resolve"],
+        &["comment", "delete"],
+        &["text-color"],
+        &["text-background"],
+        &["block-background"],
+        &["callout-text-color"],
+        &["image-width"],
+        &["align"],
+        &["duplicate"],
+        &["turn-into"],
+    ] {
+        assert!(help(command).contains("row:<ROW_ID>"), "{command:?}");
+    }
+    assert!(!help(&["link"]).contains("row:<ROW_ID>"));
+}

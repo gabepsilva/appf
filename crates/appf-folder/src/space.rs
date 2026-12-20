@@ -114,6 +114,15 @@ pub fn new_space_permission(access: SpaceAccess) -> Value {
     })
 }
 
+fn need_a_name(name: &str) -> Result<()> {
+    if name.trim().is_empty() {
+        return Err(Error::Validation(
+            "The name of a space cannot be empty.".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub fn new_space_body(
     name: &str,
     icon: Option<&str>,
@@ -121,11 +130,7 @@ pub fn new_space_body(
     access: SpaceAccess,
     levels: SpaceLevels,
 ) -> Result<Value> {
-    if name.trim().is_empty() {
-        return Err(Error::Validation(
-            "The name of a space cannot be empty.".into(),
-        ));
-    }
+    need_a_name(name)?;
     if let Some(icon) = icon {
         icon_parts(icon)?;
     }
@@ -317,6 +322,24 @@ pub async fn space_create(
         ctx,
         &json!({"view_id": id, "name": name, "access": access.word(), "permission": body["permission"]}),
         id,
+    );
+    Ok(())
+}
+
+pub async fn space_rename(ctx: &Ctx, path: &str, new_name: &str) -> Result<()> {
+    need_a_name(new_name)?;
+    let (ws, node) = find_space(ctx, path).await?;
+    let id = str_field(&node, "view_id", "").to_string();
+    ctx.send(
+        Method::PATCH,
+        &format!("/api/workspace/{ws}/spaces/{id}"),
+        Some(json!({"name": new_name})),
+    )
+    .await?;
+    print_space(
+        ctx,
+        &json!({"view_id": id, "name": new_name}),
+        &format!("renamed space {id} to '{new_name}'"),
     );
     Ok(())
 }

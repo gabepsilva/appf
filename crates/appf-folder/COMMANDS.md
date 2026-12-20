@@ -170,6 +170,11 @@ of `space access`. The icon and colours are those of `space icon`; without an ic
 first letter of the name. The web app also puts an empty page in a new space; `appf` leaves it empty.
 Example: `appf space create Marketing --icon map_travel/airplane --color orange`
 
+## space rename
+`appf space rename <SPACE> <NEW_NAME>`
+Gives a space a new name, as Manage Space does. Its pages, icon and access stay. A page is refused.
+Example: `appf space rename Marketing "Sales and marketing"`
+
 ## space duplicate
 `appf space duplicate <SPACE>`
 Copies a space with every page in it, as Duplicate Space does, and prints the id of the copy. The copy is
@@ -200,5 +205,5 @@ Examples: `appf space access Marketing custom --others none`, `appf space access
 Set the icon of a space and the colour behind it, as the icon in its Manage Space window does. The icon is
 one of the Icon tab, named as for `page icon --icon`, such as `map_travel/airplane`; the colours are the same
 twelve. Without `--color` the space keeps its colour. `--remove` takes away both: the web app then shows the
-first letter of the name. To rename a space, use `appf page rename`.
+first letter of the name. To rename a space, use `appf space rename`.
 Examples: `appf space icon General map_travel/airplane --color orange`, `appf space color General blue`
