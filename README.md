@@ -238,6 +238,8 @@ stays in its slot, as in the web app.
 
 A page is named by a PATH: `Space/Page/Sub`. Each part is a name (case does not matter) or a view
 id. A view id alone also works. When a name matches twice, the error lists the ids to pick from.
+An empty PATH, as from a variable that is not set, is refused. `ls`, `tree` and `export` take the
+whole workspace when PATH is left out.
 
 The `doc` commands also take `row:<ROW_ID>`: the body of a database row, the page you see when you
 open the row. `appf db rows <DATABASE>` lists the row ids. A row that has no body yet gets one on
