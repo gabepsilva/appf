@@ -951,7 +951,7 @@ fn three_underscores_make_a_divider_also_right_after_text() {
             "{markdown}: {kinds:?}"
         );
     }
-    assert_eq!(round_trip("___"), "***");
+    assert_eq!(round_trip("___"), "***\n");
 }
 
 #[test]
