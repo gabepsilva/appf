@@ -1240,14 +1240,17 @@ fn one_line_formula(bare: &str) -> Option<&str> {
         .filter(|formula| !formula.is_empty())
 }
 
+fn is_divider_line(bare: &str) -> bool {
+    matches!(bare, "---" | "***" | "___")
+}
+
 fn starts_own_block(lines: &[&str], at: usize) -> bool {
     let lead = without_indent(lines[at]);
     let bare = trim_blank(lead);
     bare.is_empty()
         || bare == EMPTY_PARAGRAPH_LINE
         || bare.starts_with("```")
-        || bare == "---"
-        || bare == "***"
+        || is_divider_line(bare)
         || (bare.starts_with('|')
             && lines
                 .get(at + 1)
@@ -1402,7 +1405,7 @@ pub fn parse_markdown_to_blocks(
             continue;
         }
 
-        if stripped == "---" || stripped == "***" {
+        if is_divider_line(stripped) {
             let level = list_indent_level(line);
             push_non_list_block(
                 &mut blocks,
