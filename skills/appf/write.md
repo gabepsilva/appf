@@ -222,6 +222,9 @@ appf page favorites
 appf db row favorite "QA/Bugs" <ROW_ID>             # a row; --remove takes it out
 ```
 
+A `--icon GROUP/NAME` that the web app does not have is refused, here, on a space and on a callout.
+The names are in `/af_icons/icons.json` of the server.
+
 - `page info` shows the icon, the cover and `favorite: yes`.
 - `page rename` drops the icon of the page: set it again with `page icon` after a rename.
 

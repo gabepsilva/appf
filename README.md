@@ -423,7 +423,7 @@ checks with the offline tests, scans the dependencies with the rules in `deny.to
 secrets in every commit. `rust-toolchain.toml` sets the Rust version. The e2e tests do not run in
 GitHub Actions: run them on your own computer.
 
-`e2e/run` starts an AppFlowy server in containers, runs the test cases of `e2e/cases.py` against it,
+`e2e/run` starts an AppFlowy server with its web app in containers, runs the test cases of `e2e/cases.py` against it,
 and deletes the server with its data, also when a test fails. A case fails the run when its result is
 worse than its expected result. The container versions are fixed in `e2e/compose.yml`;
 `e2e/run --newest` takes the newest AppFlowy.

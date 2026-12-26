@@ -432,8 +432,8 @@ Change the icon of a callout that is on the page, as a click on the icon does in
 one emoji, an icon of the Icon tab with `--icon`, or `--remove`. The icons are named as for
 `page icon --icon`, and the colours are the same twelve: `purple`, `rose`, `cyan`, `yellow`, `pink`,
 `green`, `lime`, `indigo`, `gray`, `red`, `blue`, `orange`. Without `--color` the icon has the colour
-that goes with the callout. The name of an icon is not looked up: one that does not exist shows no
-icon. The text, the background and the text colour of the callout stay. Any other block is refused.
+that goes with the callout. A name that the web app does not have is refused, as for `page icon`, see
+[icon names](../appf-folder/COMMANDS.md#icon-names). The text, the background and the text colour of the callout stay. Any other block is refused.
 
 `icon` and `icon_type` in the data of the block hold it, as the web app stores them: the emoji with
 `emoji`; `{"groupName": "...", "iconName": "...", "color": "0xFF409BF8"}` as a JSON text with `icon`;
@@ -590,7 +590,7 @@ code block keeps its text as written.
 | `text`, `heading1`..`heading3`, `bulleted-list`, `numbered-list`, `quote` | TEXT | A block with that text. |
 | `todo` | TEXT, `--checked` | A to-do item, ticked with `--checked`. |
 | `toggle-list`, `toggle-heading1`..`toggle-heading3` | TEXT, `--collapsed` | A line that folds what is under it; folded from the start with `--collapsed`. [`doc toggle`](#doc-toggle) folds one that exists. |
-| `callout` | TEXT, `--icon EMOJI`, or `--icon GROUP/NAME` with `--color COLOR` | A callout. The `--icon` is one emoji, or an icon of the web app's Icon tab such as `interface_essential/text-flow-rows`, named and coloured as for [doc callout-icon](#doc-callout-icon), which changes the icon later. A joined emoji (👨‍👩‍👧), a flag, a keycap (1️⃣) or an emoji with a skin tone or `U+FE0F` counts as one. Two emoji, letters (`café`, `:smile:`) or an emoji with a letter are refused, and nothing is written. |
+| `callout` | TEXT, `--icon EMOJI`, or `--icon GROUP/NAME` with `--color COLOR` | A callout. The `--icon` is one emoji, or an icon of the web app's Icon tab such as `interface_essential/text-flow-rows`, named and coloured as for [doc callout-icon](#doc-callout-icon), which changes the icon later. A GROUP/NAME the web app does not have is refused, see [icon names](../appf-folder/COMMANDS.md#icon-names). A joined emoji (👨‍👩‍👧), a flag, a keycap (1️⃣) or an emoji with a skin tone or `U+FE0F` counts as one. Two emoji, letters (`café`, `:smile:`) or an emoji with a letter are refused, and nothing is written. |
 | `code` | TEXT, `--file F` or `-` for standard input; `--language LANG` | A code block. The text is kept as it is. |
 | `mermaid` | TEXT or `--file F` | A code block with the language `mermaid` (web app). |
 | `divider`, `outline` | none | A divider line; the table of contents of the page. |

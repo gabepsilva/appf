@@ -5690,7 +5690,25 @@ def an_empty_path_is_refused(page):
     page.appf.refuses("doc", "get", "/", because="is the workspace itself")
 
 
+def an_icon_name_the_web_app_does_not_have_is_refused(page):
+    name = "interface_essential/nope"
+    page.add("callout", "Note", "--icon", "💡")
+    before = page.block("callout")
+    for command in (("doc", "add", page.id, "callout", "Hi", "--icon", name),
+                    ("doc", "callout-icon", page.id, before.id, "--icon", name),
+                    ("page", "icon", page.id, "--icon", name),
+                    ("space", "icon", SPACE, name),
+                    ("space", "create", "TC-457 nope", "--icon", name)):
+        page.appf.refuses(*command, because="The web app has no icon named")
+    same([block.kind for block in page.blocks()], ["callout"])
+    holds(page.block("callout"), "Note", {"icon": "💡", "icon_type": "emoji"})
+    same(icon(page), (None, ""))
+    need("TC-457 nope" not in page.appf.run("space", "list"), "the space was made")
+
+
 case(456, "appf refuses an empty page path with a message that says so", an_empty_path_is_refused)
+case(457, "appf refuses an icon name that the web app does not have, before it writes anything",
+     an_icon_name_the_web_app_does_not_have_is_refused)
 
 
 case(459, "appf turns ___ into a divider", underscore_divider)
