@@ -9,10 +9,12 @@ use appf_core::collab_doc::COLLAB_TYPE_DOCUMENT;
 use appf_core::collab_edit::{
     decode_doc_state, fetch_collab_doc, push_web_update, COLLAB_TYPE_DATABASE_ROW,
 };
-use appf_core::ctx::{is_uuid, resolve_in_tree, view_names};
+use appf_core::ctx::{
+    is_uuid, is_workspace_root, refuse_an_empty_path, resolve_in_tree, view_names,
+};
 use appf_core::markdown::{is_blank_text, parse_content_to_blocks, Block};
 use appf_core::mention_lookup::Mentions;
-use appf_core::output::str_field;
+use appf_core::output::{str_field, term_safe_line};
 use appf_core::render::{document_to_markdown_with_names, names_other_views};
 use appf_core::symbols::blocks_with_typed_symbols;
 use appf_core::{Ctx, Error, Method, Result};
@@ -87,6 +89,13 @@ pub async fn resolve_doc(ctx: &Ctx, ws: &str, path: &str) -> Result<(String, Opt
 async fn find_doc(ctx: &Ctx, ws: &str, path: &str) -> Result<FoundDoc> {
     if let Some(row) = row_id_of(path)? {
         return FoundDoc::of_row(row);
+    }
+    refuse_an_empty_path(path)?;
+    if is_workspace_root(path) {
+        return Err(Error::Validation(format!(
+            "'{}' is the workspace itself, not a page. Give a Space/Page path or a view id.",
+            term_safe_line(path)
+        )));
     }
     let trimmed = path.trim_matches('/');
     if is_uuid(trimmed) {

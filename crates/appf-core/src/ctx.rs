@@ -334,7 +334,7 @@ impl Ctx {
     }
 
     pub async fn resolve_path(&self, workspace_id: &str, path: Option<&str>) -> Result<Value> {
-        if path.is_none_or(|path| path.split('/').all(str::is_empty)) {
+        if path.is_none_or(|path| !path.is_empty() && is_workspace_root(path)) {
             return self.folder(workspace_id, FOLDER_DEPTH).await;
         }
         let root = self.folder_tree(workspace_id).await?;
@@ -358,11 +358,28 @@ impl Ctx {
     }
 }
 
+pub fn is_workspace_root(path: &str) -> bool {
+    path.split('/').all(str::is_empty)
+}
+
+pub fn refuse_an_empty_path(path: &str) -> Result<()> {
+    if path.is_empty() {
+        return Err(Error::Validation(
+            "The path is empty, so it names no page. Give a Space/Page path or a view id; \
+             an empty path often comes from a variable that is not set. For the whole workspace, \
+             `ls`, `tree` and `export` take no path at all."
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
 pub fn resolve_in_tree(root: &Value, path: Option<&str>) -> Result<Value> {
     locate_in_tree(root, path).cloned()
 }
 
 fn locate_in_tree<'a>(root: &'a Value, path: Option<&str>) -> Result<&'a Value> {
+    path.map_or(Ok(()), refuse_an_empty_path)?;
     let segments: Vec<&str> = path
         .unwrap_or("")
         .split('/')

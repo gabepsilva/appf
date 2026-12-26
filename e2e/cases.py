@@ -5684,4 +5684,13 @@ case(450, "appf doc append and doc add keep an empty line that was added on purp
      "paragraph a new page or row body starts with", an_empty_line_added_on_purpose_stays)
 
 
+def an_empty_path_is_refused(page):
+    for command in (("doc", "get", ""), ("doc", "append", "", "x"), ("page", "trash", ""), ("ls", "")):
+        page.appf.refuses(*command, because="The path is empty")
+    page.appf.refuses("doc", "get", "/", because="is the workspace itself")
+
+
+case(456, "appf refuses an empty page path with a message that says so", an_empty_path_is_refused)
+
+
 case(459, "appf turns ___ into a divider", underscore_divider)
