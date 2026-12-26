@@ -938,3 +938,26 @@ fn a_heading_and_a_numbered_item_of_only_blanks_are_empty() {
     assert_eq!(blocks[1].ty, "numbered_list");
     assert_eq!(texts_of("##   \n\n1.   \n"), vec!["", ""]);
 }
+
+#[test]
+fn three_underscores_make_a_divider_also_right_after_text() {
+    for markdown in ["___", "a\n___\nb"] {
+        let kinds: Vec<String> = parse_markdown_to_blocks(markdown, None)
+            .into_iter()
+            .map(|block| block.ty)
+            .collect();
+        assert!(
+            kinds.contains(&"divider".to_string()),
+            "{markdown}: {kinds:?}"
+        );
+    }
+    assert_eq!(round_trip("___"), "***");
+}
+
+#[test]
+fn a_paragraph_that_reads_three_underscores_stays_text() {
+    let written = document_to_markdown(&to_document(vec![paragraph_block("___")]), None);
+    let blocks = parse_markdown_to_blocks(&written, None);
+    assert_eq!(blocks.len(), 1, "{written}");
+    assert_eq!(blocks[0].ty, "paragraph", "{written}");
+}

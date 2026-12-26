@@ -331,6 +331,12 @@ def dividers(page):
     need([block.kind for block in page.blocks()] == ["divider", "paragraph", "divider"], page.blocks())
 
 
+def underscore_divider(page):
+    page.append("___")
+    page.append("a\n___\nb")
+    need([block.kind for block in page.blocks()] == ["divider", "paragraph", "divider", "paragraph"], page.blocks())
+
+
 def nested_list(page):
     page.append("- one\n  - two")
     levels = [(block.kind, block.text, block.depth) for block in page.blocks()]
@@ -5676,3 +5682,6 @@ def an_empty_line_added_on_purpose_stays(page):
 
 case(450, "appf doc append and doc add keep an empty line that was added on purpose, and still fill the empty "
      "paragraph a new page or row body starts with", an_empty_line_added_on_purpose_stays)
+
+
+case(459, "appf turns ___ into a divider", underscore_divider)
