@@ -69,6 +69,15 @@ Example: `appf page delete a0000005-0000-4000-8000-000000000005 --yes`
 Copies a page next to the original. The server names the copy "(Copy)" by default; the new id shows in `appf ls`.
 Example: `appf page duplicate General/Notes`
 
+## icon names
+
+The web app serves its list of icons at `/af_icons/icons.json`. Before `page icon --icon`,
+`space create --icon`, `space icon`, `doc add PAGE callout --icon` and `doc callout-icon --icon` write
+anything, `appf` reads that list from the server. A GROUP/NAME that is not in it is refused: the web app
+would show an empty gap, or no icon. Capitals count. When the server does not serve the list, for
+example a server without the web app, `appf` cannot check the name: it warns on standard error and
+writes it as given. Emoji do not need the list.
+
 ## page icon
 `appf page icon <PATH> <EMOJI | --icon GROUP/NAME [--color COLOUR] | --random [icon] | --file FILE | --url URL | --remove>`
 Sets the icon of a page, as the web app's "Add icon" does. The sidebar, the breadcrumb, the page header
@@ -77,8 +86,8 @@ and every mention of the page show it. Give one of:
   a keycap or an emoji with a skin tone counts as one; two emoji or letters are refused;
 - `--icon GROUP/NAME`, an icon of the Icon tab, such as `artificial_intelligence/ai-chip-spark`, with
   `--color`: purple (the default), rose, cyan, yellow, pink, green, lime, indigo, gray, red, blue or
-  orange, the twelve colours of the web app in its order. The web app serves its list of icons at
-  `/af_icons/icons.json`; `appf` checks only the form of the name;
+  orange, the twelve colours of the web app in its order. A name that the web app's list of icons does
+  not have is refused, and nothing is written, see [icon names](#icon-names);
 - `--random`, a random emoji, as the Shuffle button of the Emoji tab does; `appf` picks among the faces,
   animals, plants and food. `--random icon` picks a random icon of the server's list in a random colour,
   as the Shuffle button of the Icon tab does;

@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 
 const WS: &str = "11111111-1111-1111-1111-111111111111";
 const DOC: &str = "22222222-2222-2222-2222-222222222222";
+const PAGE: &str = "33333333-3333-3333-3333-333333333333";
 
 fn appf(home: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_appf"));
@@ -401,7 +402,9 @@ fn server_with_one_page(server: &MockServer) -> httpmock::Mock<'_> {
         when.method(GET).path(format!("/api/workspace/{WS}/folder"));
         then.status(200).json_body(json!({"code": 0, "message": "ok", "data": {
             "view_id": WS, "name": "Workspace", "layout": 0,
-            "children": [{"view_id": DOC, "name": "General", "is_space": true, "layout": 0, "children": []}],
+            "children": [{"view_id": DOC, "name": "General", "is_space": true, "layout": 0, "children": [
+                {"view_id": PAGE, "name": "Notes", "layout": 0, "children": []},
+            ]}],
         }}));
     });
     server.mock(|when, then| {
@@ -532,4 +535,69 @@ fn a_document_command_refuses_the_workspace_root_as_a_page() {
         .unwrap();
     assert!(listed.status.success(), "{}", error_text(&listed));
     writes.assert_calls(0);
+}
+
+fn serve_one_icon(server: &MockServer) {
+    server.mock(|when, then| {
+        when.method(GET).path("/af_icons/icons.json");
+        then.status(200)
+            .json_body(json!({"mail": [{"id": "mail/send-email", "name": "send-email"}]}));
+    });
+}
+
+#[test]
+fn an_icon_name_the_web_app_does_not_have_is_refused_before_anything_is_written() {
+    let home = tempfile::tempdir().unwrap();
+    let server = MockServer::start();
+    let writes = server_with_one_page(&server);
+    serve_one_icon(&server);
+    let name = "interface_essential/nope";
+    for command in [
+        &["page", "icon", PAGE, "--icon", name][..],
+        &["space", "create", "Made up", "--icon", name],
+        &["space", "icon", "General", name],
+        &["doc", "add", PAGE, "callout", "x", "--icon", name],
+        &["doc", "callout-icon", PAGE, "block", "--icon", name],
+    ] {
+        let output = signed_in_at(home.path(), &server)
+            .args(command)
+            .output()
+            .unwrap();
+        let error = error_text(&output);
+        assert!(
+            !output.status.success()
+                && error.contains("The web app has no icon named 'interface_essential/nope'"),
+            "{command:?}: {error}"
+        );
+    }
+    writes.assert_calls(0);
+}
+
+#[test]
+fn a_listed_icon_name_is_written_and_one_that_cannot_be_checked_is_written_with_a_warning() {
+    let home = tempfile::tempdir().unwrap();
+    for (served, name, warned) in [
+        (true, "mail/send-email", false),
+        (false, "mail/unchecked", true),
+    ] {
+        let server = MockServer::start();
+        let written = server.mock(|when, then| {
+            when.method(PATCH)
+                .path(format!("/api/workspace/{WS}/spaces/{DOC}"));
+            then.status(200)
+                .json_body(json!({"code": 0, "message": "ok", "data": null}));
+        });
+        server_with_one_page(&server);
+        if served {
+            serve_one_icon(&server);
+        }
+        let output = signed_in_at(home.path(), &server)
+            .args(["space", "icon", "General", name])
+            .output()
+            .unwrap();
+        let error = error_text(&output);
+        assert!(output.status.success(), "{error}");
+        assert_eq!(error.contains("was not checked"), warned, "{error}");
+        written.assert_calls(1);
+    }
 }

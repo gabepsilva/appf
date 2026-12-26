@@ -1,5 +1,9 @@
+use serde_json::Value;
+
 use crate::output::term_safe_line;
-use crate::{Error, Result};
+use crate::{Ctx, Error, Method, Result};
+
+pub const ICON_LIST: &str = "/af_icons/icons.json";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum IconColor {
@@ -89,4 +93,60 @@ pub fn icon_parts(name: &str) -> Result<(&str, &str)> {
             term_safe_line(name)
         ))),
     }
+}
+
+pub async fn served_icons(ctx: &Ctx) -> Result<Value> {
+    let answer = ctx
+        .client
+        .request_bytes_ext(Method::GET, ICON_LIST, None, None, &[])
+        .await?;
+    Ok(serde_json::from_slice(&answer.body).unwrap_or(Value::Null))
+}
+
+fn listed_ids(icons: &Value) -> impl Iterator<Item = &str> {
+    icons
+        .as_object()
+        .into_iter()
+        .flat_map(|groups| groups.values())
+        .filter_map(Value::as_array)
+        .flatten()
+        .filter_map(|icon| icon.get("id").and_then(Value::as_str))
+}
+
+fn warn_unchecked(name: &str, reason: &str) {
+    eprintln!(
+        "warning: {}",
+        term_safe_line(&format!(
+            "the icon name '{name}' was not checked: {reason}. A name the web app does not have shows no icon."
+        ))
+    );
+}
+
+pub async fn check_icon_is_listed(ctx: &Ctx, name: &str) -> Result<()> {
+    icon_parts(name)?;
+    let icons = match served_icons(ctx).await {
+        Ok(icons) => icons,
+        Err(err @ Error::NotAuthenticated(_)) => return Err(err),
+        Err(err) => {
+            warn_unchecked(
+                name,
+                &format!(
+                    "the server does not serve the web app's list of icons at {ICON_LIST} ({err})"
+                ),
+            );
+            return Ok(());
+        }
+    };
+    if listed_ids(&icons).next().is_none() {
+        warn_unchecked(name, &format!("{ICON_LIST} holds no list of icons"));
+        return Ok(());
+    }
+    if listed_ids(&icons).any(|id| id == name) {
+        return Ok(());
+    }
+    Err(Error::Validation(format!(
+        "The web app has no icon named '{}'. Give GROUP/NAME of an icon of its Icon tab; \
+         {ICON_LIST} on the server lists them. Nothing was changed.",
+        term_safe_line(name)
+    )))
 }
