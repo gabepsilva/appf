@@ -322,8 +322,8 @@ impl Ctx {
         if has_no_children(&root) {
             match self.shared_with_me(workspace_id).await {
                 Ok(shared) => adopt_children(&mut root, shared),
-                Err(e) if e.is_not_found() || e.is_refused() => {}
-                Err(e) => return Err(e),
+                Err(e) if e.is_server_failure() => return Err(e),
+                Err(_) => {}
             }
         }
         Ok(root)
@@ -339,12 +339,29 @@ impl Ctx {
     }
 
     pub async fn open_view(&self, workspace_id: &str, view_id: &str) -> Result<OpenView> {
+        self.open_view_to(workspace_id, view_id, 0).await
+    }
+
+    pub async fn open_view_with_children(
+        &self,
+        workspace_id: &str,
+        view_id: &str,
+    ) -> Result<OpenView> {
+        self.open_view_to(workspace_id, view_id, 1).await
+    }
+
+    async fn open_view_to(
+        &self,
+        workspace_id: &str,
+        view_id: &str,
+        depth: u32,
+    ) -> Result<OpenView> {
         let path = format!(
             "/api/workspace/{}/view/{}",
             path_segment(workspace_id)?,
             path_segment(view_id)?
         );
-        let refused = match self.get(&path, &[("depth", "0".to_string())]).await {
+        let refused = match self.get(&path, &[("depth", depth.to_string())]).await {
             Ok(view) => {
                 return Ok(OpenView {
                     view,
@@ -356,15 +373,14 @@ impl Ctx {
         };
         let shared = match self.shared_with_me(workspace_id).await {
             Ok(shared) => shared,
-            Err(e) if e.is_not_found() || e.is_refused() => return Err(refused),
-            Err(e) => return Err(e),
+            Err(e) if e.is_server_failure() => return Err(e),
+            Err(_) => return Err(refused),
         };
-        let view = find_view(&shared, view_id).cloned().ok_or(refused)?;
-        let can_write = view
-            .get("access_level")
-            .and_then(Value::as_i64)
-            .is_none_or(|level| level >= CAN_EDIT);
-        Ok(OpenView { view, can_write })
+        let (view, access_level) = find_shared_view(&shared, view_id, None).ok_or(refused)?;
+        Ok(OpenView {
+            view: view.clone(),
+            can_write: access_level.is_none_or(|level| level >= CAN_EDIT),
+        })
     }
 
     pub async fn folder_tree(&self, workspace_id: &str) -> Result<Arc<Value>> {
@@ -532,6 +548,24 @@ fn locate_in_tree<'a>(root: &'a Value, path: Option<&str>) -> Result<&'a Value> 
         )));
     }
     Ok(node)
+}
+
+fn find_shared_view<'a>(
+    node: &'a Value,
+    view_id: &str,
+    level_of_the_parent: Option<i64>,
+) -> Option<(&'a Value, Option<i64>)> {
+    let level = node
+        .get("access_level")
+        .and_then(Value::as_i64)
+        .or(level_of_the_parent);
+    if node.get("view_id").and_then(Value::as_str) == Some(view_id) {
+        return Some((node, level));
+    }
+    node.get("children")
+        .and_then(Value::as_array)?
+        .iter()
+        .find_map(|child| find_shared_view(child, view_id, level))
 }
 
 pub fn find_view<'a>(node: &'a Value, view_id: &str) -> Option<&'a Value> {

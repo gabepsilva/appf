@@ -85,6 +85,10 @@ impl Error {
         )
     }
 
+    pub fn is_server_failure(&self) -> bool {
+        self.status().is_none_or(|status| status >= 500)
+    }
+
     pub fn is_not_found(&self) -> bool {
         self.status() == Some(404)
             || matches!(
