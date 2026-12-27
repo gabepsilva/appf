@@ -105,7 +105,7 @@ fn is_private_to_this_user(_found: &std::fs::Metadata, _opened: &std::fs::Metada
     true
 }
 
-fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]

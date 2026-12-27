@@ -5684,6 +5684,29 @@ case(450, "appf doc append and doc add keep an empty line that was added on purp
      "paragraph a new page or row body starts with", an_empty_line_added_on_purpose_stays)
 
 
+def settings_of_one_block_changed_at_the_same_time_are_all_kept(page):
+    appf = page.appf
+    page.add("table", "--rows", "2", "--cols", "2")
+    page.add("callout", "Note")
+    table, callout = page.block("simple_table").id, page.block("callout").id
+    appf.together(("doc", "table", page.id, "--row-color", "1=lemon", "--", table),
+                  ("doc", "table", page.id, "--column-width", "0=200", "--", table),
+                  ("doc", "table", page.id, "--header-row", "on", "--", table),
+                  ("doc", "block-background", page.id, "--", callout, "rose"),
+                  ("doc", "callout-text-color", page.id, "--", callout, "jade"),
+                  ("doc", "align", page.id, "--", callout, "right"))
+    data = page.block("simple_table").data
+    same((data.get("row_colors"), data.get("column_widths"), data.get("enable_header_row")),
+         ({"1": "bg-color-5"}, {"0": 200}, True))
+    data = page.block("callout").data
+    same((data.get("bgColor"), data.get("textColor"), data.get("align")),
+         ("appflowy_them_color_tint13", "appflowy_them_color_tint8", "right"))
+
+
+case(451, "Three commands that change the settings of one block at the same time all keep their change",
+     settings_of_one_block_changed_at_the_same_time_are_all_kept)
+
+
 def an_added_column_is_not_narrower_than_ratios_takes(page):
     page.add("columns", "--count", "2")
     holder = page.block("simple_columns").id
