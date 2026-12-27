@@ -101,7 +101,7 @@ pub fn date_value_in(input: &str, local_zone: &TimeZone) -> Result<(String, bool
         && year.and_then(|y| number(y, 4, 0, 9999)).is_some()
         && month.and_then(|m| number(m, 2, 1, 12)).is_some()
         && day.and_then(|d| number(d, 2, 1, 31)).is_some();
-    if !valid {
+    if !valid || date.parse::<jiff::civil::Date>().is_err() {
         return Err(bad());
     }
     let Some(time) = time else {
