@@ -34,7 +34,7 @@ The colours are those of `appf doc block-background`; `default` takes the colour
 
 pub const COLUMNS_HELP: &str =
     "A new column takes an equal share of the width, and the others shrink to make room, as when a block is
-dragged beside a column in the desktop app. A block has at most 10 columns.
+dragged beside a column in the desktop app. None gets narrower than 0.1. A block has at most 10 columns.
 
   appf doc columns General/Notes BLOCK_ID --add '### Friday'
   appf doc columns General/Notes BLOCK_ID --ratios 0.5,0.25,0.25";
@@ -407,6 +407,25 @@ fn check_shares(shares: &[f64], count: usize) -> Result<()> {
     Ok(())
 }
 
+fn none_under_the_narrowest(shares: Vec<f64>) -> Vec<f64> {
+    let missing: f64 = shares
+        .iter()
+        .map(|share| (NARROWEST_SHARE - share).max(0.0))
+        .sum();
+    if missing == 0.0 {
+        return shares;
+    }
+    let spare: f64 = shares
+        .iter()
+        .map(|share| (share - NARROWEST_SHARE).max(0.0))
+        .sum();
+    let kept = (1.0 - missing / spare).clamp(0.0, 1.0);
+    shares
+        .iter()
+        .map(|share| NARROWEST_SHARE + (share - NARROWEST_SHARE).max(0.0) * kept)
+        .collect()
+}
+
 struct ExistingColumn {
     id: String,
     block: MapRef,
@@ -473,6 +492,13 @@ pub fn change_columns(
         check_shares(shares, count)?;
     }
     let shrink = before as f64 / count as f64;
+    let mut with_room: Vec<f64> = existing
+        .iter()
+        .map(|column| column.ratio().unwrap_or(1.0 / before as f64) * shrink)
+        .collect();
+    if !new_columns.is_empty() {
+        with_room = none_under_the_narrowest(with_room);
+    }
     let share_of = |place: usize, made_room: f64| shares.map_or(made_room, |shares| shares[place]);
     let first_position = match existing.get(at) {
         Some(column) => column.position,
@@ -489,8 +515,7 @@ pub fn change_columns(
             index + new_columns.len()
         };
         let now = column.ratio();
-        let made_room = now.unwrap_or(1.0 / before as f64) * shrink;
-        let share = share_of(place, made_room);
+        let share = share_of(place, with_room[index]);
         if now != Some(share) {
             let mut data = column.data;
             data.insert("ratio".into(), json!(share));
