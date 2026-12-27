@@ -378,6 +378,16 @@ impl OpenDoc {
 
     pub(crate) async fn to_change(ctx: &Ctx, path: &str) -> Result<Self> {
         let (ws, id) = Self::changeable(ctx, path).await?;
+        Self::fetch_locked(ctx, ws, id).await
+    }
+
+    pub(crate) async fn to_mark(ctx: &Ctx, path: &str) -> Result<Self> {
+        let ws = ctx.workspace_id().await?;
+        let (id, _) = resolve_doc(ctx, &ws, path).await?;
+        Self::fetch_locked(ctx, ws, id).await
+    }
+
+    async fn fetch_locked(ctx: &Ctx, ws: String, id: String) -> Result<Self> {
         let lock = ctx.lock_page(&id).await?;
         let mut open = Self::fetch(ctx, ws, id).await?;
         open.lock = lock.map(Arc::new);

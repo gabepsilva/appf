@@ -401,8 +401,8 @@ BLOCK_ID that `appf doc blocks --all` shows.
 The settings of a block (the `data` of the block) are one text, which a command reads, changes and
 writes back whole. So every `doc` command that changes blocks that are already on the page takes a lock
 on the page before it reads it, and holds it until the server has accepted the write. One waits for the
-other, and each change stays. `db view add/duplicate/move/rm` on a database that is inside a page does
-the same. The commands that only add blocks (`doc append`, `doc add`, `doc image`, `doc video`) do not
+other, and each change stays. `doc comment add/delete` mark the text, so they do the same, as does
+`db view add/duplicate/move/rm` on a database that is inside a page. The commands that only add blocks (`doc append`, `doc add`, `doc image`, `doc video`) do not
 need the lock.
 
 - Commands that only read never take the lock or wait for it. Commands on different pages do not
