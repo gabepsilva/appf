@@ -29,7 +29,7 @@ appf --json db rows "QA/Bugs" --filter 'Status is Open' --filter 'Found after 20
 | date | `on`, `before`, `after` and a date or `today`; `is this week`; `is in the past 7 days`; `between A and B` |
 | person, relation | `contains`, `does not contain` |
 
-All filters must fit; `--any` keeps a row that fits one. `--search TEXT` looks in every cell. `--as-view` uses the
+A filter date takes no time zone. All filters must fit; `--any` keeps a row that fits one. `--search TEXT` looks in every cell. `--as-view` uses the
 filters and sorts saved in the view. An error names the conditions that the field takes.
 
 Formula and rollup fields are worked out in `cells`. One that does not work is in `cell_errors` of the row.

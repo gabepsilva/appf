@@ -75,6 +75,8 @@ of the options counts, also when it has other options too.
     appf db rows QA/Bugs --filter 'Status is New, Confirmed'
 
 Write `end` before the condition of a date to look at the end of a range: `Due end before 2026-12-24`.
+A date in a filter asks about a day, as this computer counts it. A time zone in any form (`Z`, `UTC`,
+`+08:00`, `-0330`) is refused, and so is a day that does not exist, such as `2025-02-30`.
 Put a value in quotes when it looks like a condition: `Title is "empty"`.
 When a field name is not known, the error lists the fields in the order of the view's columns.
 Field names and select options do not need the same upper and lower case. A field name can have spaces.

@@ -5699,6 +5699,19 @@ case(452, "appf doc columns never makes a column narrower than --ratios takes",
      an_added_column_is_not_narrower_than_ratios_takes)
 
 
+def a_filter_date_with_a_zone_is_refused(page):
+    shop = Shop(page)
+    for date in "2026-12-24+08:00", "2026-12-24Z", "2026-12-24-03:30":
+        for condition in "is", "before":
+            page.appf.refuses("db", "rows", shop.id, "--filter", f"Due {condition} {date}",
+                              because="names a time zone")
+    same(shop.names("--filter", "Due is 2026-12-24"), ["Apple"])
+
+
+case(453, "appf refuses a time zone in a filter date, in every form and in the same words",
+     a_filter_date_with_a_zone_is_refused)
+
+
 def an_empty_path_is_refused(page):
     for command in (("doc", "get", ""), ("doc", "append", "", "x"), ("page", "trash", ""), ("ls", "")):
         page.appf.refuses(*command, because="The path is empty")
