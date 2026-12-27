@@ -926,7 +926,7 @@ pub async fn save_with(
             })),
         )
         .await?;
-    let mut out = json!({"page": page, "block_count": count});
+    let mut out = json!({"view_id": page["view_id"], "page": page, "block_count": count});
     if let Some(warning) = mentions.tell_the_people_or_warn(None, notify).await {
         out["warning"] = json!(warning);
     }
