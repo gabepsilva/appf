@@ -1,9 +1,8 @@
 <h1 align="center">appf</h1>
 
 <p align="center">
-  <b>⚡ Your AppFlowy workspace, from the terminal ⚡</b><br>
-  Pages, documents, databases and files of <a href="https://appflowy.com">AppFlowy Cloud</a>, hosted or self-hosted.<br>
-  Written in Rust. Made for people, scripts and AI agents.
+  <b>Your AI agents do the work. appf puts it on a page you'll enjoy reading.</b><br>
+  Reports with screenshots, videos, tables and boards, in <a href="https://appflowy.com">AppFlowy</a>, on your own server if you like.
 </p>
 
 <p align="center">
@@ -16,28 +15,65 @@
 </p>
 
 <p align="center">
+  <a href="#why-appflowy"><b>Why AppFlowy</b></a> •
+  <a href="#goal"><b>The goal</b></a> •
   <a href="#quick-start"><b>Quick start</b></a> •
-  <a href="#sign-in"><b>Authentication</b></a> •
-  <a href="#commands"><b>Commands</b></a> •
   <a href="#for-ai-agents"><b>AI agents</b></a> •
+  <a href="#commands"><b>Commands</b></a> •
   <a href="SAFETY.md"><b>Safety</b></a>
 </p>
 
----
+<p align="center">
+  <img src="docs/images/agent-report.png" width="820" alt="An AppFlowy page called Checkout redesign, with a cover, a note that it is ready for review, before and after screenshots side by side, and a coloured table of test results">
+</p>
 
-```console
-$ appf tree General --depth 1
-[space] General  (a0000001-0000-4000-8000-000000000001)
-  [page] Meeting notes  (a0000002-0000-4000-8000-000000000002)
-  [grid] Bugs  (a0000003-0000-4000-8000-000000000003)
+<p align="center"><sub>An example report. Everything on the page was put there with <code>appf</code>; the shop is made up.</sub></p>
 
-$ echo "- ship it 🚀" | appf doc append "General/Meeting notes"
-```
+## 🏡 One good-looking home for your agents' work
+
+Agents build fast. Knowing what they built, and whether it works, is the slow part. With `appf`, each
+agent writes up its work in AppFlowy: what changed, how it looks, what was tested, and the
+screenshots, videos and PDF files that prove it.
+
+You open a page, look, leave a comment and move the card. With several agents at work, one board shows
+what is ready for you.
+
+<p align="center">
+  <img src="docs/images/agent-board.png" width="820" alt="An AppFlowy board called Agent work, with picture cards in the columns In progress, Ready for review and Approved">
+</p>
+
+**We work this way ourselves.** The agents that build `appf` keep more than 350 test cases, 130 bugs and
+the evidence of their test runs in AppFlowy.
+
+<a id="why-appflowy"></a>
+
+## 💜 Why AppFlowy
+
+- **It is a pleasure to read.** Covers, callouts, columns, galleries, boards, calendars and charts turn a
+  report into something people want to open.
+- **It can live on your own server.** Your files stay with you, and the size of your disk decides how many
+  screenshots and videos you keep. The number of people who can join depends on your AppFlowy plan.
+- **People and agents share the same pages.** What an agent writes, you can edit in the app, and the
+  other way round.
+
+<a id="goal"></a>
+
+## 🎯 The goal: what you can make, your agent can make
+
+An agent's page should be as rich and as careful as one a person made by hand in the app. So we measure
+`appf` against the AppFlowy web app:
+
+- **Feature by feature.** When the web app can do something and `appf` cannot, we count it as a bug.
+- **Pixel by pixel.** We make the same blocks both ways and compare the pictures and the stored data.
+- **Template by template.** We rebuild AppFlowy's own templates with `appf` and write down every
+  difference.
+
+It is not finished, and the differences we find are what we work on next.
 
 > [!NOTE]
 > `appf` is an independent project. It is not made or endorsed by AppFlowy.
 
-## ✨ What you can do
+## ✨ What your agents can do
 
 | | |
 |---|---|
@@ -55,6 +91,14 @@ $ echo "- ship it 🚀" | appf doc append "General/Meeting notes"
 <a id="quick-start"></a>
 
 ## 🚀 Quick start
+
+1. Install `appf` and sign in, as shown below.
+2. Give your agent the [appf skill](#for-ai-agents). Any agent that can run commands can use it.
+3. Ask: *"Write up what you just built in AppFlowy, with screenshots."*
+
+People and scripts can use `appf` too: it is a normal command-line program, written in Rust.
+
+### Install
 
 Install the newest release with one command in a terminal. The same command updates it.
 
@@ -330,6 +374,18 @@ If the page got another version meanwhile, or the server keeps refusing, appf st
 someone else changed it at the same time; nothing was written, and the command can be run again.
 
 ## 📚 Examples
+
+### 🏡 A report like the one at the top
+
+```bash
+appf page create Team "Checkout redesign"
+appf page icon "Team/Checkout redesign" 🛍️
+appf page cover "Team/Checkout redesign" --file cover.png
+appf doc add "Team/Checkout redesign" callout "**Ready for your review.**" --icon ✅
+appf doc image "Team/Checkout redesign" --file after.png
+appf doc video "Team/Checkout redesign" --file demo.mp4
+appf doc add "Team/Checkout redesign" pdf --file test-report.pdf
+```
 
 ### 🔎 Look around and read
 
