@@ -28,6 +28,7 @@ pub mod render;
 pub mod sha256;
 pub mod sso;
 pub mod symbols;
+pub mod terminal_paste;
 pub mod text_input;
 pub mod view_create;
 pub mod web_link;
