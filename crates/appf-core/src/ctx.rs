@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
@@ -9,6 +10,7 @@ use crate::client::{
 use crate::config::{self, Credentials};
 use crate::error::{Error, Result};
 use crate::output::str_field;
+use crate::page_lock::{self, PageLock};
 use crate::Method;
 
 #[derive(Debug, Default, Clone)]
@@ -38,6 +40,7 @@ pub struct Ctx {
     saved_elsewhere: Option<Credentials>,
     allow_http: bool,
     folder_snapshot: Mutex<Option<FolderSnapshot>>,
+    lock_dir: PathBuf,
 }
 
 #[derive(Clone)]
@@ -129,6 +132,7 @@ impl Ctx {
             saved_elsewhere,
             allow_http: opts.allow_http,
             folder_snapshot: Mutex::new(None),
+            lock_dir: config::config_dir().join("locks"),
         })
     }
 
@@ -147,7 +151,10 @@ impl Ctx {
     }
 
     pub fn for_client(client: AppFlowyClient, workspace_id: &str) -> Ctx {
-        Ctx::for_test(client, false, Some(workspace_id.to_string()))
+        Ctx {
+            lock_dir: config::config_dir().join("locks"),
+            ..Ctx::for_test(client, false, Some(workspace_id.to_string()))
+        }
     }
 
     pub fn for_test(client: AppFlowyClient, json: bool, workspace: Option<String>) -> Ctx {
@@ -160,6 +167,7 @@ impl Ctx {
             saved_elsewhere: None,
             allow_http: false,
             folder_snapshot: Mutex::new(None),
+            lock_dir: std::env::temp_dir().join("appf-test-locks"),
         }
     }
 
@@ -331,6 +339,16 @@ impl Ctx {
             });
         }
         Ok(root)
+    }
+
+    pub async fn lock_page(&self, page_id: &str) -> Result<Option<PageLock>> {
+        page_lock::lock_page_in(&self.lock_dir, page_id, page_lock::WAIT_LIMIT).await
+    }
+
+    pub fn forget_folder_tree(&self) {
+        if let Ok(mut kept) = self.folder_snapshot.lock() {
+            *kept = None;
+        }
     }
 
     pub async fn resolve_path(&self, workspace_id: &str, path: Option<&str>) -> Result<Value> {

@@ -396,6 +396,25 @@ BLOCK_ID that `appf doc blocks --all` shows.
     appf doc columns "General/Notes/Meeting" Cm5jR8vNd6 --add "### Friday"
     appf doc link "General/Notes/Meeting" 7eecf53097
 
+### Commands at the same time
+
+The settings of a block (the `data` of the block) are one text, which a command reads, changes and
+writes back whole. So every `doc` command that changes blocks that are already on the page takes a lock
+on the page before it reads it, and holds it until the server has accepted the write. One waits for the
+other, and each change stays. `db view add/duplicate/move/rm` on a database that is inside a page does
+the same. The commands that only add blocks (`doc append`, `doc add`, `doc image`, `doc video`) do not
+need the lock.
+
+- Commands that only read never take the lock or wait for it. Commands on different pages do not
+  wait for each other.
+- A command waits up to 60 seconds, then fails and changes nothing. A lock ends with its process,
+  also one that was killed.
+- When the configuration folder cannot be written, the command warns and goes on without the lock.
+- **The lock covers the `appf` commands of one computer only**, and only those with the same
+  configuration folder (the lock files are in its folder `locks`). The web app, another computer, or
+  a command with another `APPF_CONFIG_DIR` or home folder does not wait: a setting that two of them
+  change in one block at the same moment can still be lost.
+
 ### Colours
 
 The four colour commands take the same names, those of the web app's colour menus: `default`,

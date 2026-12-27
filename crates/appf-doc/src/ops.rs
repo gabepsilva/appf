@@ -15,6 +15,7 @@ use appf_core::ctx::{
 use appf_core::markdown::{is_blank_text, parse_content_to_blocks, Block};
 use appf_core::mention_lookup::Mentions;
 use appf_core::output::{str_field, term_safe_line};
+use appf_core::page_lock::PageLock;
 use appf_core::render::{document_to_markdown_with_names, names_other_views};
 use appf_core::symbols::blocks_with_typed_symbols;
 use appf_core::{Ctx, Error, Method, Result};
@@ -364,6 +365,7 @@ pub(crate) struct OpenDoc {
     pub(crate) id: String,
     pub(crate) doc: Doc,
     before: StateVector,
+    lock: Option<Arc<PageLock>>,
 }
 
 impl OpenDoc {
@@ -374,12 +376,20 @@ impl OpenDoc {
     }
 
     pub(crate) async fn to_change(ctx: &Ctx, path: &str) -> Result<Self> {
+        let (ws, id) = Self::changeable(ctx, path).await?;
+        let lock = ctx.lock_page(&id).await?;
+        let mut open = Self::fetch(ctx, ws, id).await?;
+        open.lock = lock.map(Arc::new);
+        Ok(open)
+    }
+
+    async fn changeable(ctx: &Ctx, path: &str) -> Result<(String, String)> {
         let ws = ctx.workspace_id().await?;
         let (id, _) = resolve_doc(ctx, &ws, path).await?;
         if row_id_of(path)?.is_none() {
             refuse_a_locked_page(ctx, &ws, &id).await?;
         }
-        Self::fetch(ctx, ws, id).await
+        Ok((ws, id))
     }
 
     pub(crate) async fn for_new_blocks(ctx: &Ctx, path: &str) -> Result<Self> {
@@ -401,6 +411,7 @@ impl OpenDoc {
             id,
             doc,
             before,
+            lock: None,
         })
     }
 
@@ -424,7 +435,9 @@ impl OpenDoc {
     }
 
     pub(crate) async fn again(&self, ctx: &Ctx) -> Result<Self> {
-        Self::fetch(ctx, self.ws.clone(), self.id.clone()).await
+        let mut fresh = Self::fetch(ctx, self.ws.clone(), self.id.clone()).await?;
+        fresh.lock.clone_from(&self.lock);
+        Ok(fresh)
     }
 }
 

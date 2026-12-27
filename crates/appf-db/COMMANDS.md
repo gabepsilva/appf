@@ -646,6 +646,10 @@ For a database inside a document, the view becomes a tab of that block, as the "
 
     appf db view add QA/Bugs --layout board --name 'By status'
 
+`add`, `duplicate`, `move` and `rm` change the tab list in the data of that block, so on one computer they wait for
+each other and for the `appf doc` commands that change settings of the same page:
+[commands at the same time](../appf-doc/COMMANDS.md#commands-at-the-same-time).
+
 ## appf db view rename, duplicate, move, rm
 `rename <VIEW> <NAME>` gives a tab a new name. `duplicate <VIEW> [--name NAME]` copies a view with its settings,
 filters and sorts; as in the web app, the copy goes just before it and is called `<name> (Copy)`. A dashboard is not
