@@ -5684,6 +5684,21 @@ case(450, "appf doc append and doc add keep an empty line that was added on purp
      "paragraph a new page or row body starts with", an_empty_line_added_on_purpose_stays)
 
 
+def an_added_column_is_not_narrower_than_ratios_takes(page):
+    page.add("columns", "--count", "2")
+    holder = page.block("simple_columns").id
+    page.appf.run("doc", "columns", page.id, "--ratios", "0.9,0.1", "--", holder)
+    added = json.loads(page.appf.run("--json", "doc", "columns", page.id, "--add", "x", "--", holder))
+    shares = [column["ratio"] for column in added["columns"]]
+    need(len(shares) == 3 and min(shares) >= 0.1 and abs(sum(shares) - 1) < 1e-9, shares)
+    printed = ",".join(f"{share:.3f}" for share in shares)
+    page.appf.run("doc", "columns", page.id, "--ratios", printed, "--", holder)
+
+
+case(452, "appf doc columns never makes a column narrower than --ratios takes",
+     an_added_column_is_not_narrower_than_ratios_takes)
+
+
 def an_empty_path_is_refused(page):
     for command in (("doc", "get", ""), ("doc", "append", "", "x"), ("page", "trash", ""), ("ls", "")):
         page.appf.refuses(*command, because="The path is empty")

@@ -540,7 +540,8 @@ id of the `simple_columns` block. Give `--add`, `--ratios` or both.
 - `--add MARKDOWN` adds a column with that content, and `--add ''` an empty one. Give it once per new
   column. The new columns go to the right of the last one, or from place `--at N` on (0 is the left). As
   when a block is dragged beside a column in the desktop app, a new column gets an equal share of the width
-  and the others shrink in proportion. A columns block takes at most 10 columns.
+  and the others shrink in proportion. A column that would get narrower than 0.1, the smallest share `--ratios`
+  takes, stays at 0.1, and the wider columns give up the difference. A columns block takes at most 10 columns.
 - `--ratios 0.5,0.25,0.25` gives the share of the width of every column, from left to right, the new ones
   too. Each is stored as `ratio` in the data of its `simple_column`, as given. A share is 0.1 or more, as
   when the line between two columns is dragged, and together they add up to about 1 (0.9 to 1.01, so that

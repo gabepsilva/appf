@@ -349,6 +349,37 @@ fn new_columns_go_where_at_says_and_uneven_columns_keep_their_proportion() {
 }
 
 #[test]
+fn making_room_for_a_column_leaves_none_narrower_than_ratios_takes() {
+    let (doc, id) = doc_with(&columns_with(2, &texts(&["a", "b"])).unwrap());
+    change_columns(&doc, &id, &[], None, Some(&[0.9, 0.1])).unwrap();
+    let done = change_columns(&doc, &id, &new_columns(&["x"]), None, None).unwrap();
+    assert!(
+        done.columns.iter().all(|(_, share)| *share >= 0.1),
+        "{:?}",
+        done.columns
+    );
+    assert_shares(
+        &columns_of(&decoded(&doc), &id),
+        &[(&["a"], 17.0 / 30.0), (&["b"], 0.1), (&["x"], 1.0 / 3.0)],
+    );
+}
+
+#[test]
+fn ten_columns_made_from_uneven_ones_are_all_the_narrowest() {
+    let (doc, id) = doc_with(&columns_with(2, &texts(&["a", "b"])).unwrap());
+    change_columns(&doc, &id, &[], None, Some(&[0.9, 0.1])).unwrap();
+    let eight = new_columns(&["1", "2", "3", "4", "5", "6", "7", "8"]);
+    let done = change_columns(&doc, &id, &eight, None, None).unwrap();
+    assert!(
+        done.columns
+            .iter()
+            .all(|(_, share)| *share >= 0.1 && *share < 0.1 + 1e-9),
+        "{:?}",
+        done.columns
+    );
+}
+
+#[test]
 fn ratios_set_the_share_of_each_column_and_keep_its_other_data() {
     let mut spec = columns_spec(2);
     spec.children[0].data = json!({"ratio": 0.5, "width": 321.98});
