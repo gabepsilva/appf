@@ -42,7 +42,6 @@ const LINE_LIMIT_BYTES: usize = 64 * 1024;
 struct Typed {
     line: Vec<u8>,
     too_long: bool,
-    ended: bool,
 }
 
 #[cfg(unix)]
@@ -70,7 +69,7 @@ impl Typed {
                     self.line.clear();
                     self.too_long = false;
                 }
-                END_OF_INPUT if self.line.is_empty() => self.ended = true,
+                END_OF_INPUT => {}
                 _ if self.line.len() < LINE_LIMIT_BYTES => self.line.push(byte),
                 _ => self.too_long = true,
             }
@@ -133,6 +132,20 @@ mod platform {
         }
     }
 
+    extern "C" fn pause(signal: libc::c_int) {
+        give_back();
+        unsafe {
+            let mut this_signal: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut this_signal);
+            libc::sigaddset(&mut this_signal, signal);
+            libc::signal(signal, libc::SIG_DFL);
+            libc::pthread_sigmask(libc::SIG_UNBLOCK, &this_signal, std::ptr::null_mut());
+            libc::raise(signal);
+        }
+        handle(signal, pause);
+        resume(signal);
+    }
+
     extern "C" fn resume(_: libc::c_int) {
         if in_foreground() {
             hide_input();
@@ -162,7 +175,7 @@ mod platform {
     fn read_lines(stop: &AtomicBool, lines: &mpsc::UnboundedSender<Line>) {
         let mut typed = Typed::default();
         let mut chunk = [0u8; 4096];
-        while !stop.load(Ordering::Relaxed) && !typed.ended {
+        while !stop.load(Ordering::Relaxed) {
             let read = if in_foreground() {
                 unsafe { libc::read(libc::STDIN_FILENO, chunk.as_mut_ptr().cast(), chunk.len()) }
             } else {
@@ -202,6 +215,7 @@ mod platform {
                 .into_iter()
                 .filter_map(|signal| handle(signal, end))
                 .collect();
+            handlers.extend(handle(libc::SIGTSTP, pause));
             handlers.extend(handle(libc::SIGCONT, resume));
             let mut terminal = Self {
                 stop: Arc::default(),
@@ -326,9 +340,7 @@ mod tests {
         assert!(read(&mut typed, b"\nhttp").len() == 1);
         assert_eq!(read(&mut typed, b"://x\x7fy\r"), ["http://y"]);
         assert_eq!(read(&mut typed, b"wrong\x15right\n"), ["right"]);
-        assert!(!typed.ended);
-        read(&mut typed, b"\x04");
-        assert!(typed.ended);
+        assert_eq!(read(&mut typed, b"\x04ri\x04ght\n"), ["right"]);
     }
 
     #[test]

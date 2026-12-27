@@ -13,6 +13,7 @@ use httpmock::prelude::*;
 use serde_json::{json, Value};
 
 const PATIENCE: Duration = Duration::from_secs(30);
+const EXCHANGE_TAKES: Duration = Duration::from_millis(400);
 
 fn binary() -> PathBuf {
     match std::env::var_os("APPF_BIN") {
@@ -89,7 +90,7 @@ impl SignIn {
         });
         server.mock(|when, then| {
             when.method(POST).path("/gotrue/token");
-            then.status(200).json_body(json!({
+            then.status(200).delay(EXCHANGE_TAKES).json_body(json!({
                 "access_token": "MADE-UP-ACCESS",
                 "refresh_token": "MADE-UP-REFRESH",
                 "user": {"email": "user@example.com"},
@@ -213,6 +214,13 @@ impl SignIn {
         }
     }
 
+    fn bytes_left_for_the_shell(&self) -> libc::c_int {
+        let mut waiting = 0;
+        let asked = unsafe { libc::ioctl(self.terminal.as_raw_fd(), libc::FIONREAD, &mut waiting) };
+        assert_eq!(asked, 0);
+        waiting
+    }
+
     fn saved_session(&self) -> String {
         std::fs::read_to_string(self.config.path().join("credentials.json")).unwrap_or_default()
     }
@@ -236,6 +244,31 @@ fn a_long_address_pasted_into_the_terminal_signs_in_and_is_never_shown() {
     assert!(!sign_in.screen().contains("pppp"), "{}", sign_in.screen());
     assert!(sign_in.saved_session().contains("MADE-UP-ACCESS"));
     assert_eq!(echo_and_line_mode(&sign_in.terminal), (true, true));
+}
+
+#[test]
+fn an_address_pasted_again_while_the_server_answers_is_neither_shown_nor_left_for_the_shell() {
+    let mut sign_in = SignIn::start(Input::Terminal);
+    let address = format!("{}?code=SECRET-code\r", sign_in.redirect_to);
+    sign_in.type_in(&address);
+    sign_in.wait_for_text("Address received");
+    sign_in.type_in(&address);
+
+    assert!(sign_in.end().success(), "{}", sign_in.screen());
+    assert!(!sign_in.screen().contains("SECRET"), "{}", sign_in.screen());
+    assert_eq!(sign_in.bytes_left_for_the_shell(), 0);
+}
+
+#[test]
+fn control_d_and_control_z_do_not_end_the_wait_for_a_pasted_address() {
+    let mut sign_in = SignIn::start(Input::Terminal);
+    sign_in.type_in("\x04\x1a");
+    std::thread::sleep(Duration::from_millis(200));
+    sign_in.wait_for_hidden_input();
+    sign_in.type_in(&format!("{}?code=SECRET-code\r", sign_in.redirect_to));
+
+    assert!(sign_in.end().success(), "{}", sign_in.screen());
+    assert!(!sign_in.screen().contains("SECRET"), "{}", sign_in.screen());
 }
 
 #[test]

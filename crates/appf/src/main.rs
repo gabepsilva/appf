@@ -327,7 +327,7 @@ async fn sign_in_with_browser(
             sso::open_in_browser(url);
             paste
         },
-        |why| eprintln!("{why}"),
+        |what| eprintln!("{what}"),
     )
     .await?;
     Ok(client)

@@ -131,7 +131,7 @@ and the session is saved. The link is printed too.
 **Over SSH**, or whenever the browser is on another computer: open the printed link there and sign in.
 The browser ends on a page that does not load, with an address that starts with `http://127.0.0.1`.
 Copy that whole address from the address bar, paste it into the terminal where `appf` waits, and press
-Enter. What you paste is not shown. Both ways are open at the same time, and the first one wins. This
+Enter. What you paste is not shown; `appf` says when it has the address. Both ways are open at the same time, and the first one wins. This
 needs standard input to be a terminal.
 
 ```mermaid
