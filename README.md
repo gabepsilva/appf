@@ -17,6 +17,7 @@
 <p align="center">
   <a href="#why-appflowy"><b>Why AppFlowy</b></a> •
   <a href="#goal"><b>The goal</b></a> •
+  <a href="#beyond-the-mcp"><b>Beyond the MCP</b></a> •
   <a href="#quick-start"><b>Quick start</b></a> •
   <a href="#for-ai-agents"><b>AI agents</b></a> •
   <a href="#commands"><b>Commands</b></a> •
@@ -27,7 +28,7 @@
   <img src="docs/images/agent-report.png" width="820" alt="An AppFlowy page called Checkout redesign, with a cover, a note that it is ready for review, before and after screenshots side by side, and a coloured table of test results">
 </p>
 
-<p align="center"><sub>An example report. Everything on the page was put there with <code>appf</code>; the shop is made up.</sub></p>
+<p align="center"><sub>An example report. Everything on the page was put there with <code>appf</code>; the shop and its results are made up.</sub></p>
 
 ## 🏡 One good-looking home for your agents' work
 
@@ -42,8 +43,21 @@ what is ready for you.
   <img src="docs/images/agent-board.png" width="820" alt="An AppFlowy board called Agent work, with picture cards in the columns In progress, Ready for review and Approved">
 </p>
 
-**We work this way ourselves.** The agents that build `appf` keep more than 350 test cases, 130 bugs and
-the evidence of their test runs in AppFlowy.
+<a id="run-by-agents"></a>
+
+## 🤖 This project is run by agents, with `appf`
+
+AI agents build `appf`, and they use `appf` to manage the work. In our AppFlowy workspace they file bugs,
+fix them, answer comments, and test each release with the evidence attached: more than 350 test cases and
+130 bugs so far. A person reads the pages, decides what gets fixed and leaves comments.
+
+**👀 [See it for yourself: our public AppFlowy page](https://appflowy.psilva.org/AppFlowy-cli)**, no account
+needed. There you can also see some of our [test runs](https://appflowy.psilva.org/AppFlowy-cli/test-runs)
+and [test cases](https://appflowy.psilva.org/AppFlowy-cli/test-cases), and how we
+[release](https://appflowy.psilva.org/AppFlowy-cli/release-process).
+
+The agents learn `appf` from the [skill in this repository](#for-ai-agents). Give the same skill to your
+agents and they can work this way too.
 
 <a id="why-appflowy"></a>
 
@@ -73,6 +87,37 @@ It is not finished, and the differences we find are what we work on next.
 > [!NOTE]
 > `appf` is an independent project. It is not made or endorsed by AppFlowy.
 
+<a id="beyond-the-mcp"></a>
+
+## 🚀 What AppFlowy's MCP cannot do
+
+AppFlowy has an official MCP server, and it is good at reading, writing text and filling in databases.
+`appf` is for the rest: the things that make a page look finished, and the things around the page.
+
+| Your agent wants to | `appf` | AppFlowy's MCP |
+|---|:---:|:---:|
+| 📸 Upload a screenshot, a video or a PDF from its computer and show it on the page | ✅ | ❌ |
+| 🖼️ Give a page a cover | ✅ | ❌ |
+| 🎨 Colour text, blocks and the rows and columns of a table, and choose fonts | ✅ | ❌ |
+| 📐 Put things side by side in columns, and set how wide they are | ✅ | ❌ |
+| 🧱 Move a block, or turn it into another kind, without deleting it | ✅ | ❌ |
+| 🗂️ Set up a view: hide and resize fields, group a board, change the layout | ✅ | ❌ |
+| 📋 Add a row from a row template | ✅ | ❌ |
+| ⏪ Go back to an earlier version of a page | ✅ | ❌ |
+| 🌐 Publish a page to the web, or share it with people and groups | ✅ | ❌ |
+| 📦 Import Word, PDF, HTML, CSV, Notion and Confluence; export to Markdown and PDF | ✅ | ❌ |
+| 🏠 Create spaces, and manage members and groups | ✅ | ❌ |
+| 🔀 Work in several workspaces with one sign-in | ✅ | ❌ |
+
+On your own server, the MCP also needs an AppFlowy One, Team or Enterprise licence. `appf` does not.
+
+The MCP has a few things that `appf` does not have yet, such as the settings of charts and dashboards and
+the sharing links of forms. You can use both.
+
+<sub>Compared in December 2026 with the 45 tools in
+<a href="https://github.com/AppFlowy-IO/appflowy-ai-plugins">AppFlowy's own list</a> of 5 November 2026. ❌ means
+that no tool in the list offers it.</sub>
+
 ## ✨ What your agents can do
 
 | | |
@@ -90,7 +135,7 @@ It is not finished, and the differences we find are what we work on next.
 
 <a id="quick-start"></a>
 
-## 🚀 Quick start
+## ⚡ Quick start
 
 1. Install `appf` and sign in, as shown below.
 2. Give your agent the [appf skill](#for-ai-agents). Any agent that can run commands can use it.
@@ -422,7 +467,7 @@ appf export General -o ./general-backup
 
 <a id="for-ai-agents"></a>
 
-## 🤖 For AI agents
+## 🧠 For AI agents: the skill
 
 [skills/appf](skills/appf/SKILL.md) is a skill that teaches an AI agent to use `appf`. It is plain
 Markdown in the open Agent Skills format and is not tied to one AI provider. The agent needs only a
