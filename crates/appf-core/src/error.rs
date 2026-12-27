@@ -58,6 +58,7 @@ impl Error {
 const RECORD_NOT_FOUND: i64 = -2;
 const NOT_ENOUGH_PERMISSIONS: i64 = 1012;
 const RETRY_LATER: i64 = -5;
+const TOO_MANY_REQUESTS: u16 = 429;
 
 pub fn asks_to_retry_later(message: &str) -> bool {
     message.contains("retry later")
@@ -86,7 +87,11 @@ impl Error {
     }
 
     pub fn is_server_failure(&self) -> bool {
-        self.status().is_none_or(|status| status >= 500)
+        let Some(status) = self.status() else {
+            return true;
+        };
+        let is_an_answer = self.is_refused() || self.is_not_found();
+        status >= 500 || status == TOO_MANY_REQUESTS || (status < 300 && !is_an_answer)
     }
 
     pub fn is_not_found(&self) -> bool {
