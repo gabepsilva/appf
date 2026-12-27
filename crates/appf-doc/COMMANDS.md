@@ -44,6 +44,7 @@ the text of `doc append`, `save`, `doc add` and `doc set-text` they are written 
   in the mention, with an id and the option, as the web app stores it; the server reads it from the
   document. To remove one, write the date without `?reminder=` (or with `?reminder=none`) in
   `doc set-text`: the reminder keeps its id and is set to `none`, as the web app's "None" does.
+- A day that does not exist, such as `date:2025-02-30`, is refused.
 - A time without a zone (`date:2026-12-24T09:00`) is the time of this computer's time zone on that
   day: it is stored with that offset (`2026-12-24T09:00:00.000-05:00`), as the web app's `@` menu
   does, so readers in other time zones see the same moment. A time with `Z` or an offset

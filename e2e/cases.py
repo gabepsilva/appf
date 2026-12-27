@@ -5712,6 +5712,18 @@ case(453, "appf refuses a time zone in a filter date, in every form and in the s
      a_filter_date_with_a_zone_is_refused)
 
 
+def a_day_that_does_not_exist_is_refused(page):
+    shop = Shop(page)
+    before = shop.values("Due")
+    for command in (("row", "add", shop.id, "--cell", "Name=a", "--cell", "Due=2025-02-30"),
+                    ("row", "set", shop.id, shop.ids["Pear"], "--cell", "Due=2025-02-30")):
+        page.appf.refuses("db", *command, because="not an ISO 8601 date")
+    same(shop.values("Due"), before)
+
+
+case(454, "appf refuses a day that does not exist and writes nothing", a_day_that_does_not_exist_is_refused)
+
+
 def an_empty_path_is_refused(page):
     for command in (("doc", "get", ""), ("doc", "append", "", "x"), ("page", "trash", ""), ("ls", "")):
         page.appf.refuses(*command, because="The path is empty")

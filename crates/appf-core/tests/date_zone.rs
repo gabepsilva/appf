@@ -67,6 +67,15 @@ fn a_day_without_a_time_stays_a_day_in_every_zone() {
 }
 
 #[test]
+fn a_day_that_does_not_exist_is_no_date_for_a_mention() {
+    for input in ["2025-02-30", "2025-04-31T10:00", "2025-02-29T10:00+02:00"] {
+        let error = date_value_in(input, &toronto()).unwrap_err();
+        assert!(error.contains("is not a date"), "{input}: {error}");
+    }
+    assert!(date_value_in("2024-02-29", &toronto()).is_ok());
+}
+
+#[test]
 fn a_date_mention_with_a_time_is_stored_with_the_offset_of_this_computer() {
     let parsed = parse_rich_text("@[x](date:2026-12-24T09:30)");
     let want = date_value("2026-12-24T09:30").unwrap().0;

@@ -352,6 +352,12 @@ pub fn parse_iso_timestamp(s: &str) -> Option<i64> {
     let month = parse_u32(date.next()?, 1, 12)? as i64;
     let day = parse_u32(date.next()?, 1, 31)? as i64;
     date.next().is_none().then_some(())?;
+    jiff::civil::Date::new(
+        i16::try_from(year).ok()?,
+        i8::try_from(month).ok()?,
+        i8::try_from(day).ok()?,
+    )
+    .ok()?;
 
     let (mut hour, mut minute, mut second, mut offset_secs) = (0i64, 0i64, 0i64, 0i64);
     if let Some(time_part) = time_part {
@@ -384,7 +390,7 @@ pub fn parse_iso_timestamp(s: &str) -> Option<i64> {
         offset_secs = offset;
         let hms = hms.split('.').next().unwrap_or(hms);
         let mut parts = hms.split(':');
-        hour = parse_u32(parts.next()?, 0, 24)? as i64;
+        hour = parse_u32(parts.next()?, 0, 23)? as i64;
         minute = parts.next().map_or(Some(0), |m| parse_u32(m, 0, 59))? as i64;
         second = parts.next().map_or(Some(0), |s| parse_u32(s, 0, 60))? as i64;
         parts.next().is_none().then_some(())?;
