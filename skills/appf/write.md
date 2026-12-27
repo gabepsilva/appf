@@ -241,6 +241,8 @@ appf page restore-version "General/Notes" <VERSION>
 - These work on document pages only, as in the web app.
 - The `doc` commands that change text refuse a locked page; comments still work. Unlock the page
   only when the user asks to change it.
+- "is shared with you to read, not to edit" means that the user is a guest there without "can edit":
+  the person who shared the page can give it.
 - A restore keeps the text the page had as a new version. A page often has no versions: the
   server saves none on its own.
 

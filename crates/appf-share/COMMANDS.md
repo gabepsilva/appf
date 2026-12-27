@@ -54,6 +54,12 @@ the Share tab does. They can then open it. The server emails each person; a pers
 workspace joins it as a guest who sees only the pages shared with them. A group is named by its name or
 id (`groups list`); the server sends no email for it. The default access is `view`, as in the web app.
 The server needs a working mail setup for people.
+
+A guest runs `appf` with `-w WORKSPACE_ID` and names a shared page by its id or its path: `ls` and
+`tree` show the pages shared with them. With `edit` they change its text, upload files to it, and change
+the rows, fields and views of a shared database. With `view` or `comment`, the `doc` commands that
+change the text refuse the page. The server refuses `page create` and `page publish` to every guest, and
+`page trash` and `page share add` to a guest below `full`.
 Example: `appf page share add General/Notes user@example.com --group Team --access comment`
 
 ## page share rm

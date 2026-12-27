@@ -344,14 +344,15 @@ fn not_a_doc(id: &str, e: Error) -> Error {
     }
 }
 
-pub async fn refuse_a_locked_page(ctx: &Ctx, ws: &str, view_id: &str) -> Result<()> {
-    let view = ctx
-        .get(
-            &format!("/api/workspace/{ws}/view/{view_id}"),
-            &[("depth", "0".to_string())],
-        )
-        .await?;
-    if view.get("is_locked").and_then(Value::as_bool) == Some(true) {
+async fn refuse_a_read_only_page(ctx: &Ctx, ws: &str, view_id: &str) -> Result<()> {
+    let page = ctx.open_view(ws, view_id).await?;
+    if !page.can_write {
+        return Err(Error::Validation(format!(
+            "Page {view_id} is shared with you to read, not to edit, so its text cannot be changed. \
+             Ask the person who shared it for \"can edit\"."
+        )));
+    }
+    if page.view.get("is_locked").and_then(Value::as_bool) == Some(true) {
         return Err(Error::Validation(format!(
             "Page {view_id} is locked, so its text cannot be changed, as in the web app. \
              Unlock it with `appf page unlock {view_id}`, then run the command again."
@@ -387,7 +388,7 @@ impl OpenDoc {
         let ws = ctx.workspace_id().await?;
         let (id, _) = resolve_doc(ctx, &ws, path).await?;
         if row_id_of(path)?.is_none() {
-            refuse_a_locked_page(ctx, &ws, &id).await?;
+            refuse_a_read_only_page(ctx, &ws, &id).await?;
         }
         Ok((ws, id))
     }
@@ -396,7 +397,7 @@ impl OpenDoc {
         let ws = ctx.workspace_id().await?;
         let (id, _) = resolve_doc_for_write(ctx, &ws, path).await?;
         if row_id_of(path)?.is_none() {
-            refuse_a_locked_page(ctx, &ws, &id).await?;
+            refuse_a_read_only_page(ctx, &ws, &id).await?;
         }
         Self::fetch(ctx, ws, id).await
     }
@@ -693,7 +694,7 @@ pub async fn append_with(
     let ws = ctx.workspace_id().await?;
     let (id, _) = resolve_doc_for_write(ctx, &ws, path).await?;
     if row_id_of(path)?.is_none() {
-        refuse_a_locked_page(ctx, &ws, &id).await?;
+        refuse_a_read_only_page(ctx, &ws, &id).await?;
     }
     let mut mentions = Mentions::new(ctx, &ws, Some(&id));
     mentions.resolve_blocks(&mut blocks).await?;
