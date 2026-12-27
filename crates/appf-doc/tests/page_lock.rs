@@ -1,9 +1,11 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use appf_core::render::document_to_markdown;
 use appf_core::{AppFlowyClient, Ctx};
 use appf_doc::actions::{self, TurnKind};
+use appf_doc::comment::{self, AddCommentArgs};
 use appf_doc::edit::top_level_blocks;
 use appf_doc::layout::{self, Switch, TableSettings};
 use appf_doc::modify;
@@ -18,11 +20,32 @@ use yrs::{ArrayPrelim, Doc, In, Map, MapPrelim, Transact, Update};
 mod common;
 use common::*;
 
+const COMMENT: &str = "the-new-comment";
 const READ_TAKES: Duration = Duration::from_millis(150);
 
 fn apply(doc: &Doc, bytes: &[u8]) {
     let update = Update::decode_v1(bytes).expect("an update");
     doc.transact_mut().apply_update(update).expect("applies");
+}
+
+struct StoredPage {
+    state: Mutex<Vec<u8>>,
+    reads: AtomicUsize,
+}
+
+impl StoredPage {
+    fn of(doc: &Doc) -> Arc<Self> {
+        Arc::new(Self {
+            state: Mutex::new(full_state(doc)),
+            reads: AtomicUsize::new(0),
+        })
+    }
+
+    async fn is_being_read(&self) {
+        while self.reads.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }
 }
 
 async fn read_request(stream: &mut TcpStream) -> Option<(String, Vec<u8>)> {
@@ -49,19 +72,22 @@ async fn read_request(stream: &mut TcpStream) -> Option<(String, Vec<u8>)> {
     }
 }
 
-async fn serve(mut stream: TcpStream, page: Arc<Mutex<Vec<u8>>>) {
+async fn serve(mut stream: TcpStream, page: Arc<StoredPage>) {
     while let Some((request, body)) = read_request(&mut stream).await {
-        let data = if request.starts_with("post") {
+        let data = if request.contains("/inline-comment") {
+            json!({"comment_id": COMMENT})
+        } else if request.starts_with("post") {
             let body: Value = serde_json::from_slice(&body).expect("json");
             let update: Vec<u8> = serde_json::from_value(body["doc_state"].clone()).expect("bytes");
-            let mut stored = page.lock().unwrap();
+            let mut stored = page.state.lock().unwrap();
             let doc = Doc::new();
             apply(&doc, &stored);
             apply(&doc, &update);
             *stored = full_state(&doc);
             Value::Null
         } else if request.contains("/collab/") {
-            let state = page.lock().unwrap().clone();
+            let state = page.state.lock().unwrap().clone();
+            page.reads.fetch_add(1, Ordering::SeqCst);
             tokio::time::sleep(READ_TAKES).await;
             json!({"doc_state": state, "state_vector": []})
         } else {
@@ -84,7 +110,7 @@ async fn client_of_a_server_that_keeps_writes(address: &str) -> Ctx {
     Ctx::for_test(client, true, Some(WS.into()))
 }
 
-async fn server_that_keeps_writes(page: Arc<Mutex<Vec<u8>>>) -> String {
+async fn server_that_keeps_writes(page: Arc<StoredPage>) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
     let address = format!("http://{}", listener.local_addr().expect("an address"));
     tokio::spawn(async move {
@@ -127,7 +153,7 @@ fn page_with(block: &BlockSpec) -> (Doc, String) {
 async fn settings_of_one_table_changed_at_the_same_time_are_all_kept() {
     let spec = slash::table_from_markdown("| a | b |\n|---|---|\n| 1 | 2 |").expect("a table");
     let (doc, table) = page_with(&spec);
-    let page = Arc::new(Mutex::new(full_state(&doc)));
+    let page = StoredPage::of(&doc);
     let address = server_that_keeps_writes(Arc::clone(&page)).await;
     let (first, second, third) = (
         client_of_a_server_that_keeps_writes(&address).await,
@@ -164,7 +190,7 @@ async fn settings_of_one_table_changed_at_the_same_time_are_all_kept() {
     }
 
     let stored = Doc::new();
-    apply(&stored, &page.lock().unwrap());
+    apply(&stored, &page.state.lock().unwrap());
     let data = &decoded(&stored).blocks[&table].data;
     assert_eq!(data["enable_header_row"], true, "{data:?}");
     assert!(data["row_colors"]["1"].is_string(), "{data:?}");
@@ -175,7 +201,7 @@ async fn settings_of_one_table_changed_at_the_same_time_are_all_kept() {
 async fn new_text_is_kept_when_the_block_becomes_another_kind_at_the_same_time() {
     let specs = slash::markdown_specs("- old text\n    - under it").expect("a list");
     let (doc, item) = page_with(&specs[0]);
-    let page = Arc::new(Mutex::new(full_state(&doc)));
+    let page = StoredPage::of(&doc);
     let address = server_that_keeps_writes(Arc::clone(&page)).await;
     let (first, second) = (
         client_of_a_server_that_keeps_writes(&address).await,
@@ -185,7 +211,7 @@ async fn new_text_is_kept_when_the_block_becomes_another_kind_at_the_same_time()
     let (text, turned) = tokio::join!(
         modify::set_text(&first, DOC, &item, Some("new text"), None, false),
         async {
-            tokio::time::sleep(READ_TAKES / 3).await;
+            page.is_being_read().await;
             actions::turn(&second, DOC, &item, TurnKind::Heading1).await
         },
     );
@@ -193,8 +219,41 @@ async fn new_text_is_kept_when_the_block_becomes_another_kind_at_the_same_time()
     turned.expect("stored");
 
     let stored = Doc::new();
-    apply(&stored, &page.lock().unwrap());
+    apply(&stored, &page.state.lock().unwrap());
     let markdown = document_to_markdown(&decoded(&stored), None);
     assert!(markdown.contains("# new text"), "{markdown}");
     assert!(!markdown.contains("old text"), "{markdown}");
+}
+
+#[tokio::test]
+async fn a_new_comment_is_kept_when_the_block_becomes_another_kind_at_the_same_time() {
+    let specs = slash::markdown_specs("- some text\n    - under it").expect("a list");
+    let (doc, item) = page_with(&specs[0]);
+    let page = StoredPage::of(&doc);
+    let address = server_that_keeps_writes(Arc::clone(&page)).await;
+    let (first, second) = (
+        client_of_a_server_that_keeps_writes(&address).await,
+        client_of_a_server_that_keeps_writes(&address).await,
+    );
+    let new_comment = AddCommentArgs {
+        path: DOC.into(),
+        block_id: item.clone(),
+        content: "Why?".into(),
+        on: None,
+        nth: 1,
+    };
+
+    let (commented, turned) = tokio::join!(comment::add(&first, &new_comment), async {
+        page.is_being_read().await;
+        actions::turn(&second, DOC, &item, TurnKind::Heading1).await
+    });
+    commented.expect("stored");
+    turned.expect("stored");
+
+    let stored = Doc::new();
+    apply(&stored, &page.state.lock().unwrap());
+    let document = decoded(&stored);
+    let texts = format!("{:?}", document.text_map);
+    assert!(document_to_markdown(&document, None).contains("# some text"));
+    assert!(texts.contains(COMMENT), "{texts}");
 }
