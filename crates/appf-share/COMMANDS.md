@@ -56,10 +56,11 @@ id (`groups list`); the server sends no email for it. The default access is `vie
 The server needs a working mail setup for people.
 
 A guest runs `appf` with `-w WORKSPACE_ID` and names a shared page by its id or its path: `ls` and
-`tree` show the pages shared with them. With `edit` they change its text, upload files to it, and change
-the rows, fields and views of a shared database. With `view` or `comment`, the `doc` commands that
-change the text refuse the page. The server refuses `page create` and `page publish` to every guest, and
-`page trash` and `page share add` to a guest below `full`.
+`tree` show the pages shared with them. With `edit` they change its text, upload files to it, create
+pages under it, and change the rows and fields of a shared database; they add, rename and lay out its
+views, but the server lets them neither move nor remove one. With `view` or `comment`, `page create` and
+the `doc` commands that change the text refuse the page. The server refuses `page publish` to every
+guest, and `page trash` and `page share add` to a guest below `full`.
 Example: `appf page share add General/Notes user@example.com --group Team --access comment`
 
 ## page share rm

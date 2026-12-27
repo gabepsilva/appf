@@ -5758,6 +5758,7 @@ def a_guest_who_can_edit_writes_to_the_shared_page(page):
         share_with_the_reader(page, page.id, access)
         reader.refuses("-w", workspace, "doc", "append", page.id, "No", because="not to edit")
         reader.refuses("-w", workspace, "doc", "add", page.id, "heading1", "No", because="not to edit")
+        reader.refuses("-w", workspace, "page", "create", page.id, "No", because="not to edit")
     same(texts(page), before)
 
     share_with_the_reader(page, page.id, "edit")
@@ -5769,6 +5770,10 @@ def a_guest_who_can_edit_writes_to_the_shared_page(page):
     changed = page.block("heading").id
     reader.run("-w", workspace, "doc", "set-text", page.id, "--", changed, "New title")
     same(texts(page), before + ["By id", "By name", "New title"])
+    first = reader.run("-w", workspace, "page", "create", page.id, "First").split()[0]
+    reader.run("-w", workspace, "page", "create", page.id, "Second", "--after", first)
+    under = json.loads(page.appf.run("--json", "page", "info", page.id))["children"]
+    same([child["name"] for child in under], ["First", "Second"])
 
     page.appf.run("page", "lock", page.id)
     for someone in reader, page.appf:
