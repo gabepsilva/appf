@@ -32,6 +32,12 @@ const PASTE_TOO_LONG: &str =
     "That is too long to be the address of this sign-in. Copy only the address, then paste it and \
      press Enter.";
 
+const PASTE_RECEIVED: &str = "Address received. Signing in.";
+
+const CODE_REFUSED: &str =
+    "The server did not accept the code in that address. Copy the whole address again, paste it once \
+     and press Enter. If that does not help, press Ctrl+C and start again.";
+
 fn random_secret() -> String {
     format!(
         "{}{}",
@@ -66,7 +72,7 @@ pub async fn sign_in(
     email: &str,
     wait: Duration,
     open: impl FnOnce(&str) -> Option<Paste>,
-    wrong_paste: impl FnMut(&'static str),
+    mut tell: impl FnMut(&'static str),
 ) -> Result<()> {
     let domain = email_domain(email)?;
     let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
@@ -77,31 +83,58 @@ pub async fn sign_in(
     let address = web_address(&client.sso_url(&domain, &redirect_to, &challenge).await?)?;
     let redirect_to = reqwest::Url::parse(&redirect_to)
         .map_err(|_| Error::Other("appf could not make its return address.".into()))?;
-    let paste = open(&address);
-    let code = tokio::time::timeout(
-        wait,
-        receive_code(listener, redirect_to, paste, wrong_paste),
-    )
-    .await
-    .map_err(|_| {
-        Error::Other(format!(
-            "No answer from the browser within {} seconds. If the sign-in ended on a web page \
-                 instead of coming back to appf, the server does not allow this return address: \
-                 its operator adds http://127.0.0.1:** to GOTRUE_URI_ALLOW_LIST.",
-            wait.as_secs()
-        ))
-    })??;
-    client.login_with_code(&code, &verifier).await?;
-    Ok(())
+    let mut waiting = Waiting {
+        listener,
+        redirect_to,
+        connections: JoinSet::new(),
+        paste: open(&address),
+    };
+    let until = tokio::time::Instant::now() + wait;
+    loop {
+        let received = tokio::time::timeout_at(until, receive_code(&mut waiting, &mut tell))
+            .await
+            .map_err(|_| no_answer(wait))??;
+        if received.is_pasted {
+            tell(PASTE_RECEIVED);
+        }
+        match client.login_with_code(&received.code, &verifier).await {
+            Err(e) if received.is_pasted && !e.is_server_failure() => tell(CODE_REFUSED),
+            outcome => return outcome.map(|_| ()),
+        }
+    }
+}
+
+struct Waiting {
+    listener: TcpListener,
+    redirect_to: reqwest::Url,
+    connections: JoinSet<Option<Result<String>>>,
+    paste: Option<Paste>,
+}
+
+struct Received {
+    code: String,
+    is_pasted: bool,
+}
+
+fn no_answer(wait: Duration) -> Error {
+    Error::Other(format!(
+        "No answer from the browser within {} seconds. If the sign-in ended on a web page \
+         instead of coming back to appf, the server does not allow this return address: \
+         its operator adds http://127.0.0.1:** to GOTRUE_URI_ALLOW_LIST.",
+        wait.as_secs()
+    ))
 }
 
 async fn receive_code(
-    listener: TcpListener,
-    redirect_to: reqwest::Url,
-    mut paste: Option<Paste>,
-    mut wrong_paste: impl FnMut(&'static str),
-) -> Result<String> {
-    let mut connections = JoinSet::new();
+    waiting: &mut Waiting,
+    tell: &mut impl FnMut(&'static str),
+) -> Result<Received> {
+    let Waiting {
+        listener,
+        redirect_to,
+        connections,
+        paste,
+    } = waiting;
     loop {
         tokio::select! {
             accepted = listener.accept() => {
@@ -110,17 +143,19 @@ async fn receive_code(
             }
             Some(done) = connections.join_next() => {
                 if let Ok(Some(outcome)) = done {
-                    return outcome;
+                    return outcome.map(|code| Received { code, is_pasted: false });
                 }
             }
-            line = pasted_line(&mut paste) => match line {
+            line = pasted_line(paste) => match line {
                 Some(Line::Text(text)) if text.trim().is_empty() => {}
-                Some(Line::Text(text)) => match pasted_outcome(&text, &redirect_to) {
-                    Ok(outcome) => return outcome,
-                    Err(why) => wrong_paste(why),
+                Some(Line::Text(text)) => match pasted_outcome(&text, redirect_to) {
+                    Ok(outcome) => {
+                        return outcome.map(|code| Received { code, is_pasted: true });
+                    }
+                    Err(why) => tell(why),
                 },
-                Some(Line::TooLong) => wrong_paste(PASTE_TOO_LONG),
-                None => paste = None,
+                Some(Line::TooLong) => tell(PASTE_TOO_LONG),
+                None => *paste = None,
             }
         }
     }
@@ -386,6 +421,10 @@ mod tests {
         assert!(err.to_string().contains("not a web address"), "{err}");
     }
 
+    fn has_a_cut_code(body: &[u8]) -> bool {
+        String::from_utf8_lossy(body).contains("cut")
+    }
+
     async fn token_exchange(server: &MockServer) -> Seen {
         let exchanged = Seen::default();
         let kept = exchanged.clone();
@@ -393,9 +432,19 @@ mod tests {
             .mock_async(move |when, then| {
                 when.method(POST)
                     .path("/gotrue/token")
+                    .is_true(|request| !has_a_cut_code(request.body_ref()))
                     .is_true(move |request| keep_body(&kept, request.body_ref()));
                 then.status(200)
                     .json_body(json!({"access_token": "access", "refresh_token": "refresh"}));
+            })
+            .await;
+        server
+            .mock_async(|when, then| {
+                when.method(POST)
+                    .path("/gotrue/token")
+                    .is_true(|request| has_a_cut_code(request.body_ref()));
+                then.status(403)
+                    .json_body(json!({"code": 403, "msg": "invalid flow state"}));
             })
             .await;
         exchanged
@@ -408,7 +457,7 @@ mod tests {
         let asked = provider(&server, "https://idp.example.com/saml").await;
         let exchanged = token_exchange(&server).await;
         let client = AppFlowyClient::new(None, None, server.base_url());
-        let mut refused = Vec::new();
+        let mut told = Vec::new();
         let outcome = sign_in(
             &client,
             "user@example.com",
@@ -420,10 +469,10 @@ mod tests {
                 }
                 Some(Paste::from_lines(receiver))
             },
-            |why| refused.push(why),
+            |what| told.push(what),
         )
         .await;
-        (outcome, refused, exchanged)
+        (outcome, told, exchanged)
     }
 
     fn typed(text: impl Into<String>) -> Line {
@@ -432,7 +481,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_pasted_callback_address_finishes_the_sign_in() {
-        let (outcome, refused, exchanged) = paste_each(|redirect_to| {
+        let (outcome, told, exchanged) = paste_each(|redirect_to| {
             vec![
                 typed(""),
                 typed("   "),
@@ -441,7 +490,7 @@ mod tests {
         })
         .await;
         outcome.unwrap();
-        assert!(refused.is_empty(), "{refused:?}");
+        assert_eq!(told, [PASTE_RECEIVED]);
         assert_eq!(text(&exchanged, "auth_code"), "pasted-code");
     }
 
@@ -460,7 +509,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_wrong_paste_is_refused_without_repeating_it_and_the_wait_goes_on() {
-        let (outcome, refused, exchanged) = paste_each(|redirect_to| {
+        let (outcome, told, exchanged) = paste_each(|redirect_to| {
             let port = reqwest::Url::parse(redirect_to).unwrap().port().unwrap();
             let path = redirect_to.rsplit_once("/callback/").unwrap().1;
             vec![
@@ -483,7 +532,7 @@ mod tests {
         .await;
         outcome.unwrap();
         assert_eq!(
-            refused,
+            told,
             [
                 WRONG_ADDRESS,
                 WRONG_ADDRESS,
@@ -491,10 +540,25 @@ mod tests {
                 WRONG_ADDRESS,
                 WRONG_ADDRESS,
                 ADDRESS_WITHOUT_CODE,
-                PASTE_TOO_LONG
+                PASTE_TOO_LONG,
+                PASTE_RECEIVED
             ]
         );
         assert_eq!(text(&exchanged, "auth_code"), "right");
+    }
+
+    #[tokio::test]
+    async fn a_pasted_code_the_server_does_not_accept_leaves_time_to_paste_again() {
+        let (outcome, told, exchanged) = paste_each(|redirect_to| {
+            vec![
+                typed(format!("{redirect_to}?code=cut")),
+                typed(format!("{redirect_to}?code=whole")),
+            ]
+        })
+        .await;
+        outcome.unwrap();
+        assert_eq!(told, [PASTE_RECEIVED, CODE_REFUSED, PASTE_RECEIVED]);
+        assert_eq!(text(&exchanged, "auth_code"), "whole");
     }
 
     #[tokio::test]
