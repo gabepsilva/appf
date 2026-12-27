@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 
 const WS: &str = "11111111-1111-1111-1111-111111111111";
 const DOC: &str = "22222222-2222-2222-2222-222222222222";
+const PAGE: &str = "33333333-3333-3333-3333-333333333333";
 
 fn appf(home: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_appf"));
@@ -378,4 +379,247 @@ fn the_help_of_every_doc_command_that_takes_a_row_names_it() {
         assert!(help(command).contains("row:<ROW_ID>"), "{command:?}");
     }
     assert!(!help(&["link"]).contains("row:<ROW_ID>"));
+}
+
+fn signed_in_at(home: &Path, server: &MockServer) -> Command {
+    let mut command = appf(home);
+    command
+        .env("APPFLOWY_EMAIL", "user@example.com")
+        .env("APPFLOWY_PASSWORD", "made-up")
+        .args(["--base-url", &server.base_url(), "-w", WS]);
+    command
+}
+
+fn server_with_one_page(server: &MockServer) -> httpmock::Mock<'_> {
+    server.mock(|when, then| {
+        when.method(POST).path("/gotrue/token");
+        then.status(200).json_body(json!({
+            "access_token": "a.b.c", "refresh_token": "r", "expires_in": 3600,
+            "user": {"id": WS, "email": "user@example.com"},
+        }));
+    });
+    server.mock(|when, then| {
+        when.method(GET).path(format!("/api/workspace/{WS}/folder"));
+        then.status(200).json_body(json!({"code": 0, "message": "ok", "data": {
+            "view_id": WS, "name": "Workspace", "layout": 0,
+            "children": [{"view_id": DOC, "name": "General", "is_space": true, "layout": 0, "children": [
+                {"view_id": PAGE, "name": "Notes", "layout": 0, "children": []},
+            ]}],
+        }}));
+    });
+    server.mock(|when, then| {
+        when.method(GET)
+            .path(format!("/api/workspace/{WS}/view/{DOC}"));
+        then.status(200)
+            .json_body(json!({"code": 0, "message": "ok", "data": {
+                "view_id": DOC, "name": "General", "layout": 0, "is_locked": false, "children": [],
+            }}));
+    });
+    server.mock(|when, then| {
+        when.method(GET)
+            .path(format!("/api/workspace/{WS}/database"));
+        then.status(200)
+            .json_body(json!({"code": 0, "message": "ok", "data": []}));
+    });
+    server.mock(|when, then| {
+        when.path_prefix("/api")
+            .is_false(|request| matches!(request.method().as_str(), "GET" | "HEAD" | "OPTIONS"));
+        then.status(500);
+    })
+}
+
+#[test]
+fn an_empty_page_path_is_refused_as_that_by_every_command_that_takes_one() {
+    let home = tempfile::tempdir().unwrap();
+    let server = MockServer::start();
+    let writes = server_with_one_page(&server);
+    let local = home.path().join("made-up.md");
+    std::fs::write(&local, "text\n").unwrap();
+    let local = local.to_str().unwrap();
+    let out = home.path().join("out");
+    let out = out.to_str().unwrap();
+    let block = "block";
+    let commands: &[&[&str]] = &[
+        &["ls", ""],
+        &["tree", ""],
+        &["export", "", "-o", out],
+        &["doc", "get", ""],
+        &["doc", "blocks", ""],
+        &["doc", "append", "", "x"],
+        &["doc", "image", "", "--url", "https://example.com/a.png"],
+        &["doc", "video", "", "--url", "https://example.com/a.mp4"],
+        &["doc", "rm-block", "", block],
+        &["doc", "add", "", "divider"],
+        &["doc", "add", DOC, "page-link", "--page", ""],
+        &["doc", "add", DOC, "linked-grid", "--db", ""],
+        &["doc", "set-text", "", block, "x"],
+        &["doc", "move-block", "", block, "--top"],
+        &["doc", "comment", "list", ""],
+        &["doc", "comment", "add", "", block, "x"],
+        &["doc", "text-color", "", block, "rose"],
+        &["doc", "block-background", "", block, "rose"],
+        &["doc", "callout-icon", "", block, "💡"],
+        &["doc", "font", "", block, "Lora"],
+        &["doc", "duplicate", "", block],
+        &["doc", "link", "", block],
+        &["page", "create", "", "name"],
+        &["page", "create", "General", "name", "--after", ""],
+        &["page", "info", ""],
+        &["page", "rename", "", "name"],
+        &["page", "move", "", "General"],
+        &["page", "move", "General", ""],
+        &["page", "trash", ""],
+        &["page", "restore", ""],
+        &["page", "duplicate", ""],
+        &["page", "icon", "", "🚀"],
+        &["page", "cover", "", "blue"],
+        &["page", "favorite", ""],
+        &["page", "unfavorite", ""],
+        &["page", "lock", ""],
+        &["page", "unlock", ""],
+        &["page", "width", "", "full"],
+        &["page", "history", ""],
+        &["page", "publish", ""],
+        &["page", "unpublish", "", "--yes"],
+        &["page", "published", ""],
+        &["page", "share", "list", ""],
+        &["page", "share", "link", ""],
+        &["site", "homepage", ""],
+        &["space", "rename", "", "name"],
+        &["space", "icon", "", "--remove"],
+        &["file", "ls", ""],
+        &["file", "upload", local, "--to", ""],
+        &["file", "url", "", "a.png"],
+        &["file", "info", "", "a.png"],
+        &["file", "rm", "", "a.png", "--yes"],
+        &["file", "download", "", "a.png", "-o", out],
+        &["db", "fields", ""],
+        &["db", "rows", ""],
+        &["db", "row", "get", "", DOC],
+        &["db", "view", "list", ""],
+    ];
+    let mut wrong = Vec::new();
+    for command in commands {
+        let output = signed_in_at(home.path(), &server)
+            .args(*command)
+            .output()
+            .unwrap();
+        let error = error_text(&output);
+        if output.status.success() || !error.contains("The path is empty") {
+            wrong.push(format!("{command:?}: {error}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    writes.assert_calls(0);
+}
+
+#[test]
+fn a_document_command_refuses_the_workspace_root_as_a_page() {
+    let home = tempfile::tempdir().unwrap();
+    let server = MockServer::start();
+    let writes = server_with_one_page(&server);
+    for command in [&["doc", "get", "/"][..], &["doc", "append", "//", "x"]] {
+        let output = signed_in_at(home.path(), &server)
+            .args(command)
+            .output()
+            .unwrap();
+        let error = error_text(&output);
+        assert!(
+            !output.status.success() && error.contains("is the workspace itself"),
+            "{command:?}: {error}"
+        );
+    }
+    let listed = signed_in_at(home.path(), &server)
+        .args(["ls", "/"])
+        .output()
+        .unwrap();
+    assert!(listed.status.success(), "{}", error_text(&listed));
+    writes.assert_calls(0);
+}
+
+fn serve_one_icon(server: &MockServer) {
+    server.mock(|when, then| {
+        when.method(GET).path("/af_icons/icons.json");
+        then.status(200)
+            .json_body(json!({"mail": [{"id": "mail/send-email", "name": "send-email"}]}));
+    });
+}
+
+#[test]
+fn save_gives_the_id_of_the_new_page_where_page_create_does() {
+    let home = tempfile::tempdir().unwrap();
+    let server = MockServer::start();
+    let saved = server.mock(|when, then| {
+        when.method(POST)
+            .path(format!("/api/workspace/{WS}/page-view"));
+        then.status(200)
+            .json_body(json!({"code": 0, "message": "ok", "data": {"view_id": PAGE}}));
+    });
+    server_with_one_page(&server);
+    let output = signed_in_at(home.path(), &server)
+        .args(["--json", "save", "General", "T", "--content", "x"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", error_text(&output));
+    saved.assert_calls(1);
+    let answer: Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    assert_eq!(answer["view_id"], json!(PAGE), "{answer}");
+    assert_eq!(answer["page"]["view_id"], json!(PAGE), "{answer}");
+}
+
+#[test]
+fn an_icon_name_the_web_app_does_not_have_is_refused_before_anything_is_written() {
+    let home = tempfile::tempdir().unwrap();
+    let server = MockServer::start();
+    let writes = server_with_one_page(&server);
+    serve_one_icon(&server);
+    let name = "interface_essential/nope";
+    for command in [
+        &["page", "icon", PAGE, "--icon", name][..],
+        &["space", "create", "Made up", "--icon", name],
+        &["space", "icon", "General", name],
+        &["doc", "add", PAGE, "callout", "x", "--icon", name],
+        &["doc", "callout-icon", PAGE, "block", "--icon", name],
+    ] {
+        let output = signed_in_at(home.path(), &server)
+            .args(command)
+            .output()
+            .unwrap();
+        let error = error_text(&output);
+        assert!(
+            !output.status.success()
+                && error.contains("The web app has no icon named 'interface_essential/nope'"),
+            "{command:?}: {error}"
+        );
+    }
+    writes.assert_calls(0);
+}
+
+#[test]
+fn a_listed_icon_name_is_written_and_one_that_cannot_be_checked_is_written_with_a_warning() {
+    let home = tempfile::tempdir().unwrap();
+    for (served, name, warned) in [
+        (true, "mail/send-email", false),
+        (false, "mail/unchecked", true),
+    ] {
+        let server = MockServer::start();
+        let written = server.mock(|when, then| {
+            when.method(PATCH)
+                .path(format!("/api/workspace/{WS}/spaces/{DOC}"));
+            then.status(200)
+                .json_body(json!({"code": 0, "message": "ok", "data": null}));
+        });
+        server_with_one_page(&server);
+        if served {
+            serve_one_icon(&server);
+        }
+        let output = signed_in_at(home.path(), &server)
+            .args(["space", "icon", "General", name])
+            .output()
+            .unwrap();
+        let error = error_text(&output);
+        assert!(output.status.success(), "{error}");
+        assert_eq!(error.contains("was not checked"), warned, "{error}");
+        written.assert_calls(1);
+    }
 }

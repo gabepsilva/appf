@@ -18,5 +18,7 @@ pub use fault::{Fault, Place};
 pub use kind::Kind;
 pub use order::compare_for_sort;
 pub use table::{Column, Content, Formula, Table};
-pub use time::{Clock, DateStyle, Moment, TimeStyle, Unit};
+pub use time::{
+    names_a_day_that_does_not_exist, names_a_time_zone, Clock, DateStyle, Moment, TimeStyle, Unit,
+};
 pub use value::{DateValue, Value};

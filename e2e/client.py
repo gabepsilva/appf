@@ -5,6 +5,7 @@ import os
 import re
 import secrets
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 
 
 class Broken(Exception):
@@ -50,6 +51,12 @@ class Appf:
         result = self.start(arguments, stdin)
         need(result.returncode == 0, f"appf {' '.join(arguments[:2])}: {result.stderr.strip()}")
         return result.stdout.strip()
+
+    def together(self, *commands):
+        with ThreadPoolExecutor(max_workers=len(commands)) as pool:
+            results = list(pool.map(self.start, commands))
+        for arguments, result in zip(commands, results):
+            need(result.returncode == 0, f"appf {' '.join(arguments[:2])}: {result.stderr.strip()}")
 
     def refuses(self, *arguments, because):
         result = self.start(arguments)

@@ -2,6 +2,7 @@ use std::path::Path;
 
 pub use appf_core::checks::{check_emoji, check_web_address};
 use appf_core::client::MULTIPART_CHUNK_SIZE_BYTES;
+use appf_core::icon::{check_icon_is_listed, served_icons, ICON_LIST};
 pub use appf_core::icon::{icon_parts, IconColor};
 use appf_core::output::{print_json, print_table, str_field, term_safe_line};
 use appf_core::{Ctx, Error, Method, Result};
@@ -10,7 +11,6 @@ use serde_json::{json, Value};
 const EMOJI: i64 = 0;
 const IMAGE: i64 = 1;
 const ICON: i64 = 2;
-const ICON_LIST: &str = "/af_icons/icons.json";
 const TINT_PREFIX: &str = "appflowy_them_color_tint";
 const GRADIENT_PREFIX: &str = "appflowy_them_color_gradient";
 const COVER_COLORS: [&str; 10] = [
@@ -86,16 +86,11 @@ async fn random_icon(ctx: &Ctx, kind: RandomKind) -> Result<Value> {
     if kind == RandomKind::Emoji {
         return Ok(json!({"ty": EMOJI, "value": emoji_at(random_below(usize::MAX))}));
     }
-    let answer = ctx
-        .client
-        .request_bytes_ext(Method::GET, ICON_LIST, None, None, &[])
-        .await
-        .map_err(|err| {
-            Error::Other(format!(
-                "The server does not serve the web app's list of icons at {ICON_LIST}: {err}"
-            ))
-        })?;
-    let icons: Value = serde_json::from_slice(&answer.body).unwrap_or(Value::Null);
+    let icons = served_icons(ctx).await.map_err(|err| {
+        Error::Other(format!(
+            "The server does not serve the web app's list of icons at {ICON_LIST}: {err}"
+        ))
+    })?;
     let id = icon_at(&icons, random_below(usize::MAX), random_below(usize::MAX))
         .ok_or_else(|| Error::Other(format!("The list of icons at {ICON_LIST} holds no icon.")))?;
     let color = IconColor::ALL[random_below(IconColor::ALL.len())];
@@ -326,6 +321,9 @@ pub async fn page_icon(ctx: &Ctx, path: &str, choice: IconChoice<'_>) -> Result<
         return Err(Error::Validation(format!(
             "{id} is a space. Set its icon with `appf space icon`."
         )));
+    }
+    if let IconChoice::Icon(name, _) = &choice {
+        check_icon_is_listed(ctx, name).await?;
     }
     let icon = match (&choice, icon) {
         (IconChoice::File(file), _) => {

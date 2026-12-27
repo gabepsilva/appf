@@ -2,6 +2,7 @@ use appf_core::collab_doc::COLLAB_TYPE_DOCUMENT;
 use appf_core::collab_edit::{fetch_collab_doc, push_web_update};
 use appf_core::ctx::find_view;
 use appf_core::output::str_field;
+use appf_core::page_lock::PageLock;
 use appf_core::{Ctx, Error, Result};
 use serde_json::{json, Map, Value};
 use yrs::{Any, Doc, Map as _, MapRef, Out, ReadTxn, StateVector, Transact};
@@ -17,6 +18,7 @@ pub struct BlockTabs {
     pub parent: String,
     doc: Doc,
     since: StateVector,
+    _lock: Option<PageLock>,
 }
 
 fn flag(node: &Value, key: &str) -> bool {
@@ -131,9 +133,18 @@ impl BlockTabs {
         tree: &Value,
         named: &str,
         database_id: &str,
+        to_change: bool,
     ) -> Result<Option<BlockTabs>> {
         let Some((page, view)) = view_in_a_document(tree, named) else {
             return Ok(None);
+        };
+        let lock = match to_change {
+            true => {
+                let lock = ctx.lock_page(page).await?;
+                ctx.forget_folder_tree();
+                lock
+            }
+            false => None,
         };
         let doc = fetch_collab_doc(&ctx.client, ws, page, COLLAB_TYPE_DOCUMENT).await?;
         let since = doc.transact().state_vector();
@@ -172,6 +183,7 @@ impl BlockTabs {
             parent,
             doc,
             since,
+            _lock: lock,
         }))
     }
 

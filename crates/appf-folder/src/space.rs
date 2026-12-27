@@ -1,3 +1,4 @@
+use appf_core::icon::check_icon_is_listed;
 use appf_core::output::{print_json, str_field, term_safe_line};
 use appf_core::{Ctx, Error, Method, Result};
 use serde_json::{json, Map, Value};
@@ -305,6 +306,9 @@ pub async fn space_create(
     check_levels(access, levels, yes)?;
     let body = new_space_body(name, icon, color, access, levels)?;
     let ws = ctx.workspace_id().await?;
+    if let Some(icon) = icon {
+        check_icon_is_listed(ctx, icon).await?;
+    }
     let data = ctx
         .send(
             Method::POST,
@@ -440,6 +444,9 @@ pub async fn space_look(ctx: &Ctx, path: &str, look: SpaceLook<'_>) -> Result<()
     let body = space_change(&look)?;
     let (ws, node) = find_space(ctx, path).await?;
     let id = str_field(&node, "view_id", "").to_string();
+    if let SpaceLook::Icon(name, _) = &look {
+        check_icon_is_listed(ctx, name).await?;
+    }
     ctx.send(
         Method::PATCH,
         &format!("/api/workspace/{ws}/spaces/{id}"),

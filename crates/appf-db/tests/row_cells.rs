@@ -295,6 +295,40 @@ async fn cell_after_set(start: &[(&str, Value)], cell: &str, field_id: &str) -> 
 }
 
 #[tokio::test]
+async fn a_day_that_does_not_exist_is_refused_by_every_row_command_before_any_write() {
+    let server = MockServer::start_async().await;
+    mock_database(&server).await;
+    mock_your_reminders(&server, &your_reminders(&[])).await;
+    mock_row_collab(&server, &row_collab(&[])).await;
+    let (post, _) = mock_row_write(&server, POST).await;
+    let (put, _) = mock_row_write(&server, PUT).await;
+    let (update, _) = mock_web_update(&server).await;
+    for command in [
+        vec!["add", DB],
+        vec!["upsert", DB, "--key", "k1"],
+        vec!["set", DB, ROW],
+    ] {
+        for value in [
+            "2025-02-30",
+            "2025-02-29T10:00",
+            "2025-04-31+08:00",
+            "2025-04-06T24:00",
+            r#"{"start":"2025-04-06","end":"2025-04-31"}"#,
+        ] {
+            let cell = format!("Due={value}");
+            let mut args = command.clone();
+            args.extend(["--cell", "Name=a", "--cell", &cell]);
+            let err = exec(&server, &args).await.expect_err("refused").to_string();
+            assert!(err.contains("not an ISO 8601 date"), "{value}: {err}");
+        }
+    }
+    assert_eq!(
+        post.calls_async().await + put.calls_async().await + update.calls_async().await,
+        0
+    );
+}
+
+#[tokio::test]
 async fn a_bad_number_is_refused_by_every_row_command_before_any_write() {
     let server = MockServer::start_async().await;
     mock_database(&server).await;

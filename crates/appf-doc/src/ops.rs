@@ -9,10 +9,13 @@ use appf_core::collab_doc::COLLAB_TYPE_DOCUMENT;
 use appf_core::collab_edit::{
     decode_doc_state, fetch_collab_doc, push_web_update, COLLAB_TYPE_DATABASE_ROW,
 };
-use appf_core::ctx::{is_uuid, resolve_in_tree, view_names};
+use appf_core::ctx::{
+    is_uuid, is_workspace_root, refuse_an_empty_path, resolve_in_tree, view_names,
+};
 use appf_core::markdown::{is_blank_text, parse_content_to_blocks, Block};
 use appf_core::mention_lookup::Mentions;
-use appf_core::output::str_field;
+use appf_core::output::{str_field, term_safe_line};
+use appf_core::page_lock::PageLock;
 use appf_core::render::{document_to_markdown_with_names, names_other_views};
 use appf_core::symbols::blocks_with_typed_symbols;
 use appf_core::{Ctx, Error, Method, Result};
@@ -87,6 +90,13 @@ pub async fn resolve_doc(ctx: &Ctx, ws: &str, path: &str) -> Result<(String, Opt
 async fn find_doc(ctx: &Ctx, ws: &str, path: &str) -> Result<FoundDoc> {
     if let Some(row) = row_id_of(path)? {
         return FoundDoc::of_row(row);
+    }
+    refuse_an_empty_path(path)?;
+    if is_workspace_root(path) {
+        return Err(Error::Validation(format!(
+            "'{}' is the workspace itself, not a page. Give a Space/Page path or a view id.",
+            term_safe_line(path)
+        )));
     }
     let trimmed = path.trim_matches('/');
     if is_uuid(trimmed) {
@@ -334,14 +344,15 @@ fn not_a_doc(id: &str, e: Error) -> Error {
     }
 }
 
-pub async fn refuse_a_locked_page(ctx: &Ctx, ws: &str, view_id: &str) -> Result<()> {
-    let view = ctx
-        .get(
-            &format!("/api/workspace/{ws}/view/{view_id}"),
-            &[("depth", "0".to_string())],
-        )
-        .await?;
-    if view.get("is_locked").and_then(Value::as_bool) == Some(true) {
+async fn refuse_a_read_only_page(ctx: &Ctx, ws: &str, view_id: &str) -> Result<()> {
+    let page = ctx.open_view(ws, view_id).await?;
+    if !page.can_write {
+        return Err(Error::Validation(format!(
+            "Page {view_id} is shared with you to read, not to edit, so its text cannot be changed. \
+             Ask the person who shared it for \"can edit\"."
+        )));
+    }
+    if page.view.get("is_locked").and_then(Value::as_bool) == Some(true) {
         return Err(Error::Validation(format!(
             "Page {view_id} is locked, so its text cannot be changed, as in the web app. \
              Unlock it with `appf page unlock {view_id}`, then run the command again."
@@ -355,6 +366,7 @@ pub(crate) struct OpenDoc {
     pub(crate) id: String,
     pub(crate) doc: Doc,
     before: StateVector,
+    lock: Option<Arc<PageLock>>,
 }
 
 impl OpenDoc {
@@ -365,19 +377,37 @@ impl OpenDoc {
     }
 
     pub(crate) async fn to_change(ctx: &Ctx, path: &str) -> Result<Self> {
+        let (ws, id) = Self::changeable(ctx, path).await?;
+        Self::fetch_locked(ctx, ws, id).await
+    }
+
+    pub(crate) async fn to_mark(ctx: &Ctx, path: &str) -> Result<Self> {
+        let ws = ctx.workspace_id().await?;
+        let (id, _) = resolve_doc(ctx, &ws, path).await?;
+        Self::fetch_locked(ctx, ws, id).await
+    }
+
+    async fn fetch_locked(ctx: &Ctx, ws: String, id: String) -> Result<Self> {
+        let lock = ctx.lock_page(&id).await?;
+        let mut open = Self::fetch(ctx, ws, id).await?;
+        open.lock = lock.map(Arc::new);
+        Ok(open)
+    }
+
+    async fn changeable(ctx: &Ctx, path: &str) -> Result<(String, String)> {
         let ws = ctx.workspace_id().await?;
         let (id, _) = resolve_doc(ctx, &ws, path).await?;
         if row_id_of(path)?.is_none() {
-            refuse_a_locked_page(ctx, &ws, &id).await?;
+            refuse_a_read_only_page(ctx, &ws, &id).await?;
         }
-        Self::fetch(ctx, ws, id).await
+        Ok((ws, id))
     }
 
     pub(crate) async fn for_new_blocks(ctx: &Ctx, path: &str) -> Result<Self> {
         let ws = ctx.workspace_id().await?;
         let (id, _) = resolve_doc_for_write(ctx, &ws, path).await?;
         if row_id_of(path)?.is_none() {
-            refuse_a_locked_page(ctx, &ws, &id).await?;
+            refuse_a_read_only_page(ctx, &ws, &id).await?;
         }
         Self::fetch(ctx, ws, id).await
     }
@@ -392,6 +422,7 @@ impl OpenDoc {
             id,
             doc,
             before,
+            lock: None,
         })
     }
 
@@ -415,7 +446,9 @@ impl OpenDoc {
     }
 
     pub(crate) async fn again(&self, ctx: &Ctx) -> Result<Self> {
-        Self::fetch(ctx, self.ws.clone(), self.id.clone()).await
+        let mut fresh = Self::fetch(ctx, self.ws.clone(), self.id.clone()).await?;
+        fresh.lock.clone_from(&self.lock);
+        Ok(fresh)
     }
 }
 
@@ -671,7 +704,7 @@ pub async fn append_with(
     let ws = ctx.workspace_id().await?;
     let (id, _) = resolve_doc_for_write(ctx, &ws, path).await?;
     if row_id_of(path)?.is_none() {
-        refuse_a_locked_page(ctx, &ws, &id).await?;
+        refuse_a_read_only_page(ctx, &ws, &id).await?;
     }
     let mut mentions = Mentions::new(ctx, &ws, Some(&id));
     mentions.resolve_blocks(&mut blocks).await?;
@@ -917,7 +950,7 @@ pub async fn save_with(
             })),
         )
         .await?;
-    let mut out = json!({"page": page, "block_count": count});
+    let mut out = json!({"view_id": page["view_id"], "page": page, "block_count": count});
     if let Some(warning) = mentions.tell_the_people_or_warn(None, notify).await {
         out["warning"] = json!(warning);
     }

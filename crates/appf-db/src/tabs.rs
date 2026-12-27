@@ -536,7 +536,7 @@ fn loose_tabs(views: &[DatabaseView]) -> Vec<Tab> {
         .collect()
 }
 
-async fn tabs_of(open: &OpenDatabase<'_>, named: &[&str]) -> Result<Tabs> {
+async fn tabs_of(open: &OpenDatabase<'_>, named: &[&str], to_change: bool) -> Result<Tabs> {
     let tree = open.ctx.folder_tree(open.ws).await?;
     let mut ids: Vec<&str> = named.to_vec();
     let resolved;
@@ -547,7 +547,9 @@ async fn tabs_of(open: &OpenDatabase<'_>, named: &[&str]) -> Result<Tabs> {
         }
     }
     for id in &ids {
-        if let Some(block) = BlockTabs::find(open.ctx, open.ws, &tree, id, &open.id).await? {
+        let found = BlockTabs::find(open.ctx, open.ws, &tree, id, &open.id, to_change).await?;
+        if let Some(block) = found {
+            let tree = open.ctx.folder_tree(open.ws).await?;
             return Ok(Tabs {
                 container: Some(block.parent.clone()),
                 tabs: block_tab_list(&tree, &block.ids, &open.views),
@@ -607,7 +609,7 @@ async fn open_db<'a>(ctx: &'a Ctx, ws: &'a str, arg: &str) -> Result<OpenDatabas
 
 async fn list(ctx: &Ctx, ws: &str, arg: &DbArg) -> Result<()> {
     let open = open_db(ctx, ws, &arg.db).await?;
-    let tabs = tabs_of(&open, &[arg.db.as_str()]).await?;
+    let tabs = tabs_of(&open, &[arg.db.as_str()], false).await?;
     if ctx.json {
         let listed: Vec<Value> = tabs
             .tabs
@@ -655,7 +657,7 @@ async fn add(
     name: Option<&str>,
 ) -> Result<()> {
     let open = open_db(ctx, ws, &arg.db).await?;
-    let tabs = tabs_of(&open, &[arg.db.as_str()]).await?;
+    let tabs = tabs_of(&open, &[arg.db.as_str()], true).await?;
     let container = tabs.container.clone().ok_or_else(|| no_tabs(&open.id))?;
     let layout = layout.layout();
     let name = name.unwrap_or(layout.view_name());
@@ -755,7 +757,7 @@ fn copy_name(name: &str) -> String {
 
 async fn duplicate(ctx: &Ctx, ws: &str, arg: &ViewArg, name: Option<&str>) -> Result<()> {
     let (open, view) = open_view(ctx, ws, arg).await?;
-    let tabs = tabs_of(&open, &[view.id.as_str()]).await?;
+    let tabs = tabs_of(&open, &[view.id.as_str()], true).await?;
     let container = tabs.container.clone().ok_or_else(|| no_tabs(&open.id))?;
     let index = tabs
         .tabs
@@ -843,7 +845,7 @@ async fn put_after(
 
 async fn move_tab(ctx: &Ctx, ws: &str, arg: &ViewArg, after: Option<&str>) -> Result<()> {
     let (open, view) = open_view(ctx, ws, arg).await?;
-    let tabs = tabs_of(&open, &[view.id.as_str()]).await?;
+    let tabs = tabs_of(&open, &[view.id.as_str()], true).await?;
     let container = tabs.container.clone().ok_or_else(|| no_tabs(&open.id))?;
     let prev = match after {
         Some(after) => {
@@ -885,7 +887,7 @@ async fn move_tab(ctx: &Ctx, ws: &str, arg: &ViewArg, after: Option<&str>) -> Re
 
 async fn rm(ctx: &Ctx, ws: &str, arg: &ViewArg, yes: bool) -> Result<()> {
     let (open, view) = open_one_tab(ctx, ws, arg).await?;
-    let tabs = tabs_of(&open, &[view.id.as_str()]).await?;
+    let tabs = tabs_of(&open, &[view.id.as_str()], true).await?;
     let label = format!(
         "{} view {} ({})",
         layout_word(&view).unwrap_or("database"),

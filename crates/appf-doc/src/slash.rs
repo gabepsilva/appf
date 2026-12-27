@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use appf_core::checks::{is_web_address, web_address_with_scheme};
 use appf_core::collab::refuse_nested_value;
-use appf_core::ctx::is_uuid;
+use appf_core::ctx::{is_uuid, refuse_an_empty_path};
 use appf_core::delta::DeltaOp;
 use appf_core::icon::IconColor;
 use appf_core::markdown::{
@@ -1640,6 +1640,15 @@ fn how_to_remove(made: &Made) -> String {
 
 pub async fn add(ctx: &Ctx, args: &AddArgs) -> Result<Value> {
     args.validate()?;
+    [&args.page, &args.db]
+        .into_iter()
+        .flatten()
+        .try_for_each(|path| refuse_an_empty_path(path))?;
+    if let (Kind::Callout, Some(icon)) = (args.kind, args.icon.as_deref()) {
+        CalloutIcon::read(icon, args.color)?
+            .check_listed(ctx)
+            .await?;
+    }
     if matches!(args.kind, Kind::Image | Kind::Video) && !args.is_empty_media() {
         let ty = if args.kind == Kind::Video {
             "video"

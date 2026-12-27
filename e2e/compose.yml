@@ -109,7 +109,7 @@ services:
       cloud:
         condition: service_healthy
 
-  # The web app. Only `e2e/compare` starts it.
+  # The web app. It serves the list of icons that `appf` checks icon names against.
   web:
     image: ${E2E_WEB_IMAGE:-appflowyinc/appflowy_web:0.22.6@sha256:ca707c2a0890d2c934f3e523a160868f85933905ccee0f9733c5a3e95c0052a0}
     profiles: [web]
