@@ -3,7 +3,9 @@ use appf_core::collab_fields::DatabaseField;
 use appf_core::collab_views::{is_filter_group, joins_by_or};
 use appf_core::output::term_safe_line;
 use appf_core::{Ctx, Error, Result};
-use appf_formula::{Clock, DateValue, Kind, Moment, Unit};
+use appf_formula::{
+    names_a_day_that_does_not_exist, names_a_time_zone, Clock, DateValue, Kind, Moment, Unit,
+};
 use serde_json::{json, Value};
 
 use crate::book::{result_kind, Answer, Meaning};
@@ -575,6 +577,17 @@ fn day_in(clock: &Clock, text: &str) -> Result<(Moment, bool)> {
     if let Some(days) = named {
         let day = clock.shift(clock.today(), days, Unit::Day);
         return Ok((day.unwrap_or_else(|| clock.today()), true));
+    }
+    if names_a_time_zone(text) {
+        return Err(Error::Validation(format!(
+            "{text:?} names a time zone. A date filter asks about a day, as this computer counts it: \
+             write the date without a zone, such as 2026-12-24."
+        )));
+    }
+    if names_a_day_that_does_not_exist(text) {
+        return Err(Error::Validation(format!(
+            "{text:?} is not a date: that day does not exist."
+        )));
     }
     clock
         .read(text)
@@ -1342,6 +1355,57 @@ mod tests {
         assert!(!fits(Family::Person, 0, "[\"a\",\"b\"]", &people(&["a"])));
         assert!(fits(Family::Person, 0, "[\"a\"]", &people(&["a", "b"])));
         assert!(fits(Family::Person, 2, "", &people(&[])));
+    }
+
+    #[test]
+    fn a_filter_date_with_any_form_of_a_zone_is_refused_in_the_same_words() {
+        let clock = Clock::here();
+        for text in [
+            "2025-04-06Z",
+            "2025-04-06z",
+            "2025-04-06+08:00",
+            "2025-04-06-03:30",
+            "2025-04-06+0800",
+            "2025-04-06+08",
+            "2025-04-06 +08:00",
+            "2025-04-06 UTC",
+            "2025-04-06T10:00:00Z",
+            "2025-04-06T10:00+01:00",
+            "April 6, 2025Z",
+            "04/06/2025-03:30",
+        ] {
+            let error = day_in(&clock, text).unwrap_err().to_string();
+            assert!(error.contains("names a time zone"), "{text}: {error}");
+        }
+        for text in [
+            "2025-04-06",
+            "2025/4/6",
+            "20250406",
+            "2025-04-06 10:00",
+            "2025-04-06T10:00:00.000",
+            "6 April 2025",
+            "04/06/2025",
+            "2025-04-06 5 pm",
+            "today",
+        ] {
+            assert!(day_in(&clock, text).is_ok(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_filter_date_that_does_not_exist_is_refused() {
+        let clock = Clock::here();
+        for text in [
+            "2025-02-30",
+            "2025-13-01",
+            "2025-04-31",
+            "2025/02/29",
+            "02/30/2025",
+        ] {
+            let error = day_in(&clock, text).unwrap_err().to_string();
+            assert!(error.contains("is not a date"), "{text}: {error}");
+        }
+        assert!(day_in(&clock, "2024-02-29").is_ok());
     }
 
     #[test]

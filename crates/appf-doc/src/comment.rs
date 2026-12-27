@@ -469,7 +469,7 @@ pub async fn list(ctx: &Ctx, path: &str, show: Show) -> Result<Value> {
 
 pub async fn add(ctx: &Ctx, args: &AddCommentArgs) -> Result<Value> {
     let content = checked_content(&args.content)?;
-    let open = OpenDoc::existing(ctx, &args.path).await?;
+    let open = OpenDoc::to_mark(ctx, &args.path).await?;
     {
         let p = parts(&open.doc)?;
         let txn = open.doc.transact();
@@ -594,7 +594,7 @@ pub async fn resolve(ctx: &Ctx, path: &str, comment_id: &str, resolved: bool) ->
 }
 
 pub async fn delete(ctx: &Ctx, path: &str, comment_id: &str) -> Result<Value> {
-    let open = OpenDoc::existing(ctx, path).await?;
+    let open = OpenDoc::to_mark(ctx, path).await?;
     let comments = fetch_comments(ctx, &open.ws, &open.id).await?;
     find_comment(&comments, comment_id)?;
     ctx.send(

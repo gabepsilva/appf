@@ -35,7 +35,7 @@ def main():
     chosen = [case for case in CASES if not options.only or case.id in options.only]
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="appf-e2e-") as folder:
-        with ThrowawayServer(newest=options.newest) as server:
+        with ThrowawayServer(newest=options.newest, web=True) as server:
             print(f"The server started in {time.monotonic() - started:.0f} s.", flush=True)
             appf = Appf(options.appf, server, folder)
             print(appf.run("--version"), appf.run("health"), sep="\n", flush=True)

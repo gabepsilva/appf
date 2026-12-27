@@ -29,7 +29,7 @@ appf --json db rows "QA/Bugs" --filter 'Status is Open' --filter 'Found after 20
 | date | `on`, `before`, `after` and a date or `today`; `is this week`; `is in the past 7 days`; `between A and B` |
 | person, relation | `contains`, `does not contain` |
 
-All filters must fit; `--any` keeps a row that fits one. `--search TEXT` looks in every cell. `--as-view` uses the
+A filter date takes no time zone. All filters must fit; `--any` keeps a row that fits one. `--search TEXT` looks in every cell. `--as-view` uses the
 filters and sorts saved in the view. An error names the conditions that the field takes.
 
 Formula and rollup fields are worked out in `cells`. One that does not work is in `cell_errors` of the row.
@@ -86,8 +86,8 @@ deleted row brings that row back with its old body and its old values in the cel
 
 - **Date:** write the offset of the user's time zone, and ask for the zone when you do not know it. A
   time without an offset is stored as UTC. A date alone is stored as noon UTC; east of UTC+11, write the
-  offset after it (`2026-12-24+13:00`) to keep the day. The web app stores a picked day like that too. A date that does not exist, such as `2026-02-31`, is accepted and
-  moves to the next month.
+  offset after it (`2026-12-24+13:00`) to keep the day. The web app stores a picked day like that too. A date that does not exist, such as `2026-02-31`, is refused and nothing
+  is written.
 - **`... was created, but these cells are not set`** after `db row add`: the row exists. Run the
   `db row set` command from the message. A second `add` makes a second row.
 - **Change a checklist:**

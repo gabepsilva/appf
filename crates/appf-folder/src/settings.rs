@@ -118,12 +118,7 @@ pub(crate) async fn document_page(ctx: &Ctx, path: &str, what: &str) -> Result<D
             "The workspace root has no {what}. Name a page."
         )));
     }
-    let view = ctx
-        .get(
-            &format!("/api/workspace/{ws}/view/{id}"),
-            &[("depth", "0".to_string())],
-        )
-        .await?;
+    let view = ctx.open_view(&ws, &id).await?.view;
     let kind = layout_word(&view);
     if kind != "page" {
         return Err(Error::Validation(format!(

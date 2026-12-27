@@ -128,6 +128,12 @@ appf login --sso --email user@example.com
 The domain of your email address picks the identity provider. Your browser opens there, you sign in,
 and the session is saved. The link is printed too.
 
+**Over SSH**, or whenever the browser is on another computer: open the printed link there and sign in.
+The browser ends on a page that does not load, with an address that starts with `http://127.0.0.1`.
+Copy that whole address from the address bar, paste it into the terminal where `appf` waits, and press
+Enter. What you paste is not shown; `appf` says when it has the address. Both ways are open at the same time, and the first one wins. This
+needs standard input to be a terminal.
+
 ```mermaid
 sequenceDiagram
     participant appf
@@ -143,8 +149,8 @@ sequenceDiagram
 ```
 
 > [!IMPORTANT]
-> - The browser must be on the same machine as `appf`: it comes back to a port that `appf` listens
->   on at `127.0.0.1`, for five minutes. Over SSH, use a [token](#token).
+> - The browser comes back to a port that `appf` listens on at `127.0.0.1`. From a browser on
+>   another computer, paste the address as above. Either way `appf` waits five minutes.
 > - The server must allow that return address: its `GOTRUE_URI_ALLOW_LIST` includes
 >   `http://127.0.0.1:**`.
 > - `--sso` works with SAML. Buttons such as "Continue with Google" are not supported.
@@ -238,6 +244,8 @@ stays in its slot, as in the web app.
 
 A page is named by a PATH: `Space/Page/Sub`. Each part is a name (case does not matter) or a view
 id. A view id alone also works. When a name matches twice, the error lists the ids to pick from.
+An empty PATH, as from a variable that is not set, is refused. `ls`, `tree` and `export` take the
+whole workspace when PATH is left out.
 
 The `doc` commands also take `row:<ROW_ID>`: the body of a database row, the page you see when you
 open the row. `appf db rows <DATABASE>` lists the row ids. A row that has no body yet gets one on
@@ -421,7 +429,7 @@ checks with the offline tests, scans the dependencies with the rules in `deny.to
 secrets in every commit. `rust-toolchain.toml` sets the Rust version. The e2e tests do not run in
 GitHub Actions: run them on your own computer.
 
-`e2e/run` starts an AppFlowy server in containers, runs the test cases of `e2e/cases.py` against it,
+`e2e/run` starts an AppFlowy server with its web app in containers, runs the test cases of `e2e/cases.py` against it,
 and deletes the server with its data, also when a test fails. A case fails the run when its result is
 worse than its expected result. The container versions are fixed in `e2e/compose.yml`;
 `e2e/run --newest` takes the newest AppFlowy.

@@ -584,3 +584,55 @@ async fn page_info_counts_the_children_in_the_folder_when_the_server_sends_none(
     assert_eq!(view["children"][0]["name"], "Deep");
     assert!(info_lines(&view).contains(&"children:    1".to_string()));
 }
+
+async fn guest_of_a_page(server: &MockServer, access_level: i64) -> Ctx {
+    server
+        .mock_async(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/view/{PAGE}"));
+            then.status(403)
+                .json_body(json!({"code": 1012, "message": "not through the regular endpoint"}));
+        })
+        .await;
+    server
+        .mock_async(move |when, then| {
+            when.method(GET)
+                .path(format!("/api/sharing/workspace/{WS}/view/{WS}"));
+            then.status(200)
+                .json_body(ok(json!({"view_id": WS, "children": [
+                    {"view_id": PAGE, "name": "Notes", "layout": 0, "access_level": access_level,
+                     "children": [{"view_id": OTHER, "name": "Deep", "layout": 1}]},
+                ]})));
+        })
+        .await;
+    ctx(server).await
+}
+
+#[tokio::test]
+async fn a_guest_who_can_edit_a_page_creates_a_page_under_it() {
+    let server = MockServer::start_async().await;
+    let guest = guest_of_a_page(&server, 30).await;
+    let sent = mock_creation(&server, "document").await;
+    create_page(&guest, PAGE, "New", Layout::Document, Some(OTHER))
+        .await
+        .unwrap();
+    assert_eq!(
+        only(&sent)["position"],
+        json!({"kind": "after", "view_id": OTHER})
+    );
+}
+
+#[tokio::test]
+async fn a_guest_who_can_only_view_or_comment_creates_no_page_and_is_told_why() {
+    for access_level in [10, 20] {
+        let server = MockServer::start_async().await;
+        let guest = guest_of_a_page(&server, access_level).await;
+        let sent = mock_creation(&server, "document").await;
+        let refused = create_page(&guest, PAGE, "New", Layout::Document, None)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("not to edit"), "{refused}");
+        assert!(sent.lock().unwrap().is_empty());
+    }
+}

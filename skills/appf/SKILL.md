@@ -41,6 +41,7 @@ When a command says `No workspace selected`, list them with `appf workspaces` an
 - **A view id** (a UUID) works in place of a whole PATH, not as a part of one. Use it when a page
   name holds a `/`, when a name matches twice (the error lists the ids), and for a page you go back
   to after a rename.
+- An empty PATH is refused. `ls`, `tree` and `export` take the whole workspace with no PATH at all.
 - **`row:<ROW_ID>`** in a `doc` command names the body of a database row. `file` commands and
   `export` do not take it.
 

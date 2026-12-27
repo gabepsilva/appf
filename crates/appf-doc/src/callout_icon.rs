@@ -1,5 +1,5 @@
 use appf_core::checks::check_emoji;
-use appf_core::icon::{icon_parts, IconColor};
+use appf_core::icon::{check_icon_is_listed, icon_parts, IconColor};
 use appf_core::output::{print_json, term_safe_line};
 use appf_core::{Ctx, Error, Result};
 use clap::{ArgGroup, Args};
@@ -37,6 +37,13 @@ impl<'a> CalloutIcon<'a> {
             ));
         }
         Ok(CalloutIcon::Emoji(text))
+    }
+
+    pub async fn check_listed(self, ctx: &Ctx) -> Result<()> {
+        match self {
+            CalloutIcon::Named(name, _) => check_icon_is_listed(ctx, name).await,
+            CalloutIcon::Emoji(_) | CalloutIcon::Removed => Ok(()),
+        }
     }
 
     pub fn data(self) -> Result<Map<String, Value>> {
@@ -136,6 +143,7 @@ pub async fn callout_icon(
     icon: CalloutIcon<'_>,
 ) -> Result<Value> {
     let stored = icon.data()?;
+    icon.check_listed(ctx).await?;
     let open = ops::OpenDoc::to_change(ctx, path).await?;
     let done = set_callout_icon(&open.doc, block_id, icon)?;
     let bytes = push_changed(ctx, &open, done.changed).await?;

@@ -39,7 +39,7 @@ pub async fn create_page(
     let ws = ctx.workspace_id().await?;
     let parent_id = ctx.resolve_view_id(&ws, parent).await?;
     not_workspace(&ws, &parent_id, "The parent")?;
-    let parent_view = view_with_children(ctx, &ws, &parent_id).await?;
+    let parent_view = parent_to_write_under(ctx, &ws, &parent_id).await?;
     let sibling = match after {
         Some(after) => Some(sibling_under(ctx, &ws, &parent_view, after).await?),
         None => None,
@@ -77,12 +77,15 @@ pub async fn create_page(
     Ok(answer)
 }
 
-async fn view_with_children(ctx: &Ctx, ws: &str, id: &str) -> Result<Value> {
-    ctx.get(
-        &format!("/api/workspace/{ws}/view/{id}"),
-        &[("depth", "1".to_string())],
-    )
-    .await
+async fn parent_to_write_under(ctx: &Ctx, ws: &str, id: &str) -> Result<Value> {
+    let parent = ctx.open_view_with_children(ws, id).await?;
+    if !parent.can_write {
+        return Err(Error::Validation(format!(
+            "Page {id} is shared with you to read, not to edit, so no page can be put under it. \
+             Ask the person who shared it for \"can edit\"."
+        )));
+    }
+    Ok(parent.view)
 }
 
 async fn sibling_under(ctx: &Ctx, ws: &str, parent: &Value, after: &str) -> Result<String> {
@@ -231,7 +234,7 @@ pub async fn page_move(ctx: &Ctx, path: &str, new_parent: &str, after: Option<&s
     not_workspace(&ws, &parent_id, "The new parent")?;
     let prev = match after {
         Some(after) => {
-            let parent_view = view_with_children(ctx, &ws, &parent_id).await?;
+            let parent_view = parent_to_write_under(ctx, &ws, &parent_id).await?;
             Some(sibling_under(ctx, &ws, &parent_view, after).await?)
         }
         None => None,
