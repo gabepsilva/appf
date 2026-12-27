@@ -146,3 +146,16 @@ async fn a_server_without_the_list_of_shared_pages_leaves_its_refusal_as_the_err
         assert_eq!(root["name"], "Workspace", "{status}");
     }
 }
+
+#[tokio::test]
+async fn a_busy_server_is_the_error_and_not_an_empty_workspace_or_a_refusal() {
+    for (status, code) in [(200, -5), (200, 1017), (429, 429)] {
+        let server = MockServer::start_async().await;
+        let answer = json!({"code": code, "message": "the server is busy"});
+        let ctx = guest_with_sharing_answer(&server, status, answer).await;
+        let folder = ctx.folder(WS, 1).await.unwrap_err().to_string();
+        assert!(folder.contains("the server is busy"), "{status}: {folder}");
+        let write = ops::append(&ctx, DOC, "x").await.unwrap_err().to_string();
+        assert!(write.contains("the server is busy"), "{status}: {write}");
+    }
+}

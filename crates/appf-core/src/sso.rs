@@ -425,6 +425,10 @@ mod tests {
         String::from_utf8_lossy(body).contains("cut")
     }
 
+    fn meets_a_busy_server(body: &[u8]) -> bool {
+        String::from_utf8_lossy(body).contains("busy")
+    }
+
     async fn token_exchange(server: &MockServer) -> Seen {
         let exchanged = Seen::default();
         let kept = exchanged.clone();
@@ -433,6 +437,7 @@ mod tests {
                 when.method(POST)
                     .path("/gotrue/token")
                     .is_true(|request| !has_a_cut_code(request.body_ref()))
+                    .is_true(|request| !meets_a_busy_server(request.body_ref()))
                     .is_true(move |request| keep_body(&kept, request.body_ref()));
                 then.status(200)
                     .json_body(json!({"access_token": "access", "refresh_token": "refresh"}));
@@ -445,6 +450,15 @@ mod tests {
                     .is_true(|request| has_a_cut_code(request.body_ref()));
                 then.status(403)
                     .json_body(json!({"code": 403, "msg": "invalid flow state"}));
+            })
+            .await;
+        server
+            .mock_async(|when, then| {
+                when.method(POST)
+                    .path("/gotrue/token")
+                    .is_true(|request| meets_a_busy_server(request.body_ref()));
+                then.status(200)
+                    .json_body(json!({"code": -5, "message": "the server is busy"}));
             })
             .await;
         exchanged
@@ -559,6 +573,15 @@ mod tests {
         outcome.unwrap();
         assert_eq!(told, [PASTE_RECEIVED, CODE_REFUSED, PASTE_RECEIVED]);
         assert_eq!(text(&exchanged, "auth_code"), "whole");
+    }
+
+    #[tokio::test]
+    async fn a_busy_server_is_the_error_and_not_a_wrong_code() {
+        let (outcome, told, _) =
+            paste_each(|redirect_to| vec![typed(format!("{redirect_to}?code=busy"))]).await;
+        let error = outcome.unwrap_err().to_string();
+        assert!(error.contains("the server is busy"), "{error}");
+        assert_eq!(told, [PASTE_RECEIVED]);
     }
 
     #[tokio::test]
