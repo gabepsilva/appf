@@ -9,6 +9,7 @@ use crate::b64::base64url_encode;
 use crate::client::AppFlowyClient;
 use crate::error::{Error, Result};
 use crate::sha256::sha256;
+use crate::terminal_paste::{Line, Paste};
 
 pub const BROWSER_WAIT: Duration = Duration::from_secs(300);
 
@@ -17,6 +18,19 @@ const REQUEST_LIMIT_BYTES: usize = 64 * 1024;
 const RECEIVED: &str = "appf received the answer. Close this tab and go back to the terminal.";
 
 const NOT_RECEIVED: &str = "Sign-in failed. The terminal says why.";
+
+const NO_CODE: &str = "the browser came back without a code";
+
+const WRONG_ADDRESS: &str = "That is not the address this sign-in waits for. Copy the whole address, \
+     starting with http://127.0.0.1, from the browser that you signed in with now, then paste it and \
+     press Enter.";
+
+const ADDRESS_WITHOUT_CODE: &str =
+    "That address has no code in it. Copy the whole address, then paste it and press Enter.";
+
+const PASTE_TOO_LONG: &str =
+    "That is too long to be the address of this sign-in. Copy only the address, then paste it and \
+     press Enter.";
 
 fn random_secret() -> String {
     format!(
@@ -51,7 +65,8 @@ pub async fn sign_in(
     client: &AppFlowyClient,
     email: &str,
     wait: Duration,
-    open: impl FnOnce(&str),
+    open: impl FnOnce(&str) -> Option<Paste>,
+    wrong_paste: impl FnMut(&'static str),
 ) -> Result<()> {
     let domain = email_domain(email)?;
     let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
@@ -60,36 +75,79 @@ pub async fn sign_in(
     let verifier = random_secret();
     let challenge = base64url_encode(&sha256(verifier.as_bytes()));
     let address = web_address(&client.sso_url(&domain, &redirect_to, &challenge).await?)?;
-    open(&address);
-    let code = tokio::time::timeout(wait, receive_code(listener, path))
-        .await
-        .map_err(|_| {
-            Error::Other(format!(
-                "No answer from the browser within {} seconds. If the sign-in ended on a web page \
+    let redirect_to = reqwest::Url::parse(&redirect_to)
+        .map_err(|_| Error::Other("appf could not make its return address.".into()))?;
+    let paste = open(&address);
+    let code = tokio::time::timeout(
+        wait,
+        receive_code(listener, redirect_to, paste, wrong_paste),
+    )
+    .await
+    .map_err(|_| {
+        Error::Other(format!(
+            "No answer from the browser within {} seconds. If the sign-in ended on a web page \
                  instead of coming back to appf, the server does not allow this return address: \
                  its operator adds http://127.0.0.1:** to GOTRUE_URI_ALLOW_LIST.",
-                wait.as_secs()
-            ))
-        })??;
+            wait.as_secs()
+        ))
+    })??;
     client.login_with_code(&code, &verifier).await?;
     Ok(())
 }
 
-async fn receive_code(listener: TcpListener, path: String) -> Result<String> {
+async fn receive_code(
+    listener: TcpListener,
+    redirect_to: reqwest::Url,
+    mut paste: Option<Paste>,
+    mut wrong_paste: impl FnMut(&'static str),
+) -> Result<String> {
     let mut connections = JoinSet::new();
     loop {
         tokio::select! {
             accepted = listener.accept() => {
                 let (stream, _) = accepted?;
-                connections.spawn(answer(stream, path.clone()));
+                connections.spawn(answer(stream, redirect_to.path().to_string()));
             }
             Some(done) = connections.join_next() => {
                 if let Ok(Some(outcome)) = done {
                     return outcome;
                 }
             }
+            line = pasted_line(&mut paste) => match line {
+                Some(Line::Text(text)) if text.trim().is_empty() => {}
+                Some(Line::Text(text)) => match pasted_outcome(&text, &redirect_to) {
+                    Ok(outcome) => return outcome,
+                    Err(why) => wrong_paste(why),
+                },
+                Some(Line::TooLong) => wrong_paste(PASTE_TOO_LONG),
+                None => paste = None,
+            }
         }
     }
+}
+
+async fn pasted_line(paste: &mut Option<Paste>) -> Option<Line> {
+    match paste {
+        Some(paste) => paste.lines.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+fn pasted_outcome(
+    text: &str,
+    redirect_to: &reqwest::Url,
+) -> std::result::Result<Result<String>, &'static str> {
+    let text = text.trim();
+    let url = if text.starts_with("127.0.0.1:") {
+        reqwest::Url::parse(&format!("http://{text}"))
+    } else {
+        reqwest::Url::parse(text)
+    }
+    .map_err(|_| WRONG_ADDRESS)?;
+    if url.origin() != redirect_to.origin() || url.path() != redirect_to.path() {
+        return Err(WRONG_ADDRESS);
+    }
+    query_outcome(&url).ok_or(ADDRESS_WITHOUT_CODE)
 }
 
 async fn answer(mut stream: TcpStream, path: String) -> Option<Result<String>> {
@@ -125,6 +183,14 @@ fn callback_outcome(request: &str, path: &str) -> Option<Result<String>> {
     if url.path() != path {
         return None;
     }
+    Some(query_outcome(&url).unwrap_or_else(|| Err(refusal(NO_CODE))))
+}
+
+fn refusal(reason: &str) -> Error {
+    Error::Other(format!("Sign-in failed: {reason}"))
+}
+
+fn query_outcome(url: &reqwest::Url) -> Option<Result<String>> {
     let value = |wanted: &str| {
         url.query_pairs()
             .find(|(name, value)| name == wanted && !value.is_empty())
@@ -133,10 +199,9 @@ fn callback_outcome(request: &str, path: &str) -> Option<Result<String>> {
     if let Some(code) = value("code") {
         return Some(Ok(code));
     }
-    let reason = value("error_description")
+    value("error_description")
         .or_else(|| value("error"))
-        .unwrap_or_else(|| "the browser came back without a code".into());
-    Some(Err(Error::Other(format!("Sign-in failed: {reason}"))))
+        .map(|reason| Err(refusal(&reason)))
 }
 
 pub fn open_in_browser(url: &str) {
@@ -235,7 +300,9 @@ mod tests {
                         .await
                         .unwrap();
                 });
+                None
             },
+            |_| {},
         )
         .await
         .unwrap();
@@ -261,16 +328,23 @@ mod tests {
         let asked = provider(&server, "https://idp.example.com/saml").await;
         let client = AppFlowyClient::new(None, None, server.base_url());
 
-        let err = sign_in(&client, "user@example.com", Duration::from_secs(30), |_| {
-            let redirect_to = text(&asked, "redirect_to");
-            tokio::spawn(async move {
-                reqwest::get(format!(
-                    "{redirect_to}?error=access_denied&error_description=Not+assigned"
-                ))
-                .await
-                .unwrap();
-            });
-        })
+        let err = sign_in(
+            &client,
+            "user@example.com",
+            Duration::from_secs(30),
+            |_| {
+                let redirect_to = text(&asked, "redirect_to");
+                tokio::spawn(async move {
+                    reqwest::get(format!(
+                        "{redirect_to}?error=access_denied&error_description=Not+assigned"
+                    ))
+                    .await
+                    .unwrap();
+                });
+                None
+            },
+            |_| {},
+        )
         .await
         .unwrap_err();
 
@@ -287,6 +361,7 @@ mod tests {
             &client,
             "user@example.com",
             Duration::from_millis(50),
+            |_| None,
             |_| {},
         )
         .await
@@ -299,12 +374,168 @@ mod tests {
         let server = MockServer::start_async().await;
         provider(&server, "file:///etc/passwd").await;
         let client = AppFlowyClient::new(None, None, server.base_url());
-        let err = sign_in(&client, "user@example.com", Duration::from_secs(1), |_| {
-            panic!("opened")
-        })
+        let err = sign_in(
+            &client,
+            "user@example.com",
+            Duration::from_secs(1),
+            |_| panic!("opened"),
+            |_| {},
+        )
         .await
         .unwrap_err();
         assert!(err.to_string().contains("not a web address"), "{err}");
+    }
+
+    async fn token_exchange(server: &MockServer) -> Seen {
+        let exchanged = Seen::default();
+        let kept = exchanged.clone();
+        server
+            .mock_async(move |when, then| {
+                when.method(POST)
+                    .path("/gotrue/token")
+                    .is_true(move |request| keep_body(&kept, request.body_ref()));
+                then.status(200)
+                    .json_body(json!({"access_token": "access", "refresh_token": "refresh"}));
+            })
+            .await;
+        exchanged
+    }
+
+    async fn paste_each(
+        lines: impl FnOnce(&str) -> Vec<Line>,
+    ) -> (Result<()>, Vec<&'static str>, Seen) {
+        let server = MockServer::start_async().await;
+        let asked = provider(&server, "https://idp.example.com/saml").await;
+        let exchanged = token_exchange(&server).await;
+        let client = AppFlowyClient::new(None, None, server.base_url());
+        let mut refused = Vec::new();
+        let outcome = sign_in(
+            &client,
+            "user@example.com",
+            Duration::from_secs(5),
+            |_| {
+                let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+                for line in lines(&text(&asked, "redirect_to")) {
+                    sender.send(line).ok();
+                }
+                Some(Paste::from_lines(receiver))
+            },
+            |why| refused.push(why),
+        )
+        .await;
+        (outcome, refused, exchanged)
+    }
+
+    fn typed(text: impl Into<String>) -> Line {
+        Line::Text(text.into())
+    }
+
+    #[tokio::test]
+    async fn the_pasted_callback_address_finishes_the_sign_in() {
+        let (outcome, refused, exchanged) = paste_each(|redirect_to| {
+            vec![
+                typed(""),
+                typed("   "),
+                typed(format!("  {redirect_to}?code=pasted-code \r\n")),
+            ]
+        })
+        .await;
+        outcome.unwrap();
+        assert!(refused.is_empty(), "{refused:?}");
+        assert_eq!(text(&exchanged, "auth_code"), "pasted-code");
+    }
+
+    #[tokio::test]
+    async fn an_address_pasted_without_its_scheme_is_taken() {
+        let (outcome, _, exchanged) = paste_each(|redirect_to| {
+            vec![typed(format!(
+                "{}?code=bare",
+                redirect_to.trim_start_matches("http://")
+            ))]
+        })
+        .await;
+        outcome.unwrap();
+        assert_eq!(text(&exchanged, "auth_code"), "bare");
+    }
+
+    #[tokio::test]
+    async fn a_wrong_paste_is_refused_without_repeating_it_and_the_wait_goes_on() {
+        let (outcome, refused, exchanged) = paste_each(|redirect_to| {
+            let port = reqwest::Url::parse(redirect_to).unwrap().port().unwrap();
+            let path = redirect_to.rsplit_once("/callback/").unwrap().1;
+            vec![
+                typed("SECRET-words"),
+                typed(format!(
+                    "http://127.0.0.1:{port}/callback/other?code=SECRET-1"
+                )),
+                typed(format!("http://127.0.0.1:1/callback/{path}?code=SECRET-2")),
+                typed(format!(
+                    "http://example.com:{port}/callback/{path}?code=SECRET-3"
+                )),
+                typed(format!(
+                    "https://127.0.0.1:{port}/callback/{path}?code=SECRET-4"
+                )),
+                typed(format!("{redirect_to}?state=SECRET-5")),
+                Line::TooLong,
+                typed(format!("{redirect_to}?code=right")),
+            ]
+        })
+        .await;
+        outcome.unwrap();
+        assert_eq!(
+            refused,
+            [
+                WRONG_ADDRESS,
+                WRONG_ADDRESS,
+                WRONG_ADDRESS,
+                WRONG_ADDRESS,
+                WRONG_ADDRESS,
+                ADDRESS_WITHOUT_CODE,
+                PASTE_TOO_LONG
+            ]
+        );
+        assert_eq!(text(&exchanged, "auth_code"), "right");
+    }
+
+    #[tokio::test]
+    async fn a_pasted_refusal_of_the_identity_provider_is_the_error() {
+        let (outcome, _, _) = paste_each(|redirect_to| {
+            vec![typed(format!(
+                "{redirect_to}?error=access_denied&error_description=Not+assigned"
+            ))]
+        })
+        .await;
+        assert_eq!(
+            outcome.unwrap_err().to_string(),
+            "Sign-in failed: Not assigned"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_browser_still_answers_when_the_terminal_input_has_ended() {
+        let server = MockServer::start_async().await;
+        let asked = provider(&server, "https://idp.example.com/saml").await;
+        token_exchange(&server).await;
+        let client = AppFlowyClient::new(None, None, server.base_url());
+        sign_in(
+            &client,
+            "user@example.com",
+            Duration::from_secs(5),
+            |_| {
+                let redirect_to = text(&asked, "redirect_to");
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    reqwest::get(format!("{redirect_to}?code=one-time"))
+                        .await
+                        .unwrap();
+                });
+                let (_, receiver) = tokio::sync::mpsc::unbounded_channel();
+                Some(Paste::from_lines(receiver))
+            },
+            |_| {},
+        )
+        .await
+        .unwrap();
     }
 
     #[test]
