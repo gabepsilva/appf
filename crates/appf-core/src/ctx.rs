@@ -30,6 +30,8 @@ pub enum SessionSource {
 }
 
 pub const FOLDER_DEPTH: u32 = 10;
+const SHARED_DEPTH: u32 = 50;
+const CAN_EDIT: i64 = 30;
 
 pub struct Ctx {
     pub client: AppFlowyClient,
@@ -310,12 +312,59 @@ impl Ctx {
     }
 
     pub async fn folder(&self, workspace_id: &str, depth: u32) -> Result<Value> {
-        let workspace_id = path_segment(workspace_id)?;
+        let segment = path_segment(workspace_id)?;
+        let mut root = self
+            .get(
+                &format!("/api/workspace/{segment}/folder"),
+                &[("depth", depth.to_string())],
+            )
+            .await?;
+        if has_no_children(&root) {
+            match self.shared_with_me(workspace_id).await {
+                Ok(shared) => adopt_children(&mut root, shared),
+                Err(e) if e.is_not_found() || e.is_refused() => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(root)
+    }
+
+    async fn shared_with_me(&self, workspace_id: &str) -> Result<Value> {
+        let segment = path_segment(workspace_id)?;
         self.get(
-            &format!("/api/workspace/{workspace_id}/folder"),
-            &[("depth", depth.to_string())],
+            &format!("/api/sharing/workspace/{segment}/view/{segment}"),
+            &[("depth", SHARED_DEPTH.to_string())],
         )
         .await
+    }
+
+    pub async fn open_view(&self, workspace_id: &str, view_id: &str) -> Result<OpenView> {
+        let path = format!(
+            "/api/workspace/{}/view/{}",
+            path_segment(workspace_id)?,
+            path_segment(view_id)?
+        );
+        let refused = match self.get(&path, &[("depth", "0".to_string())]).await {
+            Ok(view) => {
+                return Ok(OpenView {
+                    view,
+                    can_write: true,
+                })
+            }
+            Err(e) if e.is_refused() => e,
+            Err(e) => return Err(e),
+        };
+        let shared = match self.shared_with_me(workspace_id).await {
+            Ok(shared) => shared,
+            Err(e) if e.is_not_found() || e.is_refused() => return Err(refused),
+            Err(e) => return Err(e),
+        };
+        let view = find_view(&shared, view_id).cloned().ok_or(refused)?;
+        let can_write = view
+            .get("access_level")
+            .and_then(Value::as_i64)
+            .is_none_or(|level| level >= CAN_EDIT);
+        Ok(OpenView { view, can_write })
     }
 
     pub async fn folder_tree(&self, workspace_id: &str) -> Result<Arc<Value>> {
@@ -373,6 +422,26 @@ impl Ctx {
                 "The server sent a view id for '{path_or_id}' that cannot go into a request path; appf does not use it."
             ))),
         }
+    }
+}
+
+pub struct OpenView {
+    pub view: Value,
+    pub can_write: bool,
+}
+
+fn has_no_children(root: &Value) -> bool {
+    root.get("children")
+        .and_then(Value::as_array)
+        .is_none_or(Vec::is_empty)
+}
+
+fn adopt_children(root: &mut Value, mut shared: Value) {
+    if let (Some(children), Some(map)) = (
+        shared.get_mut("children").map(Value::take),
+        root.as_object_mut(),
+    ) {
+        map.insert("children".into(), children);
     }
 }
 

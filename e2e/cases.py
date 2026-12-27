@@ -5747,6 +5747,59 @@ def a_day_that_does_not_exist_is_refused(page):
 case(454, "appf refuses a day that does not exist and writes nothing", a_day_that_does_not_exist_is_refused)
 
 
+def share_with_the_reader(page, view_id, access):
+    page.appf.run("page", "share", "add", view_id, READER, "--access", access)
+
+
+def a_guest_who_can_edit_writes_to_the_shared_page(page):
+    reader, workspace = reader_of(page)
+    before = texts(page)
+    for access in "view", "comment":
+        share_with_the_reader(page, page.id, access)
+        reader.refuses("-w", workspace, "doc", "append", page.id, "No", because="not to edit")
+        reader.refuses("-w", workspace, "doc", "add", page.id, "heading1", "No", because="not to edit")
+    same(texts(page), before)
+
+    share_with_the_reader(page, page.id, "edit")
+    name = json.loads(page.appf.run("--json", "page", "info", page.id))["name"]
+    reader.run("-w", workspace, "doc", "append", page.id, "By id")
+    reader.run("-w", workspace, "doc", "append", name, "By name")
+    reader.run("-w", workspace, "doc", "add", page.id, "heading1", "Title")
+    same(texts(page), before + ["By id", "By name", "Title"])
+    changed = page.block("heading").id
+    reader.run("-w", workspace, "doc", "set-text", page.id, "--", changed, "New title")
+    same(texts(page), before + ["By id", "By name", "New title"])
+
+    page.appf.run("page", "lock", page.id)
+    for someone in reader, page.appf:
+        someone.refuses("-w", workspace, "doc", "append", page.id, "No", because="is locked")
+    same(texts(page), before + ["By id", "By name", "New title"])
+
+
+def a_guest_who_can_edit_writes_to_the_shared_grid(page):
+    reader, workspace = reader_of(page)
+    shop = Shop(page, "Shared shop")
+    share_with_the_reader(page, shop.id, "view")
+    reader.refuses("-w", workspace, "db", "row", "add", shop.id, "--cell", "Name=No",
+                   because="not allowed to write")
+    share_with_the_reader(page, shop.id, "edit")
+    reader.run("-w", workspace, "db", "row", "add", shop.id, "--cell", "Name=Fig")
+    reader.run("-w", workspace, "db", "row", "set", "Shared shop", shop.ids["Pear"],
+               "--cell", "Price=11")
+    prices = {row["cells"]["Name"]: row["cells"]["Price"] for row in shop.rows()}
+    same((sorted(prices), prices["Pear"]), (["Apple", "Fig", "Pear", "Plum"], "11"))
+
+
+def a_guest_who_can_edit_writes(page):
+    a_guest_who_can_edit_writes_to_the_shared_page(page)
+    page.appf.run("page", "unlock", page.id)
+    a_guest_who_can_edit_writes_to_the_shared_grid(page)
+
+
+case(455, "A guest who can edit a shared page or grid writes to it; one who can only view it, or a locked "
+          "page, is refused", a_guest_who_can_edit_writes)
+
+
 def an_empty_path_is_refused(page):
     for command in (("doc", "get", ""), ("doc", "append", "", "x"), ("page", "trash", ""), ("ls", "")):
         page.appf.refuses(*command, because="The path is empty")

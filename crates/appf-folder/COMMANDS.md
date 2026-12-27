@@ -134,7 +134,8 @@ Example: `appf page recent`
 `appf page lock <PATH>`, `appf page unlock <PATH>`
 Locks a document page, as the web app's Lock page does, or unlocks it. The web app then shows the page
 read-only with a "Locked" badge. While a page is locked, the `doc` commands that change its text refuse
-it and say so; comments can still be added, as in the web app. The page keeps its name, icon and cover.
+it and say so, to members and to guests the page is shared with; comments can still be added, as in the
+web app. The page keeps its name, icon and cover.
 Only a document page can be locked.
 Example: `appf page lock General/Notes`
 
