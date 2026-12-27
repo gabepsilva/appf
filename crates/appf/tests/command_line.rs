@@ -546,6 +546,28 @@ fn serve_one_icon(server: &MockServer) {
 }
 
 #[test]
+fn save_gives_the_id_of_the_new_page_where_page_create_does() {
+    let home = tempfile::tempdir().unwrap();
+    let server = MockServer::start();
+    let saved = server.mock(|when, then| {
+        when.method(POST)
+            .path(format!("/api/workspace/{WS}/page-view"));
+        then.status(200)
+            .json_body(json!({"code": 0, "message": "ok", "data": {"view_id": PAGE}}));
+    });
+    server_with_one_page(&server);
+    let output = signed_in_at(home.path(), &server)
+        .args(["--json", "save", "General", "T", "--content", "x"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", error_text(&output));
+    saved.assert_calls(1);
+    let answer: Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    assert_eq!(answer["view_id"], json!(PAGE), "{answer}");
+    assert_eq!(answer["page"]["view_id"], json!(PAGE), "{answer}");
+}
+
+#[test]
 fn an_icon_name_the_web_app_does_not_have_is_refused_before_anything_is_written() {
     let home = tempfile::tempdir().unwrap();
     let server = MockServer::start();

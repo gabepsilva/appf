@@ -5752,3 +5752,15 @@ case(457, "appf refuses an icon name that the web app does not have, before it w
 
 
 case(459, "appf turns ___ into a divider", underscore_divider)
+
+
+def save_gives_the_new_page_id_as_page_create_does(page):
+    saved = json.loads(page.appf.run("--json", "save", page.id, "Saved", "--content", "x"))
+    made = json.loads(page.appf.run("--json", "page", "create", page.id, "Made"))
+    same(saved["view_id"], saved["page"]["view_id"])
+    for answer, name in (saved, "Saved"), (made, "Made"):
+        same(json.loads(page.appf.run("--json", "page", "info", answer["view_id"]))["name"], name)
+
+
+case(460, "appf save gives the id of the new page as view_id, as page create does",
+     save_gives_the_new_page_id_as_page_create_does)

@@ -205,6 +205,8 @@ new page's view id.
 
     appf save "General/Notes" "Summary" --file summary.md
 
+With `--json`, `view_id` is the id of the new page, as in `page create`. `page.view_id` holds the same id.
+
 `--smart-symbols` and `--notify` work as in `doc append`. The new page gets its view id from
 `appf`, so a mention of a member in it is stored with that page and the server is told, as in
 `doc append`.
