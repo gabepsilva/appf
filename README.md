@@ -158,9 +158,8 @@ mkdir -p ~/.local/bin && curl -fsSL https://github.com/gabepsilva/appf/releases/
 curl.exe -fsSL -o "$env:TEMP\appf.zip" https://github.com/gabepsilva/appf/releases/latest/download/appf-windows-x86_64.zip; tar.exe -xf "$env:TEMP\appf.zip" -C "$env:LOCALAPPDATA\Microsoft\WindowsApps" appf.exe
 ```
 
-On Linux and macOS, `~/.local/bin` must be in your `PATH`. Version 0.1.0 has no file for Linux on ARM
-and for a Mac with an Intel processor; the next version has both. On such a system, and on any other,
-you can build it: install [Rust](https://rustup.rs), clone this repository and run `tools/install`.
+On Linux and macOS, `~/.local/bin` must be in your `PATH`. On any other system you can build it: install
+[Rust](https://rustup.rs), clone this repository and run `tools/install`.
 
 Then sign in and look around:
 

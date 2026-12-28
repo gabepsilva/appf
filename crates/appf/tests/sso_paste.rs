@@ -3,9 +3,9 @@
 use std::fs::File;
 use std::io::{Read as _, Write as _};
 use std::os::fd::{AsRawFd as _, FromRawFd as _};
-use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
+use std::os::unix::process::CommandExt as _;
 use std::path::PathBuf;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -14,6 +14,9 @@ use serde_json::{json, Value};
 
 const PATIENCE: Duration = Duration::from_secs(30);
 const EXCHANGE_TAKES: Duration = Duration::from_millis(400);
+const ENDED_BY_CONTROL_C: i32 = 128 + libc::SIGINT;
+const SHELL_THAT_KEEPS_THE_TERMINAL_OPEN: &str =
+    r#"trap : INT; "$@"; echo "$?." > "$0"; exec /bin/sleep 300"#;
 
 fn binary() -> PathBuf {
     match std::env::var_os("APPF_BIN") {
@@ -60,7 +63,7 @@ enum Input {
 }
 
 struct SignIn {
-    child: Child,
+    shell: Child,
     keyboard: File,
     terminal: File,
     screen: Arc<Mutex<Vec<u8>>>,
@@ -98,8 +101,11 @@ impl SignIn {
         });
         let config = tempfile::tempdir().unwrap();
         let (keyboard, terminal) = pseudo_terminal();
-        let mut command = Command::new(binary());
+        let mut command = Command::new("/bin/sh");
         command
+            .args(["-c", SHELL_THAT_KEEPS_THE_TERMINAL_OPEN])
+            .arg(config.path().join("status"))
+            .arg(binary())
             .env_clear()
             .env("APPF_CONFIG_DIR", config.path())
             .env("HOME", config.path())
@@ -120,7 +126,7 @@ impl SignIn {
                 Ok(())
             });
         }
-        let child = command.spawn().expect("the appf binary starts");
+        let shell = command.spawn().expect("the shell starts");
         let screen = Arc::new(Mutex::new(Vec::new()));
         let shown = screen.clone();
         let mut reader = keyboard.try_clone().unwrap();
@@ -131,7 +137,7 @@ impl SignIn {
             }
         });
         let mut sign_in = Self {
-            child,
+            shell,
             keyboard,
             terminal,
             screen,
@@ -158,7 +164,7 @@ impl SignIn {
         let until = Instant::now() + PATIENCE;
         while !self.screen().contains(text) {
             if Instant::now() > until {
-                self.child.kill().ok();
+                self.shell.kill().ok();
                 panic!("no {text:?} on the screen:\n{}", self.screen());
             }
             std::thread::sleep(Duration::from_millis(20));
@@ -169,14 +175,16 @@ impl SignIn {
         self.keyboard.write_all(text.as_bytes()).unwrap();
     }
 
-    fn end(&mut self) -> ExitStatus {
+    fn end(&mut self) -> i32 {
         let until = Instant::now() + PATIENCE;
         loop {
-            if let Some(status) = self.child.try_wait().unwrap() {
-                return status;
+            let written =
+                std::fs::read_to_string(self.config.path().join("status")).unwrap_or_default();
+            if let Some((status, _)) = written.split_once('.') {
+                return status.parse().unwrap();
             }
             if Instant::now() > until {
-                self.child.kill().ok();
+                self.shell.kill().ok();
                 panic!("appf did not end:\n{}", self.screen());
             }
             std::thread::sleep(Duration::from_millis(20));
@@ -199,15 +207,15 @@ impl SignIn {
     }
 
     fn signal(&self, signal: libc::c_int) {
-        let pid = libc::pid_t::try_from(self.child.id()).unwrap();
-        assert_eq!(unsafe { libc::kill(pid, signal) }, 0);
+        let group = libc::pid_t::try_from(self.shell.id()).unwrap();
+        assert_eq!(unsafe { libc::killpg(group, signal) }, 0);
     }
 
     fn wait_for_hidden_input(&mut self) {
         let until = Instant::now() + PATIENCE;
         while echo_and_line_mode(&self.terminal) != (false, false) {
             if Instant::now() > until {
-                self.child.kill().ok();
+                self.shell.kill().ok();
                 panic!("the input is shown again");
             }
             std::thread::sleep(Duration::from_millis(20));
@@ -226,6 +234,13 @@ impl SignIn {
     }
 }
 
+impl Drop for SignIn {
+    fn drop(&mut self) {
+        self.shell.kill().ok();
+        self.shell.wait().ok();
+    }
+}
+
 #[test]
 fn a_long_address_pasted_into_the_terminal_signs_in_and_is_never_shown() {
     let mut sign_in = SignIn::start(Input::Terminal);
@@ -239,7 +254,7 @@ fn a_long_address_pasted_into_the_terminal_signs_in_and_is_never_shown() {
 
     let status = sign_in.end();
     sign_in.wait_for_text("Session saved to");
-    assert!(status.success(), "{}", sign_in.screen());
+    assert_eq!(status, 0, "{}", sign_in.screen());
     assert!(!sign_in.screen().contains("SECRET"), "{}", sign_in.screen());
     assert!(!sign_in.screen().contains("pppp"), "{}", sign_in.screen());
     assert!(sign_in.saved_session().contains("MADE-UP-ACCESS"));
@@ -254,7 +269,7 @@ fn an_address_pasted_again_while_the_server_answers_is_neither_shown_nor_left_fo
     sign_in.wait_for_text("Address received");
     sign_in.type_in(&address);
 
-    assert!(sign_in.end().success(), "{}", sign_in.screen());
+    assert_eq!(sign_in.end(), 0, "{}", sign_in.screen());
     assert!(!sign_in.screen().contains("SECRET"), "{}", sign_in.screen());
     assert_eq!(sign_in.bytes_left_for_the_shell(), 0);
 }
@@ -267,7 +282,7 @@ fn control_d_and_control_z_do_not_end_the_wait_for_a_pasted_address() {
     sign_in.wait_for_hidden_input();
     sign_in.type_in(&format!("{}?code=SECRET-code\r", sign_in.redirect_to));
 
-    assert!(sign_in.end().success(), "{}", sign_in.screen());
+    assert_eq!(sign_in.end(), 0, "{}", sign_in.screen());
     assert!(!sign_in.screen().contains("SECRET"), "{}", sign_in.screen());
 }
 
@@ -277,7 +292,7 @@ fn a_refusal_in_a_pasted_address_leaves_the_terminal_as_it_was() {
     let address = format!("{}?error=access_denied\r", sign_in.redirect_to);
     sign_in.type_in(&address);
 
-    assert_eq!(sign_in.end().code(), Some(1));
+    assert_eq!(sign_in.end(), 1);
     sign_in.wait_for_text("Sign-in failed: access_denied");
     assert_eq!(echo_and_line_mode(&sign_in.terminal), (true, true));
 }
@@ -287,7 +302,7 @@ fn control_c_while_waiting_ends_appf_and_leaves_the_terminal_as_it_was() {
     let mut sign_in = SignIn::start(Input::Terminal);
     sign_in.type_in("half an addr\x03");
 
-    assert_eq!(sign_in.end().signal(), Some(libc::SIGINT));
+    assert_eq!(sign_in.end(), ENDED_BY_CONTROL_C);
     assert_eq!(echo_and_line_mode(&sign_in.terminal), (true, true));
     assert!(sign_in.saved_session().is_empty());
 }
@@ -298,7 +313,7 @@ fn the_browser_on_this_computer_wins_and_the_terminal_is_given_back() {
     sign_in.type_in("half an addr");
     sign_in.open_the_callback_as_a_browser_does();
 
-    assert!(sign_in.end().success(), "{}", sign_in.screen());
+    assert_eq!(sign_in.end(), 0, "{}", sign_in.screen());
     assert!(sign_in.saved_session().contains("MADE-UP-ACCESS"));
     assert_eq!(echo_and_line_mode(&sign_in.terminal), (true, true));
 }
@@ -319,7 +334,7 @@ fn input_stays_hidden_after_appf_is_stopped_and_continued() {
 
     sign_in.wait_for_hidden_input();
     sign_in.type_in(&format!("{}?code=SECRET-code\r", sign_in.redirect_to));
-    assert!(sign_in.end().success(), "{}", sign_in.screen());
+    assert_eq!(sign_in.end(), 0, "{}", sign_in.screen());
     assert!(!sign_in.screen().contains("SECRET"), "{}", sign_in.screen());
 }
 
@@ -328,7 +343,7 @@ fn without_a_terminal_on_standard_input_nothing_about_pasting_is_said() {
     let mut sign_in = SignIn::start(Input::Closed);
     sign_in.open_the_callback_as_a_browser_does();
 
-    assert!(sign_in.end().success(), "{}", sign_in.screen());
+    assert_eq!(sign_in.end(), 0, "{}", sign_in.screen());
     sign_in.wait_for_text("Session saved to");
     assert!(!sign_in.screen().contains("paste"), "{}", sign_in.screen());
     assert_eq!(echo_and_line_mode(&sign_in.terminal), (true, true));
