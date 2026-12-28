@@ -1,8 +1,8 @@
 <h1 align="center">appf</h1>
 
 <p align="center">
-  <b>Your AI agents do the work. appf puts it on a page you'll enjoy reading.</b><br>
-  Reports with screenshots, videos, tables and boards, in <a href="https://appflowy.com">AppFlowy</a>, on your own server if you like.
+  <b>Scale rich note taking and documentation on a page you'll enjoy reading.</b><br>
+  Reports with screenshots, videos, tables and boards, in <a href="https://appflowy.com">AppFlowy</a>.
 </p>
 
 <p align="center">
