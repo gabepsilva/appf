@@ -385,6 +385,12 @@ async fn rename_move_trash_restore_duplicate_shapes() {
             .json_body(json!({"new_parent_view_id": SPACE, "prev_view_id": OTHER}));
         then.status(200).json_body(ok(json!(null)));
     });
+    server.mock(|when, then| {
+        when.method(GET)
+            .path(format!("/api/workspace/{WS}/view/{PAGE}"));
+        then.status(200)
+            .json_body(ok(json!({"view_id": PAGE, "name": "Page", "layout": 0})));
+    });
     let trash = server.mock(|when, then| {
         when.method(POST).path(format!("{base}/move-to-trash"));
         then.status(200).json_body(ok(json!(null)));
@@ -635,4 +641,122 @@ async fn a_guest_who_can_only_view_or_comment_creates_no_page_and_is_told_why() 
         assert!(refused.contains("not to edit"), "{refused}");
         assert!(sent.lock().unwrap().is_empty());
     }
+}
+
+async fn move_refused(c: &Ctx, page: &str, parent: &str, after: Option<&str>) -> String {
+    page_move(c, page, parent, after)
+        .await
+        .expect_err("refused")
+        .to_string()
+}
+
+#[tokio::test]
+async fn a_page_goes_neither_into_itself_nor_into_a_page_inside_it_nor_after_itself() {
+    let server = MockServer::start_async().await;
+    folder(&server);
+    mock_parent(&server, SPACE, 0, true).await;
+    let mv = server.mock(|when, then| {
+        when.method(POST).path_includes("/move");
+        then.status(200).json_body(ok(json!(null)));
+    });
+    let c = ctx(&server).await;
+    assert_eq!(
+        move_refused(&c, PAGE, PAGE, None).await,
+        "invalid parameters: A page cannot go into itself. Nothing was changed."
+    );
+    let inside = move_refused(&c, PAGE, OTHER, None).await;
+    assert!(
+        inside.contains("a page cannot go into a page inside it. Nothing was changed."),
+        "{inside}"
+    );
+    assert_eq!(
+        move_refused(&c, PAGE, "General", Some(PAGE)).await,
+        "invalid parameters: A page cannot go after itself. Nothing was changed."
+    );
+    mv.assert_calls(0);
+}
+
+#[tokio::test]
+async fn trash_refuses_an_id_that_is_no_page_and_names_the_view_of_a_database() {
+    const DATABASE: &str = "a0000007-0000-4000-8000-000000000007";
+    const NOTHING: &str = "a0000008-0000-4000-8000-000000000008";
+    let server = MockServer::start_async().await;
+    folder(&server);
+    for id in [DATABASE, NOTHING] {
+        server.mock(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/view/{id}"));
+            then.status(200)
+                .json_body(json!({"code": -2, "message": "Record not found:view not found"}));
+        });
+    }
+    server.mock(|when, then| {
+        when.method(GET)
+            .path(format!("/api/workspace/{WS}/database"));
+        then.status(200).json_body(ok(json!([
+            {"id": DATABASE, "views": [{"view_id": OTHER, "name": "Grid", "layout": 1}]}
+        ])));
+    });
+    let trash = server.mock(|when, then| {
+        when.method(POST).path_includes("/move-to-trash");
+        then.status(200).json_body(ok(json!(null)));
+    });
+    let c = ctx(&server).await;
+    let database = page_trash(&c, DATABASE).await.unwrap_err().to_string();
+    assert!(
+        database.contains("is the id of a database, not of a page") && database.contains(OTHER),
+        "{database}"
+    );
+    let nothing = page_trash(&c, NOTHING).await.unwrap_err().to_string();
+    assert!(
+        nothing.contains(&format!("There is no page {NOTHING} in this workspace")),
+        "{nothing}"
+    );
+    trash.assert_calls(0);
+}
+
+fn folder_with_an_empty_page(server: &MockServer) {
+    server.mock(|when, then| {
+        when.method(GET).path(format!("/api/workspace/{WS}/folder"));
+        then.status(200).json_body(ok(json!({
+            "view_id": WS, "name": "Workspace", "layout": 0, "children": [
+                {"view_id": PAGE, "name": "Notes", "layout": 0, "children": []}
+            ]
+        })));
+    });
+    server.mock(|when, then| {
+        when.method(GET)
+            .path(format!("/api/workspace/{WS}/page-view/{PAGE}"));
+        then.status(200).json_body(ok(json!({"view": {
+            "view_id": PAGE, "name": "Notes", "layout": 0, "has_children": true, "children": [],
+        }})));
+    });
+}
+
+#[tokio::test]
+async fn page_info_does_not_count_subpages_that_are_in_the_trash() {
+    let server = MockServer::start_async().await;
+    folder_with_an_empty_page(&server);
+    server.mock(|when, then| {
+        when.method(GET)
+            .path(format!("/api/workspace/{WS}/view/{PAGE}"));
+        then.status(200).json_body(ok(json!({
+            "view_id": PAGE, "name": "Notes", "layout": 0, "has_children": true, "children": [],
+        })));
+    });
+    let view = page_info_value(&ctx(&server).await, PAGE).await.unwrap();
+    assert_eq!(view["has_children"], false);
+    assert!(info_lines(&view).contains(&"children:    0".to_string()));
+}
+
+#[tokio::test]
+async fn page_info_says_so_when_the_subpages_cannot_be_read() {
+    let server = MockServer::start_async().await;
+    folder_with_an_empty_page(&server);
+    let view = page_info_value(&ctx(&server).await, PAGE).await.unwrap();
+    assert!(
+        info_lines(&view).contains(&"children:    some, but they could not be read".to_string()),
+        "{:?}",
+        info_lines(&view)
+    );
 }

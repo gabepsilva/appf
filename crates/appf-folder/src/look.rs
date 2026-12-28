@@ -252,7 +252,7 @@ fn page_path(ws: &str, id: &str) -> String {
 
 async fn page_id(ctx: &Ctx, path: &str) -> Result<(String, String)> {
     let ws = ctx.workspace_id().await?;
-    let id = ctx.resolve_view_id(&ws, path).await?;
+    let id = ctx.resolve_view_or_workspace_id(&ws, path).await?;
     if id == ws {
         return Err(Error::Validation(
             "The workspace root has no icon, cover or favorite. Name a page.".into(),

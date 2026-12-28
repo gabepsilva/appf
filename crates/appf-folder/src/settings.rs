@@ -112,7 +112,7 @@ impl DocumentPage {
 
 pub(crate) async fn document_page(ctx: &Ctx, path: &str, what: &str) -> Result<DocumentPage> {
     let ws = ctx.workspace_id().await?;
-    let id = ctx.resolve_view_id(&ws, path).await?;
+    let id = ctx.resolve_view_or_workspace_id(&ws, path).await?;
     if id == ws {
         return Err(Error::Validation(format!(
             "The workspace root has no {what}. Name a page."

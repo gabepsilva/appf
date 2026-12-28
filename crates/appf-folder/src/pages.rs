@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use appf_core::ctx::{find_view, is_uuid, resolve_in_tree};
 use appf_core::output::{print_json, print_table, str_field, term_safe_line};
 use appf_core::view_create::{
@@ -37,7 +39,7 @@ pub async fn create_page(
     after: Option<&str>,
 ) -> Result<Value> {
     let ws = ctx.workspace_id().await?;
-    let parent_id = ctx.resolve_view_id(&ws, parent).await?;
+    let parent_id = ctx.resolve_view_or_workspace_id(&ws, parent).await?;
     not_workspace(&ws, &parent_id, "The parent")?;
     let parent_view = parent_to_write_under(ctx, &ws, &parent_id).await?;
     let sibling = match after {
@@ -154,7 +156,32 @@ pub async fn page_info_value(ctx: &Ctx, path: &str) -> Result<Value> {
     if let (Some(children), Some(map)) = (in_folder, view.as_object_mut()) {
         map.insert("children".into(), children);
     }
+    if has_uncounted_children(&view) {
+        read_the_children(ctx, &ws, &id, &mut view).await;
+    }
     Ok(view)
+}
+
+fn count_of_children(view: &Value) -> usize {
+    view.get("children")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len)
+}
+
+fn has_uncounted_children(view: &Value) -> bool {
+    count_of_children(view) == 0 && view.get("has_children").and_then(Value::as_bool) == Some(true)
+}
+
+async fn read_the_children(ctx: &Ctx, ws: &str, id: &str, view: &mut Value) {
+    let Ok(open) = ctx.open_view_with_children(ws, id).await else {
+        return;
+    };
+    let children = open.view.get("children").filter(|list| list.is_array());
+    if let (Some(children), Some(map)) = (children, view.as_object_mut()) {
+        let has_children = count_of_children(&open.view) > 0;
+        map.insert("children".into(), children.clone());
+        map.insert("has_children".into(), json!(has_children));
+    }
 }
 
 pub fn info_lines(view: &Value) -> Vec<String> {
@@ -162,16 +189,10 @@ pub fn info_lines(view: &Value) -> Vec<String> {
         Some(true) => "yes",
         _ => "no",
     };
-    let kids = view
-        .get("children")
-        .and_then(Value::as_array)
-        .map_or(0, Vec::len);
-    let has_uncounted_children =
-        kids == 0 && view.get("has_children").and_then(Value::as_bool) == Some(true);
-    let children = if has_uncounted_children {
-        "some, too deep in the folder to count".to_string()
+    let children = if has_uncounted_children(view) {
+        "some, but they could not be read".to_string()
     } else {
-        kids.to_string()
+        count_of_children(view).to_string()
     };
     let field = |key: &str, default: &str| term_safe_line(str_field(view, key, default));
     let mut lines = vec![
@@ -227,15 +248,60 @@ pub async fn page_rename(ctx: &Ctx, path: &str, new_name: &str) -> Result<()> {
     Ok(())
 }
 
+async fn is_inside(ctx: &Ctx, ws: &str, page: &str, view: &str) -> Result<bool> {
+    let tree = ctx.folder_tree(ws).await?;
+    if find_view(&tree, page).is_some_and(|node| find_view(node, view).is_some()) {
+        return Ok(true);
+    }
+    let mut passed = HashSet::new();
+    let mut at = view.to_string();
+    while find_view(&tree, &at).is_none() && passed.insert(at.clone()) {
+        at = match ctx.open_view(ws, &at).await {
+            Ok(open) => str_field(&open.view, "parent_view_id", "").to_string(),
+            Err(e) if e.is_server_failure() => return Err(e),
+            Err(_) => return Ok(false),
+        };
+        if at == page {
+            return Ok(true);
+        }
+        if at.is_empty() || at == ws {
+            return Ok(false);
+        }
+    }
+    Ok(find_view(&tree, page).is_some_and(|node| find_view(node, &at).is_some()))
+}
+
+async fn refuse_a_place_inside_itself(ctx: &Ctx, ws: &str, page: &str, parent: &str) -> Result<()> {
+    if parent == page {
+        return Err(Error::Validation(
+            "A page cannot go into itself. Nothing was changed.".into(),
+        ));
+    }
+    if is_inside(ctx, ws, page, parent).await? {
+        return Err(Error::Validation(format!(
+            "{parent} is inside {page}, and a page cannot go into a page inside it. \
+             Nothing was changed."
+        )));
+    }
+    Ok(())
+}
+
 pub async fn page_move(ctx: &Ctx, path: &str, new_parent: &str, after: Option<&str>) -> Result<()> {
     let ws = ctx.workspace_id().await?;
     let id = ctx.resolve_view_id(&ws, path).await?;
-    let parent_id = ctx.resolve_view_id(&ws, new_parent).await?;
+    let parent_id = ctx.resolve_view_or_workspace_id(&ws, new_parent).await?;
     not_workspace(&ws, &parent_id, "The new parent")?;
+    refuse_a_place_inside_itself(ctx, &ws, &id, &parent_id).await?;
     let prev = match after {
         Some(after) => {
             let parent_view = parent_to_write_under(ctx, &ws, &parent_id).await?;
-            Some(sibling_under(ctx, &ws, &parent_view, after).await?)
+            let sibling = sibling_under(ctx, &ws, &parent_view, after).await?;
+            if sibling == id {
+                return Err(Error::Validation(
+                    "A page cannot go after itself. Nothing was changed.".into(),
+                ));
+            }
+            Some(sibling)
         }
         None => None,
     };
@@ -254,10 +320,47 @@ pub async fn page_move(ctx: &Ctx, path: &str, new_parent: &str, after: Option<&s
     Ok(())
 }
 
+async fn views_of_database(ctx: &Ctx, ws: &str, id: &str) -> Vec<String> {
+    let databases = ctx
+        .get(&format!("/api/workspace/{ws}/database"), &[])
+        .await
+        .unwrap_or_default();
+    databases
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|database| str_field(database, "id", "") == id)
+        .filter_map(|database| database.get("views")?.as_array())
+        .flatten()
+        .map(|view| str_field(view, "view_id", "").to_string())
+        .filter(|view| !view.is_empty())
+        .collect()
+}
+
+async fn no_page_to_trash(ctx: &Ctx, ws: &str, id: &str) -> Error {
+    let views = views_of_database(ctx, ws, id).await;
+    Error::Validation(if views.is_empty() {
+        format!("There is no page {id} in this workspace. Nothing was moved to the trash.")
+    } else {
+        format!(
+            "{id} is the id of a database, not of a page. Nothing was moved to the trash. \
+             Give the id of its view: {}.",
+            views.join(" or ")
+        )
+    })
+}
+
 pub async fn page_trash(ctx: &Ctx, path: &str) -> Result<()> {
     let ws = ctx.workspace_id().await?;
-    let id = ctx.resolve_view_id(&ws, path).await?;
+    let id = ctx.resolve_view_or_workspace_id(&ws, path).await?;
     not_workspace(&ws, &id, "The page")?;
+    if let Err(e) = ctx.open_view(&ws, &id).await {
+        return Err(if e.is_not_found() {
+            no_page_to_trash(ctx, &ws, &id).await
+        } else {
+            e
+        });
+    }
     let data = ctx
         .send(
             Method::POST,
