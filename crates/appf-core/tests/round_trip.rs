@@ -1008,10 +1008,47 @@ fn an_address_whose_parentheses_do_not_pair_still_ends_at_the_first_one() {
 }
 
 #[test]
+fn an_unpaired_parenthesis_leaves_the_next_link_alone() {
+    let both = |first: &str, second: &str| {
+        [
+            ("a".to_string(), first.to_string()),
+            ("b".to_string(), second.to_string()),
+        ]
+    };
+    assert_eq!(
+        links_of("(see [a](https://x.io/u(v) and [b](https://x.io/w))"),
+        both("https://x.io/u(v", "https://x.io/w")
+    );
+    assert_eq!(links_of("([a](u(v),[b](w))"), both("u(v", "w"));
+    assert_eq!(
+        links_of("([a](u(v) and more (really))"),
+        [("a".to_string(), "u(v".to_string())]
+    );
+}
+
+#[test]
+fn the_backslash_at_the_end_of_a_path_belongs_to_the_path() {
+    assert_eq!(
+        links_of("(see [dir](C:\\dir\\))"),
+        [("dir".to_string(), "C:\\dir\\".to_string())]
+    );
+}
+
+#[test]
+fn a_caption_that_ends_with_a_backslash_keeps_its_picture() {
+    let blocks = parse_markdown_to_blocks("![a\\](https://a.io/u.png)", None);
+    assert_eq!(blocks.len(), 1);
+    assert_eq!(blocks[0].ty, "image");
+    assert_eq!(blocks[0].data["url"], "https://a.io/u.png");
+}
+
+#[test]
 fn many_open_parentheses_are_read_in_a_moment() {
     let started = Instant::now();
     parse_rich_text(&"[a](".repeat(50_000));
     parse_rich_text(&format!("[a]({}", "(".repeat(100_000)));
+    parse_rich_text(&"[a](x(y) ".repeat(50_000));
+    parse_rich_text(&"@[a](://x(y) ".repeat(50_000));
     assert!(started.elapsed() < Duration::from_secs(5));
 }
 

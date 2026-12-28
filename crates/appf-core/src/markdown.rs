@@ -172,7 +172,11 @@ struct InlineScan<'a> {
     tilde_pair: OnceCell<Vec<usize>>,
     escaped_bracket: OnceCell<Vec<usize>>,
     paren: OnceCell<Vec<usize>>,
-    balanced_paren: OnceCell<Vec<usize>>,
+    path_end: OnceCell<Vec<usize>>,
+    web_address_end: OnceCell<Vec<usize>>,
+    scheme: OnceCell<Vec<usize>>,
+    next_target: OnceCell<Vec<usize>>,
+    space: OnceCell<Vec<usize>>,
     angle_close: OnceCell<Vec<usize>>,
     backtick: OnceCell<Vec<usize>>,
     underline_close: OnceCell<Vec<usize>>,
@@ -286,7 +290,11 @@ impl<'a> InlineScan<'a> {
             tilde_pair: OnceCell::new(),
             escaped_bracket: OnceCell::new(),
             paren: OnceCell::new(),
-            balanced_paren: OnceCell::new(),
+            path_end: OnceCell::new(),
+            web_address_end: OnceCell::new(),
+            scheme: OnceCell::new(),
+            next_target: OnceCell::new(),
+            space: OnceCell::new(),
             angle_close: OnceCell::new(),
             backtick: OnceCell::new(),
             underline_close: OnceCell::new(),
@@ -378,12 +386,15 @@ impl<'a> InlineScan<'a> {
                         })
                     }
                     b'@' if !inside_label && bytes.get(at + 1) == Some(&b'[') => {
-                        try_link(self, at + 1, len).map_or(at + 1, |(_, url_end)| {
-                            mark(&mut regions.sealed, at, url_end + 1);
-                            url_end + 1
-                        })
+                        try_link(self, at + 1, len, Spaces::InPaths).map_or(
+                            at + 1,
+                            |(_, url_end)| {
+                                mark(&mut regions.sealed, at, url_end + 1);
+                                url_end + 1
+                            },
+                        )
                     }
-                    b'[' if !inside_label => match try_link(self, at, len) {
+                    b'[' if !inside_label => match try_link(self, at, len, Spaces::Nowhere) {
                         Some((close, url_end)) => {
                             mark(&mut regions.in_label, at, close + 1);
                             link_end = Some((close, url_end));
@@ -441,11 +452,53 @@ impl<'a> InlineScan<'a> {
         before(table[from], end)
     }
 
-    fn balanced_paren(&self, from: usize, end: usize) -> Option<usize> {
-        let table = self
-            .balanced_paren
-            .get_or_init(|| balanced_paren_table(self.text.as_bytes()));
+    fn first_of(
+        &self,
+        table: &OnceCell<Vec<usize>>,
+        hit: impl Fn(&[u8]) -> bool,
+        from: usize,
+        end: usize,
+    ) -> Option<usize> {
+        let bytes = self.text.as_bytes();
+        let table = table.get_or_init(|| first_table(bytes.len(), |at| hit(&bytes[at..])));
         before(table[from], end)
+    }
+
+    fn balanced_address_end(&self, from: usize, end: usize, spaces: Spaces) -> Option<usize> {
+        let first_close = self.paren(from, end)?;
+        let is_web = self
+            .first_of(
+                &self.scheme,
+                |rest| rest.starts_with(SCHEME_MARK.as_bytes()),
+                from,
+                first_close,
+            )
+            .is_some();
+        let table = if is_web {
+            &self.web_address_end
+        } else {
+            &self.path_end
+        };
+        let table = table.get_or_init(|| balanced_paren_table(self.text.as_bytes(), is_web));
+        let url_end = before(table[from], end)?;
+        let reaches_next_target = self
+            .first_of(
+                &self.next_target,
+                |rest| rest.starts_with(b"]("),
+                from,
+                url_end,
+            )
+            .is_some();
+        let has_space = self
+            .first_of(
+                &self.space,
+                |rest| rest[0].is_ascii_whitespace(),
+                from,
+                url_end,
+            )
+            .is_some();
+        let spaces_belong = spaces == Spaces::InPaths && !is_web;
+        (!reaches_next_target && (!has_space || spaces_belong)).then_some(url_end)
     }
 
     fn angle_address_end(&self, from: usize, end: usize) -> Option<usize> {
@@ -557,7 +610,7 @@ fn parse_inline_range(
                     i += 1;
                 }
             },
-            b'[' => match try_link(scan, i, end) {
+            b'[' => match try_link(scan, i, end, Spaces::Nowhere) {
                 Some((close, url_end)) => {
                     flush(&mut events, &mut plain);
                     let mut attrs = extra.clone();
@@ -574,26 +627,28 @@ fn parse_inline_range(
                     i += 1;
                 }
             },
-            b'@' if bytes.get(i + 1) == Some(&b'[') => match try_link(scan, i + 1, end) {
-                Some((close, url_end)) => {
-                    let label = &text[i + 2..close];
-                    match mention_of_target(&address_in(&text[close + 2..url_end]), label) {
-                        Ok(mention) => {
-                            flush(&mut events, &mut plain);
-                            push_op(&mut events, MENTION_CHAR, "mention", mention);
+            b'@' if bytes.get(i + 1) == Some(&b'[') => {
+                match try_link(scan, i + 1, end, Spaces::InPaths) {
+                    Some((close, url_end)) => {
+                        let label = &text[i + 2..close];
+                        match mention_of_target(&address_in(&text[close + 2..url_end]), label) {
+                            Ok(mention) => {
+                                flush(&mut events, &mut plain);
+                                push_op(&mut events, MENTION_CHAR, "mention", mention);
+                            }
+                            Err(problem) => {
+                                note_problem(problem);
+                                plain.push_str(&text[i..=url_end]);
+                            }
                         }
-                        Err(problem) => {
-                            note_problem(problem);
-                            plain.push_str(&text[i..=url_end]);
-                        }
+                        i = url_end + 1;
                     }
-                    i = url_end + 1;
+                    None => {
+                        plain.push('@');
+                        i += 1;
+                    }
                 }
-                None => {
-                    plain.push('@');
-                    i += 1;
-                }
-            },
+            }
             b'$' => match try_formula(scan, i, end) {
                 Some(close) => {
                     flush(&mut events, &mut plain);
@@ -768,10 +823,18 @@ fn try_code(scan: &InlineScan<'_>, start: usize, end: usize) -> Option<usize> {
         .filter(|close| *close > start + 1)
 }
 
-fn url_end_after(scan: &InlineScan<'_>, close: usize, end: usize) -> Option<usize> {
+const SCHEME_MARK: &str = "://";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Spaces {
+    InPaths,
+    Nowhere,
+}
+
+fn url_end_after(scan: &InlineScan<'_>, close: usize, end: usize, spaces: Spaces) -> Option<usize> {
     let url_start = close + 2;
     scan.angle_address_end(url_start, end)
-        .or_else(|| scan.balanced_paren(url_start, end))
+        .or_else(|| scan.balanced_address_end(url_start, end, spaces))
         .or_else(|| scan.paren(url_start, end))
         .filter(|url_end| *url_end != url_start)
 }
@@ -780,7 +843,7 @@ fn is_escaped_paren(bytes: &[u8], at: usize) -> bool {
     bytes[at] == b'\\' && matches!(bytes.get(at + 1), Some(b'(' | b')'))
 }
 
-fn balanced_paren_table(bytes: &[u8]) -> Vec<usize> {
+fn balanced_paren_table(bytes: &[u8], with_escapes: bool) -> Vec<usize> {
     let mut table = vec![NO_MATCH; bytes.len() + 1];
     for at in (0..bytes.len()).rev() {
         table[at] = match bytes[at] {
@@ -790,7 +853,7 @@ fn balanced_paren_table(bytes: &[u8]) -> Vec<usize> {
                 NO_MATCH => NO_MATCH,
                 inner => table[inner + 1],
             },
-            _ if is_escaped_paren(bytes, at) => table[at + 2],
+            _ if with_escapes && is_escaped_paren(bytes, at) => table[at + 2],
             _ => table[at + 1],
         };
     }
@@ -807,13 +870,18 @@ fn address_in(raw: &str) -> Cow<'_, str> {
     if let Some(address) = in_angle_brackets(raw) {
         return Cow::Borrowed(address);
     }
-    if raw.contains("\\(") || raw.contains("\\)") {
+    if raw.contains(SCHEME_MARK) && (raw.contains("\\(") || raw.contains("\\)")) {
         return Cow::Owned(raw.replace("\\(", "(").replace("\\)", ")"));
     }
     Cow::Borrowed(raw)
 }
 
-fn try_link(scan: &InlineScan<'_>, start: usize, end: usize) -> Option<(usize, usize)> {
+fn try_link(
+    scan: &InlineScan<'_>,
+    start: usize,
+    end: usize,
+    spaces: Spaces,
+) -> Option<(usize, usize)> {
     let bytes = &scan.text.as_bytes()[..end];
     let close = match scan.unescaped_bracket(start + 1, end) {
         Some(close) if bytes.get(close + 1) == Some(&b'(') => close,
@@ -823,7 +891,7 @@ fn try_link(scan: &InlineScan<'_>, start: usize, end: usize) -> Option<(usize, u
     if close == start + 1 {
         return None;
     }
-    Some((close, url_end_after(scan, close, end)?))
+    Some((close, url_end_after(scan, close, end, spaces)?))
 }
 
 fn try_image(scan: &InlineScan<'_>, start: usize, end: usize) -> Option<(usize, usize)> {
@@ -833,7 +901,7 @@ fn try_image(scan: &InlineScan<'_>, start: usize, end: usize) -> Option<(usize, 
     if bytes.get(close + 1) != Some(&b'(') {
         return None;
     }
-    Some((close, url_end_after(scan, close, end)?))
+    Some((close, url_end_after(scan, close, end, Spaces::InPaths)?))
 }
 
 fn try_pair(scan: &InlineScan<'_>, start: usize, end: usize, marker: u8) -> Option<usize> {
@@ -1299,10 +1367,14 @@ fn image_line(bare: &str) -> Option<ImageLine<'_>> {
     if !bare.starts_with("![") {
         return None;
     }
-    let (close, url_end) = try_image(&InlineScan::new(bare), 0, bare.len())?;
-    let alt = &bare[2..close];
-    (url_end + 1 == bare.len() && !alt.contains(']')).then(|| ImageLine {
-        alt,
+    let close = bare.find(']')?;
+    if !bare[close + 1..].starts_with('(') {
+        return None;
+    }
+    let scan = InlineScan::new(bare);
+    let url_end = url_end_after(&scan, close, bare.len(), Spaces::InPaths)?;
+    (url_end + 1 == bare.len()).then(|| ImageLine {
+        alt: &bare[2..close],
         url: address_in(&bare[close + 2..url_end]),
     })
 }
