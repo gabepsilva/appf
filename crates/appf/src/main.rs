@@ -8,6 +8,7 @@ use std::process::ExitCode;
 use appf_core::config::{self, Credentials};
 use appf_core::output::{print_json, print_table, str_field, term_safe_line};
 use appf_core::sso;
+use appf_core::terminal_paste::Paste;
 use appf_core::{AppFlowyClient, Ctx, Error, GlobalOpts, Method, Result};
 use clap::{Args, CommandFactory as _, Parser, Subcommand};
 use serde_json::{json, Value};
@@ -111,7 +112,8 @@ struct LoginArgs {
         long,
         conflicts_with = "token_file",
         help = "Sign in with single sign-on (SAML) in the browser. The domain of the email \
-                address picks the identity provider"
+                address picks the identity provider. On a terminal, the address a browser on \
+                another computer ends on can be pasted while appf waits"
     )]
     sso: bool,
     #[arg(
@@ -301,6 +303,10 @@ async fn sign_in_with_password(client: &AppFlowyClient, args: &LoginArgs) -> Res
     Ok(())
 }
 
+const PASTE_HINT: &str = "If the browser is on another computer, it ends on a page that does not \
+     load, with an address that starts with http://127.0.0.1. Copy that whole address, paste it here \
+     and press Enter. It is not shown.";
+
 async fn sign_in_with_browser(
     current: &AppFlowyClient,
     args: &LoginArgs,
@@ -308,10 +314,21 @@ async fn sign_in_with_browser(
     let email = login_email(current, args).await?;
     let client = AppFlowyClient::new(None, None, current.base_url().await);
     client.set_email(Some(email.clone())).await;
-    sso::sign_in(&client, &email, sso::BROWSER_WAIT, |url| {
-        eprintln!("Opening the browser to sign in. If it does not open, go to:\n{url}");
-        sso::open_in_browser(url);
-    })
+    sso::sign_in(
+        &client,
+        &email,
+        sso::BROWSER_WAIT,
+        |url| {
+            let paste = Paste::start();
+            eprintln!("Opening the browser to sign in. If it does not open, go to:\n{url}");
+            if paste.is_some() {
+                eprintln!("{PASTE_HINT}");
+            }
+            sso::open_in_browser(url);
+            paste
+        },
+        |what| eprintln!("{what}"),
+    )
     .await?;
     Ok(client)
 }

@@ -20,6 +20,9 @@ yrs.workspace = true
 futures.workspace = true
 libc.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
 [dev-dependencies]
 httpmock.workspace = true
 tempfile.workspace = true

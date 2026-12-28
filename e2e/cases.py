@@ -5684,4 +5684,164 @@ case(450, "appf doc append and doc add keep an empty line that was added on purp
      "paragraph a new page or row body starts with", an_empty_line_added_on_purpose_stays)
 
 
+def settings_of_one_block_changed_at_the_same_time_are_all_kept(page):
+    appf = page.appf
+    page.add("table", "--rows", "2", "--cols", "2")
+    page.add("callout", "Note")
+    table, callout = page.block("simple_table").id, page.block("callout").id
+    appf.together(("doc", "table", page.id, "--row-color", "1=lemon", "--", table),
+                  ("doc", "table", page.id, "--column-width", "0=200", "--", table),
+                  ("doc", "table", page.id, "--header-row", "on", "--", table),
+                  ("doc", "block-background", page.id, "--", callout, "rose"),
+                  ("doc", "callout-text-color", page.id, "--", callout, "jade"),
+                  ("doc", "align", page.id, "--", callout, "right"))
+    data = page.block("simple_table").data
+    same((data.get("row_colors"), data.get("column_widths"), data.get("enable_header_row")),
+         ({"1": "bg-color-5"}, {"0": 200}, True))
+    data = page.block("callout").data
+    same((data.get("bgColor"), data.get("textColor"), data.get("align")),
+         ("appflowy_them_color_tint13", "appflowy_them_color_tint8", "right"))
+
+
+case(451, "Three commands that change the settings of one block at the same time all keep their change",
+     settings_of_one_block_changed_at_the_same_time_are_all_kept)
+
+
+def an_added_column_is_not_narrower_than_ratios_takes(page):
+    page.add("columns", "--count", "2")
+    holder = page.block("simple_columns").id
+    page.appf.run("doc", "columns", page.id, "--ratios", "0.9,0.1", "--", holder)
+    added = json.loads(page.appf.run("--json", "doc", "columns", page.id, "--add", "x", "--", holder))
+    shares = [column["ratio"] for column in added["columns"]]
+    need(len(shares) == 3 and min(shares) >= 0.1 and abs(sum(shares) - 1) < 1e-9, shares)
+    printed = ",".join(f"{share:.3f}" for share in shares)
+    page.appf.run("doc", "columns", page.id, "--ratios", printed, "--", holder)
+
+
+case(452, "appf doc columns never makes a column narrower than --ratios takes",
+     an_added_column_is_not_narrower_than_ratios_takes)
+
+
+def a_filter_date_with_a_zone_is_refused(page):
+    shop = Shop(page)
+    for date in "2026-12-24+08:00", "2026-12-24Z", "2026-12-24-03:30":
+        for condition in "is", "before":
+            page.appf.refuses("db", "rows", shop.id, "--filter", f"Due {condition} {date}",
+                              because="names a time zone")
+    same(shop.names("--filter", "Due is 2026-12-24"), ["Apple"])
+
+
+case(453, "appf refuses a time zone in a filter date, in every form and in the same words",
+     a_filter_date_with_a_zone_is_refused)
+
+
+def a_day_that_does_not_exist_is_refused(page):
+    shop = Shop(page)
+    before = shop.values("Due")
+    for command in (("row", "add", shop.id, "--cell", "Name=a", "--cell", "Due=2025-02-30"),
+                    ("row", "set", shop.id, shop.ids["Pear"], "--cell", "Due=2025-02-30")):
+        page.appf.refuses("db", *command, because="not an ISO 8601 date")
+    same(shop.values("Due"), before)
+
+
+case(454, "appf refuses a day that does not exist and writes nothing", a_day_that_does_not_exist_is_refused)
+
+
+def share_with_the_reader(page, view_id, access):
+    page.appf.run("page", "share", "add", view_id, READER, "--access", access)
+
+
+def a_guest_who_can_edit_writes_to_the_shared_page(page):
+    reader, workspace = reader_of(page)
+    before = texts(page)
+    for access in "view", "comment":
+        share_with_the_reader(page, page.id, access)
+        reader.refuses("-w", workspace, "doc", "append", page.id, "No", because="not to edit")
+        reader.refuses("-w", workspace, "doc", "add", page.id, "heading1", "No", because="not to edit")
+        reader.refuses("-w", workspace, "page", "create", page.id, "No", because="not to edit")
+    same(texts(page), before)
+
+    share_with_the_reader(page, page.id, "edit")
+    name = json.loads(page.appf.run("--json", "page", "info", page.id))["name"]
+    reader.run("-w", workspace, "doc", "append", page.id, "By id")
+    reader.run("-w", workspace, "doc", "append", name, "By name")
+    reader.run("-w", workspace, "doc", "add", page.id, "heading1", "Title")
+    same(texts(page), before + ["By id", "By name", "Title"])
+    changed = page.block("heading").id
+    reader.run("-w", workspace, "doc", "set-text", page.id, "--", changed, "New title")
+    same(texts(page), before + ["By id", "By name", "New title"])
+    first = reader.run("-w", workspace, "page", "create", page.id, "First").split()[0]
+    reader.run("-w", workspace, "page", "create", page.id, "Second", "--after", first)
+    under = json.loads(page.appf.run("--json", "page", "info", page.id))["children"]
+    same([child["name"] for child in under], ["First", "Second"])
+
+    page.appf.run("page", "lock", page.id)
+    for someone in reader, page.appf:
+        someone.refuses("-w", workspace, "doc", "append", page.id, "No", because="is locked")
+    same(texts(page), before + ["By id", "By name", "New title"])
+
+
+def a_guest_who_can_edit_writes_to_the_shared_grid(page):
+    reader, workspace = reader_of(page)
+    shop = Shop(page, "Shared shop")
+    share_with_the_reader(page, shop.id, "view")
+    reader.refuses("-w", workspace, "db", "row", "add", shop.id, "--cell", "Name=No",
+                   because="not allowed to write")
+    share_with_the_reader(page, shop.id, "edit")
+    reader.run("-w", workspace, "db", "row", "add", shop.id, "--cell", "Name=Fig")
+    reader.run("-w", workspace, "db", "row", "set", "Shared shop", shop.ids["Pear"],
+               "--cell", "Price=11")
+    prices = {row["cells"]["Name"]: row["cells"]["Price"] for row in shop.rows()}
+    same((sorted(prices), prices["Pear"]), (["Apple", "Fig", "Pear", "Plum"], "11"))
+
+
+def a_guest_who_can_edit_writes(page):
+    a_guest_who_can_edit_writes_to_the_shared_page(page)
+    page.appf.run("page", "unlock", page.id)
+    a_guest_who_can_edit_writes_to_the_shared_grid(page)
+
+
+case(455, "A guest who can edit a shared page or grid writes to it; one who can only view it, or a locked "
+          "page, is refused", a_guest_who_can_edit_writes)
+
+
+def an_empty_path_is_refused(page):
+    for command in (("doc", "get", ""), ("doc", "append", "", "x"), ("page", "trash", ""), ("ls", "")):
+        page.appf.refuses(*command, because="The path is empty")
+    page.appf.refuses("doc", "get", "/", because="is the workspace itself")
+
+
+def an_icon_name_the_web_app_does_not_have_is_refused(page):
+    name = "interface_essential/nope"
+    page.add("callout", "Note", "--icon", "💡")
+    before = page.block("callout")
+    for command in (("doc", "add", page.id, "callout", "Hi", "--icon", name),
+                    ("doc", "callout-icon", page.id, before.id, "--icon", name),
+                    ("page", "icon", page.id, "--icon", name),
+                    ("space", "icon", SPACE, name),
+                    ("space", "create", "TC-457 nope", "--icon", name)):
+        page.appf.refuses(*command, because="The web app has no icon named")
+    same([block.kind for block in page.blocks()], ["callout"])
+    holds(page.block("callout"), "Note", {"icon": "💡", "icon_type": "emoji"})
+    same(icon(page), (None, ""))
+    need("TC-457 nope" not in page.appf.run("space", "list"), "the space was made")
+
+
+case(456, "appf refuses an empty page path with a message that says so", an_empty_path_is_refused)
+case(457, "appf refuses an icon name that the web app does not have, before it writes anything",
+     an_icon_name_the_web_app_does_not_have_is_refused)
+
+
 case(459, "appf turns ___ into a divider", underscore_divider)
+
+
+def save_gives_the_new_page_id_as_page_create_does(page):
+    saved = json.loads(page.appf.run("--json", "save", page.id, "Saved", "--content", "x"))
+    made = json.loads(page.appf.run("--json", "page", "create", page.id, "Made"))
+    same(saved["view_id"], saved["page"]["view_id"])
+    for answer, name in (saved, "Saved"), (made, "Made"):
+        same(json.loads(page.appf.run("--json", "page", "info", answer["view_id"]))["name"], name)
+
+
+case(460, "appf save gives the id of the new page as view_id, as page create does",
+     save_gives_the_new_page_id_as_page_create_does)

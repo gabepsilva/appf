@@ -75,6 +75,8 @@ of the options counts, also when it has other options too.
     appf db rows QA/Bugs --filter 'Status is New, Confirmed'
 
 Write `end` before the condition of a date to look at the end of a range: `Due end before 2026-12-24`.
+A date in a filter asks about a day, as this computer counts it. A time zone in any form (`Z`, `UTC`,
+`+08:00`, `-0330`) is refused, and so is a day that does not exist, such as `2025-02-30`.
 Put a value in quotes when it looks like a condition: `Title is "empty"`.
 When a field name is not known, the error lists the fields in the order of the view's columns.
 Field names and select options do not need the same upper and lower case. A field name can have spaces.
@@ -120,6 +122,7 @@ any other moment write `{"start":"2026-12-24T09:30:00Z","include_time":false}`.
 A number is digits such as `42`, `-3.5` or `1.5e3`, at most 28 digits long. Text, a currency sign, a percent sign
 or a thousands separator is refused and nothing is written. appf stores the number as plain digits (`1.5e3` as `1500`).
 An empty value (`Count=`, `Due=`) means no number or no date.
+A day that does not exist, such as `2025-02-30`, or a time after `23:59` is refused and nothing is written.
 A date with a time shows the time, a date alone hides it. A time without a zone is UTC. A date alone is
 stored as noon UTC, so it is the same day from UTC-12 to UTC+11 and the next day further east.
 Every value is checked before the row is made. What `db row set` refuses is refused here too.
@@ -642,6 +645,10 @@ A form gets a "Responses" grid next to it and a "Respondent" person field.
 For a database inside a document, the view becomes a tab of that block, as the "+" of the block does.
 
     appf db view add QA/Bugs --layout board --name 'By status'
+
+`add`, `duplicate`, `move` and `rm` change the tab list in the data of that block, so on one computer they wait for
+each other and for the `appf doc` commands that change settings of the same page:
+[commands at the same time](../appf-doc/COMMANDS.md#commands-at-the-same-time).
 
 ## appf db view rename, duplicate, move, rm
 `rename <VIEW> <NAME>` gives a tab a new name. `duplicate <VIEW> [--name NAME]` copies a view with its settings,

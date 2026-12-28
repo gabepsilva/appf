@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
@@ -9,6 +10,7 @@ use crate::client::{
 use crate::config::{self, Credentials};
 use crate::error::{Error, Result};
 use crate::output::str_field;
+use crate::page_lock::{self, PageLock};
 use crate::Method;
 
 #[derive(Debug, Default, Clone)]
@@ -28,6 +30,8 @@ pub enum SessionSource {
 }
 
 pub const FOLDER_DEPTH: u32 = 10;
+const SHARED_DEPTH: u32 = 50;
+const CAN_EDIT: i64 = 30;
 
 pub struct Ctx {
     pub client: AppFlowyClient,
@@ -38,6 +42,7 @@ pub struct Ctx {
     saved_elsewhere: Option<Credentials>,
     allow_http: bool,
     folder_snapshot: Mutex<Option<FolderSnapshot>>,
+    lock_dir: PathBuf,
 }
 
 #[derive(Clone)]
@@ -129,6 +134,7 @@ impl Ctx {
             saved_elsewhere,
             allow_http: opts.allow_http,
             folder_snapshot: Mutex::new(None),
+            lock_dir: config::config_dir().join("locks"),
         })
     }
 
@@ -147,7 +153,10 @@ impl Ctx {
     }
 
     pub fn for_client(client: AppFlowyClient, workspace_id: &str) -> Ctx {
-        Ctx::for_test(client, false, Some(workspace_id.to_string()))
+        Ctx {
+            lock_dir: config::config_dir().join("locks"),
+            ..Ctx::for_test(client, false, Some(workspace_id.to_string()))
+        }
     }
 
     pub fn for_test(client: AppFlowyClient, json: bool, workspace: Option<String>) -> Ctx {
@@ -160,6 +169,7 @@ impl Ctx {
             saved_elsewhere: None,
             allow_http: false,
             folder_snapshot: Mutex::new(None),
+            lock_dir: std::env::temp_dir().join("appf-test-locks"),
         }
     }
 
@@ -302,12 +312,75 @@ impl Ctx {
     }
 
     pub async fn folder(&self, workspace_id: &str, depth: u32) -> Result<Value> {
-        let workspace_id = path_segment(workspace_id)?;
+        let segment = path_segment(workspace_id)?;
+        let mut root = self
+            .get(
+                &format!("/api/workspace/{segment}/folder"),
+                &[("depth", depth.to_string())],
+            )
+            .await?;
+        if has_no_children(&root) {
+            match self.shared_with_me(workspace_id).await {
+                Ok(shared) => adopt_children(&mut root, shared),
+                Err(e) if e.is_server_failure() => return Err(e),
+                Err(_) => {}
+            }
+        }
+        Ok(root)
+    }
+
+    async fn shared_with_me(&self, workspace_id: &str) -> Result<Value> {
+        let segment = path_segment(workspace_id)?;
         self.get(
-            &format!("/api/workspace/{workspace_id}/folder"),
-            &[("depth", depth.to_string())],
+            &format!("/api/sharing/workspace/{segment}/view/{segment}"),
+            &[("depth", SHARED_DEPTH.to_string())],
         )
         .await
+    }
+
+    pub async fn open_view(&self, workspace_id: &str, view_id: &str) -> Result<OpenView> {
+        self.open_view_to(workspace_id, view_id, 0).await
+    }
+
+    pub async fn open_view_with_children(
+        &self,
+        workspace_id: &str,
+        view_id: &str,
+    ) -> Result<OpenView> {
+        self.open_view_to(workspace_id, view_id, 1).await
+    }
+
+    async fn open_view_to(
+        &self,
+        workspace_id: &str,
+        view_id: &str,
+        depth: u32,
+    ) -> Result<OpenView> {
+        let path = format!(
+            "/api/workspace/{}/view/{}",
+            path_segment(workspace_id)?,
+            path_segment(view_id)?
+        );
+        let refused = match self.get(&path, &[("depth", depth.to_string())]).await {
+            Ok(view) => {
+                return Ok(OpenView {
+                    view,
+                    can_write: true,
+                })
+            }
+            Err(e) if e.is_refused() => e,
+            Err(e) => return Err(e),
+        };
+        let shared = match self.shared_with_me(workspace_id).await {
+            Ok(shared) => shared,
+            Err(e) if e.is_server_failure() => return Err(e),
+            Err(_) => return Err(refused),
+        };
+        let (view, access_level) = find_shared_view(&shared, view_id, None).ok_or(refused)?;
+        Ok(OpenView {
+            view: view.clone(),
+            can_write: access_level.is_none_or(|level| level >= CAN_EDIT),
+        })
     }
 
     pub async fn folder_tree(&self, workspace_id: &str) -> Result<Arc<Value>> {
@@ -333,8 +406,18 @@ impl Ctx {
         Ok(root)
     }
 
+    pub async fn lock_page(&self, page_id: &str) -> Result<Option<PageLock>> {
+        page_lock::lock_page_in(&self.lock_dir, page_id, page_lock::WAIT_LIMIT).await
+    }
+
+    pub fn forget_folder_tree(&self) {
+        if let Ok(mut kept) = self.folder_snapshot.lock() {
+            *kept = None;
+        }
+    }
+
     pub async fn resolve_path(&self, workspace_id: &str, path: Option<&str>) -> Result<Value> {
-        if path.is_none_or(|path| path.split('/').all(str::is_empty)) {
+        if path.is_none_or(|path| !path.is_empty() && is_workspace_root(path)) {
             return self.folder(workspace_id, FOLDER_DEPTH).await;
         }
         let root = self.folder_tree(workspace_id).await?;
@@ -358,11 +441,48 @@ impl Ctx {
     }
 }
 
+pub struct OpenView {
+    pub view: Value,
+    pub can_write: bool,
+}
+
+fn has_no_children(root: &Value) -> bool {
+    root.get("children")
+        .and_then(Value::as_array)
+        .is_none_or(Vec::is_empty)
+}
+
+fn adopt_children(root: &mut Value, mut shared: Value) {
+    if let (Some(children), Some(map)) = (
+        shared.get_mut("children").map(Value::take),
+        root.as_object_mut(),
+    ) {
+        map.insert("children".into(), children);
+    }
+}
+
+pub fn is_workspace_root(path: &str) -> bool {
+    path.split('/').all(str::is_empty)
+}
+
+pub fn refuse_an_empty_path(path: &str) -> Result<()> {
+    if path.is_empty() {
+        return Err(Error::Validation(
+            "The path is empty, so it names no page. Give a Space/Page path or a view id; \
+             an empty path often comes from a variable that is not set. For the whole workspace, \
+             `ls`, `tree` and `export` take no path at all."
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
 pub fn resolve_in_tree(root: &Value, path: Option<&str>) -> Result<Value> {
     locate_in_tree(root, path).cloned()
 }
 
 fn locate_in_tree<'a>(root: &'a Value, path: Option<&str>) -> Result<&'a Value> {
+    path.map_or(Ok(()), refuse_an_empty_path)?;
     let segments: Vec<&str> = path
         .unwrap_or("")
         .split('/')
@@ -428,6 +548,24 @@ fn locate_in_tree<'a>(root: &'a Value, path: Option<&str>) -> Result<&'a Value> 
         )));
     }
     Ok(node)
+}
+
+fn find_shared_view<'a>(
+    node: &'a Value,
+    view_id: &str,
+    level_of_the_parent: Option<i64>,
+) -> Option<(&'a Value, Option<i64>)> {
+    let level = node
+        .get("access_level")
+        .and_then(Value::as_i64)
+        .or(level_of_the_parent);
+    if node.get("view_id").and_then(Value::as_str) == Some(view_id) {
+        return Some((node, level));
+    }
+    node.get("children")
+        .and_then(Value::as_array)?
+        .iter()
+        .find_map(|child| find_shared_view(child, view_id, level))
 }
 
 pub fn find_view<'a>(node: &'a Value, view_id: &str) -> Option<&'a Value> {

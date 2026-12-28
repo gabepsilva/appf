@@ -44,6 +44,7 @@ the text of `doc append`, `save`, `doc add` and `doc set-text` they are written 
   in the mention, with an id and the option, as the web app stores it; the server reads it from the
   document. To remove one, write the date without `?reminder=` (or with `?reminder=none`) in
   `doc set-text`: the reminder keeps its id and is set to `none`, as the web app's "None" does.
+- A day that does not exist, such as `date:2025-02-30`, is refused.
 - A time without a zone (`date:2026-12-24T09:00`) is the time of this computer's time zone on that
   day: it is stored with that offset (`2026-12-24T09:00:00.000-05:00`), as the web app's `@` menu
   does, so readers in other time zones see the same moment. A time with `Z` or an offset
@@ -203,6 +204,8 @@ new page's view id.
     appf save <PARENT_PATH> <TITLE> [--file F | --content TEXT] [--smart-symbols] [--notify]
 
     appf save "General/Notes" "Summary" --file summary.md
+
+With `--json`, `view_id` is the id of the new page, as in `page create`. `page.view_id` holds the same id.
 
 `--smart-symbols` and `--notify` work as in `doc append`. The new page gets its view id from
 `appf`, so a mention of a member in it is stored with that page and the server is told, as in
@@ -393,6 +396,25 @@ BLOCK_ID that `appf doc blocks --all` shows.
     appf doc columns "General/Notes/Meeting" Cm5jR8vNd6 --add "### Friday"
     appf doc link "General/Notes/Meeting" 7eecf53097
 
+### Commands at the same time
+
+The settings of a block (the `data` of the block) are one text, which a command reads, changes and
+writes back whole. So every `doc` command that changes blocks that are already on the page takes a lock
+on the page before it reads it, and holds it until the server has accepted the write. One waits for the
+other, and each change stays. `doc comment add/delete` mark the text, so they do the same, as does
+`db view add/duplicate/move/rm` on a database that is inside a page. The commands that only add blocks (`doc append`, `doc add`, `doc image`, `doc video`) do not
+need the lock.
+
+- Commands that only read never take the lock or wait for it. Commands on different pages do not
+  wait for each other.
+- A command waits up to 60 seconds, then fails and changes nothing. A lock ends with its process,
+  also one that was killed.
+- When the configuration folder cannot be written, the command warns and goes on without the lock.
+- **The lock covers the `appf` commands of one computer only**, and only those with the same
+  configuration folder (the lock files are in its folder `locks`). The web app, another computer, or
+  a command with another `APPF_CONFIG_DIR` or home folder does not wait: a setting that two of them
+  change in one block at the same moment can still be lost.
+
 ### Colours
 
 The four colour commands take the same names, those of the web app's colour menus: `default`,
@@ -432,8 +454,8 @@ Change the icon of a callout that is on the page, as a click on the icon does in
 one emoji, an icon of the Icon tab with `--icon`, or `--remove`. The icons are named as for
 `page icon --icon`, and the colours are the same twelve: `purple`, `rose`, `cyan`, `yellow`, `pink`,
 `green`, `lime`, `indigo`, `gray`, `red`, `blue`, `orange`. Without `--color` the icon has the colour
-that goes with the callout. The name of an icon is not looked up: one that does not exist shows no
-icon. The text, the background and the text colour of the callout stay. Any other block is refused.
+that goes with the callout. A name that the web app does not have is refused, as for `page icon`, see
+[icon names](../appf-folder/COMMANDS.md#icon-names). The text, the background and the text colour of the callout stay. Any other block is refused.
 
 `icon` and `icon_type` in the data of the block hold it, as the web app stores them: the emoji with
 `emoji`; `{"groupName": "...", "iconName": "...", "color": "0xFF409BF8"}` as a JSON text with `icon`;
@@ -540,7 +562,8 @@ id of the `simple_columns` block. Give `--add`, `--ratios` or both.
 - `--add MARKDOWN` adds a column with that content, and `--add ''` an empty one. Give it once per new
   column. The new columns go to the right of the last one, or from place `--at N` on (0 is the left). As
   when a block is dragged beside a column in the desktop app, a new column gets an equal share of the width
-  and the others shrink in proportion. A columns block takes at most 10 columns.
+  and the others shrink in proportion. A column that would get narrower than 0.1, the smallest share `--ratios`
+  takes, stays at 0.1, and the wider columns give up the difference. A columns block takes at most 10 columns.
 - `--ratios 0.5,0.25,0.25` gives the share of the width of every column, from left to right, the new ones
   too. Each is stored as `ratio` in the data of its `simple_column`, as given. A share is 0.1 or more, as
   when the line between two columns is dragged, and together they add up to about 1 (0.9 to 1.01, so that
@@ -590,7 +613,7 @@ code block keeps its text as written.
 | `text`, `heading1`..`heading3`, `bulleted-list`, `numbered-list`, `quote` | TEXT | A block with that text. |
 | `todo` | TEXT, `--checked` | A to-do item, ticked with `--checked`. |
 | `toggle-list`, `toggle-heading1`..`toggle-heading3` | TEXT, `--collapsed` | A line that folds what is under it; folded from the start with `--collapsed`. [`doc toggle`](#doc-toggle) folds one that exists. |
-| `callout` | TEXT, `--icon EMOJI`, or `--icon GROUP/NAME` with `--color COLOR` | A callout. The `--icon` is one emoji, or an icon of the web app's Icon tab such as `interface_essential/text-flow-rows`, named and coloured as for [doc callout-icon](#doc-callout-icon), which changes the icon later. A joined emoji (👨‍👩‍👧), a flag, a keycap (1️⃣) or an emoji with a skin tone or `U+FE0F` counts as one. Two emoji, letters (`café`, `:smile:`) or an emoji with a letter are refused, and nothing is written. |
+| `callout` | TEXT, `--icon EMOJI`, or `--icon GROUP/NAME` with `--color COLOR` | A callout. The `--icon` is one emoji, or an icon of the web app's Icon tab such as `interface_essential/text-flow-rows`, named and coloured as for [doc callout-icon](#doc-callout-icon), which changes the icon later. A GROUP/NAME the web app does not have is refused, see [icon names](../appf-folder/COMMANDS.md#icon-names). A joined emoji (👨‍👩‍👧), a flag, a keycap (1️⃣) or an emoji with a skin tone or `U+FE0F` counts as one. Two emoji, letters (`café`, `:smile:`) or an emoji with a letter are refused, and nothing is written. |
 | `code` | TEXT, `--file F` or `-` for standard input; `--language LANG` | A code block. The text is kept as it is. |
 | `mermaid` | TEXT or `--file F` | A code block with the language `mermaid` (web app). |
 | `divider`, `outline` | none | A divider line; the table of contents of the page. |

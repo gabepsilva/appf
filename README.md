@@ -209,6 +209,15 @@ appf login --sso --email user@example.com
 
 The domain of your email address picks the identity provider. Your browser opens there, you sign in,
 and the session is saved. The link is printed too.
+
+**Over SSH**, or whenever the browser is on another computer: open the printed link there and sign in.
+The browser ends on a page that does not load, with an address that starts with `http://127.0.0.1`.
+Copy that whole address from the address bar, paste it into the terminal where `appf` waits, and press
+Enter. What you paste is not shown; `appf` says when it has the address. Both ways are open at the same time, and the first one wins. This
+needs standard input to be a terminal.
+
+<a id="token"></a>
+
 ### 🎟️ Token
 
 ```bash
@@ -296,6 +305,8 @@ stays in its slot, as in the web app.
 
 A page is named by a PATH: `Space/Page/Sub`. Each part is a name (case does not matter) or a view
 id. A view id alone also works. When a name matches twice, the error lists the ids to pick from.
+An empty PATH, as from a variable that is not set, is refused. `ls`, `tree` and `export` take the
+whole workspace when PATH is left out.
 
 The `doc` commands also take `row:<ROW_ID>`: the body of a database row, the page you see when you
 open the row. `appf db rows <DATABASE>` lists the row ids. A row that has no body yet gets one on

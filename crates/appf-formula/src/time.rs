@@ -364,6 +364,40 @@ fn day_counted_on(year: i16, month: i16, day: i16) -> Option<Date> {
         .ok()
 }
 
+fn year_first(text: &str) -> Option<([i16; 3], &str)> {
+    let (year, mut rest) = leading_number(text, 4)?;
+    if text.len() - rest.len() != 4 {
+        return None;
+    }
+    let mut parts = [year, 1, 1];
+    for part in &mut parts[1..] {
+        let after = rest.strip_prefix(['-', '/']).unwrap_or(rest);
+        let Some((value, left)) = leading_number(after, 2) else {
+            break;
+        };
+        (*part, rest) = (value, left);
+    }
+    Some((parts, rest))
+}
+
+pub fn names_a_day_that_does_not_exist(text: &str) -> bool {
+    year_first(text.trim()).is_some_and(|([year, month, day], _)| {
+        let part = |n: i16| i8::try_from(n).unwrap_or(0);
+        Date::new(year, part(month), part(day)).is_err()
+    })
+}
+
+pub fn names_a_time_zone(text: &str) -> bool {
+    let Some((_, rest)) = read_day(text.trim()) else {
+        return false;
+    };
+    let rest = rest.trim().to_ascii_lowercase();
+    let has_an_offset = rest
+        .match_indices(['+', '-'])
+        .any(|(at, _)| rest[at + 1..].starts_with(|c: char| c.is_ascii_digit()));
+    has_an_offset || ["z", "utc", "gmt"].iter().any(|zone| rest.ends_with(zone))
+}
+
 fn read_day(text: &str) -> Option<(Date, &str)> {
     let small = |n: i16| i8::try_from(n).ok();
     let (word, rest) = leading_word(text);
@@ -373,20 +407,10 @@ fn read_day(text: &str) -> Option<(Date, &str)> {
         let (year, rest) = leading_number(rest.trim_start_matches([',', ' ']), 4)?;
         return Some((Date::new(year, month, small(day)?).ok()?, rest));
     }
-    let (first, rest) = leading_number(text, 4)?;
-    if text.len() - rest.len() == 4 {
-        let mut parts = [1i16, 1];
-        let mut rest = rest;
-        for part in &mut parts {
-            let after = rest.strip_prefix(['-', '/']).unwrap_or(rest);
-            let Some((value, left)) = leading_number(after, 2) else {
-                break;
-            };
-            (*part, rest) = (value, left);
-        }
-        let day = day_counted_on(first, parts[0], parts[1])?;
-        return Some((day, rest));
+    if let Some(([year, month, day], rest)) = year_first(text) {
+        return Some((day_counted_on(year, month, day)?, rest));
     }
+    let (first, rest) = leading_number(text, 4)?;
     if let Some(rest) = rest.strip_prefix('/') {
         let (day, rest) = leading_number(rest, 2)?;
         let (year, rest) = leading_number(rest.strip_prefix('/')?, 4)?;
