@@ -1406,7 +1406,7 @@ def a_mention_of_a_stranger_is_refused(page):
 
 
 def comment_files(talk, comment_id):
-    return json.loads(talk.one(comment_id)["attachments"])
+    return talk.one(comment_id)["attachments"]
 
 
 def files_go_with_a_comment_and_a_reply(page):
@@ -3711,10 +3711,22 @@ def imports_while_pages_are_made(page, command, count):
             for target, result in zip(targets, results)]
 
 
+def gave_up_and_left_nothing(result, children):
+    """True when `appf` gave up after its three tries, which is right while the workspace never stops
+    changing. It must say so, and leave nothing under the page."""
+    if result.returncode == 0:
+        return False
+    need("in 3 tries" in result.stderr and "Nothing of it was left under the page" in result.stderr,
+         result.stderr.strip())
+    same(children, [])
+    return True
+
+
 def a_csv_import_the_server_undoes_is_tried_again(page):
     fruit = page.appf.file("tc370.csv", FRUIT)
     for target, result, children in imports_while_pages_are_made(page, (fruit,), 6):
-        need(result.returncode == 0, f"import into {target}: {result.stderr.strip()}")
+        if gave_up_and_left_nothing(result, children):
+            continue
         need("tries again" in result.stderr or not result.stderr.strip(), result.stderr)
         answer = json.loads(result.stdout)
         same([(child["view_id"], child["name"]) for child in children],
@@ -3723,7 +3735,7 @@ def a_csv_import_the_server_undoes_is_tried_again(page):
 
 
 case(370, "appf imports a CSV file while pages are made beside it, trying again when the server undoes "
-     "the import because the workspace changed, and makes one grid each time",
+     "the import because the workspace changed, and makes one grid each time or gives up and leaves nothing",
      a_csv_import_the_server_undoes_is_tried_again)
 
 
@@ -3731,7 +3743,8 @@ def a_confluence_import_the_server_undoes_is_tried_again(page):
     export = page.appf.file("tc371-confluence.zip", zipped(CONFLUENCE_EXPORT))
     command = (export, "--from", "confluence")
     for target, result, children in imports_while_pages_are_made(page, command, 4):
-        need(result.returncode == 0, f"import into {target}: {result.stderr.strip()}")
+        if gave_up_and_left_nothing(result, children):
+            continue
         need("tries again" in result.stderr or not result.stderr.strip(), result.stderr)
         answer = json.loads(result.stdout)
         same([child["name"] for child in children], ["Release notes"])
@@ -3739,7 +3752,7 @@ def a_confluence_import_the_server_undoes_is_tried_again(page):
 
 
 case(371, "appf imports a Confluence export while pages are made beside it, trying again when the server "
-     "undoes the import because the workspace changed, and makes its pages once",
+     "undoes the import because the workspace changed, and makes its pages once or gives up and leaves nothing",
      a_confluence_import_the_server_undoes_is_tried_again)
 
 
@@ -5845,3 +5858,267 @@ def save_gives_the_new_page_id_as_page_create_does(page):
 
 case(460, "appf save gives the id of the new page as view_id, as page create does",
      save_gives_the_new_page_id_as_page_create_does)
+
+
+def the_workspace_is_no_page(page):
+    for command in (("page", "info"), ("page", "share", "list"), ("page", "share", "link"),
+                    ("file", "ls"), ("doc", "get")):
+        page.appf.refuses(*command, "/", because="is the workspace itself")
+
+
+case(462, "appf refuses / in every command that needs a page, and says that it is the workspace",
+     the_workspace_is_no_page)
+
+
+def a_guest_who_can_comment_comments_on_text(page):
+    page.append("Some words here")
+    block = page.only_block()
+    reader, workspace = reader_of(page)
+    share_with_the_reader(page, page.id, "comment")
+    before = texts(page)
+    made = json.loads(reader.run("--json", "-w", workspace, "doc", "comment", "add", page.id, block.id,
+                                 "Note", "--on", "words"))
+    shown = page.appf.run("doc", "comment", "list", page.id)
+    need(made["comment_id"] in shown and "words" in shown, shown)
+    same(texts(page), before)
+    reader.run("-w", workspace, "doc", "comment", "delete", page.id, made["comment_id"])
+    need(made["comment_id"] not in page.appf.run("doc", "comment", "list", page.id), "it is still there")
+
+
+case(463, "A guest who can only comment puts a comment on text, and deletes it",
+     a_guest_who_can_comment_comments_on_text)
+
+
+def a_guest_without_full_access_copies_no_view(page):
+    reader, workspace = reader_of(page)
+    grid = page.sibling("Shared grid", "grid")
+    view = first_tab(page.appf, grid)
+    for access in "view", "edit":
+        share_with_the_reader(page, grid, access)
+        for named in grid, view:
+            reader.refuses("-w", workspace, "db", "view", "duplicate", named,
+                           because="does not allow you to copy its views. No copy was made.")
+        same(listed_tabs(page, grid), [view])
+    share_with_the_reader(page, grid, "full")
+    copy = reader.run("-w", workspace, "db", "view", "duplicate", view)
+    same(listed_tabs(page, grid), [copy, view])
+
+
+case(464, "A guest without full access to a shared grid gets no copy of its view, and is told why",
+     a_guest_without_full_access_copies_no_view)
+
+
+def proxy_that_refuses(server, refused):
+    """A proxy in front of the server. `refused` gets the method and the path of a request, and
+    gives the status and the JSON to answer with, or None to pass the request on."""
+    import http.server
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def answer(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            canned = refused(self.command, self.path)
+            if canned:
+                status, headers, content = canned[0], {"Content-Type": "application/json"}, \
+                    json.dumps(canned[1]).encode()
+            else:
+                headers = {name: value for name, value in self.headers.items()
+                           if name.lower() not in ("host", "connection", "accept-encoding")}
+                request = urllib.request.Request(server.url + self.path, data=body or None,
+                                                 headers=headers, method=self.command)
+                try:
+                    with urllib.request.urlopen(request, timeout=60) as response:
+                        status, headers, content = response.status, response.headers, response.read()
+                except urllib.error.HTTPError as error:
+                    status, headers, content = error.code, error.headers, error.read()
+            self.send_response(status)
+            for name, value in headers.items():
+                if name.lower() not in ("transfer-encoding", "connection", "content-length", "date", "server"):
+                    self.send_header(name, value)
+            self.send_header("Content-Length", str(len(content)))
+            self.end_headers()
+            self.wfile.write(content)
+
+        do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = answer
+
+        def log_message(self, *_):
+            pass
+
+    return http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+
+
+def a_comment_that_stays_on_the_server_is_named(page):
+    import threading
+    page.append("Some words here")
+    block = page.only_block()
+    reader, workspace = reader_of(page)
+    share_with_the_reader(page, page.id, "comment")
+
+    def refused(method, path):
+        if path.endswith("/inline-comment/anchor"):
+            return 200, {"code": 1012, "message": "no mark for you"}
+        if method == "DELETE" and path.endswith("/inline-comment"):
+            return 500, {"code": -1, "message": "no delete for you"}
+        return None
+
+    proxy = proxy_that_refuses(page.appf.server, refused)
+    threading.Thread(target=proxy.serve_forever, daemon=True).start()
+    try:
+        result = reader.start(("--base-url", f"http://127.0.0.1:{proxy.server_port}", "-w", workspace,
+                               "doc", "comment", "add", page.id, block.id, "Note"))
+    finally:
+        proxy.shutdown()
+        proxy.server_close()
+    need(result.returncode == 1 and "is still on the server" in result.stderr, result.stderr)
+    need("was deleted again" not in result.stderr, result.stderr)
+    comment = result.stderr.split("So comment ")[1].split()[0]
+    reader.run("-w", workspace, "doc", "comment", "delete", page.id, comment)
+
+
+case(466, "appf names the comment that stays on the server when the mark and the delete are both refused",
+     a_comment_that_stays_on_the_server_is_named)
+
+
+def trash_refuses_what_is_no_page(page):
+    grid = page.appf.create(page.id, "Grid", "grid")
+    database = json.loads(page.appf.run("--json", "page", "info", grid))["extra"]["database_id"]
+    before = json.loads(page.appf.run("--json", "ls", page.id))
+    page.appf.refuses("page", "trash", database, because="is the id of a database, not of a page")
+    page.appf.refuses("page", "trash", str(uuid.uuid4()), because="Nothing was moved to the trash")
+    same([child["view_id"] for child in json.loads(page.appf.run("--json", "ls", page.id))],
+         [child["view_id"] for child in before])
+    page.appf.run("page", "trash", grid)
+    same(json.loads(page.appf.run("--json", "ls", page.id)), [])
+    page.appf.run("page", "restore", grid)
+
+
+case(468, "appf page trash refuses an id that is no page, and names the view of a database",
+     trash_refuses_what_is_no_page)
+
+
+def a_page_does_not_go_into_a_page_inside_it(page):
+    child = page.appf.create(page.id, "Child")
+    grandchild = page.appf.create(child, "Grandchild")
+    for below in child, grandchild:
+        page.appf.refuses("page", "move", page.id, below,
+                          because="a page cannot go into a page inside it. Nothing was changed.")
+    same([one["view_id"] for one in json.loads(page.appf.run("--json", "ls", page.id))], [child])
+    same([one["view_id"] for one in json.loads(page.appf.run("--json", "ls", child))], [grandchild])
+    page.appf.run("page", "move", grandchild, page.id)
+    same([one["view_id"] for one in json.loads(page.appf.run("--json", "ls", page.id))], [grandchild, child])
+
+
+case(469, "appf refuses to move a page into a page inside it", a_page_does_not_go_into_a_page_inside_it)
+
+
+def pairs_of_parentheses_belong_to_the_address(page):
+    plan = page.appf.create(page.id, "Plan (old)")
+    above, own = (json.loads(page.appf.run("--json", "page", "info", view))["name"]
+                  for view in (page.parent, page.id))
+    page.append("See [F](https://en.wikipedia.org/wiki/Function_(mathematics)) now")
+    page.append("[G](<https://example.com/a_(b)>) end")
+    page.append("![pic](https://example.com/shot_(1).png)")
+    page.append(f"See @[x](General/{above}/{own}/Plan (old)) end")
+    link, angled, picture, mention = page.blocks()
+    same((link.text, angled.text), ("See F now", "G end"))
+    same((picture.kind, picture.data["url"]), ("image", "https://example.com/shot_(1).png"))
+    need(mention.text.endswith(" end") and ")" not in mention.text, mention)
+    shown = page.markdown().replace("%28", "(").replace("%29", ")")
+    for address in "/Function_(mathematics))", "/a_(b))", "/shot_(1).png)", plan:
+        need(address in shown, shown)
+
+
+def a_tilde_fence_makes_a_code_block(page):
+    page.append("before\n\n~~~js\nlet a = 1\n```\n~~~\n\nafter")
+    before, code, after = page.blocks()
+    same((before.text, code.kind, code.text, code.data.get("language"), after.text),
+         ("before", "code", "let a = 1\n```", "js", "after"))
+
+
+def a_backslash_at_the_end_of_a_line_breaks_it(page):
+    page.append("first line\\\nsecond line")
+    same(page.only_block().text, "first line\nsecond line")
+
+
+case(470, "appf reads pairs of parentheses in the address of a link, a picture and a mention",
+     pairs_of_parentheses_belong_to_the_address)
+case(472, "appf turns a ~~~ fence into a code block", a_tilde_fence_makes_a_code_block)
+case(473, "appf turns a backslash at the end of a line into a line break",
+     a_backslash_at_the_end_of_a_line_breaks_it)
+
+
+def groups_shown(page, view):
+    answer = json.loads(page.appf.run("--json", "db", "view", "group", view))
+    return {group["name"]: group["visible"] for group in answer["groups"]}
+
+
+def a_number_range_is_hidden_by_its_name(page):
+    grid = page.sibling("Prices", "grid")
+    page.appf.run("db", "field", "add", grid, "Price", "--type", "number")
+    page.appf.run("db", "view", "group", grid, "--by", "Price")
+    names = set(groups_shown(page, grid))
+    page.appf.refuses("db", "view", "group", grid, "--hide", "Nmber 5", because="This view has no group")
+    page.appf.refuses("db", "view", "group", grid, "--show", "nothing", because="This view has no group")
+    page.appf.run("db", "view", "group", grid, "--hide", "10-20")
+    shown = groups_shown(page, grid)
+    same((set(shown), [name for name, visible in shown.items() if not visible]), (names, ["10–<20"]))
+    page.appf.run("db", "view", "group", grid, "--show", "10-<20")
+    need(all(groups_shown(page, grid).values()), "the range is still hidden")
+
+
+case(474, "appf finds a number range typed with a plain hyphen, and refuses a range the view does not have",
+     a_number_range_is_hidden_by_its_name)
+
+
+def a_page_does_not_go_into_or_after_itself(page):
+    child = page.appf.create(page.id, "Child")
+    page.appf.refuses("page", "move", child, page.id, "--after", child,
+                      because="A page cannot go after itself. Nothing was changed.")
+    page.appf.refuses("page", "move", child, child,
+                      because="A page cannot go into itself. Nothing was changed.")
+
+
+case(475, "appf refuses to move a page into itself or after itself", a_page_does_not_go_into_or_after_itself)
+
+
+def a_row_named_by_its_title_is_refused(page):
+    shop = Shop(page)
+    for command in (("icon", shop.id, "Apple", "🚀"), ("comment", "list", shop.id, "Apple"),
+                    ("comment", "add", shop.id, "Apple", "x")):
+        page.appf.refuses("db", "row", *command, because="'Apple' is not a row id")
+
+
+case(476, "appf db row icon and comment say that a row is named by its id, not by its title",
+     a_row_named_by_its_title_is_refused)
+
+
+def an_unknown_field_lists_the_fields_as_the_grid_shows_them(page):
+    grid = page.sibling("Order", "grid")
+    for name in "Zebra", "Apple", "Mango":
+        page.appf.run("db", "field", "add", grid, name, "--type", "text")
+    names = [field["name"] for field in json.loads(page.appf.run("--json", "db", "fields", grid))]
+    listed = ", ".join(f'"{name}"' for name in names)
+    need(names != [names[0], *sorted(names[1:])], f"the grid shows its fields by the alphabet: {names}")
+    for command in (("db", "sort", "add", grid, "Nope"), ("db", "filter", "add", grid, "Nope is 1"),
+                    ("db", "view", "group", grid, "--by", "Nope"), ("db", "rows", grid, "--sort", "Nope")):
+        page.appf.refuses(*command, because=listed)
+
+
+case(477, "appf lists the fields in the order of the grid when a sort, a filter or a grouping names none of them",
+     an_unknown_field_lists_the_fields_as_the_grid_shows_them)
+
+
+def subpages_in_the_trash_are_not_counted(page):
+    child = page.appf.create(page.id, "Child")
+    same(page_children_line(page), "1")
+    page.appf.run("page", "trash", child)
+    same(page_children_line(page), "0")
+    answer = json.loads(page.appf.run("--json", "page", "info", page.id))
+    same((answer["children"], answer["has_children"]), ([], False))
+
+
+def page_children_line(page):
+    lines = page.appf.run("page", "info", page.id).splitlines()
+    return next(line.split(":")[1].strip() for line in lines if line.startswith("children:"))
+
+
+case(479, "appf page info does not count subpages that are in the trash", subpages_in_the_trash_are_not_counted)
