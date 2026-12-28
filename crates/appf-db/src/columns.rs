@@ -274,7 +274,10 @@ pub async fn calc(ctx: &Ctx, ws: &str, arg: &str, token: &str, text: &str) -> Re
     Ok(())
 }
 
-fn in_view_order<'f>(fields: &'f [DatabaseField], view: &DatabaseView) -> Vec<&'f DatabaseField> {
+pub(crate) fn in_view_order<'f>(
+    fields: &'f [DatabaseField],
+    view: &DatabaseView,
+) -> Vec<&'f DatabaseField> {
     let mut ordered: Vec<&DatabaseField> = Vec::new();
     for id in &view.field_ids {
         if let Some(field) = fields.iter().find(|field| &field.id == id) {

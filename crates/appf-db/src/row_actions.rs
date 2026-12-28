@@ -421,6 +421,7 @@ pub async fn row_icon(ctx: &Ctx, ws: &str, args: &RowIconArgs) -> Result<()> {
             ))
         })?;
     }
+    need_a_row_id(&args.db, &args.row_id)?;
     let db = resolve_database(ctx, ws, &args.db).await?;
     let icon = args.emoji.as_deref().unwrap_or("");
     change_meta(ctx, ws, &db, &args.row_id, META_ICON, icon).await?;
