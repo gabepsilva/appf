@@ -1020,6 +1020,7 @@ fn an_unpaired_parenthesis_leaves_the_next_link_alone() {
         both("https://x.io/u(v", "https://x.io/w")
     );
     assert_eq!(links_of("([a](u(v),[b](w))"), both("u(v", "w"));
+    assert_eq!(links_of("[a](<u) [b](w>)"), both("<u", "w>"));
     assert_eq!(
         links_of("([a](u(v) and more (really))"),
         [("a".to_string(), "u(v".to_string())]

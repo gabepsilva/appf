@@ -329,7 +329,7 @@ async fn views_of_database(ctx: &Ctx, ws: &str, id: &str) -> Vec<String> {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|database| str_field(database, "id", "") == id)
+        .filter(|database| str_field(database, "id", "").eq_ignore_ascii_case(id))
         .filter_map(|database| database.get("views")?.as_array())
         .flatten()
         .map(|view| str_field(view, "view_id", "").to_string())
@@ -350,32 +350,28 @@ async fn no_page_to_trash(ctx: &Ctx, ws: &str, id: &str) -> Error {
     })
 }
 
-async fn is_in_trash(ctx: &Ctx, ws: &str, id: &str) -> bool {
-    let trash = ctx
-        .get(&format!("/api/workspace/{ws}/trash"), &[])
-        .await
-        .unwrap_or_default();
-    trash_views(&trash)
+async fn is_in_trash(ctx: &Ctx, ws: &str, id: &str) -> Result<bool> {
+    let trash = ctx.get(&format!("/api/workspace/{ws}/trash"), &[]).await?;
+    Ok(trash_views(&trash)
         .iter()
-        .any(|view| str_field(view, "view_id", "") == id)
+        .any(|view| str_field(view, "view_id", "").eq_ignore_ascii_case(id)))
 }
 
 async fn why_not_to_trash(ctx: &Ctx, ws: &str, id: &str, refused: Error) -> Error {
     if !refused.is_not_found() && !refused.is_refused() {
         return refused;
     }
-    if is_in_trash(ctx, ws, id).await {
-        return Error::Validation(format!(
+    match is_in_trash(ctx, ws, id).await {
+        Ok(true) => Error::Validation(format!(
             "The page {id} is already in the trash. Nothing was changed."
-        ));
+        )),
+        Ok(false) if refused.is_not_found() => no_page_to_trash(ctx, ws, id).await,
+        _ => Error::Validation(format!(
+            "The server does not let you open {id}. It is in the trash or inside a page that is \
+             in the trash, or it is not shared with you, or no page has this id. \
+             Nothing was moved to the trash."
+        )),
     }
-    if refused.is_not_found() {
-        return no_page_to_trash(ctx, ws, id).await;
-    }
-    Error::Validation(format!(
-        "The server does not let you open {id}. It is inside a page that is in the trash, \
-         or it is not shared with you, or no page has this id. Nothing was moved to the trash."
-    ))
 }
 
 pub async fn page_trash(ctx: &Ctx, path: &str) -> Result<()> {

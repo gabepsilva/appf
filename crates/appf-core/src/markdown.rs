@@ -464,6 +464,11 @@ impl<'a> InlineScan<'a> {
         before(table[from], end)
     }
 
+    fn reaches_next_target(&self, from: usize, end: usize) -> bool {
+        self.first_of(&self.next_target, |rest| rest.starts_with(b"]("), from, end)
+            .is_some()
+    }
+
     fn balanced_address_end(&self, from: usize, end: usize, spaces: Spaces) -> Option<usize> {
         let first_close = self.paren(from, end)?;
         let is_web = self
@@ -481,14 +486,6 @@ impl<'a> InlineScan<'a> {
         };
         let table = table.get_or_init(|| balanced_paren_table(self.text.as_bytes(), is_web));
         let url_end = before(table[from], end)?;
-        let reaches_next_target = self
-            .first_of(
-                &self.next_target,
-                |rest| rest.starts_with(b"]("),
-                from,
-                url_end,
-            )
-            .is_some();
         let has_space = self
             .first_of(
                 &self.space,
@@ -498,7 +495,8 @@ impl<'a> InlineScan<'a> {
             )
             .is_some();
         let spaces_belong = spaces == Spaces::InPaths && !is_web;
-        (!reaches_next_target && (!has_space || spaces_belong)).then_some(url_end)
+        (!self.reaches_next_target(from, url_end) && (!has_space || spaces_belong))
+            .then_some(url_end)
     }
 
     fn angle_address_end(&self, from: usize, end: usize) -> Option<usize> {
@@ -510,6 +508,9 @@ impl<'a> InlineScan<'a> {
             .angle_close
             .get_or_init(|| first_table(bytes.len(), |at| bytes[at..].starts_with(b">)")));
         let url_end = before(table[from], end.saturating_sub(1))? + 1;
+        if self.reaches_next_target(from, url_end) {
+            return None;
+        }
         in_angle_brackets(&self.text[from..url_end]).map(|_| url_end)
     }
 

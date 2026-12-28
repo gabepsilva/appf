@@ -697,6 +697,10 @@ async fn trash_refuses_an_id_that_is_no_page_and_names_the_view_of_a_database() 
             {"id": DATABASE, "views": [{"view_id": OTHER, "name": "Grid", "layout": 1}]}
         ])));
     });
+    server.mock(|when, then| {
+        when.method(GET).path(format!("/api/workspace/{WS}/trash"));
+        then.status(200).json_body(ok(json!({"views": []})));
+    });
     let trash = server.mock(|when, then| {
         when.method(POST).path_includes("/move-to-trash");
         then.status(200).json_body(ok(json!(null)));
@@ -746,6 +750,29 @@ async fn trash_says_when_a_page_is_in_the_trash_or_cannot_be_opened() {
         "{closed}"
     );
     trash.assert_calls(0);
+}
+
+#[tokio::test]
+async fn trash_does_not_say_that_a_page_is_missing_when_the_trash_cannot_be_read() {
+    let server = MockServer::start_async().await;
+    folder(&server);
+    server.mock(|when, then| {
+        when.method(GET)
+            .path(format!("/api/workspace/{WS}/view/{OTHER}"));
+        then.status(200)
+            .json_body(json!({"code": -2, "message": "Record not found:view not found"}));
+    });
+    server.mock(|when, then| {
+        when.method(GET).path(format!("/api/workspace/{WS}/trash"));
+        then.status(200)
+            .json_body(json!({"code": 1012, "message": "not allowed"}));
+    });
+    let c = ctx(&server).await;
+    let said = page_trash(&c, OTHER).await.unwrap_err().to_string();
+    assert!(
+        said.contains("It is in the trash or inside a page") && !said.contains("There is no page"),
+        "{said}"
+    );
 }
 
 fn folder_with_an_empty_page(server: &MockServer) {
