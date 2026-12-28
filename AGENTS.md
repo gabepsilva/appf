@@ -23,11 +23,11 @@ no `#[doc = "..."]`. `tools/check-no-comments` finds them and fails.
 
 # QA TABLE
 
-Before you test `appf`, or add or fix a bug, read the QA guide. It is the page `QA/For AI Agents`
-in the AppFlowy workspace AppFlowy-cli:
+Before you test `appf`, or add or fix a bug, read the QA guide:
 
-```bash
-appf --workspace AppFlowy-cli doc get "QA/For AI Agents"
-```
+https://appflowy.psilva.org/AppFlowy-cli/For-AI-Agents-b8ea3ad6-5222-4b70-a97b-713b2f5d131b
+
+Reading it needs no login. Open it in a browser: the text loads with JavaScript, so `curl` gets only
+the title.
 
 Follow it, and use its run report and bug report templates.
