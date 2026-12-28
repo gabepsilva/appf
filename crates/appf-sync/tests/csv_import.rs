@@ -4,6 +4,7 @@ use std::path::Path;
 
 use appf_sync::cmd_import_csv;
 use appf_sync::csv_import::{create_request, database_name, is_csv, read_status, Progress};
+use appf_sync::import_retry::shell_word;
 use common::{counted_answers, ctx, ok};
 use httpmock::prelude::*;
 use serde_json::json;
@@ -289,7 +290,8 @@ async fn a_csv_import_the_server_undoes_every_time_stops_after_three_tries_and_g
     assert!(error.contains(UNDONE), "{error}");
     assert!(
         error.ends_with(&format!(
-            "appf --workspace ws import {PARENT} {file} --title 'My fruit'"
+            "appf --workspace ws import {PARENT} {} --title 'My fruit'",
+            shell_word(&file)
         )),
         "{error}"
     );
