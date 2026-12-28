@@ -86,6 +86,14 @@ impl Comment {
         }
     }
 
+    pub fn shown(&self) -> Value {
+        let mut shown = self.raw.clone();
+        if let Some(fields) = shown.as_object_mut() {
+            fields.insert("attachments".into(), self.attachments.clone().into());
+        }
+        shown
+    }
+
     pub fn is_reply(&self) -> bool {
         !self.parent.is_empty()
     }
@@ -650,6 +658,8 @@ mod tests {
         let c = read(&doc).unwrap().remove(0);
         assert_eq!(c.attachments, [file]);
         assert!(c.raw["attachments"].is_string());
+        assert_eq!(c.shown()["attachments"], json!(c.attachments));
+        assert_eq!(c.shown()["content"], c.raw["content"]);
     }
 
     #[test]

@@ -57,7 +57,8 @@ pub fn view_in_a_document<'a>(tree: &'a Value, named: &'a str) -> Option<(&'a st
     while above.get("layout").and_then(Value::as_i64) != Some(DOCUMENT_LAYOUT) {
         above = parent_of(tree, above)?;
     }
-    Some((str_field(above, "view_id", ""), view))
+    let page = str_field(above, "view_id", "");
+    (page != str_field(tree, "view_id", "")).then_some((page, view))
 }
 
 pub fn listed_tabs(data: &Value) -> Vec<String> {
@@ -236,6 +237,15 @@ mod tests {
             .collect();
         node["children"] = json!(children);
         node
+    }
+
+    #[test]
+    fn a_grid_shared_with_a_guest_stands_in_the_workspace_and_not_in_a_document() {
+        let tab = json!({"database_id": "db", "embedded": true});
+        let container = json!({"database_id": "db", "is_database_container": true});
+        let shared = node("box", 1, container, vec![node("grid", 1, tab, vec![])]);
+        let tree = with_parents(node("ws", DOCUMENT_LAYOUT, json!({}), vec![shared]), "");
+        assert_eq!(view_in_a_document(&tree, "grid"), None);
     }
 
     fn tree() -> Value {

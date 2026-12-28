@@ -1328,3 +1328,91 @@ async fn every_field_command_lists_the_fields_in_the_order_of_the_view_when_no_f
         }
     }
 }
+
+#[tokio::test]
+async fn a_sort_a_filter_and_a_grouping_list_the_fields_in_the_order_of_the_view() {
+    let server = MockServer::start_async().await;
+    mock_database(&server, fields_as_the_server_mixes_them()).await;
+    mock_collab(&server, &two_views_and_a_grid()).await;
+    let c = ctx(&server).await;
+    for args in [
+        &["sort", "add", VIEW, "Nope"][..],
+        &["filter", "add", VIEW, "Nope is 1"],
+        &["view", "group", VIEW, "--by", "Nope"],
+    ] {
+        let err = exec(&c, args).await.expect_err("refused").to_string();
+        assert!(
+            err.contains("(fields: \"Note\", \"Name\", \"Count\")"),
+            "{args:?}: {err}"
+        );
+    }
+}
+
+fn with_field_types(doc: Doc, types: &[(&str, i64)]) -> Doc {
+    let root = doc.get_or_insert_map("data");
+    {
+        let mut txn = doc.transact_mut();
+        let Some(Out::YMap(database)) = root.get(&txn, "database") else {
+            panic!("a database")
+        };
+        let Some(Out::YMap(fields)) = database.get(&txn, "fields") else {
+            panic!("fields")
+        };
+        for (field, ty) in types {
+            let Some(Out::YMap(field)) = fields.get(&txn, field) else {
+                panic!("a field")
+            };
+            field.insert(&mut txn, "ty", In::from(Any::from(*ty)));
+        }
+    }
+    doc
+}
+
+async fn hidden_after(by: &str, hide: &str) -> Result<Vec<String>, String> {
+    let server = MockServer::start_async().await;
+    let original = with_field_types(two_views_and_a_grid(), &[("F1", 0), ("F2", 1), ("F3", 0)]);
+    mock_database(&server, fields_body()).await;
+    mock_collab(&server, &original).await;
+    let (update, bodies) = mock_web_update(&server).await;
+    let c = ctx(&server).await;
+    let args = ["view", "group", VIEW, "--by", by, "--hide", hide];
+    if let Err(refused) = exec(&c, &args).await {
+        assert_eq!(update.calls_async().await, 0);
+        return Err(refused.to_string());
+    }
+    apply_pushed(&original, &bodies);
+    let setting = &stored(&original)["views"][VIEW]["groups"][0];
+    let hidden = setting["groups"]
+        .as_array()
+        .expect("groups")
+        .iter()
+        .filter(|group| group["visible"] == json!(false))
+        .map(|group| group["id"].as_str().unwrap_or_default().to_string())
+        .collect();
+    Ok(hidden)
+}
+
+#[tokio::test]
+async fn a_number_range_is_found_with_a_plain_hyphen() {
+    for name in ["10-20", "10-<20", "10 - 20", "10\u{2013}<20"] {
+        assert_eq!(
+            hidden_after("Count", name).await.expect(name),
+            ["number_interval_10_20"],
+            "{name}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_number_range_that_the_view_does_not_have_is_refused() {
+    for name in ["Nmber 5", "10-21", "Maybe"] {
+        let err = hidden_after("Count", name).await.expect_err(name);
+        assert!(err.contains("This view has no group"), "{err}");
+        assert!(err.contains(name), "{err}");
+    }
+}
+
+#[tokio::test]
+async fn a_text_may_be_hidden_before_a_row_has_it() {
+    assert_eq!(hidden_after("Note", "Later").await.unwrap(), ["Later"]);
+}

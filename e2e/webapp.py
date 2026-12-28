@@ -97,8 +97,9 @@ class WebPage:
         """Sets the language of the code block."""
         self.text.locator("[data-block-type=code]").hover()
         self.tab.get_by_label("Language: Auto").click()
-        self.type(name)
-        self.tab.get_by_test_id("code-language-menu").get_by_text(name, exact=True).click()
+        languages = self.tab.get_by_test_id("code-language-menu")
+        languages.locator("input").fill(name)
+        languages.get_by_text(name, exact=True).click()
 
     def picture(self, path):
         """Saves what a reader sees: the title and the text, fully loaded, without the pointer and the caret."""

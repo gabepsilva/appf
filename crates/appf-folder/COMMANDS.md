@@ -35,7 +35,8 @@ Example: `appf page create General/Notes "Weekly" --layout grid --after General/
 Shows name, id, type, parent, dates, child count, icon, cover, the width of a document and flags,
 `favorite` and `locked` among them. The
 children are the pages right under it, as `appf tree` and the sidebar show them; with `--json`,
-`children` lists them, `icon` holds the icon and `extra.cover` the cover.
+`children` lists them, `icon` holds the icon and `extra.cover` the cover. Pages in the trash do not
+count: `appf trash list` shows them.
 Example: `appf page info General/Notes`
 
 ## page rename
@@ -45,12 +46,12 @@ Example: `appf page rename General/Notes Journal`
 
 ## page move
 `appf page move <PATH> <NEW_PARENT_PATH> [--after <VIEW>]`
-Moves a page under a new parent. With `--after` it goes right after that page, which must be right under the new parent, otherwise first. `--after` takes the same forms as in `page create`: a name among the new parent's pages, a full path or a view id. To reorder, give the current parent.
+Moves a page under a new parent. With `--after` it goes right after that page, which must be right under the new parent, otherwise first. `--after` takes the same forms as in `page create`: a name among the new parent's pages, a full path or a view id. To reorder, give the current parent. A page does not go into itself, into a page inside it, or after itself.
 Example: `appf page move General/Notes General/Archive --after Old`
 
 ## page trash
 `appf page trash <PATH>`
-Moves the page to the trash.
+Moves the page to the trash. An id that no page has is refused, and so is a page that is in the trash already; for the id of a database, the error names its views.
 Example: `appf page trash General/Notes`
 
 ## page restore

@@ -9,7 +9,7 @@ use crate::client::{
 };
 use crate::config::{self, Credentials};
 use crate::error::{Error, Result};
-use crate::output::str_field;
+use crate::output::{str_field, term_safe_line};
 use crate::page_lock::{self, PageLock};
 use crate::Method;
 
@@ -417,7 +417,7 @@ impl Ctx {
     }
 
     pub async fn resolve_path(&self, workspace_id: &str, path: Option<&str>) -> Result<Value> {
-        if path.is_none_or(|path| !path.is_empty() && is_workspace_root(path)) {
+        if path.is_none_or(is_the_workspace_path) {
             return self.folder(workspace_id, FOLDER_DEPTH).await;
         }
         let root = self.folder_tree(workspace_id).await?;
@@ -425,6 +425,20 @@ impl Ctx {
     }
 
     pub async fn resolve_view_id(&self, workspace_id: &str, path_or_id: &str) -> Result<String> {
+        let id = self
+            .resolve_view_or_workspace_id(workspace_id, path_or_id)
+            .await?;
+        if id == workspace_id || is_the_workspace_path(path_or_id) {
+            return Err(names_the_workspace(path_or_id));
+        }
+        Ok(id)
+    }
+
+    pub async fn resolve_view_or_workspace_id(
+        &self,
+        workspace_id: &str,
+        path_or_id: &str,
+    ) -> Result<String> {
         let trimmed = path_or_id.trim_matches('/');
         if is_uuid(trimmed) {
             return Ok(trimmed.to_string());
@@ -463,6 +477,17 @@ fn adopt_children(root: &mut Value, mut shared: Value) {
 
 pub fn is_workspace_root(path: &str) -> bool {
     path.split('/').all(str::is_empty)
+}
+
+fn is_the_workspace_path(path: &str) -> bool {
+    !path.is_empty() && is_workspace_root(path)
+}
+
+pub fn names_the_workspace(path: &str) -> Error {
+    Error::Validation(format!(
+        "'{}' is the workspace itself, not a page. Give a Space/Page path or a view id.",
+        term_safe_line(path)
+    ))
 }
 
 pub fn refuse_an_empty_path(path: &str) -> Result<()> {

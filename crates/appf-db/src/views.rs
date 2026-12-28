@@ -12,11 +12,12 @@ use appf_formula::Clock;
 use clap::{Args, Subcommand};
 use serde_json::{json, Map, Value};
 
-use crate::cmds::{items, resolve_database};
+use crate::cmds::items;
 use crate::filter::{condition_in, describe, stored_condition, Condition, Family};
 use crate::links::titles;
 use crate::open::OpenDatabase;
 use crate::order::{sort_in, stored_sorts};
+use crate::tabs::open_view;
 use crate::values::text_in;
 use crate::FIELDS_HELP;
 
@@ -112,17 +113,6 @@ pub enum FormCmd {
         #[arg(required = true, help = FIELDS_HELP)]
         fields: Vec<String>,
     },
-}
-
-async fn open_view<'a>(
-    ctx: &'a Ctx,
-    ws: &'a str,
-    arg: &ViewArg,
-) -> Result<(OpenDatabase<'a>, DatabaseView)> {
-    let db = resolve_database(ctx, ws, &arg.view).await?;
-    let open = OpenDatabase::open(ctx, ws, &db).await?;
-    let view = open.view_named(&arg.view).await?.clone();
-    Ok((open, view))
 }
 
 fn named(view: &DatabaseView) -> String {

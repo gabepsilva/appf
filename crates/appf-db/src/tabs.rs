@@ -1,3 +1,4 @@
+use appf_core::collab_edit::FIELD_TYPE_NUMBER;
 use appf_core::collab_fields::{DatabaseField, DatabaseView};
 use appf_core::collab_view_settings::change_layout_settings;
 use appf_core::collab_views::{
@@ -19,6 +20,7 @@ use serde_json::{json, Value};
 use crate::block_tabs::BlockTabs;
 use crate::book::Meaning;
 use crate::cmds::{items, resolve_database};
+use crate::columns::in_view_order;
 use crate::held::select_options;
 use crate::open::OpenDatabase;
 use crate::view_settings::{
@@ -29,6 +31,7 @@ use crate::view_settings::{
 use crate::views::ViewArg;
 use crate::{DbArg, FIELD_HELP};
 
+const FULL_ACCESS: i64 = 50;
 const CHECKBOX: i64 = appf_core::collab_edit::FIELD_TYPE_CHECKBOX;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -712,8 +715,12 @@ pub(crate) async fn open_view<'a>(
     ws: &'a str,
     arg: &ViewArg,
 ) -> Result<(OpenDatabase<'a>, DatabaseView)> {
-    let open = open_db(ctx, ws, &arg.view).await?;
+    let mut open = open_db(ctx, ws, &arg.view).await?;
     let view = open.view_named(&arg.view).await?.clone();
+    open.fields = in_view_order(&open.fields, &view)
+        .into_iter()
+        .cloned()
+        .collect();
     Ok((open, view))
 }
 
@@ -755,6 +762,24 @@ fn copy_name(name: &str) -> String {
     format!("{name} (Copy)")
 }
 
+async fn has_full_access(ctx: &Ctx, ws: &str, page: &str) -> Result<bool> {
+    let tree = ctx.folder_tree(ws).await?;
+    Ok(find_view(&tree, page)
+        .and_then(|node| node.get("access_level")?.as_i64())
+        .is_none_or(|level| level >= FULL_ACCESS))
+}
+
+fn no_copy_allowed(why: Error) -> Error {
+    if !why.is_refused() {
+        return why;
+    }
+    Error::Other(
+        "Your access to this database does not allow you to copy its views. No copy was made. \
+         A person with full access can copy the view, or give you full access."
+            .into(),
+    )
+}
+
 async fn duplicate(ctx: &Ctx, ws: &str, arg: &ViewArg, name: Option<&str>) -> Result<()> {
     let (open, view) = open_view(ctx, ws, arg).await?;
     let tabs = tabs_of(&open, &[view.id.as_str()], true).await?;
@@ -789,14 +814,28 @@ async fn duplicate(ctx: &Ctx, ws: &str, arg: &ViewArg, name: Option<&str>) -> Re
         place,
         embedded: tabs_are_embedded(&open, &tabs),
     };
-    let copy = create_database_view(ctx, ws, &tab).await?;
+    let before = index.checked_sub(1).map(|at| tabs.tabs[at].id.as_str());
+    if tabs.block.is_none() && !has_full_access(ctx, ws, &container).await? {
+        put_after(ctx, ws, &view.id, &container, before)
+            .await
+            .map_err(no_copy_allowed)?;
+    }
+    let copy = create_database_view(ctx, ws, &tab)
+        .await
+        .map_err(no_copy_allowed)?;
     if tabs.block.is_some() {
         let mut ids = tab_ids(&tabs.tabs);
         ids.insert(index, copy.clone());
         save_block(ctx, ws, &tabs, ids).await?;
     } else {
-        let before = index.checked_sub(1).map(|at| tabs.tabs[at].id.as_str());
-        put_after(ctx, ws, &copy, &container, before).await?;
+        put_after(ctx, ws, &copy, &container, before)
+            .await
+            .map_err(|e| {
+                Error::Other(format!(
+                    "The copy {copy} was made, but it could not be put beside view {}: {e}",
+                    view.id
+                ))
+            })?;
     }
     if ctx.json {
         print_json(&json!({"view_id": copy, "copy_of": view.id, "name": name}));
@@ -948,7 +987,7 @@ pub(crate) fn group_label(group: &BoardGroup, field: Option<&DatabaseField>) -> 
             other => other.into(),
         };
     }
-    if field_type == appf_core::collab_edit::FIELD_TYPE_NUMBER {
+    if field_type == FIELD_TYPE_NUMBER {
         if let Some(label) = number_group_label(&group.id) {
             return label;
         }
@@ -1274,16 +1313,48 @@ fn view_again(open: &OpenDatabase<'_>, view_id: &str) -> Result<DatabaseView> {
         .ok_or_else(|| Error::Other(format!("View {view_id} is gone.")))
 }
 
+fn groups_are_number_ranges(view: &DatabaseView, field: &DatabaseField) -> bool {
+    let content = view
+        .groups
+        .first()
+        .and_then(|setting| setting.get("content"))
+        .and_then(Value::as_str);
+    field.field_type == FIELD_TYPE_NUMBER && number_groups_of(content).mode != EXACT_VALUES
+}
+
+fn as_typed_on_a_keyboard(range: &str) -> String {
+    range
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '<')
+        .map(|c| if c == '\u{2013}' { '-' } else { c })
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn range_named<'g>(groups: &'g [BoardGroup], token: &str) -> Option<&'g BoardGroup> {
+    let wanted = as_typed_on_a_keyboard(token);
+    let mut found = groups.iter().filter(|group| {
+        number_group_label(&group.id).is_some_and(|label| as_typed_on_a_keyboard(&label) == wanted)
+    });
+    let group = found.next()?;
+    found.next().is_none().then_some(group)
+}
+
 fn pick_row_group(
+    view: &DatabaseView,
     groups: &[BoardGroup],
     field: Option<&DatabaseField>,
     token: &str,
 ) -> Result<String> {
-    match pick_group(groups, field, token) {
+    let ranges = field.is_some_and(|field| groups_are_number_ranges(view, field));
+    let takes_any_name = !ranges && field.is_some_and(|field| !has_fixed_groups(field.field_type));
+    let group = match pick_group(groups, field, token) {
+        Err(err) if ranges => range_named(groups, token).ok_or(err),
+        found => found,
+    };
+    match group {
         Ok(group) => Ok(group.id.clone()),
-        Err(_) if field.is_some_and(|field| !has_fixed_groups(field.field_type)) => {
-            Ok(token.to_string())
-        }
+        Err(_) if takes_any_name => Ok(token.to_string()),
         Err(err) => Err(err),
     }
 }
@@ -1360,7 +1431,7 @@ fn change_row_groups(
         let field = open.fields.iter().find(|field| field.id == field_id);
         for (tokens, visible) in [(change.hide, false), (change.show, true)] {
             for token in tokens {
-                let id = pick_row_group(&listed, field, token)?;
+                let id = pick_row_group(&now, &listed, field, token)?;
                 set_view_group_visible(&open.doc, &open.id, &view.id, &id, visible)?;
             }
         }

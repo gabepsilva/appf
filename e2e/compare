@@ -28,6 +28,7 @@ from server import FOLDER, ThrowawayServer
 from webapp import WebApp
 
 TRIES = 3
+BROWSER_VARIES_BY = 2
 MEANINGS = {
     SAME: "the same picture and the same data",
     ALLOWED: "a known difference, the feature is the same",
@@ -171,20 +172,28 @@ def data_difference(web, appf):
 
 
 def compare_pictures(pair, web, page, by_appf, output):
-    """Saves the two pictures and their difference side by side. True when they are identical."""
+    """Saves the two pictures and their difference side by side. True when they look the same."""
     files = [os.path.join(output, f"{pair.id}-{side}.png") for side in ("web", "appf")]
     with web.open(by_appf.id) as other:
         for _ in range(TRIES):
             page.picture(files[0])
             other.picture(files[1])
             pictures = [Image.open(file).convert("RGB") for file in files]
-            changed = ImageChops.difference(*pictures).convert("L").point(lambda value: 255 if value else 0)
+            changed = pixels_that_differ(*pictures)
             if not changed.getbbox():
                 break
     save_side_by_side(pictures, changed, os.path.join(output, f"{pair.id}.png"))
     for file in files:
         os.remove(file)
     return not changed.getbbox()
+
+
+def pixels_that_differ(one, other):
+    """A mask of the pixels where a colour differs by more than the browser itself varies, when it
+    draws the same rounded corner twice."""
+    red, green, blue = ImageChops.difference(one, other).split()
+    largest = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+    return largest.point(lambda steps: 255 if steps > BROWSER_VARIES_BY else 0)
 
 
 def save_side_by_side(pictures, changed, path):

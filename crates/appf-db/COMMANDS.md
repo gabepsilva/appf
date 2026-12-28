@@ -398,7 +398,7 @@ another kind: see `appf doc comment` with `row:<ROW_ID>`.
   counts. `(edited)` follows the time when the comment changed after it was written; as in the web
   app, a resolve or a reaction counts as a change. A mention shows as `@Name`, a file as `[file: NAME]`.
   `--show` picks the threads: the row page shows the open ones (the default), the Feed view all.
-  With `--json` it prints the comments as they are stored, in the same order.
+  With `--json` it prints the comments as they are stored, in the same order, with `attachments` as a list.
 - `add` and `reply` write as you. `@[Ada](person:WHO)` mentions a member by name, email or id; it
   is stored as the web app's @ picker stores it, `@[NAME](PERSON_ID)` with the member's name (or the
   email when the name is empty). `edit` takes it too. A name that is no member's, or that two members
@@ -653,7 +653,7 @@ each other and for the `appf doc` commands that change settings of the same page
 ## appf db view rename, duplicate, move, rm
 `rename <VIEW> <NAME>` gives a tab a new name. `duplicate <VIEW> [--name NAME]` copies a view with its settings,
 filters and sorts; as in the web app, the copy goes just before it and is called `<name> (Copy)`. A dashboard is not
-copied. `move <VIEW> --after <OTHER>` or `move <VIEW> --first` puts a tab in another place.
+copied. In a database shared with you, a copy needs full access. `move <VIEW> --after <OTHER>` or `move <VIEW> --first` puts a tab in another place.
 `rm <VIEW> --yes` deletes a view: it goes to the trash and leaves the database. The rows and the other views stay.
 Without `--yes`, appf says what it would delete. The only view of a database is not deleted: trash the page.
 `<VIEW>` is named as for `db filter`. The tabs of a database inside a document are those of its block: appf keeps
@@ -679,7 +679,8 @@ or `Checked` and `Unchecked` for a checkbox. Hiding `No <field>` also hides that
 
 The groups of a text, URL, date, relation or person field are the values of the cells. The web app lists them when
 it opens the view; `--hide` takes the value itself, such as the text of a cell. A number is grouped in ranges, at
-first of 10 from 0 to 100, with one group below and one above. `--range` sets the Start, End and Interval of
+first of 10 from 0 to 100, with one group below and one above. `--hide 10-20` names a range, with a plain hyphen;
+a range the view does not have is refused. `--range` sets the Start, End and Interval of
 "Group numbers by > Range": the last range ends at End, and the web app allows at most 1000 ranges.
 `--exact-values` makes one group of each value, as "Exact value" does. `--descending` lists the groups of a number
 from the highest down, `--ascending` from the lowest up. Hidden groups that stay keep hidden. `--date-groups` sets how a

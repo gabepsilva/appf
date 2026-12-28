@@ -512,3 +512,86 @@ async fn list_reads_every_page_of_the_server() {
         .collect();
     assert_eq!(quoted, vec!["bold", "word"]);
 }
+
+async fn mock_refused_push(server: &MockServer) {
+    server
+        .mock_async(|when, then| {
+            when.method(POST)
+                .path(format!("/api/workspace/v1/{WS}/collab/{DOC}/web-update"));
+            then.status(200)
+                .json_body(json!({"code": 1012, "message": "not allowed to Write"}));
+        })
+        .await;
+}
+
+async fn mock_created_comment(server: &MockServer) {
+    server
+        .mock_async(|when, then| {
+            when.method(POST).path(format!("{}/v2", comment_path()));
+            then.status(200).json_body(ok(json!({"comment_id": ROOT})));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn someone_who_can_only_comment_sends_the_mark_to_the_anchor_address() {
+    let server = MockServer::start_async().await;
+    let original = sample_doc();
+    mock_collab_get(&server, &original).await;
+    mock_refused_push(&server).await;
+    mock_created_comment(&server).await;
+    let anchor = server
+        .mock_async(|when, then| {
+            when.method(PUT)
+                .path(format!("{}/anchor", comment_path()))
+                .json_body_includes(json!({"comment_id": ROOT}).to_string())
+                .body_includes("\"doc_state\":[");
+            then.status(200).json_body(ok(Value::Null));
+        })
+        .await;
+    let undo = server
+        .mock_async(|when, then| {
+            when.method(DELETE).path(comment_path());
+            then.status(200).json_body(ok(Value::Null));
+        })
+        .await;
+    let ctx = ctx_for(&server).await;
+    let out = comment::add(&ctx, &add_args(Some("plain word")))
+        .await
+        .expect("add");
+    assert_eq!(out["comment_id"], ROOT);
+    anchor.assert_async().await;
+    undo.assert_calls_async(0).await;
+}
+
+#[tokio::test]
+async fn a_comment_that_can_be_neither_marked_nor_deleted_is_named() {
+    let server = MockServer::start_async().await;
+    mock_collab_get(&server, &sample_doc()).await;
+    mock_refused_push(&server).await;
+    mock_created_comment(&server).await;
+    server
+        .mock_async(|when, then| {
+            when.method(PUT).path(format!("{}/anchor", comment_path()));
+            then.status(200)
+                .json_body(json!({"code": 1012, "message": "no mark"}));
+        })
+        .await;
+    server
+        .mock_async(|when, then| {
+            when.method(DELETE).path(comment_path());
+            then.status(500)
+                .json_body(json!({"code": 1, "message": "down"}));
+        })
+        .await;
+    let ctx = ctx_for(&server).await;
+    let err = comment::add(&ctx, &add_args(None))
+        .await
+        .expect_err("refused")
+        .to_string();
+    assert!(!err.contains("deleted again:"), "{err}");
+    assert!(
+        err.contains(&format!("comment {ROOT} is still on the server")),
+        "{err}"
+    );
+}

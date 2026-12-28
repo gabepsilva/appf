@@ -467,6 +467,20 @@ pub async fn list(ctx: &Ctx, path: &str, show: Show) -> Result<Value> {
     Ok(json!({"view_id": open.id, "threads": threads(&comments, &anchors, show)}))
 }
 
+async fn push_mark(ctx: &Ctx, open: &OpenDoc, comment_id: &str) -> Result<()> {
+    match open.push(ctx).await {
+        Err(e) if e.is_refused() => ctx
+            .send(
+                Method::PUT,
+                &format!("{}/anchor", comment_url(&open.ws, &open.id)),
+                Some(json!({"comment_id": comment_id, "doc_state": open.changes()})),
+            )
+            .await
+            .map(|_| ()),
+        pushed => pushed.map(|_| ()),
+    }
+}
+
 pub async fn add(ctx: &Ctx, args: &AddCommentArgs) -> Result<Value> {
     let content = checked_content(&args.content)?;
     let open = OpenDoc::to_mark(ctx, &args.path).await?;
@@ -502,20 +516,27 @@ pub async fn add(ctx: &Ctx, args: &AddCommentArgs) -> Result<Value> {
         &comment_id,
     );
     let pushed = match marked {
-        Ok(_) => open.push(ctx).await,
+        Ok(_) => push_mark(ctx, &open, &comment_id).await,
         Err(e) => Err(e),
     };
     if let Err(e) = pushed {
-        let _ = ctx
+        let deleted = ctx
             .send(
                 Method::DELETE,
                 &url,
                 Some(json!({"comment_id": comment_id})),
             )
             .await;
-        return Err(Error::Other(format!(
-            "The comment could not be put on the text, so it was deleted again: {e}"
-        )));
+        return Err(Error::Other(match deleted {
+            Ok(_) => {
+                format!("The comment could not be put on the text, so it was deleted again: {e}")
+            }
+            Err(why) => format!(
+                "The comment could not be put on the text: {e}. It could not be deleted again either: \
+                 {why}. So comment {comment_id} is still on the server, but no page shows it. \
+                 Delete it with `appf doc comment delete <PATH> {comment_id}`."
+            ),
+        }));
     }
     let span = {
         let anchors = anchors(&open.doc)?;
@@ -605,7 +626,7 @@ pub async fn delete(ctx: &Ctx, path: &str, comment_id: &str) -> Result<Value> {
     .await?;
     let unmarked = remove_anchor(&open.doc, comment_id)?;
     if unmarked {
-        open.push(ctx).await?;
+        push_mark(ctx, &open, comment_id).await?;
     }
     Ok(json!({"view_id": open.id, "comment_id": comment_id, "mark_removed": unmarked}))
 }

@@ -961,3 +961,146 @@ fn a_paragraph_that_reads_three_underscores_stays_text() {
     assert_eq!(blocks.len(), 1, "{written}");
     assert_eq!(blocks[0].ty, "paragraph", "{written}");
 }
+
+fn links_of(markdown: &str) -> Vec<(String, String)> {
+    parse_rich_text(markdown)
+        .into_iter()
+        .filter_map(|op| {
+            let link = op.attributes.as_ref()?.get("href")?.as_str()?.to_string();
+            Some((op.insert, link))
+        })
+        .collect()
+}
+
+#[test]
+fn pairs_of_parentheses_belong_to_the_address_of_a_link() {
+    for (written, address) in [
+        ("(https://a.io/F_(m))", "https://a.io/F_(m)"),
+        ("(https://a.io/F_(a_(b)))", "https://a.io/F_(a_(b))"),
+        ("(<https://a.io/a_(b)>)", "https://a.io/a_(b)"),
+        ("(<https://a.io/a)b>)", "https://a.io/a)b"),
+        ("(https://a.io/a\\)b)", "https://a.io/a)b"),
+        ("(https://a.io/a_%28b%29)", "https://a.io/a_%28b%29"),
+        ("(https://a.io/plain)", "https://a.io/plain"),
+    ] {
+        assert_eq!(
+            links_of(&format!("See [F]{written} now (really)")),
+            [("F".to_string(), address.to_string())],
+            "{written}"
+        );
+    }
+}
+
+#[test]
+fn pairs_of_parentheses_belong_to_the_address_of_a_picture() {
+    let blocks = parse_markdown_to_blocks("![pic](https://a.io/shot_(1).png)", None);
+    assert_eq!(blocks.len(), 1);
+    assert_eq!(blocks[0].ty, "image");
+    assert_eq!(blocks[0].data["url"], "https://a.io/shot_(1).png");
+}
+
+#[test]
+fn an_address_whose_parentheses_do_not_pair_still_ends_at_the_first_one() {
+    assert_eq!(
+        links_of("[F](https://a.io/a_(b) and the rest"),
+        [("F".to_string(), "https://a.io/a_(b".to_string())]
+    );
+}
+
+#[test]
+fn an_unpaired_parenthesis_leaves_the_next_link_alone() {
+    let both = |first: &str, second: &str| {
+        [
+            ("a".to_string(), first.to_string()),
+            ("b".to_string(), second.to_string()),
+        ]
+    };
+    assert_eq!(
+        links_of("(see [a](https://x.io/u(v) and [b](https://x.io/w))"),
+        both("https://x.io/u(v", "https://x.io/w")
+    );
+    assert_eq!(links_of("([a](u(v),[b](w))"), both("u(v", "w"));
+    assert_eq!(links_of("[a](<u) [b](w>)"), both("<u", "w>"));
+    assert_eq!(
+        links_of("([a](u(v) and more (really))"),
+        [("a".to_string(), "u(v".to_string())]
+    );
+}
+
+#[test]
+fn the_backslash_at_the_end_of_a_path_belongs_to_the_path() {
+    assert_eq!(
+        links_of("(see [dir](C:\\dir\\))"),
+        [("dir".to_string(), "C:\\dir\\".to_string())]
+    );
+}
+
+#[test]
+fn a_caption_that_ends_with_a_backslash_keeps_its_picture() {
+    let blocks = parse_markdown_to_blocks("![a\\](https://a.io/u.png)", None);
+    assert_eq!(blocks.len(), 1);
+    assert_eq!(blocks[0].ty, "image");
+    assert_eq!(blocks[0].data["url"], "https://a.io/u.png");
+}
+
+#[test]
+fn many_open_parentheses_are_read_in_a_moment() {
+    let started = Instant::now();
+    parse_rich_text(&"[a](".repeat(50_000));
+    parse_rich_text(&format!("[a]({}", "(".repeat(100_000)));
+    parse_rich_text(&"[a](x(y) ".repeat(50_000));
+    parse_rich_text(&"@[a](://x(y) ".repeat(50_000));
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+fn code_of(markdown: &str) -> Vec<(String, String, String)> {
+    parse_markdown_to_blocks(markdown, None)
+        .into_iter()
+        .map(|block| {
+            let language = block.data["language"].as_str().unwrap_or("").to_string();
+            let text: String = block.data["delta"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|op| op["insert"].as_str())
+                .collect();
+            (block.ty, language, text)
+        })
+        .collect()
+}
+
+#[test]
+fn a_tilde_fence_makes_the_code_block_that_a_backtick_fence_makes() {
+    let backticks = code_of("before\n\n```js\nlet a = 1\n```\n\nafter");
+    assert_eq!(backticks[1].0, "code");
+    assert_eq!(
+        code_of("before\n\n~~~js\nlet a = 1\n~~~\n\nafter"),
+        backticks
+    );
+    assert_eq!(code_of("before\n~~~js\nlet a = 1\n~~~\nafter"), backticks);
+}
+
+#[test]
+fn a_fence_ends_only_at_its_own_mark() {
+    let tildes = code_of("~~~\n```\nx\n```\n~~~\n\nafter");
+    assert_eq!(tildes[0].2, "```\nx\n```");
+    assert_eq!(tildes.len(), 2);
+    let backticks = code_of("```\n~~~\nx\n~~~\n```\n\nafter");
+    assert_eq!(backticks[0].2, "~~~\nx\n~~~");
+    assert_eq!(backticks.len(), 2);
+}
+
+#[test]
+fn a_paragraph_that_reads_like_a_tilde_fence_stays_text() {
+    let written = document_to_markdown(&to_document(vec![paragraph_block("~~~js")]), None);
+    let blocks = parse_markdown_to_blocks(&written, None);
+    assert_eq!(blocks.len(), 1);
+    assert_eq!(blocks[0].ty, "paragraph");
+}
+
+#[test]
+fn a_backslash_at_the_end_of_a_line_is_a_line_break() {
+    assert_eq!(texts_of("first\\\nsecond"), ["first\nsecond"]);
+    assert_eq!(texts_of("first\\\\\nsecond"), ["first\\\nsecond"]);
+    assert_eq!(texts_of("last\\"), ["last\\"]);
+}

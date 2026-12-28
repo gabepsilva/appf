@@ -15,6 +15,7 @@ use yrs::{Doc, ReadTxn, StateVector, Transact};
 
 use crate::cmds::resolve_database;
 use crate::comments::{self, Comment, NewComment, Show, Thread};
+use crate::row_actions::need_a_row_id;
 
 const TIME_PATTERN: &str = "YYYY-MM-DD HH:mm";
 
@@ -165,6 +166,7 @@ struct OpenRow<'a> {
 
 impl<'a> OpenRow<'a> {
     async fn open(ctx: &'a Ctx, row: &RowArgs) -> Result<OpenRow<'a>> {
+        need_a_row_id(&row.db, &row.row_id)?;
         let ws = ctx.workspace_id().await?;
         let db = resolve_database(ctx, &ws, &row.db).await?;
         let missing = |why: String| {
@@ -590,10 +592,7 @@ async fn list(ctx: &Ctx, row: &RowArgs, show: Show) -> Result<()> {
     let open = OpenRow::open(ctx, row).await?;
     let threads = comments::threads(&open.comments, show);
     if ctx.json {
-        let raw: Vec<Value> = in_order(&threads)
-            .into_iter()
-            .map(|c| c.raw.clone())
-            .collect();
+        let raw: Vec<Value> = in_order(&threads).into_iter().map(Comment::shown).collect();
         print_json(&json!({"database_id": open.db, "row_id": open.id, "comments": raw}));
         return Ok(());
     }
@@ -772,7 +771,7 @@ async fn delete(ctx: &Ctx, row: &RowArgs, id: &str, yes: bool) -> Result<Value> 
         let mut thread = vec![comment];
         thread.extend(replies.iter().copied());
         if ctx.json {
-            let raw: Vec<&Value> = thread.iter().map(|c| &c.raw).collect();
+            let raw: Vec<Value> = thread.iter().map(|c| c.shown()).collect();
             print_json(&json!({"row_id": open.id, "would_delete": raw}));
         } else {
             println!(

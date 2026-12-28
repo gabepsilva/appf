@@ -4,17 +4,18 @@ A case is a number, a title, a check and the expected result. The check describe
 does today: it passes while that stays true. PARTIAL and FAIL cases say in `gap` what is missing.
 """
 
+import contextlib
 import datetime
 import functools
+import http.server
 import io
 import json
 import os
+import threading
 import time
 import urllib.error
 import urllib.request
 import uuid
-
-
 import zipfile
 
 from client import Broken, GapClosed, Page, need
@@ -549,6 +550,73 @@ case(108, "appf prints JSON for scripts", json_output)
 case(109, "appf accepts a text that starts with a dash", text_with_a_dash)
 
 
+def a_linked_view_is_named_after_its_database(page):
+    grid = page.appf.create(page.id, "Alpha", "grid")
+    page.add("linked-grid", "--db", first_tab(page.appf, grid))
+    need("[View of Alpha](" in page.markdown(), page.markdown())
+    same([view["name"] for view in json.loads(page.appf.run("--json", "ls", page.id))],
+         ["Alpha", "View of Alpha"])
+
+
+def the_pages_under_a_page_are_counted(page):
+    for name in "One", "Two":
+        page.appf.create(page.id, name)
+    same(page_children_line(page), "2")
+
+
+def an_image_takes_the_width_asked_for(page):
+    photo = page.appf.file("tc114.png", PHOTO)
+    other = page.sibling("Second image")
+    page.appf.run("doc", "image", page.id, "--file", photo, "--width", "320")
+    page.appf.run("doc", "add", other, "image", "--file", photo, "--width", "320")
+    same(page.block("image").data.get("width"), 320)
+    stored = page.appf.run("--json", "doc", "get", "--format", "json", other)
+    need('\\"width\\":320' in stored, "the second image has no width of 320")
+
+
+def the_first_row_of_a_table_is_a_header(page):
+    page.add("table", "--file", page.appf.file("tc116.md", "| Name | Age |\n| --- | --- |\n| Ann | 30 |\n"))
+    holds(page.block("simple_table"), None, {"enable_header_row": True})
+
+
+def added_text_may_start_with_a_dash(page):
+    page.add("paragraph", "- Item")
+    page.add("math", "--formula", "-x^2")
+    same([(block.kind, block.text) for block in page.blocks()][0], ("paragraph", "- Item"))
+    holds(page.block("math_equation"), None, {"formula": "-x^2"})
+
+
+def an_imported_folder_keeps_the_order_of_its_names(page):
+    names = ["01-one", "02-two", "03-three", "04-four"]
+    files = names + [f"{folder}/{name}" for folder in "ab" for name in "xyz"]
+    for name in reversed(files):
+        page.appf.file(f"tc118/{name}.md", "Text\n")
+    for number in range(3):
+        target = page.appf.create(page.id, f"Import {number}")
+        page.appf.run("import", target, "tc118")
+        shown = [line.split("]", 1)[1].split("(")[0].strip()
+                 for line in page.appf.run("tree", target).splitlines()]
+        same(shown[-13:], ["tc118", *names, "a", "x", "y", "z", "b", "x", "y", "z"])
+
+
+def an_export_to_a_new_folder_goes_into_it(page):
+    page.append("Hello")
+    folder = os.path.join(page.appf.folder, "tc119-out")
+    page.appf.run("export", page.id, "-o", folder + "/")
+    same(os.listdir(folder), ["TC-119.md"])
+    need(not os.path.exists(folder + ".md"), "a file beside the folder was written")
+
+
+case(111, "appf names a linked view after its database, also by id", a_linked_view_is_named_after_its_database)
+case(113, "appf shows how many pages are under a page", the_pages_under_a_page_are_counted)
+case(114, "appf puts an image into a page at the width you ask for", an_image_takes_the_width_asked_for)
+case(116, "appf makes the first row of a Markdown table a header row", the_first_row_of_a_table_is_a_header)
+case(117, "appf accepts a text that starts with a dash in doc add", added_text_may_start_with_a_dash)
+case(118, "appf import keeps the file name order of a folder and its sub-folders",
+     an_imported_folder_keeps_the_order_of_its_names)
+case(119, "appf export to -o out/ writes the page into a new folder out", an_export_to_a_new_folder_goes_into_it)
+
+
 # Databases. The numbers are those of the list of test cases; the ones between have no case here.
 
 
@@ -708,6 +776,42 @@ def a_question_is_required(page):
     need(shop.run("form", "list", form).count("required") == 1, shop.run("form", "list", form))
 
 
+def comment_threads(page, *options):
+    """The text, the state and the replies of each thread that `appf doc comment list` shows."""
+    threads = json.loads(page.appf.run("--json", "doc", "comment", "list", page.id, *options))["threads"]
+    return [(thread["content"], thread["is_resolved"], [reply["content"] for reply in thread["replies"]])
+            for thread in threads]
+
+
+def a_comment_on_a_word(page):
+    page.add("text", "Please review this sentence")
+    block = page.only_block().id
+    made = json.loads(page.appf.run("--json", "doc", "comment", "add", page.id, block, "Looks good",
+                                    "--on", "review"))
+    return block, made["comment_id"]
+
+
+def a_thread_is_answered_and_resolved(page):
+    _, comment = a_comment_on_a_word(page)
+    page.appf.run("doc", "comment", "reply", page.id, comment, "Thank you")
+    same(comment_threads(page), [("Looks good", False, ["Thank you"])])
+    page.appf.run("doc", "comment", "resolve", page.id, comment)
+    same(page.appf.run("doc", "comment", "list", page.id), "(no comments)")
+    same(comment_threads(page, "--show", "resolved"), [("Looks good", True, ["Thank you"])])
+    page.appf.run("doc", "comment", "resolve", page.id, comment, "--reopen")
+    same(comment_threads(page), [("Looks good", False, ["Thank you"])])
+
+
+def a_new_text_keeps_the_comments(page):
+    block, _ = a_comment_on_a_word(page)
+    page.appf.refuses("doc", "set-text", page.id, "--", block, "New words", because="--replace-all")
+    same(texts(page), ["Please review this sentence"])
+    same(comment_threads(page), [("Looks good", False, [])])
+    page.appf.run("doc", "set-text", page.id, "--replace-all", "--", block, "New words")
+    same(texts(page), ["New words"])
+    same(page.appf.run("doc", "comment", "list", page.id), "(no comments)")
+
+
 case(120, "appf adds a formula field", with_a_formula(a_formula_is_added))
 case(121, "appf shows the value of a formula field", with_a_formula(a_formula_shows_its_value))
 case(122, "appf shows the expression of a formula field", with_a_formula(a_formula_shows_its_expression))
@@ -718,6 +822,8 @@ case(125, "appf renames a field that a formula uses, and the formula still works
      with_a_formula(a_formula_follows_a_new_field_name))
 case(126, "appf shows a date as time ago through a formula", with_a_formula(a_formula_shows_time_ago))
 case(127, "appf deletes a formula field", with_a_formula(a_formula_is_deleted))
+case(128, "appf replies to a comment and resolves its thread", a_thread_is_answered_and_resolved)
+case(129, "appf keeps the comments on a text unless asked to replace all", a_new_text_keeps_the_comments)
 case(130, "appf filters, sorts and searches the rows of a database", rows_are_filtered_and_sorted)
 case(131, "appf saves filters and sorts in a view", a_view_keeps_its_filters_and_sorts)
 case(132, "appf links rows of two databases and adds up a linked field", rows_are_linked_and_summed)
@@ -1406,7 +1512,7 @@ def a_mention_of_a_stranger_is_refused(page):
 
 
 def comment_files(talk, comment_id):
-    return json.loads(talk.one(comment_id)["attachments"])
+    return talk.one(comment_id)["attachments"]
 
 
 def files_go_with_a_comment_and_a_reply(page):
@@ -3711,35 +3817,54 @@ def imports_while_pages_are_made(page, command, count):
             for target, result in zip(targets, results)]
 
 
+def gave_up_and_left_nothing(result, children):
+    """True when `appf` gave up after its three tries, which is right while the workspace never stops
+    changing. It must say so, and leave nothing under the page."""
+    if result.returncode == 0:
+        return False
+    need("in 3 tries" in result.stderr and "Nothing of it was left under the page" in result.stderr,
+         result.stderr.strip())
+    same(children, [])
+    return True
+
+
 def a_csv_import_the_server_undoes_is_tried_again(page):
     fruit = page.appf.file("tc370.csv", FRUIT)
+    worked = 0
     for target, result, children in imports_while_pages_are_made(page, (fruit,), 6):
-        need(result.returncode == 0, f"import into {target}: {result.stderr.strip()}")
+        if gave_up_and_left_nothing(result, children):
+            continue
+        worked += 1
         need("tries again" in result.stderr or not result.stderr.strip(), result.stderr)
         answer = json.loads(result.stdout)
         same([(child["view_id"], child["name"]) for child in children],
              [(answer["page_view_id"], "tc370")])
         same(len(json.loads(page.appf.run("--json", "db", "rows", answer["view_id"]))), 2)
+    need(worked, "every import gave up")
 
 
 case(370, "appf imports a CSV file while pages are made beside it, trying again when the server undoes "
-     "the import because the workspace changed, and makes one grid each time",
+     "the import because the workspace changed, and makes one grid each time or gives up and leaves nothing",
      a_csv_import_the_server_undoes_is_tried_again)
 
 
 def a_confluence_import_the_server_undoes_is_tried_again(page):
     export = page.appf.file("tc371-confluence.zip", zipped(CONFLUENCE_EXPORT))
     command = (export, "--from", "confluence")
+    worked = 0
     for target, result, children in imports_while_pages_are_made(page, command, 4):
-        need(result.returncode == 0, f"import into {target}: {result.stderr.strip()}")
+        if gave_up_and_left_nothing(result, children):
+            continue
+        worked += 1
         need("tries again" in result.stderr or not result.stderr.strip(), result.stderr)
         answer = json.loads(result.stdout)
         same([child["name"] for child in children], ["Release notes"])
         same([made["view_id"] for made in answer["pages"]], [children[0]["view_id"]])
+    need(worked, "every import gave up")
 
 
 case(371, "appf imports a Confluence export while pages are made beside it, trying again when the server "
-     "undoes the import because the workspace changed, and makes its pages once",
+     "undoes the import because the workspace changed, and makes its pages once or gives up and leaves nothing",
      a_confluence_import_the_server_undoes_is_tried_again)
 
 
@@ -4893,6 +5018,15 @@ case(420, "appf db row get shows the body of a row block by block, as doc get ro
      "text and in doc of --json", row_get_shows_the_body_of_a_row_as_doc_get_does)
 
 
+def an_uploaded_file_id_ends_with_a_bare_dot(page):
+    page.appf.run("file", "upload", page.appf.file("tc421.txt", "Note"), "--to", page.id)
+    page.add("pdf", "--file", page.appf.file("tc421.pdf", PAPER))
+    stored = [line.split()[0] for line in page.appf.run("file", "ls", page.id).splitlines() if "=." in line]
+    need(len(stored) == 2 and all(name.endswith("=.") for name in stored), stored)
+
+
+case(421, "The id of a file that appf uploads ends with a bare dot, as the documents of appf say",
+     an_uploaded_file_id_ends_with_a_bare_dot)
 case(422, "appf doc callout-text-color sets the text colour of a callout, as the callout menu of the "
      "web app does, and a colour it does not take is refused with the colours it takes",
      a_callout_takes_a_text_colour_of_its_own)
@@ -5065,6 +5199,20 @@ def doc_append_keeps_the_order_of_a_nested_list(page):
     same(page.markdown(), page.appf.run("doc", "get", at_once))
 
 
+def a_space_at_the_end_of_a_cell_is_lost(page):
+    page.add("table", "--file", page.appf.file("tc427.md", "| Question |\n| --- |\n| Why? |\n"))
+    cell = next(block for block in page.blocks() if block.text == "Why?")
+    page.appf.run("doc", "set-text", page.id, "--", cell.id, "Why? ")
+    need("Why? " in texts(page), texts(page))
+    copied = page.appf.run("doc", "get", page.id)
+    page.append(copied)
+    if texts(page).count("Why? ") == 2:
+        raise GapClosed("the space at the end of a cell comes back")
+    same(texts(page).count("Why?"), 1)
+
+
+case(427, "A space at the end of a table cell comes back through doc get and save",
+     a_space_at_the_end_of_a_cell_is_lost, FAIL, gap="BUG-113")
 case(428, "appf doc append stores a nested list, bulleted, numbered or to-do, in the order of the "
      "Markdown, as save does, also when an item comes after one that has items of its own",
      doc_append_keeps_the_order_of_a_nested_list)
@@ -5832,6 +5980,69 @@ case(457, "appf refuses an icon name that the web app does not have, before it w
      an_icon_name_the_web_app_does_not_have_is_refused)
 
 
+@contextlib.contextmanager
+def refusing_server(appf, refused, after_the_work=False):
+    """Gives a way to start `appf` against a proxy in front of the server. `refused` gets the method
+    and the path of a request, and gives the status and the JSON to answer with, or None to pass the
+    request on. With `after_the_work` the server does what the request asks before the refusal."""
+    server = appf.server
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def answer(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            canned = refused(self.command, self.path)
+            if canned and not after_the_work:
+                status, headers, content = canned[0], {"Content-Type": "application/json"}, \
+                    json.dumps(canned[1]).encode()
+            else:
+                headers = {name: value for name, value in self.headers.items()
+                           if name.lower() not in ("host", "connection", "accept-encoding")}
+                request = urllib.request.Request(server.url + self.path, data=body or None,
+                                                 headers=headers, method=self.command)
+                try:
+                    with urllib.request.urlopen(request, timeout=60) as response:
+                        status, headers, content = response.status, response.headers, response.read()
+                except urllib.error.HTTPError as error:
+                    status, headers, content = error.code, error.headers, error.read()
+                if canned:
+                    status, headers, content = canned[0], {"Content-Type": "application/json"}, \
+                        json.dumps(canned[1]).encode()
+            self.send_response(status)
+            for name, value in headers.items():
+                if name.lower() not in ("transfer-encoding", "connection", "content-length", "date", "server"):
+                    self.send_header(name, value)
+            self.send_header("Content-Length", str(len(content)))
+            self.end_headers()
+            self.wfile.write(content)
+
+        do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = answer
+
+        def log_message(self, *_):
+            pass
+
+    proxy = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=proxy.serve_forever, daemon=True).start()
+    try:
+        yield lambda *arguments: appf.start(
+            ("--base-url", f"http://127.0.0.1:{proxy.server_port}", *arguments))
+    finally:
+        proxy.shutdown()
+        proxy.server_close()
+
+
+def a_refused_body_sends_the_user_to_the_app(page):
+    shop = Shop(page)
+    refused = {"code": -5, "message": "bounded fresh collab read rejected: scan_time_budget"}
+    with refusing_server(page.appf, lambda method, path: (
+            (200, refused) if path.endswith("/row-document") else None)) as start:
+        result = start("doc", "append", f"row:{shop.ids['Apple']}", "x")
+    need(result.returncode == 1 and "scan_time_budget" in result.stderr, result.stderr)
+    if "Open the row once in the app" not in result.stderr:
+        raise GapClosed(result.stderr.strip())
+
+
+case(458, "The message for a busy server says to try again", a_refused_body_sends_the_user_to_the_app,
+     FAIL, gap="BUG-130")
 case(459, "appf turns ___ into a divider", underscore_divider)
 
 
@@ -5845,3 +6056,316 @@ def save_gives_the_new_page_id_as_page_create_does(page):
 
 case(460, "appf save gives the id of the new page as view_id, as page create does",
      save_gives_the_new_page_id_as_page_create_does)
+
+
+def an_import_whose_page_cannot_be_read_prints_another_id(page):
+    fruit = page.appf.file("tc461.csv", FRUIT)
+    with refusing_server(page.appf, lambda method, path: (
+            (200, {"code": -5, "message": "admission_capacity"})
+            if method == "GET" and "/page-view/" in path else None)) as start:
+        result = start("--json", "import", page.id, fruit)
+    pages = [view["view_id"] for view in json.loads(page.appf.run("--json", "ls", page.id))]
+    same(len(pages), 1)
+    if result.returncode or pages[0] in result.stdout:
+        raise GapClosed(result.stderr.strip() or "the id of the page was printed")
+
+
+case(461, "A CSV import prints the id of the new page, or says that it could not read it",
+     an_import_whose_page_cannot_be_read_prints_another_id, FAIL, gap="BUG-133")
+
+
+def the_workspace_is_no_page(page):
+    for command in (("page", "info"), ("page", "share", "list"), ("page", "share", "link"),
+                    ("file", "ls"), ("doc", "get")):
+        page.appf.refuses(*command, "/", because="is the workspace itself")
+
+
+case(462, "appf refuses / in every command that needs a page, and says that it is the workspace",
+     the_workspace_is_no_page)
+
+
+def a_guest_who_can_comment_comments_on_text(page):
+    page.append("Some words here")
+    block = page.only_block()
+    reader, workspace = reader_of(page)
+    share_with_the_reader(page, page.id, "comment")
+    before = texts(page)
+    made = json.loads(reader.run("--json", "-w", workspace, "doc", "comment", "add", page.id, block.id,
+                                 "Note", "--on", "words"))
+    shown = page.appf.run("doc", "comment", "list", page.id)
+    need(made["comment_id"] in shown and "words" in shown, shown)
+    same(texts(page), before)
+    reader.run("-w", workspace, "doc", "comment", "delete", page.id, made["comment_id"])
+    need(made["comment_id"] not in page.appf.run("doc", "comment", "list", page.id), "it is still there")
+
+
+case(463, "A guest who can only comment puts a comment on text, and deletes it",
+     a_guest_who_can_comment_comments_on_text)
+
+
+def a_guest_without_full_access_copies_no_view(page):
+    reader, workspace = reader_of(page)
+    grid = page.sibling("Shared grid", "grid")
+    view = first_tab(page.appf, grid)
+    for access in "view", "edit":
+        share_with_the_reader(page, grid, access)
+        for named in grid, view:
+            reader.refuses("-w", workspace, "db", "view", "duplicate", named,
+                           because="does not allow you to copy its views. No copy was made.")
+        same(listed_tabs(page, grid), [view])
+    share_with_the_reader(page, grid, "full")
+    copy = reader.run("-w", workspace, "db", "view", "duplicate", view)
+    same(listed_tabs(page, grid), [copy, view])
+
+
+case(464, "A guest without full access to a shared grid gets no copy of its view, and is told why",
+     a_guest_without_full_access_copies_no_view)
+
+
+def a_comment_and_its_mark_go_together(page):
+    page.append("Some words here")
+    block = page.only_block()
+    reader, workspace = reader_of(page)
+    share_with_the_reader(page, page.id, "edit")
+    made = json.loads(reader.run("--json", "-w", workspace, "doc", "comment", "add", page.id, block.id,
+                                 "Note", "--on", "words"))["comment_id"]
+    page.appf.refuses("doc", "set-text", page.id, block.id, "New words", because="--replace-all")
+    share_with_the_reader(page, page.id, "comment")
+    reader.run("-w", workspace, "doc", "comment", "delete", page.id, made)
+    need(made not in page.appf.run("doc", "comment", "list", page.id, "--show", "all"), "it is still there")
+    page.appf.run("doc", "set-text", page.id, block.id, "New words")
+
+
+case(465, "A guest who can no longer edit deletes their comment, and its mark on the text goes too",
+     a_comment_and_its_mark_go_together)
+
+
+def a_comment_that_stays_on_the_server_is_named(page):
+    page.append("Some words here")
+    block = page.only_block()
+    reader, workspace = reader_of(page)
+    share_with_the_reader(page, page.id, "comment")
+
+    def refused(method, path):
+        if path.endswith("/inline-comment/anchor"):
+            return 200, {"code": 1012, "message": "no mark for you"}
+        if method == "DELETE" and path.endswith("/inline-comment"):
+            return 500, {"code": -1, "message": "no delete for you"}
+        return None
+
+    with refusing_server(reader, refused) as start:
+        result = start("-w", workspace, "doc", "comment", "add", page.id, block.id, "Note")
+    need(result.returncode == 1 and "is still on the server" in result.stderr, result.stderr)
+    need("was deleted again" not in result.stderr, result.stderr)
+    comment = result.stderr.split("So comment ")[1].split()[0]
+    reader.run("-w", workspace, "doc", "comment", "delete", page.id, comment)
+
+
+case(466, "appf names the comment that stays on the server when the mark and the delete are both refused",
+     a_comment_that_stays_on_the_server_is_named)
+
+
+def a_day_that_does_not_exist_becomes_another_day(page):
+    grid = page.sibling("Days", "grid")
+    page.appf.run("db", "field", "add", grid, "When", "--type", "text")
+    for day in "2025-02-30", "2025-02-20":
+        page.appf.run("db", "row", "add", grid, "--cell", f"Name={day}", "--cell", f"When={day}")
+    page.appf.run("db", "field", "type", grid, "When", "date")
+    shown = page.appf.run("--json", "db", "rows", grid)
+    need("2025-02-20" in shown, shown)
+    if "2025-03-02" not in shown:
+        raise GapClosed(shown)
+    page.appf.run("db", "field", "type", grid, "When", "text")
+    same(page.appf.run("db", "rows", grid).count("2025-02-30"), 2)
+
+
+case(467, "A text that is no real day is an empty cell when its field becomes a date",
+     a_day_that_does_not_exist_becomes_another_day, FAIL, gap="BUG-142")
+
+
+def trash_refuses_what_is_no_page(page):
+    grid = page.appf.create(page.id, "Grid", "grid")
+    database = json.loads(page.appf.run("--json", "page", "info", grid))["extra"]["database_id"]
+    before = json.loads(page.appf.run("--json", "ls", page.id))
+    page.appf.refuses("page", "trash", database, because="is the id of a database, not of a page")
+    page.appf.refuses("page", "trash", str(uuid.uuid4()), because="Nothing was moved to the trash")
+    same([child["view_id"] for child in json.loads(page.appf.run("--json", "ls", page.id))],
+         [child["view_id"] for child in before])
+    child = page.appf.create(grid, "Child")
+    page.appf.run("page", "trash", grid)
+    same(json.loads(page.appf.run("--json", "ls", page.id)), [])
+    page.appf.refuses("page", "trash", grid, because="is already in the trash")
+    page.appf.refuses("page", "trash", child, because="inside a page that is in the trash")
+    page.appf.run("page", "restore", grid)
+
+
+case(468, "appf page trash refuses an id that is no page, and names the view of a database",
+     trash_refuses_what_is_no_page)
+
+
+def a_page_does_not_go_into_a_page_inside_it(page):
+    child = page.appf.create(page.id, "Child")
+    grandchild = page.appf.create(child, "Grandchild")
+    for below in child, grandchild:
+        page.appf.refuses("page", "move", page.id, below,
+                          because="a page cannot go into a page inside it. Nothing was changed.")
+    same([one["view_id"] for one in json.loads(page.appf.run("--json", "ls", page.id))], [child])
+    same([one["view_id"] for one in json.loads(page.appf.run("--json", "ls", child))], [grandchild])
+    page.appf.run("page", "move", grandchild, page.id)
+    same([one["view_id"] for one in json.loads(page.appf.run("--json", "ls", page.id))], [grandchild, child])
+
+
+case(469, "appf refuses to move a page into a page inside it", a_page_does_not_go_into_a_page_inside_it)
+
+
+def pairs_of_parentheses_belong_to_the_address(page):
+    plan = page.appf.create(page.id, "Plan (old)")
+    above, own = (json.loads(page.appf.run("--json", "page", "info", view))["name"]
+                  for view in (page.parent, page.id))
+    page.append("See [F](https://en.wikipedia.org/wiki/Function_(mathematics)) now")
+    page.append("[G](<https://example.com/a_(b)>) end")
+    page.append("![pic](https://example.com/shot_(1).png)")
+    page.append(f"See @[x](General/{above}/{own}/Plan (old)) end")
+    page.append("(see [a](https://example.com/u(v) and [b](https://example.com/w))")
+    link, angled, picture, mention, two = page.blocks()
+    same(two.text, "(see a and b)")
+    same((link.text, angled.text), ("See F now", "G end"))
+    same((picture.kind, picture.data["url"]), ("image", "https://example.com/shot_(1).png"))
+    need(mention.text.endswith(" end") and ")" not in mention.text, mention)
+    shown = page.markdown().replace("%28", "(").replace("%29", ")")
+    for address in "/Function_(mathematics))", "/a_(b))", "/shot_(1).png)", plan:
+        need(address in shown, shown)
+
+
+def a_tilde_fence_makes_a_code_block(page):
+    page.append("before\n\n~~~js\nlet a = 1\n```\n~~~\n\nafter")
+    before, code, after = page.blocks()
+    same((before.text, code.kind, code.text, code.data.get("language"), after.text),
+         ("before", "code", "let a = 1\n```", "js", "after"))
+
+
+def a_backslash_at_the_end_of_a_line_breaks_it(page):
+    page.append("first line\\\nsecond line")
+    same(page.only_block().text, "first line\nsecond line")
+
+
+def a_linked_view_that_was_made_is_not_named(page):
+    source = page.sibling("Source", "grid")
+    with refusing_server(page.appf, lambda method, path: (
+            (200, {"code": 1017, "message": "Internal server error"})
+            if method == "POST" and path.endswith("/database-view") else None), after_the_work=True) as start:
+        result = start("doc", "add", page.id, "linked-grid", "--db", source)
+    need(result.returncode == 1, "the refusal of the server was not told")
+    left = json.loads(page.appf.run("--json", "ls", page.id))
+    if not left or "Nothing was added" not in result.stderr:
+        raise GapClosed(result.stderr.strip())
+
+
+case(470, "appf reads pairs of parentheses in the address of a link, a picture and a mention",
+     pairs_of_parentheses_belong_to_the_address)
+case(471, "When a linked view cannot be made for sure, appf says that it may exist",
+     a_linked_view_that_was_made_is_not_named, FAIL, gap="BUG-146")
+case(472, "appf turns a ~~~ fence into a code block", a_tilde_fence_makes_a_code_block)
+case(473, "appf turns a backslash at the end of a line into a line break",
+     a_backslash_at_the_end_of_a_line_breaks_it)
+
+
+def groups_shown(page, view):
+    answer = json.loads(page.appf.run("--json", "db", "view", "group", view))
+    return {group["name"]: group["visible"] for group in answer["groups"]}
+
+
+def a_number_range_is_hidden_by_its_name(page):
+    grid = page.sibling("Prices", "grid")
+    page.appf.run("db", "field", "add", grid, "Price", "--type", "number")
+    page.appf.run("db", "view", "group", grid, "--by", "Price")
+    names = set(groups_shown(page, grid))
+    page.appf.refuses("db", "view", "group", grid, "--hide", "Nmber 5", because="This view has no group")
+    page.appf.refuses("db", "view", "group", grid, "--show", "nothing", because="This view has no group")
+    page.appf.run("db", "view", "group", grid, "--hide", "10-20")
+    shown = groups_shown(page, grid)
+    same((set(shown), [name for name, visible in shown.items() if not visible]), (names, ["10–<20"]))
+    page.appf.run("db", "view", "group", grid, "--show", "10-<20")
+    need(all(groups_shown(page, grid).values()), "the range is still hidden")
+
+
+case(474, "appf finds a number range typed with a plain hyphen, and refuses a range the view does not have",
+     a_number_range_is_hidden_by_its_name)
+
+
+def a_page_does_not_go_into_or_after_itself(page):
+    child = page.appf.create(page.id, "Child")
+    page.appf.refuses("page", "move", child, page.id, "--after", child,
+                      because="A page cannot go after itself. Nothing was changed.")
+    page.appf.refuses("page", "move", child, child,
+                      because="A page cannot go into itself. Nothing was changed.")
+
+
+case(475, "appf refuses to move a page into itself or after itself", a_page_does_not_go_into_or_after_itself)
+
+
+def a_row_named_by_its_title_is_refused(page):
+    shop = Shop(page)
+    for command in (("icon", shop.id, "Apple", "🚀"), ("favorite", shop.id, "Apple"), ("comment", "list", shop.id, "Apple"),
+                    ("comment", "add", shop.id, "Apple", "x")):
+        page.appf.refuses("db", "row", *command, because="'Apple' is not a row id")
+
+
+case(476, "appf db row icon and comment say that a row is named by its id, not by its title",
+     a_row_named_by_its_title_is_refused)
+
+
+def an_unknown_field_lists_the_fields_as_the_grid_shows_them(page):
+    grid = page.sibling("Order", "grid")
+    for name in "Zebra", "Apple", "Mango":
+        page.appf.run("db", "field", "add", grid, name, "--type", "text")
+    names = [field["name"] for field in json.loads(page.appf.run("--json", "db", "fields", grid))]
+    listed = ", ".join(f'"{name}"' for name in names)
+    need(names != [names[0], *sorted(names[1:])], f"the grid shows its fields by the alphabet: {names}")
+    for command in (("db", "sort", "add", grid, "Nope"), ("db", "filter", "add", grid, "Nope is 1"),
+                    ("db", "view", "group", grid, "--by", "Nope"), ("db", "rows", grid, "--sort", "Nope")):
+        page.appf.refuses(*command, because=listed)
+
+
+case(477, "appf lists the fields in the order of the grid when a sort, a filter or a grouping names none of them",
+     an_unknown_field_lists_the_fields_as_the_grid_shows_them)
+
+
+def an_import_during_a_restore_is_not_tried_again(page):
+    fruit = page.appf.file("tc478.csv", FRUIT)
+    asked = []
+
+    def refused(method, path):
+        if method != "POST" or not path.endswith("/database/import/csv"):
+            return None
+        asked.append(path)
+        return (200, {"code": -1, "message": "collab restore is already in progress for workspace X"}) \
+            if len(asked) == 1 else None
+
+    with refusing_server(page.appf, refused) as start:
+        result = start("import", page.id, fruit)
+    if result.returncode == 0:
+        raise GapClosed("the import was tried again")
+    need("restore is already in progress" in result.stderr, result.stderr)
+    same((len(asked), json.loads(page.appf.run("--json", "ls", page.id))), (1, []))
+
+
+case(478, "A CSV import tries again when the server is busy with the workspace",
+     an_import_during_a_restore_is_not_tried_again, FAIL, gap="BUG-153")
+
+
+def subpages_in_the_trash_are_not_counted(page):
+    child = page.appf.create(page.id, "Child")
+    same(page_children_line(page), "1")
+    page.appf.run("page", "trash", child)
+    same(page_children_line(page), "0")
+    answer = json.loads(page.appf.run("--json", "page", "info", page.id))
+    same((answer["children"], answer["has_children"]), ([], False))
+
+
+def page_children_line(page):
+    lines = page.appf.run("page", "info", page.id).splitlines()
+    return next(line.split(":")[1].strip() for line in lines if line.startswith("children:"))
+
+
+case(479, "appf page info does not count subpages that are in the trash", subpages_in_the_trash_are_not_counted)

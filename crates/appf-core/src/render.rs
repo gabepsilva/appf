@@ -86,6 +86,17 @@ fn leading_block_marker(text: &str) -> Option<usize> {
 
 fn link_target(url: &str) -> String {
     let mut out = String::with_capacity(url.len());
+    let (url, last) = match url.strip_suffix('\\') {
+        Some(rest) if url.contains("://") => (rest, "%5C"),
+        _ => (url, ""),
+    };
+    let url = match url.strip_prefix('<') {
+        Some(rest) => {
+            out.push_str("%3C");
+            rest
+        }
+        None => url,
+    };
     for ch in url.chars() {
         match ch {
             ' ' => out.push_str("%20"),
@@ -98,6 +109,7 @@ fn link_target(url: &str) -> String {
             ch => out.push(ch),
         }
     }
+    out.push_str(last);
     out
 }
 
