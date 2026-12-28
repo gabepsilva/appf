@@ -514,11 +514,20 @@ fn an_empty_page_path_is_refused_as_that_by_every_command_that_takes_one() {
 }
 
 #[test]
-fn a_document_command_refuses_the_workspace_root_as_a_page() {
+fn a_command_that_needs_a_page_refuses_the_workspace_root() {
     let home = tempfile::tempdir().unwrap();
     let server = MockServer::start();
     let writes = server_with_one_page(&server);
-    for command in [&["doc", "get", "/"][..], &["doc", "append", "//", "x"]] {
+    for command in [
+        &["doc", "get", "/"][..],
+        &["doc", "append", "//", "x"],
+        &["page", "info", "/"],
+        &["page", "share", "list", "/"],
+        &["page", "share", "link", "/"],
+        &["page", "share", "link", WS],
+        &["page", "publish", "/"],
+        &["file", "ls", "/"],
+    ] {
         let output = signed_in_at(home.path(), &server)
             .args(command)
             .output()
