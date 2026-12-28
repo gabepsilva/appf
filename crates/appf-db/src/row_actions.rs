@@ -337,6 +337,7 @@ pub fn row_title(row: &Value, primary: &str) -> String {
 }
 
 pub async fn row_favorite(ctx: &Ctx, ws: &str, args: &RowFavoriteArgs) -> Result<()> {
+    need_a_row_id(&args.db, &args.row_id)?;
     let db = resolve_database(ctx, ws, &args.db).await?;
     let row = &args.row_id;
     let page = row_document_id(row);

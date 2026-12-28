@@ -35,7 +35,8 @@ Example: `appf page create General/Notes "Weekly" --layout grid --after General/
 Shows name, id, type, parent, dates, child count, icon, cover, the width of a document and flags,
 `favorite` and `locked` among them. The
 children are the pages right under it, as `appf tree` and the sidebar show them; with `--json`,
-`children` lists them. Pages in the trash do not count: `appf trash list` shows them. `icon` holds the icon and `extra.cover` the cover.
+`children` lists them, `icon` holds the icon and `extra.cover` the cover. Pages in the trash do not
+count: `appf trash list` shows them.
 Example: `appf page info General/Notes`
 
 ## page rename
@@ -50,7 +51,7 @@ Example: `appf page move General/Notes General/Archive --after Old`
 
 ## page trash
 `appf page trash <PATH>`
-Moves the page to the trash. An id that no page has is refused; for the id of a database, the error names its views.
+Moves the page to the trash. An id that no page has is refused, and so is a page that is in the trash already; for the id of a database, the error names its views.
 Example: `appf page trash General/Notes`
 
 ## page restore

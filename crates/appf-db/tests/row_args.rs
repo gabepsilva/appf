@@ -219,6 +219,7 @@ async fn a_row_given_by_its_title_is_refused_in_the_words_of_appf_and_nothing_is
         &["row", "rm", "Notes/Grid", ROW, "First", "--yes"],
         &["row", "duplicate", "Notes/Grid", "First"],
         &["row", "icon", "Notes/Grid", "First", "🚀"],
+        &["row", "favorite", "Notes/Grid", "First"],
         &["row", "comment", "list", "Notes/Grid", "First"],
         &["row", "comment", "add", "Notes/Grid", "First", "x"],
         &["row", "comment", "reply", "Notes/Grid", "First", ROW, "x"],

@@ -350,16 +350,40 @@ async fn no_page_to_trash(ctx: &Ctx, ws: &str, id: &str) -> Error {
     })
 }
 
+async fn is_in_trash(ctx: &Ctx, ws: &str, id: &str) -> bool {
+    let trash = ctx
+        .get(&format!("/api/workspace/{ws}/trash"), &[])
+        .await
+        .unwrap_or_default();
+    trash_views(&trash)
+        .iter()
+        .any(|view| str_field(view, "view_id", "") == id)
+}
+
+async fn why_not_to_trash(ctx: &Ctx, ws: &str, id: &str, refused: Error) -> Error {
+    if !refused.is_not_found() && !refused.is_refused() {
+        return refused;
+    }
+    if is_in_trash(ctx, ws, id).await {
+        return Error::Validation(format!(
+            "The page {id} is already in the trash. Nothing was changed."
+        ));
+    }
+    if refused.is_not_found() {
+        return no_page_to_trash(ctx, ws, id).await;
+    }
+    Error::Validation(format!(
+        "The server does not let you open {id}. It is inside a page that is in the trash, \
+         or it is not shared with you, or no page has this id. Nothing was moved to the trash."
+    ))
+}
+
 pub async fn page_trash(ctx: &Ctx, path: &str) -> Result<()> {
     let ws = ctx.workspace_id().await?;
     let id = ctx.resolve_view_or_workspace_id(&ws, path).await?;
     not_workspace(&ws, &id, "The page")?;
     if let Err(e) = ctx.open_view(&ws, &id).await {
-        return Err(if e.is_not_found() {
-            no_page_to_trash(ctx, &ws, &id).await
-        } else {
-            e
-        });
+        return Err(why_not_to_trash(ctx, &ws, &id, e).await);
     }
     let data = ctx
         .send(

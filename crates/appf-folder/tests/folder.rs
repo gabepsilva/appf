@@ -715,6 +715,39 @@ async fn trash_refuses_an_id_that_is_no_page_and_names_the_view_of_a_database() 
     trash.assert_calls(0);
 }
 
+#[tokio::test]
+async fn trash_says_when_a_page_is_in_the_trash_or_cannot_be_opened() {
+    const CLOSED: &str = "a0000009-0000-4000-8000-000000000009";
+    let server = MockServer::start_async().await;
+    folder(&server);
+    for (id, code) in [(OTHER, -2), (CLOSED, 1012)] {
+        server.mock(|when, then| {
+            when.method(GET)
+                .path(format!("/api/workspace/{WS}/view/{id}"));
+            then.status(200)
+                .json_body(json!({"code": code, "message": "raw words of the server"}));
+        });
+    }
+    server.mock(|when, then| {
+        when.method(GET).path(format!("/api/workspace/{WS}/trash"));
+        then.status(200)
+            .json_body(ok(json!({"views": [{"view_id": OTHER, "name": "Old"}]})));
+    });
+    let trash = server.mock(|when, then| {
+        when.method(POST).path_includes("/move-to-trash");
+        then.status(200).json_body(ok(json!(null)));
+    });
+    let c = ctx(&server).await;
+    let twice = page_trash(&c, OTHER).await.unwrap_err().to_string();
+    assert!(twice.contains("is already in the trash"), "{twice}");
+    let closed = page_trash(&c, CLOSED).await.unwrap_err().to_string();
+    assert!(
+        closed.contains("inside a page that is in the trash") && !closed.contains("raw words"),
+        "{closed}"
+    );
+    trash.assert_calls(0);
+}
+
 fn folder_with_an_empty_page(server: &MockServer) {
     server.mock(|when, then| {
         when.method(GET).path(format!("/api/workspace/{WS}/folder"));
