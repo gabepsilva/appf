@@ -1,9 +1,8 @@
 <h1 align="center">appf</h1>
 
 <p align="center">
-  <b>⚡ Your AppFlowy workspace, from the terminal ⚡</b><br>
-  Pages, documents, databases and files of <a href="https://appflowy.com">AppFlowy Cloud</a>, hosted or self-hosted.<br>
-  Written in Rust. Made for people, scripts and AI agents.
+  <b>Large-scale, rich note-taking and documentation on a page you'll enjoy reading.</b><br>
+  This project enables scripts and AI agents to create and update pages and databases with the same level of detail as you would yourself in <a href="https://appflowy.com">AppFlowy</a>.
 </p>
 
 <p align="center">
@@ -16,28 +15,103 @@
 </p>
 
 <p align="center">
+  <a href="#why-appflowy"><b>Why AppFlowy</b></a> •
+  <a href="#goal"><b>The goal</b></a> •
+  <a href="#beyond-the-mcp"><b>Beyond the MCP</b></a> •
   <a href="#quick-start"><b>Quick start</b></a> •
-  <a href="#sign-in"><b>Authentication</b></a> •
-  <a href="#commands"><b>Commands</b></a> •
   <a href="#for-ai-agents"><b>AI agents</b></a> •
+  <a href="#commands"><b>Commands</b></a> •
   <a href="SAFETY.md"><b>Safety</b></a>
 </p>
 
----
+## 💪 Capabilities
 
-```console
-$ appf tree General --depth 1
-[space] General  (a0000001-0000-4000-8000-000000000001)
-  [page] Meeting notes  (a0000002-0000-4000-8000-000000000002)
-  [grid] Bugs  (a0000003-0000-4000-8000-000000000003)
+This CLI tries to replicate all the features we currently have in the [AppFlowy](https://appflowy.com) clients,
+and teaches agents how to use it via a [skill](skills/appf/SKILL.md).
 
-$ echo "- ship it 🚀" | appf doc append "General/Meeting notes"
-```
+## 🏡 One good-looking home for your agents' work
+
+Agents build fast. Knowing what they built, and whether it works, is the slow part. With `appf`, each
+agent writes up its work in AppFlowy: what changed, how it looks, what was tested, and the
+screenshots, videos and PDF files that prove it.
+
+You open a page, look, leave a comment and move the card. With several agents at work, one board shows
+what is ready for you.
+
+## 🤖 This project is documented by agents, with `appf`
+
+AI agents build `appf`, and they use `appf` to manage the work. In our AppFlowy workspace they file bugs,
+fix them, answer comments, and test each release with the evidence attached: more than 350 test cases and
+130 bugs so far. A person reads the pages, decides what gets fixed and leaves comments.
+
+**👀 [See it for yourself: our public AppFlowy page](https://appflowy.psilva.org/AppFlowy-cli)**, no account
+needed. There you can also see some of our [test runs](https://appflowy.psilva.org/AppFlowy-cli/test-runs)
+and [test cases](https://appflowy.psilva.org/AppFlowy-cli/test-cases), and how we
+[release](https://appflowy.psilva.org/AppFlowy-cli/release-process).
+
+The agents learn `appf` from the [skill in this repository](#for-ai-agents). Give the same skill to your
+agents and they can work this way too.
+
+<a id="why-appflowy"></a>
+
+## 💜 Why AppFlowy
+
+- **It is a pleasure to read.** Covers, callouts, columns, galleries, boards, calendars and charts turn a
+  report into something people want to open.
+- **It can live on your own server.** Your files stay with you, and the size of your disk decides how many
+  screenshots and videos you keep. The number of people who can join depends on your AppFlowy plan.
+- **People and agents share the same pages.** What an agent writes, you can edit in the app, and the
+  other way round.
+
+<a id="goal"></a>
+
+## 🎯 The goal: what you can make, your agent can make
+
+An agent's page should be as rich and as careful as one a person made by hand in the app. So we measure
+`appf` against the AppFlowy web app:
+
+- **Feature by feature.** When the web app can do something and `appf` cannot, we count it as a bug.
+- **Pixel by pixel.** We make the same blocks both ways and compare the pictures and the stored data.
+- **Template by template.** We rebuild AppFlowy's own templates with `appf` and write down every
+  difference.
+
+It is not finished, and the differences we find are what we work on next.
 
 > [!NOTE]
 > `appf` is an independent project. It is not made or endorsed by AppFlowy.
 
-## ✨ What you can do
+<a id="beyond-the-mcp"></a>
+
+## 🚀 Why this project exists / What AppFlowy's MCP cannot do
+
+AppFlowy has an official MCP server, and it is good at reading, writing text and filling in databases.
+`appf` is for the rest: the things that make a page look finished, and the things around the page.
+
+| Your agent wants to | `appf` | AppFlowy's MCP |
+|---|:---:|:---:|
+| 📸 Upload a screenshot, a video or a PDF from its computer and show it on the page | ✅ | ❌ |
+| 🖼️ Give a page a cover | ✅ | ❌ |
+| 🎨 Colour text, blocks and the rows and columns of a table, and choose fonts | ✅ | ❌ |
+| 📐 Put things side by side in columns, and set how wide they are | ✅ | ❌ |
+| 🧱 Move a block, or turn it into another kind, without deleting it | ✅ | ❌ |
+| 🗂️ Set up a view: hide and resize fields, group a board, change the layout | ✅ | ❌ |
+| 📋 Add a row from a row template | ✅ | ❌ |
+| ⏪ Go back to an earlier version of a page | ✅ | ❌ |
+| 🌐 Publish a page to the web, or share it with people and groups | ✅ | ❌ |
+| 📦 Import Word, PDF, HTML, CSV, Notion and Confluence; export to Markdown and PDF | ✅ | ❌ |
+| 🏠 Create spaces, and manage members and groups | ✅ | ❌ |
+| 🔀 Work in several workspaces with one sign-in | ✅ | ❌ |
+
+On your own server, the MCP also needs an AppFlowy One, Team or Enterprise licence. `appf` does not.
+
+The MCP has a few things that `appf` does not have yet, such as the settings of charts and dashboards and
+the sharing links of forms. You can use both.
+
+<sub>Compared in December 2026 with the 45 tools in
+<a href="https://github.com/AppFlowy-IO/appflowy-ai-plugins">AppFlowy's own list</a> of 5 November 2026. ❌ means
+that no tool in the list offers it.</sub>
+
+## ✨ What your agents can do
 
 | | |
 |---|---|
@@ -54,7 +128,15 @@ $ echo "- ship it 🚀" | appf doc append "General/Meeting notes"
 
 <a id="quick-start"></a>
 
-## 🚀 Quick start
+## ⚡ Quick start
+
+1. Install `appf` and sign in, as shown below.
+2. Give your agent the [appf skill](#for-ai-agents). Any agent that can run commands can use it.
+3. Ask: *"Write up what you just built in AppFlowy, with screenshots."*
+
+People and scripts can use `appf` too: it is a normal command-line program, written in Rust.
+
+### Install
 
 Install the newest release with one command in a terminal. The same command updates it.
 
@@ -131,29 +213,8 @@ and the session is saved. The link is printed too.
 **Over SSH**, or whenever the browser is on another computer: open the printed link there and sign in.
 The browser ends on a page that does not load, with an address that starts with `http://127.0.0.1`.
 Copy that whole address from the address bar, paste it into the terminal where `appf` waits, and press
-Enter. What you paste is not shown; `appf` says when it has the address. Both ways are open at the same time, and the first one wins. This
-needs standard input to be a terminal.
-
-```mermaid
-sequenceDiagram
-    participant appf
-    participant Server as AppFlowy server
-    participant Browser
-    appf->>Server: who signs in for example.com?
-    Server-->>appf: the address of the identity provider
-    appf->>Browser: open it
-    Browser->>Browser: you sign in
-    Browser-->>appf: a one-time code, to 127.0.0.1
-    appf->>Server: the code and its proof (PKCE)
-    Server-->>appf: the session
-```
-
-> [!IMPORTANT]
-> - The browser comes back to a port that `appf` listens on at `127.0.0.1`. From a browser on
->   another computer, paste the address as above. Either way `appf` waits five minutes.
-> - The server must allow that return address: its `GOTRUE_URI_ALLOW_LIST` includes
->   `http://127.0.0.1:**`.
-> - `--sso` works with SAML. Buttons such as "Continue with Google" are not supported.
+Enter. What you paste is not shown; `appf` says when it has the address. Both ways are open at the
+same time, and the first one wins. This needs standard input to be a terminal.
 
 <a id="token"></a>
 
@@ -318,26 +379,19 @@ the first write.
 
 A command that fails exits with a code other than 0 and prints `error: ...` on standard error.
 
-When the server answers a read with "busy" (code 1079, for example "permission resolver is busy"
-right after a change of access), appf sends the read again up to three times, about 2 seconds in all,
-and then fails with the server's message. A write that gets this answer is not sent again.
-When the server answers a read with "retry later" (code -5, for example "snapshot requested, retry
-later" after many changes to a row), appf sends the read again up to four times, about 7.5 seconds in
-all, and then fails with the server's message. This covers the batch read of database rows too, which
-appf sends as a POST but which changes nothing. A write is not sent again.
-After many writes, AppFlowy Cloud 0.22.6 can give this answer for minutes when it is asked for one row
-of a database alone, while it reads the same row at once together with another row, or as the collab
-of the row. So when the read of one row still gets this answer after those tries, appf asks for the row
-together with another row of the database, and a row the batch read refuses is read as its own collab.
-A database with one row has no other row to ask with: there the command fails with the server's message.
-
-When the server refuses a change to a page or a row because someone else wrote to it at the same
-moment ("document version fence changed before append", code -5), appf reads it again and sends only
-its own change once more, up to three times. Nothing is written twice and the other change stays.
-If the page got another version meanwhile, or the server keeps refusing, appf stops and says that
-someone else changed it at the same time; nothing was written, and the command can be run again.
-
 ## 📚 Examples
+
+### 🏡 A report that is ready for review
+
+```bash
+appf page create Team "Checkout redesign"
+appf page icon "Team/Checkout redesign" 🛍️
+appf page cover "Team/Checkout redesign" --file cover.png
+appf doc add "Team/Checkout redesign" callout "**Ready for your review.**" --icon ✅
+appf doc image "Team/Checkout redesign" --file after.png
+appf doc video "Team/Checkout redesign" --file demo.mp4
+appf doc add "Team/Checkout redesign" pdf --file test-report.pdf
+```
 
 ### 🔎 Look around and read
 
@@ -374,7 +428,7 @@ appf export General -o ./general-backup
 
 <a id="for-ai-agents"></a>
 
-## 🤖 For AI agents
+## 🧠 For AI agents: the skill
 
 [skills/appf](skills/appf/SKILL.md) is a skill that teaches an AI agent to use `appf`. It is plain
 Markdown in the open Agent Skills format and is not tied to one AI provider. The agent needs only a
@@ -418,60 +472,11 @@ tools/install --skill                   # ... and link the skill for AI agents
 tools/cargo build --release -p appf     # only build: the binary is target/release/appf
 tools/cargo test --workspace            # offline tests, no server needed
 e2e/run                                 # e2e tests of target/debug/appf; needs Docker
-e2e/compare                             # compares target/debug/appf with the web app; see below
+e2e/compare                             # compares target/debug/appf with the web app
 tools/cargo fmt --all                   # the standard format
 tools/cargo clippy --workspace --all-targets
 tools/check-no-comments                 # no comments in Rust code
 ```
-
-Every pull request to `main` starts `.github/workflows/pull-request.yml`, on Linux only. It runs these
-checks with the offline tests, scans the dependencies with the rules in `deny.toml`, and looks for
-secrets in every commit. `rust-toolchain.toml` sets the Rust version. The e2e tests do not run in
-GitHub Actions: run them on your own computer.
-
-`e2e/run` starts an AppFlowy server with its web app in containers, runs the test cases of `e2e/cases.py` against it,
-and deletes the server with its data, also when a test fails. A case fails the run when its result is
-worse than its expected result. The container versions are fixed in `e2e/compose.yml`;
-`e2e/run --newest` takes the newest AppFlowy.
-
-`e2e/compare` makes the same things twice on such a server: with `appf`, and with the "/" menu of the
-AppFlowy web app in a browser. It compares the stored data and the pictures of both pages, pixel by
-pixel. `e2e/pairs.py` names each known difference with its reason; any other difference fails the run.
-The pictures and `report.md` go to `target/compare`. It needs Docker, the packages in
-`e2e/requirements.txt`, and Chromium:
-
-```bash
-python3 -m venv target/python
-target/python/bin/pip install --require-hashes -r e2e/requirements.txt
-target/python/bin/playwright install --only-shell chromium
-target/python/bin/python e2e/compare
-```
-
-The same workflow builds the Linux file of the pull request, to test the change before it is merged.
-Every push adds a comment to the pull request, with the link to the file
-`appf-linux-x86_64-pr-NUMBER-COMMIT` and the commands that download it in a terminal. It is the program
-itself, not an archive, so `gh run download` cannot take it. GitHub keeps it for 30 days and asks you to
-sign in. A pull request from a fork gets no comment: open its checks, then "Pull request", then
-"Artifacts".
-
-Every merge into `main` makes a release candidate with `.github/workflows/release-candidate.yml`. It
-tags the code with the date, such as `v2026.12.14-rc.1` (`rc.2` is the second one of that day), builds
-the two Linux files below without a cache, starts each one, and publishes them with their checksums as a
-pre-release. The notes of the pre-release list the pull requests merged since the one before. The
-install commands above keep taking the newest final release, never a candidate. Candidates have no
-files for macOS and Windows for now; the final release 0.1.0 has them.
-
-`appf --version` shows which build it is: `appf 0.1.1 (pr-12 4a436f66a)` for a pull request,
-`appf 0.1.1 (2026.12.14-rc.1 4a436f66a)` for a candidate, and only the commit for a binary that
-`tools/install` built.
-
-| File | For |
-|---|---|
-| `appf-linux-x86_64.tar.gz` | Linux on Intel and AMD, Debian 12 and newer |
-| `appf-linux-aarch64.tar.gz` | Linux on ARM, Debian 12 and newer |
-| `appf-macos-arm64.tar.gz` | Mac with Apple silicon (M1 and newer) |
-| `appf-macos-x86_64.tar.gz` | Mac with an Intel processor |
-| `appf-windows-x86_64.zip` | Windows on Intel and AMD |
 
 | Crate | Job |
 |---|---|
