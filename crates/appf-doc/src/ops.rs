@@ -10,11 +10,12 @@ use appf_core::collab_edit::{
     decode_doc_state, fetch_collab_doc, push_web_update, COLLAB_TYPE_DATABASE_ROW,
 };
 use appf_core::ctx::{
-    is_uuid, is_workspace_root, refuse_an_empty_path, resolve_in_tree, view_names,
+    is_uuid, is_workspace_root, names_the_workspace, refuse_an_empty_path, resolve_in_tree,
+    view_names,
 };
 use appf_core::markdown::{is_blank_text, parse_content_to_blocks, Block};
 use appf_core::mention_lookup::Mentions;
-use appf_core::output::{str_field, term_safe_line};
+use appf_core::output::str_field;
 use appf_core::page_lock::PageLock;
 use appf_core::render::{document_to_markdown_with_names, names_other_views};
 use appf_core::symbols::blocks_with_typed_symbols;
@@ -93,10 +94,7 @@ async fn find_doc(ctx: &Ctx, ws: &str, path: &str) -> Result<FoundDoc> {
     }
     refuse_an_empty_path(path)?;
     if is_workspace_root(path) {
-        return Err(Error::Validation(format!(
-            "'{}' is the workspace itself, not a page. Give a Space/Page path or a view id.",
-            term_safe_line(path)
-        )));
+        return Err(names_the_workspace(path));
     }
     let trimmed = path.trim_matches('/');
     if is_uuid(trimmed) {
@@ -437,6 +435,10 @@ impl OpenDoc {
             &self.before,
         )
         .await
+    }
+
+    pub(crate) fn changes(&self) -> Vec<u8> {
+        self.doc.transact().encode_state_as_update_v1(&self.before)
     }
 
     pub(crate) async fn push_step(&mut self, ctx: &Ctx) -> Result<usize> {
@@ -929,7 +931,7 @@ pub async fn save_with(
     let view_id = uuid::Uuid::new_v4().to_string();
     let mut mentions = Mentions::new(ctx, &ws, Some(&view_id));
     mentions.resolve_blocks(&mut blocks).await?;
-    let parent_id = ctx.resolve_view_id(&ws, parent).await?;
+    let parent_id = ctx.resolve_view_or_workspace_id(&ws, parent).await?;
     if parent_id == ws {
         return Err(Error::Validation(
             "PARENT_PATH is the workspace itself; give a space or page.".into(),

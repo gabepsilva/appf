@@ -157,11 +157,13 @@ TEXT, or standard input when TEXT is left out or is `-`.
   italic, `**bold**` and `__bold__` are bold. An underscore inside a word (`snake_case`) stays text;
   `<u>underline</u>` is underlined, `~~strikethrough~~` is struck through, `` `code` `` is code and
   `[a link](https://example.com)` is a link, as `doc get` prints them; other spellings of underline
-  (`++text++`, `<ins>`) stay text. `\_` keeps an underscore as text anywhere. `doc get` writes `\_` for an underscore that could
+  (`++text++`, `<ins>`) stay text. The address of a link or an image may hold pairs of parentheses:
+  `[F](https://example.com/F_(m))`. Write an address with a single one, or with spaces, between `<`
+  and `>`. `\_` keeps an underscore as text anywhere. `doc get` writes `\_` for an underscore that could
   read as a mark, and `\+` for a paragraph that starts with `+ `. This holds for `save`, `import`,
   `doc add` and `doc set-text` too.
 - Lines with no blank line between them are one paragraph, with a line break where the line ends,
-  as the web app reads pasted Markdown. Consecutive `> ` lines are one quote; a bare `>` line splits
+  as the web app reads pasted Markdown. A `\` at the end of a line is that line break too. Consecutive `> ` lines are one quote; a bare `>` line splits
   two quotes. A heading, a list item, a to-do, a quote, a divider, a table, a formula, an image or a
   code fence on the next line starts a block of its own. A line under a list item stays a block
   inside that item. `doc get` writes a line break inside a block as `<br>`, and `<br>` reads back as
@@ -173,6 +175,8 @@ TEXT, or standard input when TEXT is left out or is `-`.
   one space or tab ends the marker: more spaces or tabs after it are the start of the text, so
   `##  Title` is the heading ` Title` and `1.  Item` the item ` Item`. `doc get` writes them so, and
   they read back the same.
+- A code block stands between two lines of three or more backticks, or of three or more tildes
+  (`~~~`), with the language after the first: "```js" or "~~~js". It ends at a line of the same sign.
 - A line of only `&nbsp;` is one empty paragraph. `doc get` writes an empty paragraph so, at the top
   level and under a list item, so `doc get` and then `doc append` or `save` keep the empty lines. The
   web app's Markdown paste reads `&nbsp;` as a line that looks empty (it holds a no-break space). A
@@ -346,7 +350,8 @@ its replies are kept on the server.
   second), or on all the text of the block without `--on`. The block needs text: a code block, an
   image or an empty paragraph is refused, as in the web app, before anything is sent. The server
   makes the comment, then appf marks the text with its id (the `comment-ids` mark of the web app).
-  When the mark cannot be saved, the comment is deleted again.
+  Access to comment on the page is enough. When the mark cannot be saved, the comment is deleted
+  again; when that fails too, the error gives the id of the comment and the command that deletes it.
 - `list` shows the threads as the panel does: the newest first, each with the text it is on and its
   replies, oldest first. `--show` is the panel's filter; the default is the open threads. A thread
   whose text was deleted from the page is not shown, as in the panel.
