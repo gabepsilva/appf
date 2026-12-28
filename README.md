@@ -1,8 +1,8 @@
 <h1 align="center">appf</h1>
 
 <p align="center">
-  <b>Scale rich note taking and documentation on a page you'll enjoy reading.</b><br>
-  Reports with screenshots, videos, tables and boards, in <a href="https://appflowy.com">AppFlowy</a>.
+  <b>Large scale rich note taking and documentation on a page you'll enjoy reading.</b><br>
+  This project enables scripts and AI agents to create & update pages and databases with the same level of details you would do yourself in <a href="https://appflowy.com">AppFlowy</a>.
 </p>
 
 <p align="center">
@@ -24,11 +24,10 @@
   <a href="SAFETY.md"><b>Safety</b></a>
 </p>
 
-<p align="center">
-  <img src="docs/images/agent-report.png" width="820" alt="An AppFlowy page called Checkout redesign, with a cover, a note that it is ready for review, before and after screenshots side by side, and a coloured table of test results">
-</p>
+## 💪 Capabilities 
 
-<p align="center"><sub>An example report. Everything on the page was put there with <code>appf</code>; the shop and its results are made up.</sub></p>
+This CLI tries to replicate on a CLI all features we currently have on the <a href="https://appflowy.com">AppFlowy</a> clients and teaches agents how to use it via skill <link to the skill in the git repo>
+
 
 ## 🏡 One good-looking home for your agents' work
 
@@ -39,13 +38,7 @@ screenshots, videos and PDF files that prove it.
 You open a page, look, leave a comment and move the card. With several agents at work, one board shows
 what is ready for you.
 
-<p align="center">
-  <img src="docs/images/agent-board.png" width="820" alt="An AppFlowy board called Agent work, with picture cards in the columns In progress, Ready for review and Approved">
-</p>
-
-<a id="run-by-agents"></a>
-
-## 🤖 This project is run by agents, with `appf`
+## 🤖 This project is documented by agents, with `appf`
 
 AI agents build `appf`, and they use `appf` to manage the work. In our AppFlowy workspace they file bugs,
 fix them, answer comments, and test each release with the evidence attached: more than 350 test cases and
@@ -89,7 +82,7 @@ It is not finished, and the differences we find are what we work on next.
 
 <a id="beyond-the-mcp"></a>
 
-## 🚀 What AppFlowy's MCP cannot do
+## 🚀 Why this project exist / What AppFlowy's MCP cannot do
 
 AppFlowy has an official MCP server, and it is good at reading, writing text and filling in databases.
 `appf` is for the rest: the things that make a page look finished, and the things around the page.
@@ -216,30 +209,6 @@ appf login --sso --email user@example.com
 
 The domain of your email address picks the identity provider. Your browser opens there, you sign in,
 and the session is saved. The link is printed too.
-
-```mermaid
-sequenceDiagram
-    participant appf
-    participant Server as AppFlowy server
-    participant Browser
-    appf->>Server: who signs in for example.com?
-    Server-->>appf: the address of the identity provider
-    appf->>Browser: open it
-    Browser->>Browser: you sign in
-    Browser-->>appf: a one-time code, to 127.0.0.1
-    appf->>Server: the code and its proof (PKCE)
-    Server-->>appf: the session
-```
-
-> [!IMPORTANT]
-> - The browser must be on the same machine as `appf`: it comes back to a port that `appf` listens
->   on at `127.0.0.1`, for five minutes. Over SSH, use a [token](#token).
-> - The server must allow that return address: its `GOTRUE_URI_ALLOW_LIST` includes
->   `http://127.0.0.1:**`.
-> - `--sso` works with SAML. Buttons such as "Continue with Google" are not supported.
-
-<a id="token"></a>
-
 ### 🎟️ Token
 
 ```bash
@@ -399,25 +368,6 @@ the first write.
 
 A command that fails exits with a code other than 0 and prints `error: ...` on standard error.
 
-When the server answers a read with "busy" (code 1079, for example "permission resolver is busy"
-right after a change of access), appf sends the read again up to three times, about 2 seconds in all,
-and then fails with the server's message. A write that gets this answer is not sent again.
-When the server answers a read with "retry later" (code -5, for example "snapshot requested, retry
-later" after many changes to a row), appf sends the read again up to four times, about 7.5 seconds in
-all, and then fails with the server's message. This covers the batch read of database rows too, which
-appf sends as a POST but which changes nothing. A write is not sent again.
-After many writes, AppFlowy Cloud 0.22.6 can give this answer for minutes when it is asked for one row
-of a database alone, while it reads the same row at once together with another row, or as the collab
-of the row. So when the read of one row still gets this answer after those tries, appf asks for the row
-together with another row of the database, and a row the batch read refuses is read as its own collab.
-A database with one row has no other row to ask with: there the command fails with the server's message.
-
-When the server refuses a change to a page or a row because someone else wrote to it at the same
-moment ("document version fence changed before append", code -5), appf reads it again and sends only
-its own change once more, up to three times. Nothing is written twice and the other change stays.
-If the page got another version meanwhile, or the server keeps refusing, appf stops and says that
-someone else changed it at the same time; nothing was written, and the command can be run again.
-
 ## 📚 Examples
 
 ### 🏡 A report like the one at the top
@@ -516,55 +466,6 @@ tools/cargo fmt --all                   # the standard format
 tools/cargo clippy --workspace --all-targets
 tools/check-no-comments                 # no comments in Rust code
 ```
-
-Every pull request to `main` starts `.github/workflows/pull-request.yml`, on Linux only. It runs these
-checks with the offline tests, scans the dependencies with the rules in `deny.toml`, and looks for
-secrets in every commit. `rust-toolchain.toml` sets the Rust version. The e2e tests do not run in
-GitHub Actions: run them on your own computer.
-
-`e2e/run` starts an AppFlowy server in containers, runs the test cases of `e2e/cases.py` against it,
-and deletes the server with its data, also when a test fails. A case fails the run when its result is
-worse than its expected result. The container versions are fixed in `e2e/compose.yml`;
-`e2e/run --newest` takes the newest AppFlowy.
-
-`e2e/compare` makes the same things twice on such a server: with `appf`, and with the "/" menu of the
-AppFlowy web app in a browser. It compares the stored data and the pictures of both pages, pixel by
-pixel. `e2e/pairs.py` names each known difference with its reason; any other difference fails the run.
-The pictures and `report.md` go to `target/compare`. It needs Docker, the packages in
-`e2e/requirements.txt`, and Chromium:
-
-```bash
-python3 -m venv target/python
-target/python/bin/pip install --require-hashes -r e2e/requirements.txt
-target/python/bin/playwright install --only-shell chromium
-target/python/bin/python e2e/compare
-```
-
-The same workflow builds the Linux file of the pull request, to test the change before it is merged.
-Every push adds a comment to the pull request, with the link to the file
-`appf-linux-x86_64-pr-NUMBER-COMMIT` and the commands that download it in a terminal. It is the program
-itself, not an archive, so `gh run download` cannot take it. GitHub keeps it for 30 days and asks you to
-sign in. A pull request from a fork gets no comment: open its checks, then "Pull request", then
-"Artifacts".
-
-Every merge into `main` makes a release candidate with `.github/workflows/release-candidate.yml`. It
-tags the code with the date, such as `v2026.12.14-rc.1` (`rc.2` is the second one of that day), builds
-the two Linux files below without a cache, starts each one, and publishes them with their checksums as a
-pre-release. The notes of the pre-release list the pull requests merged since the one before. The
-install commands above keep taking the newest final release, never a candidate. Candidates have no
-files for macOS and Windows for now; the final release 0.1.0 has them.
-
-`appf --version` shows which build it is: `appf 0.1.1 (pr-12 4a436f66a)` for a pull request,
-`appf 0.1.1 (2026.12.14-rc.1 4a436f66a)` for a candidate, and only the commit for a binary that
-`tools/install` built.
-
-| File | For |
-|---|---|
-| `appf-linux-x86_64.tar.gz` | Linux on Intel and AMD, Debian 12 and newer |
-| `appf-linux-aarch64.tar.gz` | Linux on ARM, Debian 12 and newer |
-| `appf-macos-arm64.tar.gz` | Mac with Apple silicon (M1 and newer) |
-| `appf-macos-x86_64.tar.gz` | Mac with an Intel processor |
-| `appf-windows-x86_64.zip` | Windows on Intel and AMD |
 
 | Crate | Job |
 |---|---|
