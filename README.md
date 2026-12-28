@@ -1,8 +1,8 @@
 <h1 align="center">appf</h1>
 
 <p align="center">
-  <b>Large scale rich note taking and documentation on a page you'll enjoy reading.</b><br>
-  This project enables scripts and AI agents to create & update pages and databases with the same level of details you would do yourself in <a href="https://appflowy.com">AppFlowy</a>.
+  <b>Large-scale, rich note-taking and documentation on a page you'll enjoy reading.</b><br>
+  This project enables scripts and AI agents to create and update pages and databases with the same level of detail as you would yourself in <a href="https://appflowy.com">AppFlowy</a>.
 </p>
 
 <p align="center">
@@ -24,10 +24,10 @@
   <a href="SAFETY.md"><b>Safety</b></a>
 </p>
 
-## 💪 Capabilities 
+## 💪 Capabilities
 
-This CLI tries to replicate on a CLI all features we currently have on the <a href="https://appflowy.com">AppFlowy</a> clients and teaches agents how to use it via skill <link to the skill in the git repo>
-
+This CLI tries to replicate all the features we currently have in the [AppFlowy](https://appflowy.com) clients,
+and teaches agents how to use it via a [skill](skills/appf/SKILL.md).
 
 ## 🏡 One good-looking home for your agents' work
 
@@ -82,7 +82,7 @@ It is not finished, and the differences we find are what we work on next.
 
 <a id="beyond-the-mcp"></a>
 
-## 🚀 Why this project exist / What AppFlowy's MCP cannot do
+## 🚀 Why this project exists / What AppFlowy's MCP cannot do
 
 AppFlowy has an official MCP server, and it is good at reading, writing text and filling in databases.
 `appf` is for the rest: the things that make a page look finished, and the things around the page.
@@ -213,8 +213,8 @@ and the session is saved. The link is printed too.
 **Over SSH**, or whenever the browser is on another computer: open the printed link there and sign in.
 The browser ends on a page that does not load, with an address that starts with `http://127.0.0.1`.
 Copy that whole address from the address bar, paste it into the terminal where `appf` waits, and press
-Enter. What you paste is not shown; `appf` says when it has the address. Both ways are open at the same time, and the first one wins. This
-needs standard input to be a terminal.
+Enter. What you paste is not shown; `appf` says when it has the address. Both ways are open at the
+same time, and the first one wins. This needs standard input to be a terminal.
 
 <a id="token"></a>
 
@@ -381,7 +381,7 @@ A command that fails exits with a code other than 0 and prints `error: ...` on s
 
 ## 📚 Examples
 
-### 🏡 A report like the one at the top
+### 🏡 A report that is ready for review
 
 ```bash
 appf page create Team "Checkout redesign"
@@ -472,7 +472,7 @@ tools/install --skill                   # ... and link the skill for AI agents
 tools/cargo build --release -p appf     # only build: the binary is target/release/appf
 tools/cargo test --workspace            # offline tests, no server needed
 e2e/run                                 # e2e tests of target/debug/appf; needs Docker
-e2e/compare                             # compares target/debug/appf with the web app; see below
+e2e/compare                             # compares target/debug/appf with the web app
 tools/cargo fmt --all                   # the standard format
 tools/cargo clippy --workspace --all-targets
 tools/check-no-comments                 # no comments in Rust code
