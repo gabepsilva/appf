@@ -3817,54 +3817,54 @@ def imports_while_pages_are_made(page, command, count):
             for target, result in zip(targets, results)]
 
 
+def imports_beside_other_work(page, command, count):
+    """The result of each import, and the pages under its page. `appf` may give up while the workspace
+    never stops changing. The same import then has to work when the other pages are made."""
+    for target, result, children in imports_while_pages_are_made(page, command, count):
+        if gave_up_and_left_nothing(result, children):
+            result = page.appf.start(("--json", "import", target, *command))
+            children = json.loads(page.appf.run("--json", "ls", target))
+        need(result.returncode == 0, result.stderr.strip())
+        need("tries again" in result.stderr or not result.stderr.strip(), result.stderr)
+        yield json.loads(result.stdout), children
+
+
 def gave_up_and_left_nothing(result, children):
-    """True when `appf` gave up after its three tries, which is right while the workspace never stops
-    changing. It must say so, and leave nothing under the page."""
+    """True when `appf` gave up: after its three tries, or when the server was still undoing the try before,
+    which TC-478 checks. It must say why, and leave nothing under the page."""
     if result.returncode == 0:
         return False
-    need("in 3 tries" in result.stderr and "Nothing of it was left under the page" in result.stderr,
-         result.stderr.strip())
+    after_its_tries = "in 3 tries" in result.stderr and "Nothing of it was left under the page" in result.stderr
+    need(after_its_tries or "restore is already in progress" in result.stderr, result.stderr.strip())
     same(children, [])
     return True
 
 
 def a_csv_import_the_server_undoes_is_tried_again(page):
     fruit = page.appf.file("tc370.csv", FRUIT)
-    worked = 0
-    for target, result, children in imports_while_pages_are_made(page, (fruit,), 6):
-        if gave_up_and_left_nothing(result, children):
-            continue
-        worked += 1
-        need("tries again" in result.stderr or not result.stderr.strip(), result.stderr)
-        answer = json.loads(result.stdout)
+    for answer, children in imports_beside_other_work(page, (fruit,), 6):
         same([(child["view_id"], child["name"]) for child in children],
              [(answer["page_view_id"], "tc370")])
         same(len(json.loads(page.appf.run("--json", "db", "rows", answer["view_id"]))), 2)
-    need(worked, "every import gave up")
 
 
 case(370, "appf imports a CSV file while pages are made beside it, trying again when the server undoes "
-     "the import because the workspace changed, and makes one grid each time or gives up and leaves nothing",
+     "the import because the workspace changed, and makes one grid each time, or gives up, leaves nothing "
+     "and works later",
      a_csv_import_the_server_undoes_is_tried_again)
 
 
 def a_confluence_import_the_server_undoes_is_tried_again(page):
     export = page.appf.file("tc371-confluence.zip", zipped(CONFLUENCE_EXPORT))
     command = (export, "--from", "confluence")
-    worked = 0
-    for target, result, children in imports_while_pages_are_made(page, command, 4):
-        if gave_up_and_left_nothing(result, children):
-            continue
-        worked += 1
-        need("tries again" in result.stderr or not result.stderr.strip(), result.stderr)
-        answer = json.loads(result.stdout)
+    for answer, children in imports_beside_other_work(page, command, 4):
         same([child["name"] for child in children], ["Release notes"])
         same([made["view_id"] for made in answer["pages"]], [children[0]["view_id"]])
-    need(worked, "every import gave up")
 
 
 case(371, "appf imports a Confluence export while pages are made beside it, trying again when the server "
-     "undoes the import because the workspace changed, and makes its pages once or gives up and leaves nothing",
+     "undoes the import because the workspace changed, and makes its pages once, or gives up, leaves nothing "
+     "and works later",
      a_confluence_import_the_server_undoes_is_tried_again)
 
 
