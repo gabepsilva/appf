@@ -3830,14 +3830,17 @@ def gave_up_and_left_nothing(result, children):
 
 def a_csv_import_the_server_undoes_is_tried_again(page):
     fruit = page.appf.file("tc370.csv", FRUIT)
+    worked = 0
     for target, result, children in imports_while_pages_are_made(page, (fruit,), 6):
         if gave_up_and_left_nothing(result, children):
             continue
+        worked += 1
         need("tries again" in result.stderr or not result.stderr.strip(), result.stderr)
         answer = json.loads(result.stdout)
         same([(child["view_id"], child["name"]) for child in children],
              [(answer["page_view_id"], "tc370")])
         same(len(json.loads(page.appf.run("--json", "db", "rows", answer["view_id"]))), 2)
+    need(worked, "every import gave up")
 
 
 case(370, "appf imports a CSV file while pages are made beside it, trying again when the server undoes "
@@ -3848,13 +3851,16 @@ case(370, "appf imports a CSV file while pages are made beside it, trying again 
 def a_confluence_import_the_server_undoes_is_tried_again(page):
     export = page.appf.file("tc371-confluence.zip", zipped(CONFLUENCE_EXPORT))
     command = (export, "--from", "confluence")
+    worked = 0
     for target, result, children in imports_while_pages_are_made(page, command, 4):
         if gave_up_and_left_nothing(result, children):
             continue
+        worked += 1
         need("tries again" in result.stderr or not result.stderr.strip(), result.stderr)
         answer = json.loads(result.stdout)
         same([child["name"] for child in children], ["Release notes"])
         same([made["view_id"] for made in answer["pages"]], [children[0]["view_id"]])
+    need(worked, "every import gave up")
 
 
 case(371, "appf imports a Confluence export while pages are made beside it, trying again when the server "
@@ -6185,8 +6191,11 @@ def trash_refuses_what_is_no_page(page):
     page.appf.refuses("page", "trash", str(uuid.uuid4()), because="Nothing was moved to the trash")
     same([child["view_id"] for child in json.loads(page.appf.run("--json", "ls", page.id))],
          [child["view_id"] for child in before])
+    child = page.appf.create(grid, "Child")
     page.appf.run("page", "trash", grid)
     same(json.loads(page.appf.run("--json", "ls", page.id)), [])
+    page.appf.refuses("page", "trash", grid, because="is already in the trash")
+    page.appf.refuses("page", "trash", child, because="inside a page that is in the trash")
     page.appf.run("page", "restore", grid)
 
 
@@ -6217,7 +6226,9 @@ def pairs_of_parentheses_belong_to_the_address(page):
     page.append("[G](<https://example.com/a_(b)>) end")
     page.append("![pic](https://example.com/shot_(1).png)")
     page.append(f"See @[x](General/{above}/{own}/Plan (old)) end")
-    link, angled, picture, mention = page.blocks()
+    page.append("(see [a](https://example.com/u(v) and [b](https://example.com/w))")
+    link, angled, picture, mention, two = page.blocks()
+    same(two.text, "(see a and b)")
     same((link.text, angled.text), ("See F now", "G end"))
     same((picture.kind, picture.data["url"]), ("image", "https://example.com/shot_(1).png"))
     need(mention.text.endswith(" end") and ")" not in mention.text, mention)
@@ -6295,7 +6306,7 @@ case(475, "appf refuses to move a page into itself or after itself", a_page_does
 
 def a_row_named_by_its_title_is_refused(page):
     shop = Shop(page)
-    for command in (("icon", shop.id, "Apple", "🚀"), ("comment", "list", shop.id, "Apple"),
+    for command in (("icon", shop.id, "Apple", "🚀"), ("favorite", shop.id, "Apple"), ("comment", "list", shop.id, "Apple"),
                     ("comment", "add", shop.id, "Apple", "x")):
         page.appf.refuses("db", "row", *command, because="'Apple' is not a row id")
 
