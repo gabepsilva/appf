@@ -4,17 +4,18 @@ A case is a number, a title, a check and the expected result. The check describe
 does today: it passes while that stays true. PARTIAL and FAIL cases say in `gap` what is missing.
 """
 
+import contextlib
 import datetime
 import functools
+import http.server
 import io
 import json
 import os
+import threading
 import time
 import urllib.error
 import urllib.request
 import uuid
-
-
 import zipfile
 
 from client import Broken, GapClosed, Page, need
@@ -549,6 +550,73 @@ case(108, "appf prints JSON for scripts", json_output)
 case(109, "appf accepts a text that starts with a dash", text_with_a_dash)
 
 
+def a_linked_view_is_named_after_its_database(page):
+    grid = page.appf.create(page.id, "Alpha", "grid")
+    page.add("linked-grid", "--db", first_tab(page.appf, grid))
+    need("[View of Alpha](" in page.markdown(), page.markdown())
+    same([view["name"] for view in json.loads(page.appf.run("--json", "ls", page.id))],
+         ["Alpha", "View of Alpha"])
+
+
+def the_pages_under_a_page_are_counted(page):
+    for name in "One", "Two":
+        page.appf.create(page.id, name)
+    same(page_children_line(page), "2")
+
+
+def an_image_takes_the_width_asked_for(page):
+    photo = page.appf.file("tc114.png", PHOTO)
+    other = page.sibling("Second image")
+    page.appf.run("doc", "image", page.id, "--file", photo, "--width", "320")
+    page.appf.run("doc", "add", other, "image", "--file", photo, "--width", "320")
+    same(page.block("image").data.get("width"), 320)
+    stored = page.appf.run("--json", "doc", "get", "--format", "json", other)
+    need('\\"width\\":320' in stored, "the second image has no width of 320")
+
+
+def the_first_row_of_a_table_is_a_header(page):
+    page.add("table", "--file", page.appf.file("tc116.md", "| Name | Age |\n| --- | --- |\n| Ann | 30 |\n"))
+    holds(page.block("simple_table"), None, {"enable_header_row": True})
+
+
+def added_text_may_start_with_a_dash(page):
+    page.add("paragraph", "- Item")
+    page.add("math", "--formula", "-x^2")
+    same([(block.kind, block.text) for block in page.blocks()][0], ("paragraph", "- Item"))
+    holds(page.block("math_equation"), None, {"formula": "-x^2"})
+
+
+def an_imported_folder_keeps_the_order_of_its_names(page):
+    names = ["01-one", "02-two", "03-three", "04-four"]
+    files = names + [f"{folder}/{name}" for folder in "ab" for name in "xyz"]
+    for name in reversed(files):
+        page.appf.file(f"tc118/{name}.md", "Text\n")
+    for number in range(3):
+        target = page.appf.create(page.id, f"Import {number}")
+        page.appf.run("import", target, "tc118")
+        shown = [line.split("]", 1)[1].split("(")[0].strip()
+                 for line in page.appf.run("tree", target).splitlines()]
+        same(shown[-13:], ["tc118", *names, "a", "x", "y", "z", "b", "x", "y", "z"])
+
+
+def an_export_to_a_new_folder_goes_into_it(page):
+    page.append("Hello")
+    folder = os.path.join(page.appf.folder, "tc119-out")
+    page.appf.run("export", page.id, "-o", folder + "/")
+    same(os.listdir(folder), ["TC-119.md"])
+    need(not os.path.exists(folder + ".md"), "a file beside the folder was written")
+
+
+case(111, "appf names a linked view after its database, also by id", a_linked_view_is_named_after_its_database)
+case(113, "appf shows how many pages are under a page", the_pages_under_a_page_are_counted)
+case(114, "appf puts an image into a page at the width you ask for", an_image_takes_the_width_asked_for)
+case(116, "appf makes the first row of a Markdown table a header row", the_first_row_of_a_table_is_a_header)
+case(117, "appf accepts a text that starts with a dash in doc add", added_text_may_start_with_a_dash)
+case(118, "appf import keeps the file name order of a folder and its sub-folders",
+     an_imported_folder_keeps_the_order_of_its_names)
+case(119, "appf export to -o out/ writes the page into a new folder out", an_export_to_a_new_folder_goes_into_it)
+
+
 # Databases. The numbers are those of the list of test cases; the ones between have no case here.
 
 
@@ -708,6 +776,42 @@ def a_question_is_required(page):
     need(shop.run("form", "list", form).count("required") == 1, shop.run("form", "list", form))
 
 
+def comment_threads(page, *options):
+    """The text, the state and the replies of each thread that `appf doc comment list` shows."""
+    threads = json.loads(page.appf.run("--json", "doc", "comment", "list", page.id, *options))["threads"]
+    return [(thread["content"], thread["is_resolved"], [reply["content"] for reply in thread["replies"]])
+            for thread in threads]
+
+
+def a_comment_on_a_word(page):
+    page.add("text", "Please review this sentence")
+    block = page.only_block().id
+    made = json.loads(page.appf.run("--json", "doc", "comment", "add", page.id, block, "Looks good",
+                                    "--on", "review"))
+    return block, made["comment_id"]
+
+
+def a_thread_is_answered_and_resolved(page):
+    _, comment = a_comment_on_a_word(page)
+    page.appf.run("doc", "comment", "reply", page.id, comment, "Thank you")
+    same(comment_threads(page), [("Looks good", False, ["Thank you"])])
+    page.appf.run("doc", "comment", "resolve", page.id, comment)
+    same(page.appf.run("doc", "comment", "list", page.id), "(no comments)")
+    same(comment_threads(page, "--show", "resolved"), [("Looks good", True, ["Thank you"])])
+    page.appf.run("doc", "comment", "resolve", page.id, comment, "--reopen")
+    same(comment_threads(page), [("Looks good", False, ["Thank you"])])
+
+
+def a_new_text_keeps_the_comments(page):
+    block, _ = a_comment_on_a_word(page)
+    page.appf.refuses("doc", "set-text", page.id, "--", block, "New words", because="--replace-all")
+    same(texts(page), ["Please review this sentence"])
+    same(comment_threads(page), [("Looks good", False, [])])
+    page.appf.run("doc", "set-text", page.id, "--replace-all", "--", block, "New words")
+    same(texts(page), ["New words"])
+    same(page.appf.run("doc", "comment", "list", page.id), "(no comments)")
+
+
 case(120, "appf adds a formula field", with_a_formula(a_formula_is_added))
 case(121, "appf shows the value of a formula field", with_a_formula(a_formula_shows_its_value))
 case(122, "appf shows the expression of a formula field", with_a_formula(a_formula_shows_its_expression))
@@ -718,6 +822,8 @@ case(125, "appf renames a field that a formula uses, and the formula still works
      with_a_formula(a_formula_follows_a_new_field_name))
 case(126, "appf shows a date as time ago through a formula", with_a_formula(a_formula_shows_time_ago))
 case(127, "appf deletes a formula field", with_a_formula(a_formula_is_deleted))
+case(128, "appf replies to a comment and resolves its thread", a_thread_is_answered_and_resolved)
+case(129, "appf keeps the comments on a text unless asked to replace all", a_new_text_keeps_the_comments)
 case(130, "appf filters, sorts and searches the rows of a database", rows_are_filtered_and_sorted)
 case(131, "appf saves filters and sorts in a view", a_view_keeps_its_filters_and_sorts)
 case(132, "appf links rows of two databases and adds up a linked field", rows_are_linked_and_summed)
@@ -4906,6 +5012,15 @@ case(420, "appf db row get shows the body of a row block by block, as doc get ro
      "text and in doc of --json", row_get_shows_the_body_of_a_row_as_doc_get_does)
 
 
+def an_uploaded_file_id_ends_with_a_bare_dot(page):
+    page.appf.run("file", "upload", page.appf.file("tc421.txt", "Note"), "--to", page.id)
+    page.add("pdf", "--file", page.appf.file("tc421.pdf", PAPER))
+    stored = [line.split()[0] for line in page.appf.run("file", "ls", page.id).splitlines() if "=." in line]
+    need(len(stored) == 2 and all(name.endswith("=.") for name in stored), stored)
+
+
+case(421, "The id of a file that appf uploads ends with a bare dot, as the documents of appf say",
+     an_uploaded_file_id_ends_with_a_bare_dot)
 case(422, "appf doc callout-text-color sets the text colour of a callout, as the callout menu of the "
      "web app does, and a colour it does not take is refused with the colours it takes",
      a_callout_takes_a_text_colour_of_its_own)
@@ -5078,6 +5193,20 @@ def doc_append_keeps_the_order_of_a_nested_list(page):
     same(page.markdown(), page.appf.run("doc", "get", at_once))
 
 
+def a_space_at_the_end_of_a_cell_is_lost(page):
+    page.add("table", "--file", page.appf.file("tc427.md", "| Question |\n| --- |\n| Why? |\n"))
+    cell = next(block for block in page.blocks() if block.text == "Why?")
+    page.appf.run("doc", "set-text", page.id, "--", cell.id, "Why? ")
+    need("Why? " in texts(page), texts(page))
+    copied = page.appf.run("doc", "get", page.id)
+    page.append(copied)
+    if texts(page).count("Why? ") == 2:
+        raise GapClosed("the space at the end of a cell comes back")
+    same(texts(page).count("Why?"), 1)
+
+
+case(427, "A space at the end of a table cell comes back through doc get and save",
+     a_space_at_the_end_of_a_cell_is_lost, FAIL, gap="BUG-113")
 case(428, "appf doc append stores a nested list, bulleted, numbered or to-do, in the order of the "
      "Markdown, as save does, also when an item comes after one that has items of its own",
      doc_append_keeps_the_order_of_a_nested_list)
@@ -5845,6 +5974,69 @@ case(457, "appf refuses an icon name that the web app does not have, before it w
      an_icon_name_the_web_app_does_not_have_is_refused)
 
 
+@contextlib.contextmanager
+def refusing_server(appf, refused, after_the_work=False):
+    """Gives a way to start `appf` against a proxy in front of the server. `refused` gets the method
+    and the path of a request, and gives the status and the JSON to answer with, or None to pass the
+    request on. With `after_the_work` the server does what the request asks before the refusal."""
+    server = appf.server
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def answer(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            canned = refused(self.command, self.path)
+            if canned and not after_the_work:
+                status, headers, content = canned[0], {"Content-Type": "application/json"}, \
+                    json.dumps(canned[1]).encode()
+            else:
+                headers = {name: value for name, value in self.headers.items()
+                           if name.lower() not in ("host", "connection", "accept-encoding")}
+                request = urllib.request.Request(server.url + self.path, data=body or None,
+                                                 headers=headers, method=self.command)
+                try:
+                    with urllib.request.urlopen(request, timeout=60) as response:
+                        status, headers, content = response.status, response.headers, response.read()
+                except urllib.error.HTTPError as error:
+                    status, headers, content = error.code, error.headers, error.read()
+                if canned:
+                    status, headers, content = canned[0], {"Content-Type": "application/json"}, \
+                        json.dumps(canned[1]).encode()
+            self.send_response(status)
+            for name, value in headers.items():
+                if name.lower() not in ("transfer-encoding", "connection", "content-length", "date", "server"):
+                    self.send_header(name, value)
+            self.send_header("Content-Length", str(len(content)))
+            self.end_headers()
+            self.wfile.write(content)
+
+        do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = answer
+
+        def log_message(self, *_):
+            pass
+
+    proxy = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=proxy.serve_forever, daemon=True).start()
+    try:
+        yield lambda *arguments: appf.start(
+            ("--base-url", f"http://127.0.0.1:{proxy.server_port}", *arguments))
+    finally:
+        proxy.shutdown()
+        proxy.server_close()
+
+
+def a_refused_body_sends_the_user_to_the_app(page):
+    shop = Shop(page)
+    refused = {"code": -5, "message": "bounded fresh collab read rejected: scan_time_budget"}
+    with refusing_server(page.appf, lambda method, path: (
+            (200, refused) if path.endswith("/row-document") else None)) as start:
+        result = start("doc", "append", f"row:{shop.ids['Apple']}", "x")
+    need(result.returncode == 1 and "scan_time_budget" in result.stderr, result.stderr)
+    if "Open the row once in the app" not in result.stderr:
+        raise GapClosed(result.stderr.strip())
+
+
+case(458, "The message for a busy server says to try again", a_refused_body_sends_the_user_to_the_app,
+     FAIL, gap="BUG-130")
 case(459, "appf turns ___ into a divider", underscore_divider)
 
 
@@ -5858,6 +6050,22 @@ def save_gives_the_new_page_id_as_page_create_does(page):
 
 case(460, "appf save gives the id of the new page as view_id, as page create does",
      save_gives_the_new_page_id_as_page_create_does)
+
+
+def an_import_whose_page_cannot_be_read_prints_another_id(page):
+    fruit = page.appf.file("tc461.csv", FRUIT)
+    with refusing_server(page.appf, lambda method, path: (
+            (200, {"code": -5, "message": "admission_capacity"})
+            if method == "GET" and "/page-view/" in path else None)) as start:
+        result = start("--json", "import", page.id, fruit)
+    pages = [view["view_id"] for view in json.loads(page.appf.run("--json", "ls", page.id))]
+    same(len(pages), 1)
+    if result.returncode or pages[0] in result.stdout:
+        raise GapClosed(result.stderr.strip() or "the id of the page was printed")
+
+
+case(461, "A CSV import prints the id of the new page, or says that it could not read it",
+     an_import_whose_page_cannot_be_read_prints_another_id, FAIL, gap="BUG-133")
 
 
 def the_workspace_is_no_page(page):
@@ -5908,46 +6116,25 @@ case(464, "A guest without full access to a shared grid gets no copy of its view
      a_guest_without_full_access_copies_no_view)
 
 
-def proxy_that_refuses(server, refused):
-    """A proxy in front of the server. `refused` gets the method and the path of a request, and
-    gives the status and the JSON to answer with, or None to pass the request on."""
-    import http.server
+def a_comment_and_its_mark_go_together(page):
+    page.append("Some words here")
+    block = page.only_block()
+    reader, workspace = reader_of(page)
+    share_with_the_reader(page, page.id, "edit")
+    made = json.loads(reader.run("--json", "-w", workspace, "doc", "comment", "add", page.id, block.id,
+                                 "Note", "--on", "words"))["comment_id"]
+    page.appf.refuses("doc", "set-text", page.id, block.id, "New words", because="--replace-all")
+    share_with_the_reader(page, page.id, "comment")
+    reader.run("-w", workspace, "doc", "comment", "delete", page.id, made)
+    need(made not in page.appf.run("doc", "comment", "list", page.id, "--show", "all"), "it is still there")
+    page.appf.run("doc", "set-text", page.id, block.id, "New words")
 
-    class Handler(http.server.BaseHTTPRequestHandler):
-        def answer(self):
-            body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-            canned = refused(self.command, self.path)
-            if canned:
-                status, headers, content = canned[0], {"Content-Type": "application/json"}, \
-                    json.dumps(canned[1]).encode()
-            else:
-                headers = {name: value for name, value in self.headers.items()
-                           if name.lower() not in ("host", "connection", "accept-encoding")}
-                request = urllib.request.Request(server.url + self.path, data=body or None,
-                                                 headers=headers, method=self.command)
-                try:
-                    with urllib.request.urlopen(request, timeout=60) as response:
-                        status, headers, content = response.status, response.headers, response.read()
-                except urllib.error.HTTPError as error:
-                    status, headers, content = error.code, error.headers, error.read()
-            self.send_response(status)
-            for name, value in headers.items():
-                if name.lower() not in ("transfer-encoding", "connection", "content-length", "date", "server"):
-                    self.send_header(name, value)
-            self.send_header("Content-Length", str(len(content)))
-            self.end_headers()
-            self.wfile.write(content)
 
-        do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = answer
-
-        def log_message(self, *_):
-            pass
-
-    return http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+case(465, "A guest who can no longer edit deletes their comment, and its mark on the text goes too",
+     a_comment_and_its_mark_go_together)
 
 
 def a_comment_that_stays_on_the_server_is_named(page):
-    import threading
     page.append("Some words here")
     block = page.only_block()
     reader, workspace = reader_of(page)
@@ -5960,14 +6147,8 @@ def a_comment_that_stays_on_the_server_is_named(page):
             return 500, {"code": -1, "message": "no delete for you"}
         return None
 
-    proxy = proxy_that_refuses(page.appf.server, refused)
-    threading.Thread(target=proxy.serve_forever, daemon=True).start()
-    try:
-        result = reader.start(("--base-url", f"http://127.0.0.1:{proxy.server_port}", "-w", workspace,
-                               "doc", "comment", "add", page.id, block.id, "Note"))
-    finally:
-        proxy.shutdown()
-        proxy.server_close()
+    with refusing_server(reader, refused) as start:
+        result = start("-w", workspace, "doc", "comment", "add", page.id, block.id, "Note")
     need(result.returncode == 1 and "is still on the server" in result.stderr, result.stderr)
     need("was deleted again" not in result.stderr, result.stderr)
     comment = result.stderr.split("So comment ")[1].split()[0]
@@ -5976,6 +6157,24 @@ def a_comment_that_stays_on_the_server_is_named(page):
 
 case(466, "appf names the comment that stays on the server when the mark and the delete are both refused",
      a_comment_that_stays_on_the_server_is_named)
+
+
+def a_day_that_does_not_exist_becomes_another_day(page):
+    grid = page.sibling("Days", "grid")
+    page.appf.run("db", "field", "add", grid, "When", "--type", "text")
+    for day in "2025-02-30", "2025-02-20":
+        page.appf.run("db", "row", "add", grid, "--cell", f"Name={day}", "--cell", f"When={day}")
+    page.appf.run("db", "field", "type", grid, "When", "date")
+    shown = page.appf.run("--json", "db", "rows", grid)
+    need("2025-02-20" in shown, shown)
+    if "2025-03-02" not in shown:
+        raise GapClosed(shown)
+    page.appf.run("db", "field", "type", grid, "When", "text")
+    same(page.appf.run("db", "rows", grid).count("2025-02-30"), 2)
+
+
+case(467, "A text that is no real day is an empty cell when its field becomes a date",
+     a_day_that_does_not_exist_becomes_another_day, FAIL, gap="BUG-142")
 
 
 def trash_refuses_what_is_no_page(page):
@@ -6039,8 +6238,22 @@ def a_backslash_at_the_end_of_a_line_breaks_it(page):
     same(page.only_block().text, "first line\nsecond line")
 
 
+def a_linked_view_that_was_made_is_not_named(page):
+    source = page.sibling("Source", "grid")
+    with refusing_server(page.appf, lambda method, path: (
+            (200, {"code": 1017, "message": "Internal server error"})
+            if method == "POST" and path.endswith("/database-view") else None), after_the_work=True) as start:
+        result = start("doc", "add", page.id, "linked-grid", "--db", source)
+    need(result.returncode == 1, "the refusal of the server was not told")
+    left = json.loads(page.appf.run("--json", "ls", page.id))
+    if not left or "Nothing was added" not in result.stderr:
+        raise GapClosed(result.stderr.strip())
+
+
 case(470, "appf reads pairs of parentheses in the address of a link, a picture and a mention",
      pairs_of_parentheses_belong_to_the_address)
+case(471, "When a linked view cannot be made for sure, appf says that it may exist",
+     a_linked_view_that_was_made_is_not_named, FAIL, gap="BUG-146")
 case(472, "appf turns a ~~~ fence into a code block", a_tilde_fence_makes_a_code_block)
 case(473, "appf turns a backslash at the end of a line into a line break",
      a_backslash_at_the_end_of_a_line_breaks_it)
@@ -6105,6 +6318,29 @@ def an_unknown_field_lists_the_fields_as_the_grid_shows_them(page):
 
 case(477, "appf lists the fields in the order of the grid when a sort, a filter or a grouping names none of them",
      an_unknown_field_lists_the_fields_as_the_grid_shows_them)
+
+
+def an_import_during_a_restore_is_not_tried_again(page):
+    fruit = page.appf.file("tc478.csv", FRUIT)
+    asked = []
+
+    def refused(method, path):
+        if method != "POST" or not path.endswith("/database/import/csv"):
+            return None
+        asked.append(path)
+        return (200, {"code": -1, "message": "collab restore is already in progress for workspace X"}) \
+            if len(asked) == 1 else None
+
+    with refusing_server(page.appf, refused) as start:
+        result = start("import", page.id, fruit)
+    if result.returncode == 0:
+        raise GapClosed("the import was tried again")
+    need("restore is already in progress" in result.stderr, result.stderr)
+    same((len(asked), json.loads(page.appf.run("--json", "ls", page.id))), (1, []))
+
+
+case(478, "A CSV import tries again when the server is busy with the workspace",
+     an_import_during_a_restore_is_not_tried_again, FAIL, gap="BUG-153")
 
 
 def subpages_in_the_trash_are_not_counted(page):
